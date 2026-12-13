@@ -1,4 +1,4 @@
-import { NORMAL_STATUS, type MatchReport } from "./types";
+import { NORMAL_STATUS, type AiStats, type GpuStatus, type MatchReport, type PitReport } from "./types";
 
 const TEAMS = ["9068", "1619", "2240", "3289", "4499", "5493", "6391", "7485", "8334", "1157", "2083", "3200"];
 const SCOUTS = ["Avery", "Jordan", "Sam", "Riley", "Quinn", "Morgan"];
@@ -62,4 +62,165 @@ export function demoReports(now = Date.now()): MatchReport[] {
     });
   }
   return reports;
+}
+
+const DEMO_EVENT = "2026demo";
+
+/** Pit visits for most demo teams, so the Pit page has a checklist to show. */
+export function demoPits(now = Date.now()): PitReport[] {
+  const rand = rng(2102);
+  const drives = ["Swerve", "Swerve", "Swerve", "Tank", "Mecanum"];
+  const ends = ["High climb", "Mid climb", "Low climb", "Park", "None"];
+  return TEAMS.slice(0, 8).map((team, i) => ({
+    id: `demo-pit-${team}`,
+    team,
+    scouterName: SCOUTS[(i + 2) % SCOUTS.length]!,
+    scoutingTeam: "9068",
+    timestamp: now - (8 - i) * 41 * 60_000,
+    drivetrain: drives[Math.floor(rand() * drives.length)]!,
+    weightLb: Math.round(95 + rand() * 30),
+    autoStarts: ["Left", "Center", "Right"].filter(() => rand() > 0.4),
+    autoRoutines: ["1", "2", "3+"][Math.floor(rand() * 3)]!,
+    scoring: ["Shoots from anywhere in the zone", "Close-range shots only", "Feeds partners from midfield", ""][i % 4]!,
+    endgame: ends[Math.floor(rand() * ends.length)]!,
+    notes: ["", "Swapping an intake belt; should be fine by quals.", "Very experienced drive team.", ""][i % 4]!,
+  }));
+}
+
+/** Parallax-style results for the demo teams. */
+export function demoAi(now = Date.now()): AiStats[] {
+  const rand = rng(1241);
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const rows = TEAMS.map((team) => {
+    const skill = 0.6 + rand() * 1.8;
+    const matches = Array.from({ length: 6 }, (_, k) => {
+      const m = 1 + k * 2 + Math.floor(rand() * 2);
+      const coverage = r2(0.45 + rand() * 0.5);
+      return {
+        key: `${DEMO_EVENT}_qm${m}`,
+        match: String(m),
+        level: "qm",
+        alliance: rand() > 0.5 ? "red" : "blue",
+        station: 1 + Math.floor(rand() * 3),
+        coverage,
+        counted: coverage > 0.5,
+        cyclesTeleop: Math.round(skill * 2 + rand() * 2),
+        cyclesAuto: Math.round(rand() * 2),
+        avgSpeed: r2(0.8 + skill * 0.3 + rand() * 0.2),
+        movingFrac: r2(0.5 + rand() * 0.35),
+        oppSideS: Math.round(rand() * (team === "6391" ? 40 : 8)),
+        autoCoverage: r2(0.6 + rand() * 0.4),
+        routine: Math.floor(rand() * 2),
+      };
+    });
+    const avg = (get: (m: (typeof matches)[number]) => number) => r2(matches.reduce((a, m) => a + get(m), 0) / matches.length);
+    const start: [number, number] = [3.5 + rand() * 0.3, 1 + rand() * 6];
+    const path: [number, number][] = Array.from({ length: 24 }, (_, i) => {
+      const t = i / 23;
+      return [r2(start[0] + Math.sin(t * Math.PI) * (2 + skill)), r2(start[1] + (4 - start[1]) * t * 0.6)];
+    });
+    return {
+      id: `ai-${DEMO_EVENT}-${team}`,
+      event: DEMO_EVENT,
+      team,
+      generatedAt: new Date(now - 4 * 60_000).toISOString(),
+      updatedAt: now - 4 * 60_000,
+      metrics: ["auto_paths", "cycles", "defense", "movement"],
+      summary: {
+        matches: matches.length,
+        counted: matches.filter((m) => m.counted).length,
+        lowData: false,
+        coverage: avg((m) => m.coverage),
+        avgSpeed: avg((m) => m.avgSpeed),
+        movingFrac: avg((m) => m.movingFrac),
+        topSpeed: r2(2 + skill * 0.4),
+        cyclesTeleop: avg((m) => m.cyclesTeleop),
+        cyclesAuto: avg((m) => m.cyclesAuto),
+        cyclesPerMin: r2(avg((m) => m.cyclesTeleop) / 2.3),
+        cycleS: Math.round(28 - skill * 6),
+        oppSideS: avg((m) => m.oppSideS),
+        oppSideFrac: r2(avg((m) => m.oppSideS) / 140),
+        matchesLong: matches.filter((m) => m.oppSideS >= 15).length,
+        autoPaths: 5,
+        autoRoutines: 2,
+      },
+      ranks: {} as AiStats["ranks"],
+      routines: [{ id: 0, count: 4, durationS: 18.5, path }],
+      field: [16.541, 8.069] as [number, number],
+      matches,
+    };
+  });
+  for (const [metric, key] of [["cycles", "cyclesPerMin"], ["movement", "avgSpeed"], ["defense", "oppSideFrac"]] as const) {
+    [...rows]
+      .sort((a, b) => (b.summary[key] ?? 0) - (a.summary[key] ?? 0))
+      .forEach((r, i) => (r.ranks[metric] = { rank: i + 1, of: rows.length }));
+  }
+  return rows;
+}
+
+/** One busy rented RTX 5090 with half an hour of history. */
+export function demoGpus(now = Date.now()): GpuStatus[] {
+  const rand = rng(5090);
+  const t0 = Math.floor(now / 1000);
+  const history = Array.from({ length: 120 }, (_, i) => {
+    const t = t0 - (119 - i) * 15;
+    const busy = (i % 22) < 19; // a match every ~5.5 minutes, short idle gaps between
+    const util = busy ? Math.round(18 + rand() * 30) : Math.round(rand() * 4);
+    return [t, util, busy ? Math.round(11_500 + rand() * 1_800) : 2_100, busy ? Math.round(58 + rand() * 9) : 41, busy ? Math.round(240 + rand() * 120) : 38, busy ? Math.round(55 + rand() * 30) : 6];
+  });
+  const end = history[history.length - 1]!;
+  const last = { util: end[1] ?? null, mem: end[2] ?? null, temp: end[3] ?? null, power: end[4] ?? null, cpu: end[5] ?? null };
+  return [
+    {
+      id: "gpu-vast-5090",
+      name: "Vast RTX 5090",
+      host: "c8a1f2e4b9d0",
+      provider: "vast",
+      agentVersion: "1.0.0",
+      updatedAt: now - 6_000,
+      startedAt: now - 3 * 3_600_000 - 12 * 60_000,
+      intervalS: 15,
+      costPerHour: 0.77,
+      gpus: [
+        {
+          index: 0,
+          name: "NVIDIA GeForce RTX 5090",
+          util: last.util,
+          memUsedMb: last.mem,
+          memTotalMb: 32_607,
+          tempC: last.temp,
+          powerW: last.power,
+          powerLimitW: 575,
+          fanPct: 34,
+          clockMhz: 2_610,
+        },
+      ],
+      gpuError: null,
+      cpu: { cores: 16, util: last.cpu, load1: 9.4 },
+      memory: { usedMb: 41_200, totalMb: 128_000, container: true },
+      disk: { path: "/workspace", usedGb: 48.2, totalGb: 120 },
+      parallax: {
+        url: "http://127.0.0.1:8004",
+        reachable: true,
+        error: null,
+        event: DEMO_EVENT,
+        eventName: "Demo Regional",
+        job: { id: "j15", status: "processing", match: `${DEMO_EVENT}_qm15`, progress: 0.43, message: "Tracking robots", startedAt: now - 140_000, jevUsd: 0.03 },
+        analysed: 14,
+        failed: 1,
+        scheduled: 72,
+        avgMatchS: 312,
+        lastDoneAt: now - 160_000,
+        recent: [14, 13, 12, 11, 10, 9].map((m, i) => ({
+          match: `${DEMO_EVENT}_qm${m}`,
+          status: m === 11 ? "error" : "complete",
+          seconds: m === 11 ? 41 : Math.round(290 + rand() * 50),
+          at: now - 160_000 - i * 330_000,
+        })),
+        teams: [...TEAMS, "4146", "5726", "6814", "7660"].sort((a, b) => Number(a) - Number(b)),
+        lastImport: { at: now - 150_000, event: DEMO_EVENT, teams: TEAMS.length, written: 6, matches: 14, error: null },
+      },
+      history,
+    },
+  ];
 }

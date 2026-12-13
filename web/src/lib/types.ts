@@ -35,3 +35,157 @@ export interface MatchSummary {
 }
 
 export const NORMAL_STATUS = "None / Normal Operation";
+
+/** How the team scouts matches (a team-wide setting, doc `team-settings`). */
+export type MatchScoutingMode = "people" | "ai" | "both";
+
+export interface TeamSettings {
+  matchScouting: MatchScoutingMode;
+  updatedAt: number;
+  updatedBy: string;
+}
+
+/**
+ * A pit report (doc `p-<team>-<timestamp>-<6 hex>`, `type: "pit"`), written by
+ * the tablets (PitScouting.kt) and the dashboard's Pit page.
+ */
+export interface PitReport {
+  id: string;
+  team: string;
+  scouterName: string;
+  scoutingTeam: string;
+  timestamp: number;
+  drivetrain: string;
+  weightLb: number | null;
+  autoStarts: string[];
+  autoRoutines: string;
+  scoring: string;
+  endgame: string;
+  notes: string;
+}
+
+export interface AiSummary {
+  matches?: number | null;
+  counted?: number | null;
+  lowData?: boolean;
+  coverage?: number | null;
+  avgSpeed?: number | null;
+  movingFrac?: number | null;
+  topSpeed?: number | null;
+  cyclesPerMin?: number | null;
+  cyclesTeleop?: number | null;
+  cyclesAuto?: number | null;
+  cycleS?: number | null;
+  oppSideFrac?: number | null;
+  oppSideS?: number | null;
+  matchesLong?: number | null;
+  autoPaths?: number | null;
+  autoRoutines?: number | null;
+}
+
+export interface AiMatchRow {
+  key: string;
+  /** "12" for a qualification, "sf4m1" for a playoff game. */
+  match: string;
+  level: string;
+  alliance: string | null;
+  station: number | null;
+  coverage?: number | null;
+  counted?: boolean;
+  cyclesTeleop?: number | null;
+  cyclesAuto?: number | null;
+  avgSpeed?: number | null;
+  movingFrac?: number | null;
+  oppSideS?: number | null;
+  autoCoverage?: number | null;
+  routine?: number | null;
+}
+
+export interface AiRoutine {
+  id: number | null;
+  count: number | null;
+  durationS: number | null;
+  /** Alliance-perspective metres: own wall at x = 0. */
+  path: [number, number][];
+}
+
+/**
+ * Parallax (vision scouting) results for one team at one event, written by
+ * the Resonance agent (agent/resonance_agent.py) as `ai-<event>-<team>`.
+ */
+export interface AiStats {
+  id: string;
+  event: string;
+  team: string;
+  generatedAt: string | null;
+  updatedAt: number;
+  metrics: string[];
+  summary: AiSummary;
+  ranks: Record<string, { rank: number | null; of: number }>;
+  routines: AiRoutine[];
+  /** Field size in metres, [length, width]. */
+  field: [number, number] | null;
+  matches: AiMatchRow[];
+}
+
+export interface GpuReading {
+  index: number;
+  name: string;
+  util: number | null;
+  memUsedMb: number | null;
+  memTotalMb: number | null;
+  tempC: number | null;
+  powerW: number | null;
+  powerLimitW: number | null;
+  fanPct: number | null;
+  clockMhz: number | null;
+}
+
+export interface ParallaxJob {
+  id: string;
+  status: string | null;
+  match: string | null;
+  progress: number | null;
+  message: string | null;
+  startedAt: number | null;
+  jevUsd: number | null;
+}
+
+export interface ParallaxStatus {
+  url: string;
+  reachable: boolean;
+  error: string | null;
+  event: string | null;
+  eventName: string | null;
+  job: ParallaxJob | null;
+  analysed: number;
+  failed: number;
+  scheduled: number | null;
+  avgMatchS: number | null;
+  lastDoneAt: number | null;
+  /** Every team at the event (from Parallax's event data), for the pit checklist. */
+  teams: string[];
+  recent: { match: string | null; status: string | null; seconds: number | null; at: number | null }[];
+  lastImport: { at: number; event?: string; teams?: number; written?: number; matches?: number; error: string | null } | null;
+}
+
+/** One GPU machine's status (doc `gpu-<name>`), refreshed every ~15 s by the agent. */
+export interface GpuStatus {
+  id: string;
+  name: string;
+  host: string | null;
+  provider: string | null;
+  agentVersion: string | null;
+  updatedAt: number;
+  startedAt: number | null;
+  intervalS: number;
+  costPerHour: number | null;
+  gpus: GpuReading[];
+  gpuError: string | null;
+  cpu: { cores: number | null; util: number | null; load1: number | null } | null;
+  memory: { usedMb: number; totalMb: number; container: boolean } | null;
+  disk: { path: string; usedGb: number; totalGb: number } | null;
+  parallax: ParallaxStatus | null;
+  /** [t (epoch s), gpuUtil %, memUsedMb, tempC, powerW, cpuUtil %], oldest first. */
+  history: (number | null)[][];
+}

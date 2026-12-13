@@ -1,13 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { applyChanges, getChanges, type Connection, type CouchError } from "./couch";
-import { demoReports } from "./demo";
-import type { MatchReport } from "./types";
+import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
+import { demoAi, demoGpus, demoPits, demoReports } from "./demo";
+import { toAiStats, toGpuStatus, toPitReport, toTeamSettings } from "./teamdocs";
+import type { AiStats, GpuStatus, MatchReport, PitReport, TeamSettings } from "./types";
 
 export type FeedStatus = "unconfigured" | "connecting" | "live" | "reconnecting" | "error" | "demo";
 
 export interface ReportFeed {
   status: FeedStatus;
   reports: MatchReport[];
+  pits: PitReport[];
+  /** Parallax results, one per (event, team). */
+  ai: AiStats[];
+  /** GPU machines running the Resonance agent. */
+  gpus: GpuStatus[];
+  /** The team settings document, once someone has saved one. */
+  settings: TeamSettings | null;
   loaded: boolean;
   error: string | null;
   /** HTTP status of the last error, when there was one. */
@@ -39,6 +47,10 @@ const sleep = (ms: number, signal: AbortSignal) =>
 const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
   status,
   reports: [],
+  pits: [],
+  ai: [],
+  gpus: [],
+  settings: null,
   loaded,
   error: null,
   errorStatus: null,
@@ -65,7 +77,8 @@ export function useReports(source: FeedSource): ReportFeed {
 
   useEffect(() => {
     if (kind === "demo") {
-      setFeed({ ...blank("demo", true), reports: demoReports(), lastSync: Date.now() });
+      const now = Date.now();
+      setFeed({ ...blank("demo", true), reports: demoReports(now), pits: demoPits(now), ai: demoAi(now), gpus: demoGpus(now), lastSync: now });
       return;
     }
     if (kind === "none" || !url.trim() || !db.trim()) {
@@ -79,7 +92,7 @@ export function useReports(source: FeedSource): ReportFeed {
     setFeed(blank("connecting", false));
 
     (async () => {
-      let docs = new Map<string, MatchReport>();
+      const docs = new TeamDocs();
       let since: string | number | undefined;
       let rejected = false;
       while (!signal.aborted) {
@@ -88,9 +101,9 @@ export function useReports(source: FeedSource): ReportFeed {
           if (signal.aborted) return;
           const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, signal });
           rejected = false;
-          docs = applyChanges(docs, res.results);
+          docs.apply(res.results);
           since = res.last_seq;
-          setFeed({ ...blank("live", true), reports: [...docs.values()], lastSync: Date.now() });
+          setFeed({ ...blank("live", true), ...docs.snapshot(), lastSync: Date.now() });
         } catch (err) {
           if (signal.aborted) return;
           const e = err as CouchError;
@@ -111,4 +124,66 @@ export function useReports(source: FeedSource): ReportFeed {
   }, [kind, url, db, username, password, usesToken]);
 
   return feed;
+}
+
+type Kind = "reports" | "pits" | "ai" | "gpus" | "settings";
+
+const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] = [
+  ["settings", toTeamSettings],
+  ["pits", toPitReport],
+  ["ai", toAiStats],
+  ["gpus", toGpuStatus],
+  ["reports", toMatchReport],
+];
+
+/**
+ * Every document the dashboard shows, by kind. Arrays are rebuilt only for
+ * kinds that changed, so a GPU heartbeat every 15 s doesn't make the team
+ * rankings recompute.
+ */
+export class TeamDocs {
+  private readonly maps: Record<Kind, Map<string, unknown>> = {
+    reports: new Map(),
+    pits: new Map(),
+    ai: new Map(),
+    gpus: new Map(),
+    settings: new Map(),
+  };
+  private readonly where = new Map<string, Kind>();
+  private cache: Partial<Record<Kind, unknown[]>> = {};
+
+  apply(rows: ChangeRow[]): void {
+    for (const row of rows) {
+      const old = this.where.get(row.id);
+      if (old) {
+        this.maps[old].delete(row.id);
+        delete this.cache[old];
+        this.where.delete(row.id);
+      }
+      if (row.deleted) continue;
+      for (const [kind, parse] of parsers) {
+        const value = parse(row.doc);
+        if (value) {
+          this.maps[kind].set(row.id, value);
+          this.where.set(row.id, kind);
+          delete this.cache[kind];
+          break;
+        }
+      }
+    }
+  }
+
+  private list<T>(kind: Kind): T[] {
+    return (this.cache[kind] ??= [...this.maps[kind].values()]) as T[];
+  }
+
+  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "gpus" | "settings"> {
+    return {
+      reports: this.list<MatchReport>("reports"),
+      pits: this.list<PitReport>("pits"),
+      ai: this.list<AiStats>("ai"),
+      gpus: this.list<GpuStatus>("gpus"),
+      settings: this.list<TeamSettings>("settings")[0] ?? null,
+    };
+  }
 }

@@ -39,11 +39,19 @@ dashboard are downloaded once; after that it all runs offline.
 | `install.sh` | The installer above. Writes `.env`, downloads the files below and the dashboard, runs Compose. |
 | `docker-compose.yml` | CouchDB 3, an nginx container serving the dashboard, and a one-shot `init` container. |
 | `init.sh` | Runs on each start: creates the `scouting` database, opens it (no login) for devices on your network, and applies CouchDB settings (CORS) through the config API. |
-| `nginx.conf` | Serves the dashboard and a same-origin proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. The proxy is read-only except for saving new reports from the dashboard's Scout page (`PUT /couchdb/<db>/<id>`). |
+| `nginx.conf` | Serves the dashboard and a same-origin proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. The proxy is read-only except for saving documents from the dashboard (`PUT /couchdb/<db>/<id>`): match and pit reports, and the match scouting setting. |
 
 The dashboard is the same build as the public site. `install.sh` writes a
 `config.json` next to it that switches it to local mode (no sign-in, reads
 `/couchdb/scouting`).
+
+## Parallax (AI match scouting)
+
+The [Resonance agent](../agent/README.md) can feed Parallax's results and GPU
+status into this server. It writes to CouchDB on port 5984 directly, so run it
+somewhere on the stands network (for a rented GPU, a laptop using Parallax's
+`rp tunnel`). Settings on the dashboard shows the command with this server's
+address. Choose who scouts matches (people, AI or both) in Settings too.
 
 ## Security
 

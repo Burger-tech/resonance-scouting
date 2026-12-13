@@ -26,6 +26,16 @@ teams, join requests and sessions all live in CouchDB.
   effect at the next token refresh (at most 15 minutes).
 - **Tablets:** admins create a per-team CouchDB user `team-<n>-sync` (role
   `team-<n>`) whose password is shown once and can be reset.
+- **Agent keys:** admins make keys for the Parallax agent
+  (`rsa_<id>_<secret>`, shown once, up to 10 per team; only a hash is stored).
+  The agent trades its key at `POST /agent/token` for a 15-minute token with
+  the roles `team-<n>` and `resonance-agent`. The first key installs
+  `_design/agent-guard` in the team database: a `validate_doc_update` that lets
+  `resonance-agent` tokens write only `ai-*` and `gpu-*` documents, so a key
+  left on a rented GPU can't touch people's reports or the team's settings.
+  The Worker test-writes with a member token right after installing it, and
+  takes the guard out again (and refuses the key) if that write fails.
+  Revoking a key stops the agent at its next token refresh.
 - **OAuth:** `/oauth/<provider>/start` redirects to Google/GitHub with a
   signed, expiring `state` tied to a cookie. The callback sends the browser
   back to the dashboard with a one-time code (`#/auth/callback?code=…`,
@@ -61,6 +71,8 @@ teams, join requests and sessions all live in CouchDB.
 | `POST /teams/:n/requests/:id/approve`, `DELETE /teams/:n/requests/:id` | Approve / deny (admin) |
 | `PATCH /teams/:n/members/:id` `{role}`, `DELETE /teams/:n/members/:id` | Change role / remove (admin) or leave (self) |
 | `GET`/`POST /teams/:n/sync` | Tablet login details / create or reset its password (admin) |
+| `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
+| `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
 
 Authenticated calls use `Authorization: Bearer <access token>`. Errors are
 `{ "error": "<code>", "message": "<for people>" }`.

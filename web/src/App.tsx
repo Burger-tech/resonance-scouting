@@ -4,7 +4,7 @@ import { Icon } from "./components/icons";
 import { AuthShell, Shell } from "./components/Shell";
 import { Card, PageHeading, PrimaryButton, SecondaryButton, Skeleton } from "./components/ui";
 import type { AppConfig } from "./lib/config";
-import { CouchError, putDoc } from "./lib/couch";
+import { CouchError, putDoc, upsertDoc, type Connection } from "./lib/couch";
 import { navigate, useRoute } from "./lib/router";
 import { loadSettings, saveSettings, type DashboardSettings } from "./lib/settings";
 import { api, type Session, type SessionResponse } from "./lib/session";
@@ -14,8 +14,11 @@ import { useFresh } from "./lib/useFresh";
 import { useNow } from "./lib/useNow";
 import { useOutbox, type WriteTarget } from "./lib/useOutbox";
 import { useReports, type FeedSource } from "./lib/useReports";
+import { scoutingMode, SETTINGS_ID } from "./lib/teamdocs";
+import type { MatchScoutingMode } from "./lib/types";
 import { Account } from "./pages/Account";
 import { AuthCallback, Login, SignUp } from "./pages/Auth";
+import { Gpu } from "./pages/Gpu";
 import { Matches } from "./pages/Matches";
 import { Onboarding } from "./pages/Onboarding";
 import { Overview } from "./pages/Overview";
@@ -60,31 +63,38 @@ export function App({ config }: { config: AppConfig }) {
   const writeTarget = useMemo<WriteTarget | null>(() => {
     if (!writeUrl || !writeDb) return null;
     const conn = { url: writeUrl, db: writeDb, username: writeUser, password: writePass };
-    const attempt = async (doc: { _id: string }, force: boolean) =>
-      putDoc({ ...conn, token: writeToken ? await writeToken(force) : undefined }, doc);
+    // Runs a write with the current access token, refreshing it once if it has expired.
+    const withAuth = async <T,>(write: (c: Connection) => Promise<T>): Promise<T> => {
+      const attempt = async (force: boolean) => write({ ...conn, token: writeToken ? await writeToken(force) : undefined });
+      try {
+        try {
+          return await attempt(false);
+        } catch (err) {
+          if (writeToken && (err as CouchError).status === 401) return await attempt(true);
+          throw err;
+        }
+      } catch (err) {
+        throw writeError(err as CouchError, hosted);
+      }
+    };
     return {
       key: `${writeUrl}|${writeDb}`,
-      put: async (doc) => {
-        try {
-          try {
-            await attempt(doc, false);
-          } catch (err) {
-            // An expired access token: refresh once and retry.
-            if (writeToken && (err as CouchError).status === 401) await attempt(doc, true);
-            else throw err;
-          }
-        } catch (err) {
-          throw writeError(err as CouchError, hosted);
-        }
-      },
+      put: async (doc) => void (await withAuth((c) => putDoc(c, doc))),
+      upsert: async (id, patch) => void (await withAuth((c) => upsertDoc(c, id, patch))),
     };
   }, [writeUrl, writeDb, writeUser, writePass, writeToken, hosted]);
   const outbox = useOutbox(demo ? null : writeTarget);
+  const saveMode = useMemo(() => {
+    if (demo || !writeTarget) return undefined;
+    const by = hosted && signedIn ? me.user.name : "Dashboard";
+    return (mode: MatchScoutingMode) => writeTarget.upsert(SETTINGS_ID, { matchScouting: mode, updatedAt: Date.now(), updatedBy: by });
+  }, [demo, writeTarget, hosted, signedIn, me]);
   const requests = useJoinRequestCount(session, signedIn && me.team?.role === "admin" ? me.team.number : null);
   const sourceKey = source.kind === "couch" ? `${source.url}|${source.db}|${source.username}` : source.kind;
   const { fresh, unseen, clearUnseen } = useFresh(feed.reports, sourceKey, feed.loaded && feed.status !== "connecting");
 
   const teams = useMemo(() => teamRows(feed.reports), [feed.reports]);
+  const mode = scoutingMode(feed.settings);
   const matches = useMemo(() => summarizeMatches(feed.reports), [feed.reports]);
 
   // Ctrl/⌘K or "/" opens search.
@@ -215,9 +225,9 @@ export function App({ config }: { config: AppConfig }) {
       )}
       <main>
         {(route.name === "overview" || route.name === "login" || route.name === "signup" || route.name === "callback") && (
-          <Overview feed={feed} teams={teams} fresh={fresh} now={now} hosted={hosted} />
+          <Overview feed={feed} teams={teams} fresh={fresh} now={now} hosted={hosted} mode={mode} />
         )}
-        {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} />}
+        {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} mode={mode} />}
         {route.name === "matches" && <Matches feed={feed} match={route.match} fresh={fresh} now={now} />}
         {route.name === "scout" && (
           <Scout
@@ -246,11 +256,37 @@ export function App({ config }: { config: AppConfig }) {
             now={now}
           />
         )}
-        {route.name === "pit" && <Pit />}
+        {route.name === "pit" && (
+          <Pit
+            feed={feed}
+            outbox={outbox}
+            canSave={!demo && !!writeTarget}
+            blocked={
+              <div className="t-title">
+                {demo ? "Demo data is on, so pit reports aren't saved" : "Connect a database in Settings to save pit reports"}
+              </div>
+            }
+            destination={hosted && signedIn && me.team ? `team ${me.team.number}'s database` : `the "${writeDb}" database`}
+            scoutingTeam={team ?? ""}
+            accountName={signedIn ? me.user.name : undefined}
+            team={route.team}
+            teams={teams}
+            now={now}
+          />
+        )}
+        {route.name === "gpu" && <Gpu feed={feed} hosted={hosted} />}
         {route.name === "settings" &&
           (hosted ? (
             signedIn && me.team ? (
-              <Account session={session} me={{ ...me, team: me.team }} feed={feed} couchUrl={config.couchUrl} onSignOut={signOut} />
+              <Account
+                session={session}
+                me={{ ...me, team: me.team }}
+                feed={feed}
+                couchUrl={config.couchUrl}
+                authUrl={config.authUrl}
+                onSignOut={signOut}
+                onSaveMode={saveMode}
+              />
             ) : (
               <div className="page narrow">
                 <div className="banner">
@@ -270,7 +306,7 @@ export function App({ config }: { config: AppConfig }) {
               </div>
             )
           ) : (
-            <Settings settings={settings} feed={feed} onSave={updateSettings} />
+            <Settings settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} now={now} />
           ))}
       </main>
 

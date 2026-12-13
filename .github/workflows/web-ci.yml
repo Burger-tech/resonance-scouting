@@ -10,11 +10,13 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "agent/resonance_agent.py"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   pull_request:
     paths:
       - "web/**"
+      - "agent/resonance_agent.py"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   workflow_dispatch:

@@ -138,6 +138,31 @@ export const putDoc = (conn: Connection, doc: { _id: string }) =>
     notFound: missingDb(conn.db),
   });
 
+/** Reads a document, or null when it doesn't exist yet. */
+export async function getDoc<T extends object = Record<string, unknown>>(conn: Connection, id: string): Promise<(T & { _id: string; _rev: string }) | null> {
+  try {
+    return await couchFetch<T & { _id: string; _rev: string }>(`${dbUrl(conn)}/${encodeURIComponent(id)}`, { creds: conn });
+  } catch (err) {
+    if ((err as CouchError).status === 404) return null;
+    throw err;
+  }
+}
+
+/**
+ * Writes `patch` over the newest version of a document (creating it if
+ * needed), re-reading and trying again if someone else saved it in between.
+ */
+export async function upsertDoc(conn: Connection, id: string, patch: Record<string, unknown>) {
+  for (let attempt = 0; ; attempt++) {
+    const cur = await getDoc(conn, id);
+    try {
+      return await putDoc(conn, { ...(cur ?? {}), ...patch, _id: id, ...(cur ? { _rev: cur._rev } : {}) });
+    } catch (err) {
+      if ((err as CouchError).status !== 409 || attempt >= 2) throw err;
+    }
+  }
+}
+
 const str = (v: unknown, fallback: string) =>
   v === undefined || v === null ? fallback : String(v).trim() || fallback;
 

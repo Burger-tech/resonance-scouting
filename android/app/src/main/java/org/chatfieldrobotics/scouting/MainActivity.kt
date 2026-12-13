@@ -137,6 +137,7 @@ fun Shell(connection: Connection) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ScoutingRoutes.HOME
     val sync by SyncEngine.status.collectAsState()
+    val mode by SyncEngine.mode.collectAsState()
     var updateAvailable by remember { mutableStateOf(false) }
     var changingServer by remember { mutableStateOf(false) }
 
@@ -168,12 +169,13 @@ fun Shell(connection: Connection) {
                     updateAvailable = updateAvailable,
                     showTabs = !compact,
                     minimal = currentRoute == ScoutingRoutes.MATCH,
+                    mode = mode,
                 )
             },
             bottomBar = {
                 // Hidden while typing, so the field and the Save bar get the room.
                 if (compact && currentRoute != ScoutingRoutes.SETTINGS && !keyboardOpen) {
-                    ScoutingBottomBar(currentRoute = currentRoute, onNavigate = ::navigateTopLevel)
+                    ScoutingBottomBar(currentRoute = currentRoute, onNavigate = ::navigateTopLevel, mode = mode)
                 }
             },
         ) { paddingValues ->

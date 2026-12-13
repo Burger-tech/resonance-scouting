@@ -2,7 +2,7 @@ import { origins, type Env } from "./env";
 import { body, HttpError, json, str } from "./http";
 import { secretBytes, signJwt, verifyJwt } from "./jwt";
 import { authorizeUrl, configuredProviders, fetchProfile, provider, signState, verifyState } from "./oauth";
-import { normalizeEmail, Store, teamCouchRole, teamDb, type Role, type User } from "./store";
+import { normalizeEmail, Store, teamCouchRole, teamDb, type AgentKey, type Role, type User } from "./store";
 import { randomToken } from "./jwt";
 
 export const ACCESS_TTL_S = 15 * 60;
@@ -456,6 +456,109 @@ export const removeMember: Handler = async (ctx) => {
   );
   if (self && next) return json(await tokenResponse(ctx, next));
   return json({ ok: true });
+};
+
+// Parallax agent keys --------------------------------------------------------
+
+/** CouchDB role on agent tokens; the guard below limits what it can write. */
+export const AGENT_ROLE = "resonance-agent";
+const MAX_AGENT_KEYS = 10;
+const AGENT_GUARD_ID = "_design/agent-guard";
+const AGENT_GUARD_VERSION = 1;
+/**
+ * validate_doc_update for team databases: agent tokens (GPU machines, often
+ * rented from strangers) may only write AI results and GPU status, never
+ * people's reports. Everyone else is unaffected.
+ */
+export const AGENT_GUARD = `function (newDoc, oldDoc, userCtx) {
+  if (userCtx.roles.indexOf("${AGENT_ROLE}") === -1 || userCtx.roles.indexOf("_admin") !== -1) return;
+  var id = newDoc._id || "";
+  if (id.indexOf("ai-") !== 0 && id.indexOf("gpu-") !== 0) {
+    throw({ forbidden: "Agent keys can only write AI results and GPU status." });
+  }
+}`;
+
+const publicAgent = (a: AgentKey) => ({ id: a.id, name: a.name, createdAt: a.createdAt, lastUsedAt: a.lastUsedAt });
+
+/**
+ * Installs the agent guard in a team database. A validate function that can't
+ * run would block every write, tablets included, so a member token test-writes
+ * afterwards; if that fails the guard comes out again and keys aren't issued.
+ */
+async function ensureAgentGuard(ctx: Ctx, n: number): Promise<void> {
+  const couch = ctx.store.couch;
+  const db = teamDb(n);
+  const current = await couch.get<{ version?: number }>(db, AGENT_GUARD_ID);
+  if (current?.version === AGENT_GUARD_VERSION) return;
+  await couch.put(db, {
+    _id: AGENT_GUARD_ID,
+    ...(current ? { _rev: current._rev } : {}),
+    version: AGENT_GUARD_VERSION,
+    language: "javascript",
+    validate_doc_update: AGENT_GUARD,
+  });
+  const now = Math.floor(Date.now() / 1000);
+  const member = await signJwt(ctx.secret, { sub: "guard-check", "_couchdb.roles": [teamCouchRole(n)], iat: now, exp: now + 60 });
+  const probe = `guard-check-${randomToken(6)}`;
+  const res = await couch.request("PUT", `/${encodeURIComponent(db)}/${probe}`, { type: "guard-check" }, false, member);
+  if (res.ok) {
+    await couch.remove(db, probe).catch(() => {});
+    return;
+  }
+  console.error(`agent guard broke writes to ${db} (HTTP ${res.status}); removing it`);
+  await couch.remove(db, AGENT_GUARD_ID);
+  throw new HttpError(502, "The database can't limit what agent keys write, so no key was made. Check that CouchDB's JavaScript engine is on.", "guard_failed");
+}
+
+export const listAgents: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  const agents = (await ctx.store.agents(n)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return json({ agents: agents.map(publicAgent) });
+};
+
+export const createAgent: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  const b = await body<{ name?: unknown }>(ctx.req);
+  const name = b.name === undefined ? "GPU" : str(b.name, "name", 60);
+  if ((await ctx.store.agents(n)).length >= MAX_AGENT_KEYS) {
+    throw new HttpError(409, `A team can have ${MAX_AGENT_KEYS} agent keys. Revoke an old one first.`, "too_many_keys");
+  }
+  await ensureAgentGuard(ctx, n);
+  const { agent, key } = await ctx.store.createAgent(n, name, user.uid);
+  return json({ agent: publicAgent(agent), key }, 201);
+};
+
+export const deleteAgent: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  if (!(await ctx.store.removeAgent(n, ctx.params.id ?? ""))) throw new HttpError(404, "No such agent key.", "not_found");
+  return json({ ok: true });
+};
+
+/** The agent trades its key for a 15-minute token for its team's database. */
+export const agentToken: Handler = async (ctx) => {
+  const b = await body<{ key?: unknown }>(ctx.req);
+  const key = typeof b.key === "string" ? b.key : "";
+  const agent = key ? await ctx.store.agentForKey(key) : null;
+  if (!agent || !(await ctx.store.getTeam(agent.team))) {
+    throw new HttpError(401, "That agent key isn't valid. It may have been revoked; make a new one in Settings → Parallax.", "unauthorized");
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + ACCESS_TTL_S;
+  const accessToken = await signJwt(ctx.secret, {
+    sub: `agent:${agent.id}`,
+    "_couchdb.roles": [teamCouchRole(agent.team), AGENT_ROLE],
+    team: agent.team,
+    iat: now,
+    exp,
+  });
+  await ctx.store.touchAgent(agent);
+  return json({ accessToken, expiresAt: exp * 1000, couchUrl: ctx.env.COUCHDB_URL, db: teamDb(agent.team), team: agent.team });
 };
 
 export const getSync: Handler = async (ctx) => {

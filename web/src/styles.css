@@ -705,3 +705,48 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- GPU page ---------- */
+details.readings > summary { cursor: pointer; padding: 14px 16px; color: var(--silver); list-style-position: inside; }
+details.readings > summary:hover { color: var(--text); }
+details.readings[open] > summary { border-bottom: 1px solid var(--line); }
+details.readings .table-wrap { max-height: 360px; overflow-y: auto; }
+
+/* ---------- AI (Parallax) ---------- */
+.ai-hint { display: block; margin-top: 1px; font-size: 11px; color: var(--muted); }
+table.data tbody tr.dim td { color: var(--muted); }
+.routines { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; padding: 16px; }
+.routine { margin: 0; min-width: 0; }
+.routine svg { display: block; width: 100%; height: auto; background: var(--black-soft); border-radius: 6px; }
+.routine figcaption { margin-top: 6px; }
+.seg { display: inline-flex; padding: 2px; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); }
+.seg button { all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.seg button:hover { color: var(--silver); }
+.seg button[aria-pressed="true"] { background: var(--card-hover); color: var(--text); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------- Pit scouting ---------- */
+.pit-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line-soft); }
+.pit-row:last-child { border-bottom: none; }
+a.pit-row:hover { background: var(--card-hover); }
+.pit-row .team-num { font-family: var(--display); font-size: 22px; letter-spacing: 0.3px; }
+.pit-check { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); color: transparent; flex: none; }
+.pit-check.done { border-color: var(--success); color: var(--success); }
+.pit-check.waiting { border-color: var(--warning); color: var(--warning); }
+.pit-num-cell { display: flex; align-items: center; gap: 10px; }
+.pit-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.weight-input input { width: 100%; height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); color: var(--text); font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; outline: none; }
+.weight-input input:focus { border-color: var(--silver); box-shadow: 0 0 0 3px rgb(191 195 199 / 0.18); }
+
+/* ---------- Settings: match scouting mode, agent commands ---------- */
+.mode-options { display: flex; flex-direction: column; gap: 8px; }
+.mode-option { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); cursor: pointer; }
+.mode-option:hover { border-color: var(--muted); }
+.mode-option.locked { cursor: default; }
+.mode-option.locked:hover { border-color: var(--line); }
+.mode-option:has(input:checked) { border-color: var(--brand); background: var(--accent-dark); }
+.mode-option input { accent-color: var(--accent); width: 16px; height: 16px; margin: 3px 0 0; flex: none; }
+.mode-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mode-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.copy-box { display: flex; align-items: flex-start; gap: 10px; }
+.copy-box pre { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

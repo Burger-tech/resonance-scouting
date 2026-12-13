@@ -1,4 +1,5 @@
 import { NORMAL_STATUS } from "./types";
+import type { PitDoc } from "./teamdocs";
 
 /**
  * Match reports scouted from the dashboard. The document is the same shape the
@@ -121,8 +122,11 @@ export function nextMatch(matchNumber: string): string {
  */
 export interface OutboxEntry {
   target: string;
-  doc: MatchDoc;
+  doc: OutboxDoc;
 }
+
+/** Anything the dashboard writes through the outbox: match and pit reports. */
+export type OutboxDoc = MatchDoc | PitDoc;
 
 export interface KeyValueStore {
   getItem(key: string): string | null;
@@ -161,9 +165,9 @@ export const isAlreadySaved = (err: unknown) => (err as { status?: number })?.st
 export async function flushOutbox(
   entries: OutboxEntry[],
   target: string,
-  put: (doc: MatchDoc) => Promise<void>,
-): Promise<{ sent: MatchDoc[]; left: OutboxEntry[]; error: unknown }> {
-  const sent: MatchDoc[] = [];
+  put: (doc: OutboxDoc) => Promise<void>,
+): Promise<{ sent: OutboxDoc[]; left: OutboxEntry[]; error: unknown }> {
+  const sent: OutboxDoc[] = [];
   const left: OutboxEntry[] = [];
   let error: unknown = null;
   for (const entry of entries) {

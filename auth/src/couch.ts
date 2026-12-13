@@ -11,9 +11,11 @@ export class Couch {
     this.auth = `Basic ${btoa(`${env.COUCHDB_ADMIN_USER}:${env.COUCHDB_ADMIN_PASSWORD}`)}`;
   }
 
-  async request(method: string, path: string, body?: unknown, asAdmin = true): Promise<Response> {
+  /** `asAdmin` sends the server admin's login; a `bearer` token is sent instead when given. */
+  async request(method: string, path: string, body?: unknown, asAdmin = true, bearer?: string): Promise<Response> {
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (asAdmin) headers.Authorization = this.auth;
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    else if (asAdmin) headers.Authorization = this.auth;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     try {
       return await fetch(`${this.base}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });

@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { flushOutbox, loadOutbox, saveOutbox, type KeyValueStore, type MatchDoc, type OutboxEntry } from "./scout";
+import { flushOutbox, loadOutbox, saveOutbox, type KeyValueStore, type OutboxDoc, type OutboxEntry } from "./scout";
 
 /** Where reports scouted on the dashboard are written. */
 export interface WriteTarget {
   /** Identifies the database (server + db name); pending reports only ever go back to it. */
   key: string;
-  put: (doc: MatchDoc) => Promise<void>;
+  put: (doc: OutboxDoc) => Promise<void>;
+  /** Writes `patch` over the current version of a shared document (e.g. team settings). Not queued. */
+  upsert: (id: string, patch: Record<string, unknown>) => Promise<void>;
 }
 
 export interface Outbox {
   /** Reports for the current target still waiting for the database. */
-  pending: MatchDoc[];
+  pending: OutboxDoc[];
   sending: boolean;
   /** Why the last upload failed, while anything is still pending. */
   error: string | null;
   /** Queues the report and tries to upload it right away. */
-  submit: (doc: MatchDoc) => Promise<"saved" | "queued">;
+  submit: (doc: OutboxDoc) => Promise<"saved" | "queued">;
   retry: () => void;
 }
 
@@ -65,7 +67,7 @@ export function useOutbox(target: WriteTarget | null, store: KeyValueStore = bro
   }, []);
 
   const submit = useCallback(
-    async (doc: MatchDoc) => {
+    async (doc: OutboxDoc) => {
       const t = targetRef.current;
       if (!t) throw new Error("Not connected to a database.");
       commit([...entriesRef.current, { target: t.key, doc }]);

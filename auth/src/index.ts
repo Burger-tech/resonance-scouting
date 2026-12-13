@@ -29,6 +29,10 @@ const routes: Route[] = [
   ["DELETE", "/teams/:team/members/:uid", api.removeMember],
   ["GET", "/teams/:team/sync", api.getSync],
   ["POST", "/teams/:team/sync", api.resetSync],
+  ["GET", "/teams/:team/agents", api.listAgents],
+  ["POST", "/teams/:team/agents", api.createAgent],
+  ["DELETE", "/teams/:team/agents/:id", api.deleteAgent],
+  ["POST", "/agent/token", api.agentToken],
 ];
 
 function match(pattern: string, path: string): Record<string, string> | null {

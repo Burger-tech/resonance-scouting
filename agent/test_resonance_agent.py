@@ -1,0 +1,307 @@
+"""Tests for resonance_agent.py. Run: python3 -m unittest -v (from agent/)."""
+import json
+import unittest
+import urllib.parse
+
+import resonance_agent as ra
+
+
+def envelope(metric, version, teams, **extra):
+    return {
+        "schema": "frc-vision-scorer.scouting", "schema_version": 1,
+        "metric": metric, "metric_version": version, "metric_title": metric,
+        "event_key": "2026test", "year": 2026, "generated_at": "2026-03-07T20:00:00+00:00",
+        "frame": {"units": "m", "field_m": [16.541, 8.069], "perspective": "alliance"},
+        "params": {}, "sources": [], "skipped": [], "teams": teams, **extra,
+    }
+
+
+def row(match, alliance="blue", station=1, level="qm", set_number=1, **fields):
+    key = f"2026test_{level}{match}" if level == "qm" else f"2026test_{level}{set_number}m{match}"
+    return {"match_key": key, "comp_level": level, "set_number": set_number, "match_number": match,
+            "alliance": alliance, "station": station, **fields}
+
+
+ENVELOPES = [
+    envelope("movement", 1, {
+        "9068": {"team_number": 9068, "n_matches": 2, "n_counted": 2, "low_data": False, "coverage": 0.71,
+                 "avg_speed_mps": 1.28, "moving_frac": 0.74, "max_sustained_mps": 2.5, "rank": 1,
+                 "matches": [row(3, coverage=0.68, counted=True, moving_frac=0.7, avg_speed_mps=1.3),
+                             row(1, coverage=0.74, counted=True, moving_frac=0.78, avg_speed_mps=1.26)]},
+        "254": {"team_number": 254, "n_matches": 1, "n_counted": 0, "low_data": True, "coverage": 0.1, "rank": None,
+                "matches": [row(1, alliance="red", coverage=0.1, counted=False)]},
+    }),
+    envelope("cycles", 1, {
+        "9068": {"team_number": 9068, "cycles_per_min": 1.36, "cycles_teleop_per_match": 3.5,
+                 "cycles_auto_per_match": 1.0, "median_cycle_s": 21.0, "coverage": 0.63, "rank": 4,
+                 "matches": [row(1, cycles_teleop=4, cycles_auto=1, coverage=0.6),
+                             row(4, level="sf", set_number=2, cycles_teleop=3, cycles_auto=1, coverage=0.5)]},
+    }),
+    envelope("defense", 1, {
+        "9068": {"team_number": 9068, "opp_side_frac": 0.015, "opp_side_s_per_match": 1.4, "matches_long": 0, "rank": 9,
+                 "matches": [row(1, opp_side_s=2.8)]},
+    }),
+    envelope("auto_paths", 2, {
+        "9068": {"team_number": 9068, "n_matches": 2, "n_with_path": 2,
+                 "clusters": [{"id": 0, "count": 2, "representative": "2026test_qm1", "duration_s": 19.6,
+                               "members": ["2026test_qm1", "2026test_qm3"]}],
+                 "matches": [row(1, coverage=0.97, cluster=0, start_check="ok",
+                                 points=[[i * 0.1, 3 + i * 0.01, 2.0] for i in range(200)]),
+                             row(3, coverage=0.0, cluster=None, start_check=None, points=[])]},
+    }),
+    envelope("shift_heatmap", 2, {"9068": {"team_number": 9068}}),   # not summarised
+    envelope("cycles", 7, {"9068": {"team_number": 9068}}),          # unknown version
+]
+
+
+class Helpers(unittest.TestCase):
+    def test_parses_nvidia_smi(self):
+        gpus = ra.parse_nvidia_smi(
+            "0, NVIDIA GeForce RTX 5090, 43, 12950, 32607, 61, 310.52, 575.00, 30, 2610\n"
+            "1, NVIDIA GeForce RTX 5090, [N/A], 0, 32607, 35, [N/A], 575.00, [N/A], 210\n"
+        )
+        self.assertEqual(len(gpus), 2)
+        self.assertEqual(gpus[0]["name"], "NVIDIA GeForce RTX 5090")
+        self.assertEqual(gpus[0]["util"], 43)
+        self.assertEqual(gpus[0]["powerW"], 311)
+        self.assertIsNone(gpus[1]["util"])
+        self.assertIsNone(gpus[1]["fanPct"])
+
+    def test_cpu_memory_and_cgroups(self):
+        a = ra.cpu_times("cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 1 2 3 4")
+        b = ra.cpu_times("cpu  200 0 200 900 0 0 0 0 0 0")
+        self.assertEqual(ra.cpu_percent(a, b), 66.7)
+        self.assertIsNone(ra.cpu_percent(None, b))
+        self.assertEqual(ra.meminfo("MemTotal: 2048000 kB\nMemFree: 100 kB\nMemAvailable: 1024000 kB\n"), (1000, 2000))
+        self.assertEqual(ra.cgroup_memory(str(8 * 2 ** 30), str(2 ** 30)), (1024, 8192))
+        self.assertIsNone(ra.cgroup_memory("max", "123"))
+
+    def test_progress_and_times(self):
+        self.assertEqual(ra.normalize_progress(0.5), 0.5)
+        self.assertEqual(ra.normalize_progress(42), 0.42)
+        self.assertEqual(ra.normalize_progress("80%"), 0.8)
+        self.assertEqual(ra.normalize_progress({"frame": 50, "total": 200}), 0.25)
+        self.assertEqual(ra.normalize_progress({"pct": 90}), 0.9)
+        self.assertIsNone(ra.normalize_progress(None))
+        self.assertEqual(ra.to_epoch_ms(1_700_000_000), 1_700_000_000_000)
+        self.assertEqual(ra.to_epoch_ms(1_700_000_000_000), 1_700_000_000_000)
+        self.assertEqual(ra.to_epoch_ms("2026-03-07T20:00:00"), ra.to_epoch_ms("2026-03-07T20:00:00Z"))
+        self.assertIsNone(ra.to_epoch_ms("yesterday"))
+
+    def test_labels_and_paths(self):
+        self.assertEqual(ra.match_label(row(12)), "12")
+        self.assertEqual(ra.match_label(row(1, level="sf", set_number=4)), "sf4m1")
+        path = ra.downsample([[i, i, i * 2] for i in range(100)], 10)
+        self.assertEqual(len(path), 10)
+        self.assertEqual(path[0], [0.0, 0.0])
+        self.assertEqual(path[-1], [99.0, 198.0])
+        self.assertEqual(ra.downsample([[1, 2]]), [[1.0, 2.0]])
+        self.assertEqual(ra.slug("2026 Curie!"), "2026-curie")
+
+
+class AiDocs(unittest.TestCase):
+    def setUp(self):
+        self.logged = []
+        self.docs = ra.build_ai_docs("2026test", ENVELOPES, self.logged.append)
+
+    def test_one_doc_per_team(self):
+        self.assertEqual(sorted(self.docs), ["ai-2026test-254", "ai-2026test-9068"])
+        doc = self.docs["ai-2026test-9068"]
+        self.assertEqual(doc["type"], "ai")
+        self.assertEqual(doc["team"], "9068")
+        self.assertEqual(doc["metrics"], ["auto_paths", "cycles", "defense", "movement"])
+        self.assertEqual(doc["generatedAt"], "2026-03-07T20:00:00+00:00")
+        self.assertTrue(any("shift_heatmap" in m for m in self.logged))
+        self.assertTrue(any("cycles v7" in m for m in self.logged))
+
+    def test_summary_and_ranks(self):
+        doc = self.docs["ai-2026test-9068"]
+        s = doc["summary"]
+        self.assertEqual(s["cyclesTeleop"], 3.5)
+        self.assertEqual(s["avgSpeed"], 1.28)
+        self.assertEqual(s["oppSideS"], 1.4)
+        self.assertEqual(s["autoRoutines"], 1)
+        self.assertEqual(s["matches"], 2)
+        self.assertFalse(s["lowData"])
+        self.assertEqual(doc["ranks"]["movement"], {"rank": 1, "of": 1})
+        self.assertEqual(doc["ranks"]["cycles"], {"rank": 4, "of": 4})
+        self.assertEqual(self.docs["ai-2026test-254"]["ranks"]["movement"], {"rank": None, "of": 1})
+
+    def test_match_rows_in_play_order(self):
+        rows = self.docs["ai-2026test-9068"]["matches"]
+        self.assertEqual([r["match"] for r in rows], ["1", "3", "sf2m4"])
+        first = rows[0]
+        self.assertEqual(first["coverage"], 0.74)  # movement's whole-match coverage wins
+        self.assertEqual(first["cyclesTeleop"], 4)
+        self.assertEqual(first["oppSideS"], 2.8)
+        self.assertEqual(first["routine"], 0)
+        self.assertNotIn("_order", first)
+
+    def test_routines_are_compact(self):
+        doc = self.docs["ai-2026test-9068"]
+        self.assertEqual(len(doc["routines"]), 1)
+        self.assertEqual(len(doc["routines"][0]["path"]), ra.PATH_POINTS)
+        self.assertEqual(doc["field"], [16.541, 8.069])
+        self.assertLess(len(json.dumps(doc)), 4000)
+
+    def test_same_content_ignores_bookkeeping(self):
+        doc = self.docs["ai-2026test-9068"]
+        stored = dict(doc, _rev="3-abc", updatedAt=123)
+        self.assertTrue(ra.same_content(stored, doc))
+        self.assertFalse(ra.same_content(dict(stored, team="1"), doc))
+        self.assertFalse(ra.same_content(None, doc))
+
+
+class ParallaxStatus(unittest.TestCase):
+    def test_summarises_jobs_and_replays(self):
+        replays = [
+            {"id": "a", "match_key": "2026test_qm1", "status": "complete", "processing_sec": 300, "created_at": "2026-03-07T10:00:00"},
+            {"id": "b", "match_key": "2026test_qm2", "status": "complete", "processing_sec": 320, "created_at": "2026-03-07T10:06:00"},
+            {"id": "c", "match_key": "2026test_qm3", "status": "error", "processing_sec": 12, "created_at": "2026-03-07T10:07:00"},
+            {"id": "d", "match_key": "2025old_qm1", "status": "complete", "processing_sec": 1, "created_at": "2025-01-01T00:00:00"},
+        ]
+        out = ra.parallax_summary(
+            {"event_key": "2026test", "event_name": "Test Regional"},
+            {"job_id": "j9", "status": "processing", "match_key": "2026test_qm4", "progress": 37, "started_at": 1_700_000_000},
+            replays,
+            {"matches": [{"comp_level": "qm"}] * 60 + [{"comp_level": "sf"}] * 4, "teams": [{"team_number": 2102}, "frc254", 1241, "frc254", "bogus"]},
+        )
+        self.assertEqual(out["teams"], ["254", "1241", "2102"])
+        self.assertEqual(out["event"], "2026test")
+        self.assertEqual(out["analysed"], 2)
+        self.assertEqual(out["failed"], 1)
+        self.assertEqual(out["avgMatchS"], 310.0)
+        self.assertEqual(out["scheduled"], 60)
+        self.assertEqual(out["job"]["progress"], 0.37)
+        self.assertEqual(out["job"]["startedAt"], 1_700_000_000_000)
+        self.assertEqual([r["match"] for r in out["recent"]], ["2026test_qm3", "2026test_qm2", "2026test_qm1"])
+        self.assertEqual(out["lastDoneAt"], ra.to_epoch_ms("2026-03-07T10:06:00"))
+
+    def test_no_job(self):
+        out = ra.parallax_summary({"event_key": None}, {"job_id": None}, [], None)
+        self.assertIsNone(out["job"])
+        self.assertEqual(out["analysed"], 0)
+        self.assertEqual(out["teams"], [])
+
+    def test_teams_from_the_schedule(self):
+        event = {"matches": [{"comp_level": "qm", "alliances": {"red": {"team_keys": ["frc1", "frc2"]}, "blue": {"team_keys": ["frc10"]}}}]}
+        self.assertEqual(ra.event_teams(event), ["1", "2", "10"])
+
+
+class FakeServers:
+    """The auth service, CouchDB and Parallax, in memory, behind one request function."""
+
+    def __init__(self):
+        self.docs = {}
+        self.tokens = 0
+        self.calls = []
+        self.replays = [{"id": "r1", "match_key": "2026test_qm1", "status": "complete", "processing_sec": 300,
+                         "created_at": "2026-03-07T10:00:00"}]
+
+    def __call__(self, method, url, body=None, headers=None, timeout=30):
+        u = urllib.parse.urlsplit(url)
+        self.calls.append((method, u.netloc + u.path))
+        if u.netloc == "auth.test":
+            if body == {"key": "rsa_good"}:
+                self.tokens += 1
+                return 200, {"accessToken": f"tok{self.tokens}", "expiresAt": 4_000_000_000_000,
+                             "couchUrl": "https://couch.test", "db": "team-9068", "team": 9068}
+            return 401, {"error": "unauthorized", "message": "That agent key was revoked."}
+        if u.netloc == "couch.test":
+            assert headers and headers["Authorization"].startswith("Bearer tok"), headers
+            path = urllib.parse.unquote(u.path.split("/team-9068", 1)[1])
+            if path == "/_all_docs":
+                q = urllib.parse.parse_qs(u.query)
+                prefix = json.loads(q["startkey"][0])
+                return 200, {"rows": [{"id": k, "doc": d} for k, d in sorted(self.docs.items()) if k.startswith(prefix)]}
+            doc_id = path[1:]
+            if method == "GET":
+                return (200, self.docs[doc_id]) if doc_id in self.docs else (404, {"error": "not_found"})
+            if method == "PUT":
+                current = self.docs.get(doc_id)
+                if current and current["_rev"] != body.get("_rev"):
+                    return 409, {"error": "conflict"}
+                n = int(current["_rev"].split("-")[0]) + 1 if current else 1
+                self.docs[doc_id] = dict(body, _rev=f"{n}-x")
+                return 201, {"ok": True, "rev": f"{n}-x"}
+        if u.netloc == "parallax.test":
+            if u.path == "/api/status":
+                return 200, {"event_key": "2026test", "event_name": "Test"}
+            if u.path == "/api/job/active":
+                return 200, {"job_id": None}
+            if u.path == "/api/replays":
+                return 200, self.replays
+            if u.path == "/api/event/current":
+                return 200, {"matches": []}
+            if u.path == "/api/scouting/2026test/metrics":
+                return 200, {"metrics": [{"key": k} for k in ("movement", "cycles", "defense", "auto_paths", "shift_heatmap")]}
+            if u.path.startswith("/api/scouting/2026test/metric/"):
+                key = u.path.rsplit("/", 1)[1]
+                return 200, next(e for e in ENVELOPES if e["metric"] == key)
+        return 404, None
+
+
+class FakeMachine:
+    def gpus(self):
+        return [{"index": 0, "name": "RTX 5090", "util": 40, "memUsedMb": 1000, "memTotalMb": 32000,
+                 "tempC": 60, "powerW": 300, "powerLimitW": 575, "fanPct": 30, "clockMhz": 2600}], None
+
+    def stats(self):
+        return {"cpu": {"cores": 16, "util": 25.0, "load1": 3.0}, "memory": None, "disk": None}
+
+
+class AgentLoop(unittest.TestCase):
+    def setUp(self):
+        self.servers = FakeServers()
+        self.now = [1_772_900_000.0]
+        db = ra.Database(key="rsa_good", auth_url="https://auth.test", request=self.servers)
+        self.agent = ra.Agent(db, ra.Parallax("https://parallax.test", request=self.servers), FakeMachine(),
+                              "Vast 5090", cost_per_hour=0.77, log=lambda m: None, clock=lambda: self.now[0])
+
+    def test_heartbeat_and_results(self):
+        self.assertTrue(self.agent.run(once=True))
+        gpu = self.servers.docs["gpu-vast-5090"]
+        self.assertEqual(gpu["type"], "gpu")
+        self.assertEqual(gpu["costPerHour"], 0.77)
+        self.assertEqual(gpu["parallax"]["analysed"], 1)
+        self.assertEqual(gpu["parallax"]["lastImport"]["teams"], 2)
+        self.assertEqual(len(gpu["history"]), 2)  # the status is re-sent right after the import
+        self.assertIn("ai-2026test-9068", self.servers.docs)
+        self.assertEqual(self.servers.tokens, 1)
+
+    def test_skips_unchanged_results_and_keeps_history(self):
+        self.agent.run(once=True)
+        first_rev = self.servers.docs["ai-2026test-9068"]["_rev"]
+        self.now[0] += 15
+        _, raw = self.agent.heartbeat()
+        self.assertIsNone(self.agent.import_results(raw))  # nothing new finished
+        self.now[0] += 15
+        info = self.agent.import_results(raw, force=True)
+        self.assertEqual(info["written"], 0)  # same numbers, so nothing rewritten
+        self.assertEqual(self.servers.docs["ai-2026test-9068"]["_rev"], first_rev)
+        self.now[0] += ra.HISTORY_S + 60
+        self.agent.heartbeat()
+        self.assertEqual(len(self.servers.docs["gpu-vast-5090"]["history"]), 1)
+
+    def test_reports_a_revoked_key(self):
+        db = ra.Database(key="rsa_revoked", auth_url="https://auth.test", request=self.servers)
+        logged = []
+        agent = ra.Agent(db, None, FakeMachine(), "x", log=logged.append, clock=lambda: self.now[0])
+        self.assertFalse(agent.run(once=True))
+        self.assertTrue(any("revoked" in m for m in logged))
+        self.assertTrue(any("make a new one" in m for m in logged))
+
+    def test_parallax_down_is_reported_not_fatal(self):
+        def down(method, url, body=None, headers=None, timeout=30):
+            if "parallax.test" in url:
+                raise ra.HttpError(0, "can't reach parallax.test: refused")
+            return self.servers(method, url, body, headers, timeout)
+        self.agent.parallax = ra.Parallax("https://parallax.test", request=down)
+        self.assertTrue(self.agent.run(once=True))
+        block = self.servers.docs["gpu-vast-5090"]["parallax"]
+        self.assertFalse(block["reachable"])
+        self.assertIn("refused", block["error"])
+
+
+if __name__ == "__main__":
+    unittest.main()

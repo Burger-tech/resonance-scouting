@@ -4,9 +4,10 @@ import { describe, expect, it } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
 import { RatingChart } from "../components/charts";
 import { Shell } from "../components/Shell";
-import { demoReports } from "../lib/demo";
+import { demoAi, demoGpus, demoPits, demoReports } from "../lib/demo";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
+import { blankPitForm, buildPitDoc } from "../lib/teamdocs";
 import type { ReportFeed } from "../lib/useReports";
 import { Account } from "./Account";
 import { AuthClient, Session, type Me } from "../lib/session";
@@ -14,6 +15,7 @@ import { AuthCallback, Login, SignUp } from "./Auth";
 import { Matches } from "./Matches";
 import { Onboarding } from "./Onboarding";
 import { Overview } from "./Overview";
+import { Gpu } from "./Gpu";
 import { Pit } from "./Pit";
 import { Scout } from "./Scout";
 import type { Outbox } from "../lib/useOutbox";
@@ -25,8 +27,19 @@ const render = (el: ReactElement) => rts(el).replaceAll("<!-- -->", "");
 
 const NOW = 1_750_000_000_000;
 const reports = demoReports(NOW);
-const live: ReportFeed = { status: "demo", reports, loaded: true, error: null, errorStatus: null, lastSync: NOW };
-const empty: ReportFeed = { status: "unconfigured", reports: [], loaded: true, error: null, errorStatus: null, lastSync: null };
+const live: ReportFeed = {
+  status: "demo",
+  reports,
+  pits: demoPits(NOW),
+  ai: demoAi(NOW),
+  gpus: demoGpus(NOW),
+  settings: null,
+  loaded: true,
+  error: null,
+  errorStatus: null,
+  lastSync: NOW,
+};
+const empty: ReportFeed = { status: "unconfigured", reports: [], pits: [], ai: [], gpus: [], settings: null, loaded: true, error: null, errorStatus: null, lastSync: null };
 const loading: ReportFeed = { ...empty, status: "connecting", loaded: false };
 const teams = teamRows(reports);
 const leader = teams[0]!.robotNumber;
@@ -43,6 +56,17 @@ describe("pages render", () => {
     expect(render(<Overview feed={empty} teams={[]} fresh={none} now={NOW} hosted />)).toContain("No reports yet");
   });
 
+  it("overview: Parallax and pit progress, and the AI-only event", () => {
+    const html = render(<Overview feed={live} teams={teams} fresh={none} now={NOW} hosted={false} />);
+    for (const s of ["Parallax", "Q15 · 43%", "14 / 72", "Pit scouting", "8 of 16 teams visited", 'href="#/pit/4146"']) expect(html).toContain(s);
+    // People-only with nothing from Parallax or the pits: no event-day row.
+    const people = render(<Overview feed={{ ...live, gpus: [], pits: [] }} teams={teams} fresh={none} now={NOW} hosted={false} mode="people" />);
+    expect(people).not.toContain("Checklist →");
+    const aiOnly = render(<Overview feed={{ ...live, reports: [] }} teams={[]} fresh={none} now={NOW} hosted={false} mode="ai" />);
+    for (const s of ["Parallax scouts the matches", "Teleop scoring cycles per match", "Checklist →"]) expect(aiOnly).toContain(s);
+    expect(aiOnly).not.toContain("No reports yet");
+  });
+
   it("teams: sortable table and team detail", () => {
     const table = render(<Teams feed={live} teams={teams} now={NOW} />);
     expect(table).toContain("Composite");
@@ -50,6 +74,21 @@ describe("pages render", () => {
     const detail = render(<Teams feed={live} teams={teams} team={leader} now={NOW} />);
     for (const s of [`Team ${leader}`, "Rank 1 of", "Ratings by match", "Match history", "Scout notes"]) expect(detail).toContain(s);
     expect(render(<Teams feed={live} teams={teams} team="00000" now={NOW} />)).toContain("No reports for this team");
+    expect(detail).toContain("Pit report");
+    expect(detail).toContain("AI match stats");
+  });
+
+  it("teams: AI board and AI-only team pages", () => {
+    const board = render(<Teams feed={live} teams={teams} now={NOW} mode="ai" />);
+    for (const s of ["from Parallax at 2026demo", "Teleop cyc.", "Speed", 'aria-pressed="true">AI']) expect(board).toContain(s);
+    expect(render(<Teams feed={live} teams={teams} now={NOW} />)).toContain('aria-pressed="true">People');
+    // No scout reports at all: the AI board is all there is.
+    const aiOnly = { ...live, reports: [] };
+    expect(render(<Teams feed={aiOnly} teams={[]} now={NOW} />)).toContain("from Parallax");
+    const team = render(<Teams feed={aiOnly} teams={[]} team="9068" now={NOW} mode="ai" />);
+    for (const s of ["No match reports from scouts yet", "AI match stats", "Auto routines", "AI match by match", "Pit report"]) expect(team).toContain(s);
+    // No Parallax data: no toggle.
+    expect(render(<Teams feed={{ ...live, ai: [] }} teams={teams} now={NOW} mode="ai" />)).not.toContain('role="group"');
   });
 
   it("matches: list and detail", () => {
@@ -76,9 +115,45 @@ describe("pages render", () => {
     expect(queued).toContain("Retry now");
   });
 
-  it("pit and local settings", () => {
-    expect(render(<Pit />)).toContain("Pit scouting");
+  it("pit: checklist from the event roster, form, and queued reports", () => {
+    const idle: Outbox = { pending: [], sending: false, error: null, submit: async () => "saved", retry: () => {} };
+    const props = { feed: live, outbox: idle, canSave: true, destination: "team 9068's database", scoutingTeam: "9068", teams, now: NOW };
+    const list = render(<Pit {...props} />);
+    for (const s of ["Pit scouting", "8 of 16 teams visited", "To visit", "Not visited yet", "Team list from Parallax"]) expect(list).toContain(s);
+    expect(list).toContain('href="#/pit/4146"');
+
+    const form = render(<Pit {...props} team="9068" />);
+    for (const s of ["Team 9068 pit report", "Drivetrain", "Swerve", "Auto start positions", "Endgame", "Save pit report", "Last pit visit", "AI match stats", "Start from it"])
+      expect(form).toContain(s);
+    expect(render(<Pit {...props} team="new" />)).toContain("Enter a team number");
+
+    const doc = buildPitDoc({ ...blankPitForm("4146", "Ada"), drivetrain: "Tank" }, "9068", NOW, "abcdef");
+    const queued = render(<Pit {...props} outbox={{ ...idle, pending: [doc] }} />);
+    expect(queued).toContain("9 of 16 teams visited");
+    expect(queued).toContain("1 waiting to upload");
+
+    expect(render(<Pit {...props} feed={empty} />)).toContain("No team list yet");
+    const blocked = render(<Pit {...props} team="9068" canSave={false} blocked={<span>Connect first</span>} />);
+    expect(blocked).toContain("Connect first");
+  });
+
+  it("gpu: live machine, Parallax progress, charts and readings", () => {
+    const html = render(<Gpu feed={live} hosted now={NOW} />);
+    for (const s of ["Vast RTX 5090", "Online", "GPU load", "VRAM in use", "Temperature", "Power draw", "Parallax", "Q15", "14 / 72", "Rest of the schedule", "Readings table", "Vast.ai"])
+      expect(html).toContain(s);
+    expect(render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />)).toContain("Offline · last seen 10 min ago");
+    expect(render(<Gpu feed={empty} hosted now={NOW} />)).toContain("No GPU machine connected");
+    expect(render(<Gpu feed={loading} hosted now={NOW} />)).not.toContain("No GPU machine connected");
+  });
+
+  it("local settings: database, mode and the agent command", () => {
     expect(render(<Settings settings={defaultSettings()} feed={empty} onSave={() => {}} />)).toContain("enable_cors");
+    const connected = { ...defaultSettings(), source: "couch" as const, url: "http://10.0.0.5:5984", db: "scouting" };
+    const html = render(
+      <Settings settings={connected} feed={{ ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard" } }} onSave={() => {}} onSaveMode={async () => {}} now={NOW} />,
+    );
+    for (const s of ["Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py"]) expect(html).toContain(s);
+    expect(html).toMatch(/checked=""[^>]*\/?>\s*<span class="mode-text"><span class="t-label-lg">AI does matches/);
   });
 
   it("sign-in, sign-up and OAuth return", () => {
@@ -106,13 +181,20 @@ describe("pages render", () => {
     const session = new Session(new AuthClient("https://auth.example"), "rt", { onMe() {}, onExpired() {} });
     const team = { number: 9068, name: "Resonance", role: "admin" as const, db: "team-9068" };
     const me = { user: { id: "u_1", name: "Ada", email: "ada@example.com", logins: ["email" as const] }, team, request: null };
-    const html = render(<Account session={session} me={me} feed={live} couchUrl="https://db.example/" onSignOut={() => {}} />);
-    for (const s of ["FRC 9068", "Rename team", "Members", "Tablets", "team-9068-sync", "https://db.example", "Change password"]) {
+    const html = render(
+      <Account session={session} me={me} feed={live} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} />,
+    );
+    for (const s of ["FRC 9068", "Rename team", "Members", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches", "Parallax", "Create agent key"]) {
       expect(html).toContain(s);
     }
-    const member = render(<Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" onSignOut={() => {}} />);
+    expect(html).toContain("Not set yet, so it&#x27;s People and AI.");
+    const member = render(
+      <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} />,
+    );
     expect(member).not.toContain("Rename team");
     expect(member).not.toContain("team-9068-sync");
+    expect(member).not.toContain("Create agent key");
+    expect(member).toContain("A team admin can change this.");
   });
 
   it("shell, chart and command palette", () => {

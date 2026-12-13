@@ -606,7 +606,7 @@ private fun MatchPanel(
             stations.forEach { s ->
                 val selected = s == station
                 val color = if (s.startsWith("R")) RedAlliance else BlueAlliance
-                Chip(text = s, selected = selected, color = color, onClick = { onStationChange(if (selected) null else s) })
+                ChoiceChip(text = s, selected = selected, color = color, onClick = { onStationChange(if (selected) null else s) })
             }
         }
     }
@@ -654,8 +654,9 @@ private fun AllianceRow(label: String, teams: List<String>, color: Color, select
     }
 }
 
+/** A pill choice: radio by default, or a checkbox for multi-select groups. */
 @Composable
-private fun Chip(text: String, selected: Boolean, color: Color, onClick: () -> Unit) {
+internal fun ChoiceChip(text: String, selected: Boolean, color: Color, onClick: () -> Unit, role: Role = Role.RadioButton) {
     val haptics = LocalHapticFeedback.current
     Box(
         modifier = Modifier
@@ -663,7 +664,7 @@ private fun Chip(text: String, selected: Boolean, color: Color, onClick: () -> U
             .clip(RoundedCornerShape(22.dp))
             .background(if (selected) color.copy(alpha = 0.18f) else Color.Transparent)
             .border(1.dp, if (selected) color else ResonanceLine, RoundedCornerShape(22.dp))
-            .selectable(selected = selected, role = Role.RadioButton, onClick = {
+            .selectable(selected = selected, role = role, onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onClick()
             })
@@ -721,7 +722,7 @@ private fun ReportPanel(
         Spacer(Modifier.height(6.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             specialOptions.forEachIndexed { i, option ->
-                Chip(
+                ChoiceChip(
                     text = if (i == 0) "Normal" else option,
                     selected = option == special,
                     color = if (i == 0) ResonanceSilver else ResonanceWarning,

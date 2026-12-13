@@ -30,6 +30,24 @@ export interface Team {
   createdBy: string;
 }
 
+/**
+ * A key for the Resonance agent (agent/resonance_agent.py) on a GPU machine
+ * running Parallax. It is traded for 15-minute database tokens that can only
+ * write AI results and GPU status (see AGENT_GUARD in api.ts).
+ */
+export interface AgentKey {
+  _id: string;
+  _rev?: string;
+  type: "agent";
+  id: string;
+  team: number;
+  name: string;
+  secretHash: string;
+  createdAt: string;
+  createdBy: string;
+  lastUsedAt: string | null;
+}
+
 interface Expiring {
   _id: string;
   _rev?: string;
@@ -167,6 +185,7 @@ export class Store {
   async deleteTeam(n: number): Promise<void> {
     await this.couch.deleteDb(teamDb(n));
     await this.couch.remove("_users", couchUserId(syncUsername(n)));
+    for (const a of await this.agents(n)) await this.couch.remove(this.db, a._id);
     for (const u of await this.requests(n)) {
       await this.updateUser(u.uid, (doc) => (doc.request?.team === n ? { ...doc, request: null } : null));
     }
@@ -184,6 +203,52 @@ export class Store {
     const password = randomToken(18);
     await this.setPassword(username, password, [teamCouchRole(n)]);
     return { username, password };
+  }
+
+  // Agent keys ----------------------------------------------------------------
+
+  agents(n: number) {
+    return this.couch.find<AgentKey>(this.db, { type: "agent", team: n });
+  }
+
+  /** A new key. The secret is returned once; only its hash is kept. */
+  async createAgent(n: number, name: string, createdBy: string): Promise<{ agent: AgentKey; key: string }> {
+    const id = randomHex(8);
+    const secret = randomToken(24);
+    const agent: AgentKey = {
+      _id: `agent:${id}`,
+      type: "agent",
+      id,
+      team: n,
+      name,
+      secretHash: await sha256(secret),
+      createdAt: nowIso(),
+      createdBy,
+      lastUsedAt: null,
+    };
+    await this.couch.put(this.db, agent);
+    return { agent, key: `rsa_${id}_${secret}` };
+  }
+
+  async agentForKey(key: string): Promise<AgentKey | null> {
+    const m = /^rsa_([0-9a-f]{16})_([A-Za-z0-9_-]{16,64})$/.exec(key.trim());
+    if (!m) return null;
+    const agent = await this.couch.get<AgentKey>(this.db, `agent:${m[1]}`);
+    if (!agent || agent.type !== "agent") return null;
+    return (await sha256(m[2]!)) === agent.secretHash ? agent : null;
+  }
+
+  async removeAgent(n: number, id: string): Promise<boolean> {
+    const agent = await this.couch.get<AgentKey>(this.db, `agent:${id}`);
+    if (!agent || agent.team !== n) return false;
+    await this.couch.remove(this.db, agent._id);
+    return true;
+  }
+
+  /** Records use at most every 10 minutes (the agent refreshes its token every ~13). */
+  async touchAgent(agent: AgentKey): Promise<void> {
+    if (agent.lastUsedAt && Date.now() - Date.parse(agent.lastUsedAt) < 10 * 60 * 1000) return;
+    await this.couch.update<AgentKey>(this.db, agent._id, (a) => ({ ...a, lastUsedAt: nowIso() })).catch(() => {});
   }
 
   // Sessions & one-time codes ------------------------------------------------

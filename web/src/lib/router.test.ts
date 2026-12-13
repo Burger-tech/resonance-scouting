@@ -12,6 +12,9 @@ describe("router", () => {
       { name: "scout" },
       { name: "scout", match: "12", team: "9068" },
       { name: "pit" },
+      { name: "pit", team: "254" },
+      { name: "pit", team: "new" },
+      { name: "gpu" },
       { name: "settings" },
     ];
     for (const r of routes) expect(parseHash(href(r))).toMatchObject(r);

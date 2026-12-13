@@ -1,0 +1,408 @@
+import type {
+  AiMatchRow,
+  AiStats,
+  GpuReading,
+  GpuStatus,
+  MatchScoutingMode,
+  ParallaxStatus,
+  PitReport,
+  TeamSettings,
+} from "./types";
+
+/**
+ * Everything in a team database besides match reports: pit reports, Parallax
+ * AI results, GPU status and the team settings document. Parsers return null
+ * for anything that isn't theirs and never trust a field's type.
+ */
+
+export const SETTINGS_ID = "team-settings";
+
+export const DRIVETRAINS = ["Swerve", "Tank", "Mecanum", "Other"] as const;
+export const AUTO_STARTS = ["Left", "Center", "Right"] as const;
+export const AUTO_ROUTINES = ["None", "1", "2", "3+"] as const;
+export const ENDGAMES = ["None", "Park", "Low climb", "Mid climb", "High climb"] as const;
+
+export const MODES: { id: MatchScoutingMode; label: string; detail: string }[] = [
+  { id: "both", label: "People and AI", detail: "Scouts cover matches and pits; Parallax adds its numbers alongside." },
+  { id: "ai", label: "AI does matches", detail: "Parallax scouts matches. People do pit scouting; match scouting stays available as a backup." },
+  { id: "people", label: "People only", detail: "No AI. Scouts cover every match." },
+];
+
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const text = (v: unknown, fallback = ""): string => (v === undefined || v === null ? fallback : String(v));
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+const docId = (doc: Record<string, unknown>) => String(doc._id ?? "");
+
+export function toPitReport(doc: Record<string, unknown> | undefined): PitReport | null {
+  if (!doc || doc.type !== "pit") return null;
+  const team = text(doc.team).trim();
+  if (!team) return null;
+  return {
+    id: docId(doc),
+    team,
+    scouterName: text(doc.scouterName, "Unknown").trim() || "Unknown",
+    scoutingTeam: text(doc.scoutingTeam).trim(),
+    timestamp: num(doc.timestamp) ?? 0,
+    drivetrain: text(doc.drivetrain),
+    weightLb: num(doc.weightLb),
+    autoStarts: strs(doc.autoStarts),
+    autoRoutines: text(doc.autoRoutines),
+    scoring: text(doc.scoring),
+    endgame: text(doc.endgame),
+    notes: text(doc.notes),
+  };
+}
+
+function aiRow(v: unknown): AiMatchRow | null {
+  const r = obj(v);
+  if (!r) return null;
+  return {
+    key: text(r.key),
+    match: text(r.match, "?"),
+    level: text(r.level, "qm"),
+    alliance: typeof r.alliance === "string" ? r.alliance : null,
+    station: num(r.station),
+    coverage: num(r.coverage),
+    counted: r.counted === true,
+    cyclesTeleop: num(r.cyclesTeleop),
+    cyclesAuto: num(r.cyclesAuto),
+    avgSpeed: num(r.avgSpeed),
+    movingFrac: num(r.movingFrac),
+    oppSideS: num(r.oppSideS),
+    autoCoverage: num(r.autoCoverage),
+    routine: num(r.routine),
+  };
+}
+
+export function toAiStats(doc: Record<string, unknown> | undefined): AiStats | null {
+  if (!doc || doc.type !== "ai") return null;
+  const team = text(doc.team).trim();
+  const event = text(doc.event).trim();
+  if (!team || !event) return null;
+  const summary = obj(doc.summary) ?? {};
+  const ranks: AiStats["ranks"] = {};
+  for (const [k, v] of Object.entries(obj(doc.ranks) ?? {})) {
+    const r = obj(v);
+    if (r) ranks[k] = { rank: num(r.rank), of: num(r.of) ?? 0 };
+  }
+  const field = Array.isArray(doc.field) && doc.field.length === 2 && doc.field.every((n) => typeof n === "number") ? (doc.field as [number, number]) : null;
+  return {
+    id: docId(doc),
+    event,
+    team,
+    generatedAt: typeof doc.generatedAt === "string" ? doc.generatedAt : null,
+    updatedAt: num(doc.updatedAt) ?? 0,
+    metrics: strs(doc.metrics),
+    summary: Object.fromEntries(Object.entries(summary).filter(([, v]) => typeof v === "number" || typeof v === "boolean" || v === null)),
+    ranks,
+    routines: (Array.isArray(doc.routines) ? doc.routines : []).flatMap((v) => {
+      const r = obj(v);
+      if (!r) return [];
+      const path = (Array.isArray(r.path) ? r.path : []).filter(
+        (p): p is [number, number] => Array.isArray(p) && p.length >= 2 && typeof p[0] === "number" && typeof p[1] === "number",
+      );
+      return [{ id: num(r.id), count: num(r.count), durationS: num(r.durationS), path }];
+    }),
+    field,
+    matches: (Array.isArray(doc.matches) ? doc.matches : []).map(aiRow).filter((r): r is AiMatchRow => !!r),
+  };
+}
+
+function gpuReading(v: unknown, i: number): GpuReading | null {
+  const g = obj(v);
+  if (!g) return null;
+  return {
+    index: num(g.index) ?? i,
+    name: text(g.name, "GPU"),
+    util: num(g.util),
+    memUsedMb: num(g.memUsedMb),
+    memTotalMb: num(g.memTotalMb),
+    tempC: num(g.tempC),
+    powerW: num(g.powerW),
+    powerLimitW: num(g.powerLimitW),
+    fanPct: num(g.fanPct),
+    clockMhz: num(g.clockMhz),
+  };
+}
+
+function parallaxBlock(v: unknown): ParallaxStatus | null {
+  const p = obj(v);
+  if (!p) return null;
+  const job = obj(p.job);
+  const imp = obj(p.lastImport);
+  return {
+    url: text(p.url),
+    reachable: p.reachable !== false,
+    error: typeof p.error === "string" ? p.error : null,
+    event: typeof p.event === "string" ? p.event : null,
+    eventName: typeof p.eventName === "string" ? p.eventName : null,
+    job: job
+      ? {
+          id: text(job.id),
+          status: typeof job.status === "string" ? job.status : null,
+          match: typeof job.match === "string" ? job.match : null,
+          progress: num(job.progress),
+          message: typeof job.message === "string" ? job.message : null,
+          startedAt: num(job.startedAt),
+          jevUsd: num(job.jevUsd),
+        }
+      : null,
+    analysed: num(p.analysed) ?? 0,
+    failed: num(p.failed) ?? 0,
+    scheduled: num(p.scheduled),
+    avgMatchS: num(p.avgMatchS),
+    lastDoneAt: num(p.lastDoneAt),
+    teams: (Array.isArray(p.teams) ? p.teams : []).map(String).filter((t) => /^\d{1,5}$/.test(t)),
+    recent: (Array.isArray(p.recent) ? p.recent : []).flatMap((v) => {
+      const r = obj(v);
+      return r
+        ? [{ match: typeof r.match === "string" ? r.match : null, status: typeof r.status === "string" ? r.status : null, seconds: num(r.seconds), at: num(r.at) }]
+        : [];
+    }),
+    lastImport: imp
+      ? {
+          at: num(imp.at) ?? 0,
+          event: typeof imp.event === "string" ? imp.event : undefined,
+          teams: num(imp.teams) ?? undefined,
+          written: num(imp.written) ?? undefined,
+          matches: num(imp.matches) ?? undefined,
+          error: typeof imp.error === "string" ? imp.error : null,
+        }
+      : null,
+  };
+}
+
+export function toGpuStatus(doc: Record<string, unknown> | undefined): GpuStatus | null {
+  if (!doc || doc.type !== "gpu") return null;
+  const updatedAt = num(doc.updatedAt);
+  if (updatedAt === null) return null;
+  const cpu = obj(doc.cpu);
+  const mem = obj(doc.memory);
+  const disk = obj(doc.disk);
+  return {
+    id: docId(doc),
+    name: text(doc.name, "GPU machine"),
+    host: typeof doc.host === "string" ? doc.host : null,
+    provider: typeof doc.provider === "string" ? doc.provider : null,
+    agentVersion: typeof doc.agentVersion === "string" ? doc.agentVersion : null,
+    updatedAt,
+    startedAt: num(doc.startedAt),
+    intervalS: num(doc.intervalS) ?? 15,
+    costPerHour: num(doc.costPerHour),
+    gpus: (Array.isArray(doc.gpus) ? doc.gpus : []).map(gpuReading).filter((g): g is GpuReading => !!g),
+    gpuError: typeof doc.gpuError === "string" ? doc.gpuError : null,
+    cpu: cpu ? { cores: num(cpu.cores), util: num(cpu.util), load1: num(cpu.load1) } : null,
+    memory: mem && num(mem.usedMb) !== null && num(mem.totalMb) ? { usedMb: num(mem.usedMb)!, totalMb: num(mem.totalMb)!, container: mem.container === true } : null,
+    disk: disk && num(disk.usedGb) !== null && num(disk.totalGb) ? { path: text(disk.path), usedGb: num(disk.usedGb)!, totalGb: num(disk.totalGb)! } : null,
+    parallax: parallaxBlock(doc.parallax),
+    history: (Array.isArray(doc.history) ? doc.history : [])
+      .filter((h): h is unknown[] => Array.isArray(h) && typeof h[0] === "number")
+      .map((h) => h.map((x) => (typeof x === "number" && Number.isFinite(x) ? x : null))),
+  };
+}
+
+const isMode = (v: unknown): v is MatchScoutingMode => v === "people" || v === "ai" || v === "both";
+
+export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSettings | null {
+  if (!doc || docId(doc) !== SETTINGS_ID) return null;
+  return {
+    matchScouting: isMode(doc.matchScouting) ? doc.matchScouting : "both",
+    updatedAt: num(doc.updatedAt) ?? 0,
+    updatedBy: text(doc.updatedBy),
+  };
+}
+
+/** The mode in force: "both" until someone picks one. */
+export const scoutingMode = (s: TeamSettings | null): MatchScoutingMode => s?.matchScouting ?? "both";
+
+// GPU status ------------------------------------------------------------------
+
+/** Online while updates keep arriving: three missed intervals (min 45 s) means it's gone quiet. */
+export function gpuOnline(g: GpuStatus, now: number): boolean {
+  return now - g.updatedAt < Math.max(45_000, g.intervalS * 3_000);
+}
+
+/** Dollars spent since the agent started, at the rate it was given. */
+export function sessionCost(g: GpuStatus, now: number): number | null {
+  if (g.costPerHour === null || g.startedAt === null) return null;
+  const end = gpuOnline(g, now) ? now : g.updatedAt;
+  return Math.max(0, ((end - g.startedAt) / 3_600_000) * g.costPerHour);
+}
+
+/** Readable match label from a TBA match key or our own label: "2026cur_qm12" → "Q12", "sf4m1" → "SF4-1". */
+export function matchName(key: string | null | undefined): string {
+  if (!key) return "—";
+  const tail = key.includes("_") ? key.slice(key.lastIndexOf("_") + 1) : key;
+  const qm = /^qm(\d+)$/.exec(tail);
+  if (qm) return `Q${qm[1]}`;
+  if (/^\d+$/.test(tail)) return `Q${tail}`;
+  const po = /^(ef|qf|sf|f)(\d+)m(\d+)$/.exec(tail);
+  if (po) return po[1] === "f" ? `F-${po[3]}` : `${po[1]!.toUpperCase()}${po[2]}-${po[3]}`;
+  return tail;
+}
+
+// Pit reports -------------------------------------------------------------------
+
+export interface PitForm {
+  team: string;
+  drivetrain: string;
+  weightLb: string;
+  autoStarts: string[];
+  autoRoutines: string;
+  scoring: string;
+  endgame: string;
+  notes: string;
+  scouterName: string;
+}
+
+export interface PitDoc {
+  _id: string;
+  type: "pit";
+  source: "web";
+  team: string;
+  scouterName: string;
+  scoutingTeam: string;
+  timestamp: number;
+  drivetrain: string;
+  weightLb: number | null;
+  autoStarts: string[];
+  autoRoutines: string;
+  scoring: string;
+  endgame: string;
+  notes: string;
+}
+
+export const blankPitForm = (team = "", scouterName = ""): PitForm => ({
+  team,
+  drivetrain: "",
+  weightLb: "",
+  autoStarts: [],
+  autoRoutines: "",
+  scoring: "",
+  endgame: "",
+  notes: "",
+  scouterName,
+});
+
+export type PitErrors = Partial<Record<keyof PitForm, string>>;
+
+export function validatePit(form: PitForm): PitErrors {
+  const errors: PitErrors = {};
+  const team = form.team.trim();
+  if (!team) errors.team = "Enter the team number.";
+  else if (!/^\d{1,5}$/.test(team) || Number(team) < 1) errors.team = "Team numbers are digits only.";
+  if (!form.drivetrain) errors.drivetrain = "Pick the drivetrain.";
+  const w = form.weightLb.trim();
+  if (w && !(Number(w) > 0 && Number(w) < 1000)) errors.weightLb = "Weight in pounds, e.g. 115.";
+  if (!form.scouterName.trim()) errors.scouterName = "Add your name so the team knows who visited.";
+  return errors;
+}
+
+const hex = (bytes: number) => {
+  const b = new Uint8Array(bytes);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+};
+
+/** `p-<team>-<timestamp>-<6 hex>`, the same scheme as the tablets. */
+export const pitId = (team: string, timestamp: number, suffix = hex(3)) => `p-${team.trim().replace(/[^0-9]/g, "") || "x"}-${timestamp}-${suffix}`;
+
+export function buildPitDoc(form: PitForm, scoutingTeam: string, timestamp: number, suffix?: string): PitDoc {
+  const team = form.team.trim();
+  const w = form.weightLb.trim();
+  return {
+    _id: pitId(team, timestamp, suffix),
+    type: "pit",
+    source: "web",
+    team,
+    scouterName: form.scouterName.trim(),
+    scoutingTeam: scoutingTeam.trim(),
+    timestamp,
+    drivetrain: form.drivetrain,
+    weightLb: w ? Math.round(Number(w) * 10) / 10 : null,
+    autoStarts: AUTO_STARTS.filter((s) => form.autoStarts.includes(s)),
+    autoRoutines: form.autoRoutines,
+    scoring: form.scoring.trim(),
+    endgame: form.endgame,
+    notes: form.notes.trim(),
+  };
+}
+
+/** Newest pit report per team. */
+export function latestPits(pits: PitReport[]): Map<string, PitReport> {
+  const out = new Map<string, PitReport>();
+  for (const p of pits) {
+    const cur = out.get(p.team);
+    if (!cur || p.timestamp > cur.timestamp) out.set(p.team, p);
+  }
+  return out;
+}
+
+/** AI results for the event with the newest data, keyed by team. */
+export function currentAi(ai: AiStats[]): { event: string | null; byTeam: Map<string, AiStats> } {
+  if (ai.length === 0) return { event: null, byTeam: new Map() };
+  const latest = new Map<string, number>();
+  for (const a of ai) latest.set(a.event, Math.max(latest.get(a.event) ?? 0, a.updatedAt));
+  const event = [...latest.entries()].sort((a, b) => b[1] - a[1])[0]![0];
+  return { event, byTeam: new Map(ai.filter((a) => a.event === event).map((a) => [a.team, a])) };
+}
+
+/**
+ * The event's team list from Parallax (each GPU machine reports it), from the
+ * machine heard from most recently. Empty until Parallax has loaded an event.
+ */
+export function eventRoster(gpus: GpuStatus[]): { event: string | null; teams: string[] } {
+  const withTeams = gpus.filter((g) => g.parallax?.teams.length).sort((a, b) => b.updatedAt - a.updatedAt);
+  const newest = withTeams[0];
+  if (!newest) return { event: null, teams: [] };
+  const event = newest.parallax!.event;
+  const teams = new Set(withTeams.filter((g) => g.parallax!.event === event).flatMap((g) => g.parallax!.teams));
+  return { event, teams: [...teams].sort(byTeamNumber) };
+}
+
+export const byTeamNumber = (a: string, b: string) => Number(a) - Number(b) || a.localeCompare(b);
+
+/**
+ * Teams to visit in the pits: the event roster when Parallax has one,
+ * otherwise every team seen so far in match reports, AI results or pit reports.
+ */
+export function pitChecklist(o: { gpus: GpuStatus[]; ai: AiStats[]; reports: { robotNumber: string }[]; pits: { team: string }[] }): {
+  teams: string[];
+  event: string | null;
+  fromRoster: boolean;
+} {
+  const roster = eventRoster(o.gpus);
+  if (roster.teams.length) return { teams: roster.teams, event: roster.event, fromRoster: true };
+  const seen = new Set<string>();
+  for (const r of o.reports) if (/^\d{1,5}$/.test(r.robotNumber)) seen.add(r.robotNumber);
+  for (const t of currentAi(o.ai).byTeam.keys()) seen.add(t);
+  for (const p of o.pits) seen.add(p.team);
+  return { teams: [...seen].sort(byTeamNumber), event: null, fromRoster: false };
+}
+
+/** A pit report as form values, for updating an earlier visit. */
+export const pitFormFrom = (p: PitReport, scouterName: string): PitForm => ({
+  team: p.team,
+  drivetrain: p.drivetrain,
+  weightLb: p.weightLb === null ? "" : String(p.weightLb),
+  autoStarts: [...p.autoStarts],
+  autoRoutines: p.autoRoutines,
+  scoring: p.scoring,
+  endgame: p.endgame,
+  notes: p.notes,
+  scouterName,
+});
+
+/** One-line summary of a pit report: "Swerve · 118 lb · High climb". */
+export function pitSummary(p: Pick<PitReport, "drivetrain" | "weightLb" | "endgame" | "autoRoutines">): string {
+  return [
+    p.drivetrain,
+    p.weightLb !== null ? `${p.weightLb} lb` : null,
+    p.autoRoutines && p.autoRoutines !== "None" ? `${p.autoRoutines} auto${p.autoRoutines === "1" ? "" : "s"}` : null,
+    p.endgame && p.endgame !== "None" ? p.endgame : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}

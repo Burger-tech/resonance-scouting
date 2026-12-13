@@ -33,7 +33,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.chatfieldrobotics.scouting.R
+import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.SyncStatus
 import org.chatfieldrobotics.scouting.ui.theme.DisplayFont
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
@@ -134,6 +135,17 @@ val primaryDestinations = listOf(
     NavDestination(ScoutingRoutes.PIT, "Pit"),
 )
 
+/**
+ * The tabs for the team's match scouting mode. When Parallax scouts matches,
+ * people do pit scouting, so Pit takes Scout's place (Scout stays reachable
+ * from Overview as a backup).
+ */
+fun destinationsFor(mode: MatchScoutingMode): List<NavDestination> =
+    if (mode == MatchScoutingMode.AI) primaryDestinations.filter { it.route != ScoutingRoutes.MATCH } else primaryDestinations
+
+/** The tab drawn as the main action. */
+fun mainRoute(mode: MatchScoutingMode): String = if (mode == MatchScoutingMode.AI) ScoutingRoutes.PIT else ScoutingRoutes.MATCH
+
 /** Phones get a bottom tab bar; tablets keep the tabs under the header. */
 const val COMPACT_WIDTH_DP = 600
 
@@ -157,6 +169,7 @@ fun ScoutingTopBar(
     showTabs: Boolean,
     /** Scouting: shrink the brand to a small mark so the form gets the screen. */
     minimal: Boolean = false,
+    mode: MatchScoutingMode = MatchScoutingMode.BOTH,
 ) {
     Column(
         modifier = Modifier
@@ -195,7 +208,7 @@ fun ScoutingTopBar(
         }
         if (showTabs) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
-            NavigationTabs(currentRoute = currentRoute, onNavigate = onNavigate)
+            NavigationTabs(currentRoute = currentRoute, onNavigate = onNavigate, destinations = destinationsFor(mode))
         }
     }
 }
@@ -209,10 +222,15 @@ fun BrandBadge(size: Dp = 40.dp) {
     )
 }
 
-/** Phone navigation: Scout sits in the middle, under the thumb. */
+/** Phone navigation: the main action (Scout, or Pit when the AI scouts matches) sits under the thumb. */
 @Composable
-fun ScoutingBottomBar(currentRoute: String, onNavigate: (String) -> Unit) {
-    val order = listOf(ScoutingRoutes.HOME, ScoutingRoutes.STATS, ScoutingRoutes.MATCH, ScoutingRoutes.PIT)
+fun ScoutingBottomBar(currentRoute: String, onNavigate: (String) -> Unit, mode: MatchScoutingMode = MatchScoutingMode.BOTH) {
+    val order = if (mode == MatchScoutingMode.AI) {
+        listOf(ScoutingRoutes.HOME, ScoutingRoutes.PIT, ScoutingRoutes.STATS)
+    } else {
+        listOf(ScoutingRoutes.HOME, ScoutingRoutes.STATS, ScoutingRoutes.MATCH, ScoutingRoutes.PIT)
+    }
+    val main = mainRoute(mode)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -227,7 +245,7 @@ fun ScoutingBottomBar(currentRoute: String, onNavigate: (String) -> Unit) {
         order.forEach { route ->
             val destination = primaryDestinations.first { it.route == route }
             val selected = currentRoute == route
-            val isScout = route == ScoutingRoutes.MATCH
+            val isScout = route == main
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -276,6 +294,7 @@ fun ScoutingBottomBar(currentRoute: String, onNavigate: (String) -> Unit) {
 private fun NavigationTabs(
     currentRoute: String,
     onNavigate: (String) -> Unit,
+    destinations: List<NavDestination> = primaryDestinations,
 ) {
     Row(
         modifier = Modifier
@@ -285,7 +304,7 @@ private fun NavigationTabs(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        primaryDestinations.forEach { destination ->
+        destinations.forEach { destination ->
             NavTab(
                 label = destination.label,
                 icon = navIcon(destination.route),
@@ -300,7 +319,7 @@ private fun navIcon(route: String): ImageVector = when (route) {
     ScoutingRoutes.HOME -> Icons.Outlined.Home
     ScoutingRoutes.MATCH -> Icons.Outlined.Edit
     ScoutingRoutes.STATS -> Icons.Outlined.Star
-    else -> Icons.AutoMirrored.Outlined.List
+    else -> Icons.Outlined.Build
 }
 
 @Composable

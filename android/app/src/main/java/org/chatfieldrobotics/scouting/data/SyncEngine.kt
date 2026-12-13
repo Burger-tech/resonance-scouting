@@ -2,6 +2,7 @@ package org.chatfieldrobotics.scouting.data
 
 import android.content.Context
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,8 +18,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.flow.first
+import org.chatfieldrobotics.scouting.MATCH_SCOUTING_MODE
 import org.chatfieldrobotics.scouting.MatchData
 import org.chatfieldrobotics.scouting.ScoutingRepository
+import org.chatfieldrobotics.scouting.dataStore
 import org.chatfieldrobotics.scouting.loadAllMatchesLocally
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,19 +35,21 @@ data class SyncStatus(
     val pending: Int = 0,
     val lastSync: Long? = null,
     val message: String? = null,
-    /** Reports from the rest of the team, pulled from the server. */
+    /** Match reports from the rest of the team, held in memory while the app runs. */
     val teamReports: Int = 0,
 ) {
     enum class State { IDLE, SYNCING, SYNCED, ERROR, OFFLINE, NEEDS_TEAM }
 }
 
 /**
- * Two-way sync with the team database. Reports are always written to the
- * tablet first; this uploads the ones the server hasn't seen (one PUT per
- * report, so it works through the self-hosted dashboard proxy too) and pulls
- * everyone else's reports into a local copy, so the tablet's Teams view covers
- * the whole team. Runs while the app is open: on start, after each save, and
- * every minute.
+ * Two-way sync with the team database. This tablet's own match and pit
+ * reports are written to its storage first; this uploads the ones the server
+ * hasn't seen (one PUT per report, so it works through the self-hosted
+ * dashboard proxy too). Everything else (teammates' reports, Parallax's AI
+ * results, the event roster and the team's settings) is pulled into memory
+ * only and never written to the tablet, so a tablet holds just what its own
+ * scout gathered. Runs while the app is open: on start, after each save, and
+ * every minute; each launch pulls the team's data again from the start.
  */
 object SyncEngine {
     private const val TAG = "ScoutingSync"
@@ -60,13 +67,32 @@ object SyncEngine {
     private var loop: Job? = null
     private var token: AccessToken? = null
 
-    @Volatile private var remote: Map<String, MatchData>? = null
+    /** What the rest of the team has, by document id. Memory only. */
+    private data class Remote(
+        val matches: Map<String, MatchData> = emptyMap(),
+        val pits: Map<String, PitReport> = emptyMap(),
+        val ai: Map<String, AiStats> = emptyMap(),
+        val rosters: Map<String, EventRoster> = emptyMap(),
+    )
+
+    @Volatile private var remote = Remote()
+
+    /** Where the changes feed left off, for this run of the app only. */
+    private var since = "0"
+
+    private val _mode = MutableStateFlow(MatchScoutingMode.BOTH)
+
+    /** Who scouts matches, from the team settings (cached so it's right before the first sync). */
+    val mode: StateFlow<MatchScoutingMode> = _mode.asStateFlow()
 
     /** Starts the background loop (idempotent). */
     fun start(context: Context, scope: CoroutineScope) {
         if (loop?.isActive == true) return
         val app = context.applicationContext
         loop = scope.launch(Dispatchers.IO) {
+            // Older builds kept the team's reports on disk; tablets now keep only their own.
+            File(File(app.filesDir, "sync"), "team-reports.json").delete()
+            runCatching { app.dataStore.data.first()[MATCH_SCOUTING_MODE] }.getOrNull()?.let { _mode.value = MatchScoutingMode.fromWire(it) }
             launch {
                 // Sync as soon as the connection changes (setup finished, signed out, ...).
                 ConnectionStore.flow(app).distinctUntilChanged().collect {
@@ -81,25 +107,44 @@ object SyncEngine {
         }
     }
 
+    /** Screenshots and tests: act as if a sync brought these in. */
+    @VisibleForTesting
+    internal fun seedForTest(mode: MatchScoutingMode, ai: Map<String, AiStats> = emptyMap(), rosters: Map<String, EventRoster> = emptyMap()) {
+        _mode.value = mode
+        remote = remote.copy(ai = ai, rosters = rosters)
+        ScoutingRepository.invalidateMatches()
+        _revision.update { it + 1 }
+    }
+
     /** Ask for a sync soon (after saving a report, or from "Sync now"). */
     fun requestSync() {
         kicks.trySend(Unit)
     }
 
-    /** Pulled reports from the team database (empty until the first sync). */
-    fun remoteReports(context: Context): Collection<MatchData> {
-        remote?.let { return it.values }
-        val loaded = readRemote(context)
-        remote = loaded
-        return loaded.values
-    }
+    /** Teammates' match reports (empty until the first sync of this run). */
+    fun remoteReports(): Collection<MatchData> = remote.matches.values
+
+    /** Teammates' pit reports. */
+    fun remotePits(): Collection<PitReport> = remote.pits.values
+
+    /** Parallax results for every team, all events. */
+    fun aiStats(): Collection<AiStats> = remote.ai.values
+
+    /** Event team lists reported by GPU machines. */
+    fun rosters(): Collection<EventRoster> = remote.rosters.values
 
     suspend fun syncNow(context: Context): SyncStatus = lock.withLock {
         withContext(Dispatchers.IO) { runSync(context) }.also { _status.value = it }
     }
 
     private suspend fun runSync(context: Context): SyncStatus {
-        val local = loadAllMatchesLocally(context)
+        val localMatches = loadAllMatchesLocally(context)
+        val localPits = PitStore.loadAll(context)
+        // Everything this tablet scouted, as (id, document) pairs, oldest first.
+        val local: List<Pair<String, () -> JSONObject>> =
+            (localMatches.map { Triple(it.id, it.timestamp) { Reports.toDocument(it) } } + localPits.map { Triple(it.id, it.timestamp) { it.toDocument() } })
+                .sortedBy { it.second }
+                .map { it.first to it.third }
         val saved = ConnectionStore.current(context)
         val state = SyncState.load(context)
         if (saved == null || saved.mode == ServerMode.OFFLINE) {
@@ -116,7 +161,7 @@ object SyncEngine {
                 val access = try {
                     accessToken(context, saved, auth)
                 } catch (e: HttpException) {
-                    return failed(e, local.count { it.id !in state.syncedFor(saved.targetKey) }, state)
+                    return failed(e, local.count { it.first !in state.syncedFor(saved.targetKey) }, state)
                 }
                 conn = ConnectionStore.current(context) ?: return SyncStatus(SyncStatus.State.OFFLINE, pending = local.size)
                 if (conn.db.isBlank()) {
@@ -129,25 +174,25 @@ object SyncEngine {
         if (state.target != target) {
             // A different database: everything uploads again (duplicates are skipped) and the old team's reports go.
             state.reset(target)
-            if (remote.orEmpty().isNotEmpty() || remoteFile(context).exists()) {
-                remote = emptyMap()
-                remoteFile(context).delete()
+            since = "0"
+            if (remote != Remote()) {
+                remote = Remote()
                 ScoutingRepository.invalidateMatches()
                 _revision.update { it + 1 }
             }
         }
-        _status.update { it.copy(state = SyncStatus.State.SYNCING, pending = local.count { r -> r.id !in state.synced }) }
+        _status.update { it.copy(state = SyncStatus.State.SYNCING, pending = local.count { r -> r.first !in state.synced }) }
 
         val dbUrl = "${conn.couchUrl.trimEnd('/')}/${Http.encode(conn.db)}"
 
         // Push: oldest first, stop at the first failure.
         var pushError: HttpException? = null
-        for (report in local.sortedBy { it.timestamp }) {
-            if (report.id in state.synced) continue
+        for ((id, document) in local) {
+            if (id in state.synced) continue
             try {
-                val res = Http.request("PUT", "$dbUrl/${Http.encode(report.id)}", headers, Reports.toDocument(report).toString())
+                val res = Http.request("PUT", "$dbUrl/${Http.encode(id)}", headers, document().toString())
                 if (res.ok || res.status == 409) {
-                    state.synced += report.id
+                    state.synced += id
                 } else {
                     pushError = Http.errorOf(res, "The server refused a report (HTTP ${res.status}).")
                     if (res.status == 401) token = null
@@ -159,41 +204,74 @@ object SyncEngine {
             }
         }
         state.save(context)
-        val pending = local.count { it.id !in state.synced }
+        val pending = local.count { it.first !in state.synced }
         if (pushError != null) return failed(pushError, pending, state)
 
-        // Pull everything new since last time.
+        // Pull everything new since last time (from the start on each launch).
         return try {
-            val res = Http.request("GET", "$dbUrl/_changes?include_docs=true&style=main_only&since=${Http.encode(state.since)}", headers, timeoutMs = 60_000)
+            val res = Http.request("GET", "$dbUrl/_changes?include_docs=true&style=main_only&since=${Http.encode(since)}", headers, timeoutMs = 60_000)
             if (!res.ok) throw Http.errorOf(res, "Couldn't read the team's reports (HTTP ${res.status}).")
             val json = res.json()
-            val current = (remote ?: readRemote(context)).toMutableMap()
-            val rows = json.optJSONArray("results") ?: JSONArray()
-            var changed = false
-            for (i in 0 until rows.length()) {
-                val row = rows.getJSONObject(i)
-                val id = row.optString("id")
-                val report = if (row.optBoolean("deleted")) null else row.optJSONObject("doc")?.let(Reports::fromDocument)
-                if (report != null) {
-                    if (current[id] != report) changed = true
-                    current[id] = report
-                } else if (current.remove(id) != null) {
-                    changed = true
+            val pulled = applyChanges(remote, json.optJSONArray("results") ?: JSONArray())
+            since = json.opt("last_seq")?.toString() ?: since
+            pulled.mode?.let { setMode(context, it) }
+            if (pulled.remote != remote) {
+                // Reports, pits and AI results feed the screens; GPU heartbeats only matter for the roster.
+                val screensChanged = pulled.remote.copy(rosters = remote.rosters) != remote ||
+                    TeamData.roster(pulled.remote.rosters.values) != TeamData.roster(remote.rosters.values)
+                remote = pulled.remote
+                if (screensChanged) {
+                    ScoutingRepository.invalidateMatches()
+                    _revision.update { it + 1 }
                 }
-            }
-            state.since = json.opt("last_seq")?.toString() ?: state.since
-            if (changed) {
-                writeRemote(context, current)
-                remote = current
-                ScoutingRepository.invalidateMatches()
-                _revision.update { it + 1 }
             }
             state.lastSync = System.currentTimeMillis()
             state.save(context)
-            SyncStatus(SyncStatus.State.SYNCED, pending = 0, lastSync = state.lastSync, teamReports = current.size)
+            SyncStatus(SyncStatus.State.SYNCED, pending = 0, lastSync = state.lastSync, teamReports = remote.matches.size)
         } catch (e: HttpException) {
             failed(e, 0, state)
         }
+    }
+
+    private class Pulled(val remote: Remote, val mode: MatchScoutingMode?)
+
+    /** Folds a page of the changes feed into what we hold. */
+    private fun applyChanges(start: Remote, rows: JSONArray): Pulled {
+        val matches = start.matches.toMutableMap()
+        val pits = start.pits.toMutableMap()
+        val ai = start.ai.toMutableMap()
+        val rosters = start.rosters.toMutableMap()
+        var mode: MatchScoutingMode? = null
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            val id = row.optString("id")
+            matches.remove(id); pits.remove(id); ai.remove(id); rosters.remove(id)
+            if (row.optBoolean("deleted")) {
+                if (id == SETTINGS_ID) mode = MatchScoutingMode.BOTH
+                continue
+            }
+            val doc = row.optJSONObject("doc") ?: continue
+            val settings = settingsModeOf(doc)
+            if (settings != null) {
+                mode = settings
+                continue
+            }
+            val match = Reports.fromDocument(doc)
+            val pit = if (match == null) PitReport.fromDocument(doc) else null
+            val stats = if (match == null && pit == null) AiStats.fromDocument(doc) else null
+            val roster = if (match == null && pit == null && stats == null) EventRoster.fromDocument(doc) else null
+            match?.let { matches[id] = it }
+            pit?.let { pits[id] = it }
+            stats?.let { ai[id] = it }
+            roster?.let { rosters[id] = it }
+        }
+        return Pulled(Remote(matches, pits, ai, rosters), mode)
+    }
+
+    private suspend fun setMode(context: Context, mode: MatchScoutingMode) {
+        if (_mode.value == mode) return
+        _mode.value = mode
+        runCatching { context.dataStore.edit { it[MATCH_SCOUTING_MODE] = mode.wire } }
     }
 
     private fun failed(e: HttpException, pending: Int, state: SyncState? = null) = SyncStatus(
@@ -205,7 +283,7 @@ object SyncEngine {
             403 -> "This login can't add reports to the team database."
             else -> e.message
         },
-        teamReports = remote?.size ?: 0,
+        teamReports = remote.matches.size,
     )
 
     /** A valid access token, refreshing it (and the saved team) through the auth service when needed. */
@@ -229,7 +307,8 @@ object SyncEngine {
     suspend fun forget(context: Context) {
         lock.withLock {
             token = null
-            remote = emptyMap()
+            remote = Remote()
+            since = "0"
             withContext(Dispatchers.IO) {
                 File(context.filesDir, "sync").deleteRecursively()
             }
@@ -238,32 +317,14 @@ object SyncEngine {
             _status.value = SyncStatus()
         }
     }
-
-    private fun remoteFile(context: Context) = File(File(context.filesDir, "sync"), "team-reports.json")
-
-    private fun readRemote(context: Context): Map<String, MatchData> {
-        val file = remoteFile(context)
-        if (!file.exists()) return emptyMap()
-        return runCatching {
-            val json = JSONObject(file.readText())
-            json.keys().asSequence().mapNotNull { id -> Reports.fromDocument(json.getJSONObject(id))?.let { id to it } }.toMap()
-        }.getOrElse { emptyMap() }
-    }
-
-    private fun writeRemote(context: Context, reports: Map<String, MatchData>) {
-        val json = JSONObject()
-        reports.forEach { (id, r) -> json.put(id, JSONObject(r.toJsonString()).put("_id", id)) }
-        atomicWrite(remoteFile(context), json.toString())
-    }
 }
 
-/** What has been uploaded to (and pulled from) which database. */
-private class SyncState(var target: String, var since: String, val synced: MutableSet<String>, var lastSync: Long?) {
+/** What has been uploaded to which database. */
+private class SyncState(var target: String, val synced: MutableSet<String>, var lastSync: Long?) {
     fun syncedFor(key: String): Set<String> = if (key == target) synced else emptySet()
 
     fun reset(newTarget: String) {
         target = newTarget
-        since = "0"
         synced.clear()
         lastSync = null
     }
@@ -271,7 +332,6 @@ private class SyncState(var target: String, var since: String, val synced: Mutab
     fun save(context: Context) {
         val json = JSONObject()
             .put("target", target)
-            .put("since", since)
             .put("synced", JSONArray(synced.toList()))
             .put("lastSync", lastSync ?: 0L)
         atomicWrite(file(context), json.toString())
@@ -285,15 +345,14 @@ private class SyncState(var target: String, var since: String, val synced: Mutab
             val arr = json.optJSONArray("synced") ?: JSONArray()
             SyncState(
                 json.optString("target"),
-                json.optString("since", "0"),
                 (0 until arr.length()).map { arr.getString(it) }.toMutableSet(),
                 json.optLong("lastSync").takeIf { it > 0 },
             )
-        }.getOrElse { SyncState("", "0", mutableSetOf(), null) }
+        }.getOrElse { SyncState("", mutableSetOf(), null) }
     }
 }
 
-private fun atomicWrite(file: File, text: String) {
+internal fun atomicWrite(file: File, text: String) {
     file.parentFile?.mkdirs()
     val tmp = File(file.parentFile, ".${file.name}.tmp")
     tmp.writeText(text)

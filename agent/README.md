@@ -1,0 +1,197 @@
+# Resonance agent: Parallax and GPU status
+
+[Parallax](https://github.com/Paradox2102/frc-vision-scorer) (FRC 2102's
+open-source vision scorer) watches match video and measures every robot:
+scoring cycles, speed, time on the far side of the field, auto routines. Run it
+on a rented GPU and it can scout the matches, so your people only have to cover
+the pits.
+
+`resonance_agent.py` is the glue. It runs next to Parallax and every 15 seconds
+it writes to your team's scouting database:
+
+- **GPU status** (`gpu-<machine>`): load, VRAM, temperature, power, CPU, memory
+  and disk, the last 30 minutes of readings, running cost, and what Parallax is
+  working on. The dashboard's **GPU** page draws it.
+- **AI results** (`ai-<event>-<team>`): whenever Parallax finishes a match, one
+  summary per team, read from Parallax's scouting API. The dashboard and the
+  tablets show them on the team board and on each team's page.
+
+It only reads Parallax's local HTTP API. It doesn't change Parallax's code or
+files, and it includes none of Parallax's code. It is one file, needs only the
+Python 3.9+ standard library, and you can download it from the dashboard:
+`https://scout.chatfieldrobotics.org/resonance-agent.py`.
+
+## Event-day guide
+
+### Before the event
+
+1. **Set up Parallax** on a laptop by following its README: clone it, run its
+   setup, and get the three keys it asks for. You need a
+   [The Blue Alliance](https://www.thebluealliance.com/account) read key
+   (required), a Hugging Face token with access to SAM 3 (otherwise tracking
+   falls back to a weaker tracker), and the robot-identity token its README
+   names (otherwise robots stay unnamed).
+2. **Make a cloud GPU account.** An RTX 5090 is the card to rent: about
+   5 minutes of processing per match, and Parallax's README rates two 5090s at
+   roughly $40 to $55 of GPU time for a whole event. Vast.ai is usually
+   cheapest. Add a little credit and register your SSH public key there (Console
+   → Keys). RunPod works too. Parallax needs Ampere or newer (RTX 30xx, A-series,
+   40xx, 50xx, H100); older cards such as the V100 aren't supported by its
+   PyTorch build.
+3. **Choose who scouts matches.** On the dashboard open **Account** (or
+   **Settings** on a self-hosted server) → *Match scouting*:
+   - **People**: scouts on tablets, as before.
+   - **AI**: Parallax scouts every match. On tablets the Pit tab takes the
+     Scout tab's place and Home points to the next pit to visit (scouting a
+     match by hand is still a tap away, for one Parallax missed).
+   - **People and AI** (the default): both, shown side by side.
+
+   Tablets pick up the change at their next sync.
+4. **Make an agent key** (hosted site only): **Account → Parallax → Create
+   agent key**.
+   Admins only. The key is shown once, with the exact commands to run. It can
+   only write GPU status and AI results to your team's database; it can't read
+   or change people's reports. Self-hosted servers don't need a key; see
+   [Self-hosted server](#self-hosted-server).
+5. **Rehearse.** Parallax's README has a rehearsal mode that replays a past
+   event at high speed. Run it once with the agent attached and watch the GPU
+   page fill in.
+
+### At the event
+
+1. **Rent the GPU.** From your Parallax checkout:
+
+   ```sh
+   rp vast-offers --gpu "RTX 5090" --max-dph 0.8   # pick an offer id
+   rp up --provider vast --offer <id>              # type "rent" to confirm
+   ```
+
+   (`rp up --gpu "NVIDIA GeForce RTX 5090"` does the same on RunPod.) Parallax
+   asks for its keys and installs itself on the machine.
+2. **Start the agent on the GPU machine** so it sees the GPU and Parallax
+   directly:
+
+   ```sh
+   rp ssh
+   curl -fsSL https://scout.chatfieldrobotics.org/resonance-agent.py -o resonance_agent.py
+   RESONANCE_AGENT_KEY='rsa_…' nohup python3 resonance_agent.py \
+       --name "Vast 5090" --cost-per-hour 0.62 > agent.log 2>&1 &
+   ```
+
+   Use the price you rented at for `--cost-per-hour`. The GPU page shows the
+   machine within 15 seconds. Run with `--once` first if you want a quick
+   connection test.
+
+   **Or run the agent on a laptop** instead, through Parallax's tunnel. The key
+   then never touches the rented machine, but the laptop has to stay on:
+
+   ```sh
+   rp tunnel --reconnect &      # Parallax at http://localhost:8014
+   RESONANCE_AGENT_KEY='rsa_…' python3 resonance_agent.py --name "Vast 5090" \
+       --parallax http://localhost:8014 \
+       --gpu-cmd "rp ssh -- nvidia-smi --query-gpu=\$QUERY --format=csv,noheader,nounits"
+   ```
+3. **Point Parallax at the event** (its live mode follows the schedule on The
+   Blue Alliance and processes each match as its video appears). As matches
+   finish, the team board's **AI** view fills in.
+4. **Scout the pits.** The **Pit** page (dashboard) and **Pit** tab (tablets)
+   list every team at the event, taken from Parallax's event roster or, without
+   Parallax, from the match schedule and reports. Pick a team, fill in
+   drivetrain, weight, auto starts and routines, endgame and notes, and save.
+   Visited teams get a check. Everyone sees everyone's pit reports.
+
+### Watching it
+
+The dashboard's **GPU** page shows, for each machine:
+
+- Online or offline (offline after three missed updates, 45 seconds at the
+  default interval), what the session has cost so far, and any `nvidia-smi`
+  error.
+- GPU load, VRAM, temperature and power as numbers and as 30-minute charts,
+  plus CPU, memory and disk.
+- What Parallax is processing, how far along it is, the time per match, how
+  many matches it has analysed, and the latest results it sent.
+
+Parallax is CPU-bound: the GPU often sits around 25% busy while a match runs.
+That is normal. If matches pile up faster than one machine clears them, rent a
+second one and start an agent with a different `--name` on it.
+
+### After the event
+
+1. Stop the machine from your Parallax checkout (`rp terminate`, see its
+   README). Rented GPUs keep billing until you do. The GPU page shows the
+   machine offline within a minute.
+2. Revoke the key: **Account → Parallax → Revoke**. Make a fresh one for the
+   next event.
+
+The AI results stay in your team's database with the event key in their ids, so
+the next event's numbers don't mix with these.
+
+## Self-hosted server
+
+Talk to CouchDB directly instead of using a key. The GPU machine must be able
+to reach the server. A rented GPU usually can't reach a stands network, so for
+a cloud GPU run the agent on a laptop on the stands network with `rp tunnel`
+(as above):
+
+```sh
+python3 resonance_agent.py --couch http://192.168.1.20:5984 --db scouting \
+    --parallax http://localhost:8014 \
+    --gpu-cmd "rp ssh -- nvidia-smi --query-gpu=\$QUERY --format=csv,noheader,nounits"
+```
+
+Add `--user` and `--password` (or `RESONANCE_COUCH_PASSWORD`) if your CouchDB
+needs a login. **Settings** on the self-hosted dashboard shows these commands
+with your server's address filled in.
+
+## Options
+
+| Option | What |
+| --- | --- |
+| `--key` / `RESONANCE_AGENT_KEY` | Agent key from Account → Parallax (hosted site) |
+| `--couch URL --db NAME` | Write to a self-hosted CouchDB instead (`--user`, `--password` if needed) |
+| `--auth-url` | Sign-in server, if not `https://auth.chatfieldrobotics.org` |
+| `--parallax URL` | Parallax's API (default `http://127.0.0.1:8004`; `http://localhost:8014` through `rp tunnel`) |
+| `--no-parallax` | GPU status only |
+| `--no-results` | Report status but don't copy results |
+| `--name` | Machine name on the GPU page (default: hostname) |
+| `--cost-per-hour` | $/hour, for the running cost |
+| `--gpu-cmd` | A command that prints `nvidia-smi` CSV, for a GPU on another machine (`$QUERY` becomes the field list) |
+| `--interval` | Seconds between updates (default 15) |
+| `--once` | Send one update and exit |
+
+## What it writes
+
+```jsonc
+// gpu-vast-5090: replaced every 15 s
+{
+  "type": "gpu", "name": "Vast 5090", "provider": "vast", "updatedAt": 1765500000000,
+  "startedAt": 1765490000000, "costPerHour": 0.62,
+  "gpus": [{ "name": "NVIDIA GeForce RTX 5090", "util": 31, "memUsedMb": 12900, "memTotalMb": 32607, "tempC": 61, "powerW": 212 }],
+  "cpu": { "util": 88, "cores": 32 }, "memory": { … }, "disk": { … },
+  "parallax": { "reachable": true, "event": "2026cocc", "teams": ["118", "254", …], "job": { "match": "2026cocc_qm42", "progress": 0.4, … },
+                "analysed": 41, "failed": 0, "avgMatchS": 298, "recent": [ … ] },
+  "historyFields": ["t", "gpuUtil", "memUsedMb", "tempC", "powerW", "cpuUtil"],
+  "history": [[1765499985, 30, 12850, 61, 210, 86], …]
+}
+
+// ai-2026cocc-254: rewritten when Parallax finishes a match with team 254 in it
+{
+  "type": "ai", "source": "parallax", "event": "2026cocc", "team": "254",
+  "summary": { "cyclesTeleop": 7.2, "cyclesAuto": 1, "cycleS": 13.6, "avgSpeed": 1.25, "movingFrac": 0.65,
+               "oppSideS": 13, "autoRoutines": 2, "coverage": 0.7, "matches": 6 },
+  "ranks": { "cycles": { "rank": 2, "of": 40 } },
+  "routines": [ … ], "matches": [ … ]
+}
+```
+
+Parallax's metrics are written for the 2026 game. If its payload versions
+change, the agent skips metrics it doesn't recognise instead of guessing.
+
+## Development
+
+```sh
+python3 -m unittest -v      # from agent/
+```
+
+CI runs the tests on every change to `agent/` (`.github/workflows/agent-ci.yml`).

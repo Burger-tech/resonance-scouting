@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { ModeCard, SelfHostAgent } from "../components/parallax";
 import { Card, Field, PageHeading, PrimaryButton, SecondaryButton, SectionHeading, StatusPill } from "../components/ui";
 import { getDbInfo } from "../lib/couch";
 import type { DashboardSettings } from "../lib/settings";
+import type { MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 import { feedPill } from "./feedPill";
 
@@ -11,10 +13,15 @@ export function Settings({
   settings,
   feed,
   onSave,
+  onSaveMode,
+  now = Date.now(),
 }: {
   settings: DashboardSettings;
   feed: ReportFeed;
   onSave: (s: DashboardSettings) => void;
+  /** Saves who scouts matches into the team settings document; missing when nothing can be written. */
+  onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
+  now?: number;
 }) {
   const [draft, setDraft] = useState(settings);
   const [test, setTest] = useState<TestState>({ kind: "idle" });
@@ -123,6 +130,19 @@ export function Settings({
           </div>
         )}
       </Card>
+
+      {settings.source !== "demo" && settings.url.trim() !== "" && (
+        <>
+          <ModeCard
+            settings={feed.settings}
+            canEdit={!!onSaveMode && feed.status === "live"}
+            readOnlyNote="Connect to the database to change who scouts matches."
+            onSave={onSaveMode ?? (async () => {})}
+            now={now}
+          />
+          <SelfHostAgent couchUrl={settings.url} db={settings.db} />
+        </>
+      )}
 
       <Card>
         <SectionHeading

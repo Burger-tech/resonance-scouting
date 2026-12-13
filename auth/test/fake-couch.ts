@@ -46,9 +46,28 @@ export class FakeCouch {
     }
 
     const expected = `Basic ${btoa(`${this.admin.user}:${this.admin.password}`)}`;
-    if (headers.get("Authorization") !== expected) return res(401, { error: "unauthorized" });
+    const authz = headers.get("Authorization") ?? "";
+    // Bearer tokens act as their `_couchdb.roles` (signatures aren't checked here; the e2e run does that).
+    let roles: string[] | null = null;
+    if (authz.startsWith("Bearer ")) {
+      try {
+        const payload = JSON.parse(atob(authz.slice(7).split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as Record<string, unknown>;
+        roles = (payload["_couchdb.roles"] as string[] | undefined) ?? [];
+      } catch {
+        return res(401, { error: "unauthorized" });
+      }
+    } else if (authz !== expected) return res(401, { error: "unauthorized" });
 
     const [dbName, id, ...rest] = parts;
+    if (roles) {
+      const members = ((this.dbs.get(dbName ?? "")?.security as { members?: { roles?: string[] } } | undefined)?.members?.roles) ?? [];
+      if (!dbName || !id || id.startsWith("_") || !roles.some((r) => members.includes(r))) return res(403, { error: "forbidden" });
+      // Stand-in for the agent guard's validate_doc_update.
+      const guard = this.doc<{ validate_doc_update?: string }>(dbName, "_design/agent-guard");
+      if (method === "PUT" && guard && roles.includes("resonance-agent") && !/^(ai|gpu)-/.test(id)) {
+        return res(403, { error: "forbidden", reason: "Agent keys can only write AI results and GPU status." });
+      }
+    }
     if (!dbName) return res(200, { couchdb: "Welcome" });
     const db = this.dbs.get(dbName);
 

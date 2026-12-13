@@ -13,10 +13,14 @@ import androidx.compose.ui.test.performClick
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.Connection
+import org.chatfieldrobotics.scouting.data.EventRoster
+import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.ServerMode
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.ui.theme.ScoutingTheme
+import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -50,6 +54,9 @@ class ScreenshotsTest {
     fun seed() {
         assumeTrue("pass -Pscreenshots=<dir> to render screenshots", out.isNotBlank())
         File(out).mkdirs()
+        // The repository caches live for the whole JVM; each test starts from its own files.
+        ScoutingRepository.invalidateMatches()
+        ScoutingRepository.invalidateRegistry()
         runBlocking {
             context.dataStore.edit {
                 it[SCOUTER_NAME] = "Tyler"
@@ -129,6 +136,48 @@ class ScreenshotsTest {
         shoot("$tag-team-detail")
         tap("Pit")
         shoot("$tag-pit")
+        tap("254")
+        shoot("$tag-pit-form")
+        tap("Swerve")
+        tap("High climb")
+        tap("Save pit report")
+        shoot("$tag-pit-saved")
+    }
+
+    /** Parallax scouts the matches: Pit replaces Scout, and the boards show AI numbers. */
+    private fun aiMode(size: String, tag: String) {
+        RuntimeEnvironment.setQualifiers(size)
+        val teams = listOf("1619", "254", "9068", "118", "2056", "4414", "1678", "971", "6328", "3476", "2910", "5940")
+        val ai = teams.mapIndexed { i, t ->
+            val doc = JSONObject()
+                .put("type", "ai").put("event", "2026cocc").put("team", t).put("updatedAt", 1_765_500_000_000L)
+                .put(
+                    "summary",
+                    JSONObject().put("cyclesTeleop", 3.0 + (i * 7 % 12) * 0.6).put("cyclesAuto", 0.5 + (i % 4) * 0.5).put("cycleS", 14.0 - i * 0.4)
+                        .put("avgSpeed", 1.1 + (i % 5) * 0.15).put("movingFrac", 0.55 + (i % 3) * 0.1).put("oppSideS", 8.0 + (i * 5 % 20))
+                        .put("autoRoutines", 1 + i % 3).put("coverage", 0.62 + (i % 4) * 0.08).put("matches", 6).put("counted", 5 + i % 2)
+                        .put("lowData", i == 11),
+                )
+                .put("ranks", JSONObject().put("cycles", JSONObject().put("rank", i + 1).put("of", 40)))
+            "ai-2026cocc-$t" to AiStats.fromDocument(doc)!!
+        }.toMap()
+        SyncEngine.seedForTest(MatchScoutingMode.AI, ai, mapOf("gpu-a" to EventRoster("2026cocc", teams + listOf("3005", "6036"), 1L)))
+        val connection = Connection(
+            mode = ServerMode.SELF_HOSTED, couchUrl = "http://192.168.1.20:8080/couchdb", db = "scouting",
+            teamNumber = "9068", address = "192.168.1.20:8080",
+        )
+        try {
+            compose.setContent { ScoutingTheme { Shell(connection) } }
+            shoot("$tag-ai-home")
+            tap("Pit")
+            shoot("$tag-ai-pit")
+            tap("Teams")
+            shoot("$tag-ai-teams")
+            tap("254")
+            shoot("$tag-ai-team-detail")
+        } finally {
+            SyncEngine.seedForTest(MatchScoutingMode.BOTH)
+        }
     }
 
     @Test fun setupPhone() = setup(phone, "phone")
@@ -136,6 +185,8 @@ class ScreenshotsTest {
     @Test fun appPhone() = app(phone, "phone")
     @Test fun appTablet() = app(tablet, "tablet")
     @Test fun appLandscape() = app(landscape, "landscape")
+    @Test fun aiModePhone() = aiMode(phone, "phone")
+    @Test fun aiModeTablet() = aiMode(landscape, "landscape")
 
     @Test fun settingsPhone() {
         RuntimeEnvironment.setQualifiers(phone)

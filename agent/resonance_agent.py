@@ -1,0 +1,875 @@
+#!/usr/bin/env python3
+"""Resonance Scouting agent: GPU status and Parallax results for your team.
+
+Runs next to Parallax (https://github.com/Paradox2102/frc-vision-scorer), the
+open-source vision scouting system from FRC 2102. Every few seconds it writes
+the machine's GPU, CPU and memory use plus Parallax's current job to your
+team's scouting database (the web dashboard's GPU page reads it). Whenever
+Parallax finishes a match it reads the event's scouting metrics from
+Parallax's API and writes one small summary per team, which the dashboard and
+tablets show next to people's reports.
+
+Nothing here touches Parallax's code or data: it only reads Parallax's local
+HTTP API. Standard library only, Python 3.9+.
+
+Hosted (scout.chatfieldrobotics.org), with a key from Settings → Parallax:
+    python3 resonance_agent.py --key rsa_...
+
+Self-hosted server (talks to CouchDB directly):
+    python3 resonance_agent.py --couch http://192.168.1.20:5984 --db scouting
+
+Not on the GPU machine (e.g. a laptop using Parallax's `rp tunnel`):
+    python3 resonance_agent.py --key rsa_... --parallax http://localhost:8014 \\
+        --gpu-cmd "rp ssh -- nvidia-smi --query-gpu=$QUERY --format=csv,noheader,nounits"
+
+Run with --help for every option. See agent/README.md for the event-day guide.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+VERSION = "1.0.0"
+USER_AGENT = f"resonance-agent/{VERSION}"
+DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
+DEFAULT_PARALLAX = "http://127.0.0.1:8004"
+
+#: nvidia-smi fields, in the order parse_nvidia_smi expects them.
+GPU_QUERY = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,fan.speed,clocks.sm"
+#: How much history the GPU doc keeps for the dashboard's charts.
+HISTORY_S = 30 * 60
+#: Parallax metrics we summarise, with the payload versions this agent understands.
+METRICS = {"cycles": 1, "movement": 1, "defense": 1, "auto_paths": 2}
+ENVELOPE_SCHEMA = ("frc-vision-scorer.scouting", 1)
+#: Points kept per auto routine path (the dashboard draws a small field).
+PATH_POINTS = 40
+#: Re-import results at least this often even when no new match finished.
+IMPORT_EVERY_S = 10 * 60
+
+DONE_STATUSES = {"complete", "completed", "done", "finished"}
+FAILED_STATUSES = {"error", "failed", "failure"}
+
+
+# ---------------------------------------------------------------------------
+# Small helpers (pure, unit-tested)
+# ---------------------------------------------------------------------------
+
+def slug(value: str, limit: int = 40) -> str:
+    s = re.sub(r"[^A-Za-z0-9]+", "-", str(value)).strip("-").lower()
+    return s[:limit] or "x"
+
+
+def _num(value: Any) -> Optional[float]:
+    """A float from nvidia-smi or JSON, or None for N/A, blanks and junk."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = str(value).strip()
+    if not s or s.startswith("[") or s.upper() in ("N/A", "NAN"):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _round(value: Optional[float], digits: int = 1) -> Optional[float]:
+    return None if value is None else round(value, digits)
+
+
+def parse_nvidia_smi(text: str) -> List[Dict[str, Any]]:
+    """Rows from `nvidia-smi --query-gpu=GPU_QUERY --format=csv,noheader,nounits`."""
+    gpus = []
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.split(",")]
+        if len(cells) < 10:
+            continue
+        index = _num(cells[0])
+        gpus.append({
+            "index": int(index) if index is not None else len(gpus),
+            "name": cells[1],
+            "util": _round(_num(cells[2]), 0),
+            "memUsedMb": _round(_num(cells[3]), 0),
+            "memTotalMb": _round(_num(cells[4]), 0),
+            "tempC": _round(_num(cells[5]), 0),
+            "powerW": _round(_num(cells[6]), 0),
+            "powerLimitW": _round(_num(cells[7]), 0),
+            "fanPct": _round(_num(cells[8]), 0),
+            "clockMhz": _round(_num(cells[9]), 0),
+        })
+    return gpus
+
+
+def cpu_times(proc_stat: str) -> Optional[Tuple[float, float]]:
+    """(idle, total) jiffies from the first line of /proc/stat."""
+    for line in proc_stat.splitlines():
+        if line.startswith("cpu "):
+            parts = [float(x) for x in line.split()[1:]]
+            idle = parts[3] + (parts[4] if len(parts) > 4 else 0.0)
+            return idle, sum(parts[:8])
+    return None
+
+
+def cpu_percent(prev: Optional[Tuple[float, float]], cur: Optional[Tuple[float, float]]) -> Optional[float]:
+    if not prev or not cur:
+        return None
+    total = cur[1] - prev[1]
+    if total <= 0:
+        return None
+    return round(100.0 * (1.0 - (cur[0] - prev[0]) / total), 1)
+
+
+def meminfo(text: str) -> Optional[Tuple[float, float]]:
+    """(used MB, total MB) from /proc/meminfo."""
+    values = {}
+    for line in text.splitlines():
+        key, _, rest = line.partition(":")
+        num = _num(rest.strip().split(" ")[0]) if rest.strip() else None
+        if num is not None:
+            values[key] = num
+    total = values.get("MemTotal")
+    avail = values.get("MemAvailable", values.get("MemFree"))
+    if total is None or avail is None:
+        return None
+    return round((total - avail) / 1024), round(total / 1024)
+
+
+def cgroup_memory(max_text: Optional[str], current_text: Optional[str]) -> Optional[Tuple[float, float]]:
+    """(used MB, limit MB) for a container with a cgroup v2 memory limit, else None."""
+    limit = _num((max_text or "").strip())
+    used = _num((current_text or "").strip())
+    if limit is None or used is None or limit <= 0 or limit > 2 ** 60:
+        return None
+    return round(used / 2 ** 20), round(limit / 2 ** 20)
+
+
+def to_epoch_ms(value: Any) -> Optional[int]:
+    """Epoch ms from seconds, ms or ISO-8601 (no timezone = UTC, as on cloud GPU hosts)."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value if value > 1e12 else value * 1000)
+    s = str(value).strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d+(\.\d+)?", s):
+        return to_epoch_ms(float(s))
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1000)
+
+
+def normalize_progress(value: Any) -> Optional[float]:
+    """Parallax job progress as a 0..1 fraction, whatever shape it came in."""
+    if isinstance(value, dict):
+        for key in ("fraction", "frac", "progress", "pct", "percent", "percentage"):
+            if key in value:
+                return normalize_progress(value[key])
+        done, total = _num(value.get("frame", value.get("done"))), _num(value.get("total", value.get("total_frames")))
+        if done is not None and total:
+            return normalize_progress(done / total)
+        return None
+    if isinstance(value, str) and value.strip().endswith("%"):
+        num = _num(value.strip()[:-1])
+        return None if num is None else normalize_progress(num / 100.0)
+    num = _num(value)
+    if num is None:
+        return None
+    if num > 1.0:
+        num = num / 100.0
+    return round(min(max(num, 0.0), 1.0), 3)
+
+
+def match_label(row: Dict[str, Any]) -> str:
+    """"8" for qualification 8, "sf4m1" for a playoff game (TBA style)."""
+    level = str(row.get("comp_level") or "qm")
+    number = row.get("match_number")
+    if level == "qm":
+        return str(number if number is not None else row.get("match_key", "?").rsplit("qm", 1)[-1])
+    return f"{level}{row.get('set_number', 1)}m{number}"
+
+
+def downsample(points: List[Any], limit: int = PATH_POINTS) -> List[List[float]]:
+    """Up to `limit` evenly spaced [x, y] points (the last point always kept), rounded to 1 cm."""
+    xy = []
+    for p in points or []:
+        if isinstance(p, (list, tuple)) and len(p) >= 2:
+            # [t, x, y] or [x, y]
+            x, y = (p[1], p[2]) if len(p) >= 3 else (p[0], p[1])
+            if _num(x) is not None and _num(y) is not None:
+                xy.append([round(float(x), 2), round(float(y), 2)])
+    if len(xy) <= limit:
+        return xy
+    step = (len(xy) - 1) / (limit - 1)
+    return [xy[round(i * step)] for i in range(limit)]
+
+
+# ---------------------------------------------------------------------------
+# Parallax metric envelopes → one compact document per (event, team)
+# ---------------------------------------------------------------------------
+
+def _row_for(doc: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
+    key = str(row.get("match_key") or match_label(row))
+    rows = doc["_rows"]
+    if key not in rows:
+        rows[key] = {
+            "key": key,
+            "match": match_label(row),
+            "level": row.get("comp_level") or "qm",
+            "alliance": row.get("alliance"),
+            "station": row.get("station"),
+            "_order": (
+                {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}.get(str(row.get("comp_level")), 9),
+                int(_num(row.get("set_number")) or 0),
+                int(_num(row.get("match_number")) or 0),
+            ),
+        }
+    return rows[key]
+
+
+def _rank(doc: Dict[str, Any], metric: str, team: Dict[str, Any], env: Dict[str, Any]) -> None:
+    ranked = sum(1 for t in (env.get("teams") or {}).values() if isinstance(t, dict) and t.get("rank") is not None)
+    rank = team.get("rank") if isinstance(team.get("rank"), int) else None
+    # A push split by team carries only some teams; the rank itself bounds the field size.
+    doc["ranks"][metric] = {"rank": rank, "of": max(ranked, rank or 0)}
+
+
+def _cycles(doc, team, env):
+    s = doc["summary"]
+    s["cyclesPerMin"] = team.get("cycles_per_min")
+    s["cyclesTeleop"] = team.get("cycles_teleop_per_match")
+    s["cyclesAuto"] = team.get("cycles_auto_per_match")
+    s["cycleS"] = team.get("median_cycle_s")
+    s["cyclesCoverage"] = team.get("coverage")
+    _rank(doc, "cycles", team, env)
+    for row in team.get("matches") or []:
+        r = _row_for(doc, row)
+        r["cyclesTeleop"] = row.get("cycles_teleop")
+        r["cyclesAuto"] = row.get("cycles_auto")
+        r.setdefault("coverage", row.get("coverage"))
+
+
+def _movement(doc, team, env):
+    s = doc["summary"]
+    s["matches"] = team.get("n_matches")
+    s["counted"] = team.get("n_counted")
+    s["lowData"] = bool(team.get("low_data"))
+    s["coverage"] = team.get("coverage")
+    s["avgSpeed"] = team.get("avg_speed_mps")
+    s["movingFrac"] = team.get("moving_frac")
+    s["topSpeed"] = team.get("max_sustained_mps")
+    _rank(doc, "movement", team, env)
+    for row in team.get("matches") or []:
+        r = _row_for(doc, row)
+        r["coverage"] = row.get("coverage")  # whole-match coverage wins over teleop-only
+        r["counted"] = bool(row.get("counted"))
+        r["movingFrac"] = row.get("moving_frac")
+        r["avgSpeed"] = row.get("avg_speed_mps")
+
+
+def _defense(doc, team, env):
+    s = doc["summary"]
+    s["oppSideFrac"] = team.get("opp_side_frac")
+    s["oppSideS"] = team.get("opp_side_s_per_match")
+    s["matchesLong"] = team.get("matches_long")
+    _rank(doc, "defense", team, env)
+    for row in team.get("matches") or []:
+        r = _row_for(doc, row)
+        r["oppSideS"] = row.get("opp_side_s")
+        r.setdefault("coverage", row.get("coverage"))
+
+
+def _auto_paths(doc, team, env):
+    s = doc["summary"]
+    s["autoPaths"] = team.get("n_with_path")
+    clusters = [c for c in team.get("clusters") or [] if isinstance(c, dict)]
+    s["autoRoutines"] = len(clusters)
+    rows = {str(r.get("match_key")): r for r in team.get("matches") or [] if isinstance(r, dict)}
+    routines = []
+    for c in sorted(clusters, key=lambda c: -(c.get("count") or 0))[:4]:
+        # The representative run, or any member with a path if that row is missing.
+        candidates = [str(c.get("representative"))] + [str(m) for m in c.get("members") or []]
+        rep = next((rows[k] for k in candidates if k in rows and rows[k].get("points")), None)
+        routines.append({
+            "id": c.get("id"),
+            "count": c.get("count"),
+            "durationS": c.get("duration_s"),
+            "path": downsample(rep.get("points") if rep else []),
+        })
+    doc["routines"] = routines
+    field = (env.get("frame") or {}).get("field_m")
+    if isinstance(field, list) and len(field) == 2:
+        doc["field"] = field
+    for row in rows.values():
+        r = _row_for(doc, row)
+        r["autoCoverage"] = row.get("coverage")
+        r["routine"] = row.get("cluster")
+        r["startCheck"] = row.get("start_check")
+
+
+HANDLERS: Dict[str, Callable[[Dict[str, Any], Dict[str, Any], Dict[str, Any]], None]] = {
+    "cycles": _cycles,
+    "movement": _movement,
+    "defense": _defense,
+    "auto_paths": _auto_paths,
+}
+
+
+def build_ai_docs(event_key: str, envelopes: Iterable[Dict[str, Any]], log: Callable[[str], None] = lambda m: None) -> Dict[str, Dict[str, Any]]:
+    """One `ai-<event>-<team>` document per team from Parallax metric envelopes.
+
+    Unknown metrics, versions and schemas are skipped (and logged), as the
+    Parallax export guide asks importers to do.
+    """
+    docs: Dict[str, Dict[str, Any]] = {}
+    for env in envelopes:
+        if not isinstance(env, dict):
+            continue
+        metric, version = env.get("metric"), env.get("metric_version")
+        if (env.get("schema"), env.get("schema_version")) != ENVELOPE_SCHEMA:
+            log(f"skipping {metric}: envelope schema {env.get('schema')} v{env.get('schema_version')}")
+            continue
+        if METRICS.get(str(metric)) != version:
+            log(f"skipping {metric} v{version}: this agent reads {', '.join(f'{k} v{v}' for k, v in METRICS.items())}")
+            continue
+        for key, team in (env.get("teams") or {}).items():
+            if not isinstance(team, dict):
+                continue
+            number = str(team.get("team_number", key))
+            doc = docs.get(number)
+            if doc is None:
+                doc = docs[number] = {
+                    "_id": f"ai-{slug(event_key)}-{slug(number, 8)}",
+                    "type": "ai",
+                    "source": "parallax",
+                    "schema": 1,
+                    "event": event_key,
+                    "team": number,
+                    "generatedAt": None,
+                    "metrics": [],
+                    "summary": {},
+                    "ranks": {},
+                    "routines": [],
+                    "_rows": {},
+                }
+            generated = env.get("generated_at")
+            if generated and (doc["generatedAt"] is None or str(generated) > doc["generatedAt"]):
+                doc["generatedAt"] = str(generated)
+            doc["metrics"].append(metric)
+            HANDLERS[metric](doc, team, env)
+    out = {}
+    for doc in docs.values():
+        rows = sorted(doc.pop("_rows").values(), key=lambda r: r.pop("_order"))
+        doc["matches"] = rows
+        doc["metrics"] = sorted(set(doc["metrics"]))
+        out[doc["_id"]] = doc
+    return out
+
+
+def same_content(a: Optional[Dict[str, Any]], b: Dict[str, Any]) -> bool:
+    """True when a stored doc already says what b says (ignoring CouchDB and timestamp fields)."""
+    if a is None:
+        return False
+    skip = {"_id", "_rev", "updatedAt"}
+    strip = lambda d: {k: v for k, v in d.items() if k not in skip}
+    return json.dumps(strip(a), sort_keys=True) == json.dumps(strip(b), sort_keys=True)
+
+
+# ---------------------------------------------------------------------------
+# Parallax job status → the GPU doc's "parallax" block
+# ---------------------------------------------------------------------------
+
+def _team_number(value: Any) -> Optional[str]:
+    if isinstance(value, dict):
+        for key in ("team_number", "number", "team", "key", "team_key"):
+            if value.get(key) is not None:
+                return _team_number(value[key])
+        return None
+    text = str(value).strip().lower()
+    text = text[3:] if text.startswith("frc") else text
+    return str(int(text)) if text.isdigit() and int(text) > 0 else None
+
+
+def event_teams(event: Optional[dict]) -> List[str]:
+    """Every team at the event, from Parallax's team list or, failing that, the schedule's alliances."""
+    if not isinstance(event, dict):
+        return []
+    found = {t for t in (_team_number(x) for x in event.get("teams") or []) if t}
+    if not found:
+        for match in event.get("matches") or []:
+            alliances = match.get("alliances") if isinstance(match, dict) else None
+            for side in (alliances or {}).values() if isinstance(alliances, dict) else []:
+                keys = side.get("team_keys") if isinstance(side, dict) else side
+                found.update(t for t in (_team_number(k) for k in keys or [] if isinstance(keys, list)) if t)
+    return sorted(found, key=int)
+
+
+def parallax_summary(status: Optional[dict], active: Optional[dict], replays: Optional[list], event: Optional[dict]) -> Dict[str, Any]:
+    event_key = (status or {}).get("event_key")
+    out: Dict[str, Any] = {
+        "event": event_key,
+        "eventName": (status or {}).get("event_name"),
+        "job": None,
+        "analysed": 0,
+        "failed": 0,
+        "scheduled": None,
+        "avgMatchS": None,
+        "lastDoneAt": None,
+        "recent": [],
+        "teams": event_teams(event),
+    }
+    if active and active.get("job_id"):
+        out["job"] = {
+            "id": str(active.get("job_id")),
+            "status": active.get("status"),
+            "match": active.get("match_key"),
+            "progress": normalize_progress(active.get("progress")),
+            "message": (str(active.get("message"))[:160] if active.get("message") else None),
+            "startedAt": to_epoch_ms(active.get("started_at")),
+            "jevUsd": _num(active.get("jev_usd")),
+        }
+    mine = [r for r in replays or [] if isinstance(r, dict)
+            and (not event_key or str(r.get("match_key") or "").startswith(f"{event_key}_"))]
+    done = [r for r in mine if str(r.get("status", "")).lower() in DONE_STATUSES]
+    out["analysed"] = len({r.get("match_key") or r.get("id") for r in done})
+    out["failed"] = sum(1 for r in mine if str(r.get("status", "")).lower() in FAILED_STATUSES)
+    times = [t for t in (_num(r.get("processing_sec")) for r in done) if t]
+    if times:
+        recent = times[-10:] if len(times) > 10 else times
+        out["avgMatchS"] = round(sum(recent) / len(recent), 1)
+    stamped = sorted(mine, key=lambda r: to_epoch_ms(r.get("created_at")) or 0)
+    if done:
+        out["lastDoneAt"] = max((to_epoch_ms(r.get("created_at")) or 0) for r in done) or None
+    out["recent"] = [{
+        "match": r.get("match_key"),
+        "status": r.get("status"),
+        "seconds": _round(_num(r.get("processing_sec")), 0),
+        "at": to_epoch_ms(r.get("created_at")),
+    } for r in stamped[-8:]][::-1]
+    if event and isinstance(event.get("matches"), list):
+        quals = [m for m in event["matches"] if not isinstance(m, dict) or str(m.get("comp_level", "qm")) == "qm"]
+        out["scheduled"] = len(quals)
+    return out
+
+
+def trim_history(history: List[List[Any]], now_s: float, keep_s: int = HISTORY_S) -> List[List[Any]]:
+    return [h for h in history if isinstance(h, list) and h and _num(h[0]) is not None and h[0] >= now_s - keep_s]
+
+
+def detect_provider() -> Optional[str]:
+    env = os.environ
+    if env.get("RUNPOD_POD_ID"):
+        return "runpod"
+    if env.get("VAST_CONTAINERLABEL") or env.get("CONTAINER_ID") and os.path.exists("/.launch"):
+        return "vast"
+    return None
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------
+
+class HttpError(Exception):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+def http(method: str, url: str, body: Any = None, headers: Optional[Dict[str, str]] = None, timeout: float = 30.0) -> Tuple[int, Any]:
+    """(status, parsed JSON or None). Network failures raise HttpError(0, ...)."""
+    data = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+    req = urllib.request.Request(url, data=data, method=method)
+    # A custom User-Agent: Cloudflare blocks urllib's default one.
+    req.add_header("User-Agent", USER_AGENT)
+    req.add_header("Accept", "application/json")
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as res:
+            raw = res.read()
+            status = res.status
+    except urllib.error.HTTPError as e:
+        raw, status = e.read(), e.code
+    except (urllib.error.URLError, OSError) as e:
+        raise HttpError(0, f"can't reach {urllib.parse.urlsplit(url).netloc}: {getattr(e, 'reason', e)}") from None
+    try:
+        return status, json.loads(raw) if raw else None
+    except ValueError:
+        return status, None
+
+
+class Database:
+    """The team's CouchDB database: hosted (agent key → short-lived token) or direct."""
+
+    def __init__(self, key: Optional[str] = None, auth_url: str = DEFAULT_AUTH_URL,
+                 couch: Optional[str] = None, db: Optional[str] = None,
+                 user: Optional[str] = None, password: Optional[str] = None,
+                 request: Callable[..., Tuple[int, Any]] = http):
+        self.key, self.auth_url = key, auth_url.rstrip("/")
+        self.couch, self.db = (couch or "").rstrip("/"), db
+        self.basic = None
+        if user:
+            self.basic = "Basic " + base64.b64encode(f"{user}:{password or ''}".encode()).decode()
+        self.request = request
+        self.token: Optional[str] = None
+        self.token_expires = 0.0
+        self.team: Optional[str] = None
+        self.revs: Dict[str, str] = {}
+
+    def describe(self) -> str:
+        where = f"{self.couch}/{self.db}" if self.couch else "(not connected yet)"
+        return f"team {self.team} at {where}" if self.team else where
+
+    def _auth(self, force: bool = False) -> Dict[str, str]:
+        if not self.key:
+            return {"Authorization": self.basic} if self.basic else {}
+        if force or not self.token or time.time() > self.token_expires - 120:
+            status, res = self.request("POST", f"{self.auth_url}/agent/token", {"key": self.key})
+            if status != 200 or not isinstance(res, dict):
+                message = (res or {}).get("message") if isinstance(res, dict) else None
+                raise HttpError(status, message or f"the sign-in server refused the agent key (HTTP {status})")
+            self.token = res["accessToken"]
+            self.token_expires = res["expiresAt"] / 1000.0
+            self.couch, self.db, self.team = res["couchUrl"].rstrip("/"), res["db"], str(res.get("team") or "")
+        return {"Authorization": f"Bearer {self.token}"}
+
+    def _call(self, method: str, path: str, body: Any = None) -> Tuple[int, Any]:
+        headers = self._auth()
+        status, res = self.request(method, f"{self.couch}/{urllib.parse.quote(self.db or '', safe='')}{path}", body, headers)
+        if status == 401 and self.key:
+            status, res = self.request(method, f"{self.couch}/{urllib.parse.quote(self.db or '', safe='')}{path}", body, self._auth(force=True))
+        return status, res
+
+    def get(self, doc_id: str) -> Optional[Dict[str, Any]]:
+        status, res = self._call("GET", f"/{urllib.parse.quote(doc_id, safe='')}")
+        if status == 404:
+            return None
+        if status != 200:
+            raise HttpError(status, f"reading {doc_id} failed (HTTP {status}): {_reason(res)}")
+        self.revs[doc_id] = res.get("_rev", "")
+        return res
+
+    def by_prefix(self, prefix: str) -> Dict[str, Dict[str, Any]]:
+        q = urllib.parse.urlencode({
+            "startkey": json.dumps(prefix), "endkey": json.dumps(prefix + "￰"), "include_docs": "true",
+        })
+        status, res = self._call("GET", f"/_all_docs?{q}")
+        if status != 200:
+            raise HttpError(status, f"listing {prefix}* failed (HTTP {status}): {_reason(res)}")
+        docs = {}
+        for row in (res or {}).get("rows", []):
+            doc = row.get("doc")
+            if doc:
+                docs[doc["_id"]] = doc
+                self.revs[doc["_id"]] = doc.get("_rev", "")
+        return docs
+
+    def put(self, doc: Dict[str, Any]) -> None:
+        """Create or replace a document, fetching the current revision once on a conflict."""
+        doc_id = doc["_id"]
+        for attempt in range(2):
+            body = dict(doc)
+            if self.revs.get(doc_id):
+                body["_rev"] = self.revs[doc_id]
+            status, res = self._call("PUT", f"/{urllib.parse.quote(doc_id, safe='')}", body)
+            if status in (200, 201):
+                self.revs[doc_id] = res.get("rev", "")
+                return
+            if status == 409 and attempt == 0:
+                current = self.get(doc_id)
+                self.revs[doc_id] = (current or {}).get("_rev", "")
+                continue
+            raise HttpError(status, f"writing {doc_id} failed (HTTP {status}): {_reason(res)}")
+
+
+def _reason(res: Any) -> str:
+    if isinstance(res, dict):
+        return str(res.get("reason") or res.get("message") or res.get("error") or "")[:200]
+    return ""
+
+
+class Parallax:
+    def __init__(self, url: str, request: Callable[..., Tuple[int, Any]] = http):
+        self.url = url.rstrip("/")
+        self.request = request
+
+    def get(self, path: str, timeout: float = 120.0) -> Any:
+        status, res = self.request("GET", f"{self.url}{path}", None, None, timeout)
+        if status == 404:
+            return None
+        if status != 200:
+            raise HttpError(status, f"Parallax {path} answered HTTP {status}: {_reason(res)}")
+        return res
+
+
+# ---------------------------------------------------------------------------
+# Machine stats
+# ---------------------------------------------------------------------------
+
+def _read(path: str) -> Optional[str]:
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+class Machine:
+    def __init__(self, gpu_cmd: Optional[str] = None, disk_path: Optional[str] = None):
+        self.gpu_cmd = gpu_cmd
+        self.disk_path = disk_path or ("/workspace" if os.path.isdir("/workspace") else "/")
+        self.prev_cpu = cpu_times(_read("/proc/stat") or "")
+
+    def gpus(self) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        if self.gpu_cmd:
+            cmd = self.gpu_cmd.replace("$QUERY", GPU_QUERY)
+            argv, shell = cmd, True
+        elif shutil.which("nvidia-smi"):
+            argv, shell = ["nvidia-smi", f"--query-gpu={GPU_QUERY}", "--format=csv,noheader,nounits"], False
+        else:
+            return [], "nvidia-smi isn't installed on this machine"
+        try:
+            out = subprocess.run(argv, shell=shell, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return [], f"nvidia-smi failed: {e}"
+        gpus = parse_nvidia_smi(out.stdout)
+        if not gpus:
+            return [], (out.stderr.strip() or out.stdout.strip() or "nvidia-smi printed nothing")[:200]
+        return gpus, None
+
+    def stats(self) -> Dict[str, Any]:
+        cur = cpu_times(_read("/proc/stat") or "")
+        cpu = {"cores": os.cpu_count(), "util": cpu_percent(self.prev_cpu, cur), "load1": None}
+        self.prev_cpu = cur or self.prev_cpu
+        try:
+            cpu["load1"] = round(os.getloadavg()[0], 2)
+        except (OSError, AttributeError):
+            pass
+        mem = cgroup_memory(_read("/sys/fs/cgroup/memory.max"), _read("/sys/fs/cgroup/memory.current"))
+        limited = mem is not None
+        mem = mem or meminfo(_read("/proc/meminfo") or "")
+        memory = {"usedMb": mem[0], "totalMb": mem[1], "container": limited} if mem else None
+        disk = None
+        try:
+            du = shutil.disk_usage(self.disk_path)
+            disk = {"path": self.disk_path, "usedGb": round(du.used / 1e9, 1), "totalGb": round(du.total / 1e9, 1)}
+        except OSError:
+            pass
+        return {"cpu": cpu, "memory": memory, "disk": disk}
+
+
+# ---------------------------------------------------------------------------
+# The agent loop
+# ---------------------------------------------------------------------------
+
+class Agent:
+    def __init__(self, db: Database, parallax: Optional[Parallax], machine: Machine, name: str,
+                 cost_per_hour: Optional[float] = None, interval: float = 15.0,
+                 log: Callable[[str], None] = print, clock: Callable[[], float] = time.time):
+        self.db, self.parallax, self.machine = db, parallax, machine
+        self.name, self.cost_per_hour, self.interval = name, cost_per_hour, interval
+        self.log, self.clock = log, clock
+        self.doc_id = f"gpu-{slug(name)}"
+        self.started_at = int(clock() * 1000)
+        self.history: List[List[Any]] = []
+        self.loaded = False
+        self.import_sig: Any = None
+        self.last_import = 0.0
+        self.last_import_info: Optional[Dict[str, Any]] = None
+
+    def _load_history(self) -> None:
+        if self.loaded:
+            return
+        self.loaded = True
+        try:
+            old = self.db.get(self.doc_id)
+        except HttpError as e:
+            self.log(f"couldn't read the previous status ({e}); starting fresh")
+            return
+        if old and isinstance(old.get("history"), list):
+            self.history = trim_history(old["history"], self.clock())
+
+    def parallax_state(self) -> Tuple[Optional[Dict[str, Any]], Any]:
+        """(summary block, (status, replays)) or (error block, None)."""
+        if not self.parallax:
+            return None, None
+        try:
+            status = self.parallax.get("/api/status", timeout=10)
+            active = self.parallax.get("/api/job/active", timeout=10)
+            replays = self.parallax.get("/api/replays", timeout=20)
+            event = self.parallax.get("/api/event/current", timeout=20) if (status or {}).get("event_key") else None
+        except HttpError as e:
+            return {"url": self.parallax.url, "reachable": False, "error": str(e)}, None
+        block = {"url": self.parallax.url, "reachable": True, "error": None,
+                 **parallax_summary(status, active, replays, event)}
+        if self.last_import_info:
+            block["lastImport"] = self.last_import_info
+        return block, (status, replays)
+
+    def heartbeat(self) -> Tuple[Dict[str, Any], Any]:
+        self._load_history()
+        now = self.clock()
+        gpus, gpu_error = self.machine.gpus()
+        stats = self.machine.stats()
+        block, raw = self.parallax_state()
+        if gpus:
+            util = [g["util"] for g in gpus if g["util"] is not None]
+            self.history.append([
+                int(now),
+                round(sum(util) / len(util)) if util else None,
+                sum(g["memUsedMb"] or 0 for g in gpus),
+                max((g["tempC"] for g in gpus if g["tempC"] is not None), default=None),
+                sum(g["powerW"] or 0 for g in gpus) if any(g["powerW"] is not None for g in gpus) else None,
+                stats["cpu"]["util"],
+            ])
+        self.history = trim_history(self.history, now)
+        doc = {
+            "_id": self.doc_id,
+            "type": "gpu",
+            "source": "resonance-agent",
+            "agentVersion": VERSION,
+            "name": self.name,
+            "host": socket.gethostname(),
+            "provider": detect_provider(),
+            "updatedAt": int(now * 1000),
+            "startedAt": self.started_at,
+            "intervalS": self.interval,
+            "costPerHour": self.cost_per_hour,
+            "gpus": gpus,
+            "gpuError": gpu_error,
+            **stats,
+            "parallax": block,
+            "historyFields": ["t", "gpuUtil", "memUsedMb", "tempC", "powerW", "cpuUtil"],
+            "history": self.history,
+        }
+        self.db.put(doc)
+        return doc, raw
+
+    def import_results(self, raw: Any, force: bool = False) -> Optional[Dict[str, Any]]:
+        """Writes per-team AI summaries when Parallax has finished new matches."""
+        if not self.parallax or not raw:
+            return None
+        status, replays = raw
+        event = (status or {}).get("event_key")
+        if not event:
+            return None
+        done = [r for r in replays or [] if isinstance(r, dict)
+                and str(r.get("status", "")).lower() in DONE_STATUSES
+                and str(r.get("match_key") or "").startswith(f"{event}_")]
+        sig = (event, len(done), max((str(r.get("id")) + str(r.get("created_at")) for r in done), default=""))
+        now = self.clock()
+        if not force and sig == self.import_sig and now - self.last_import < IMPORT_EVERY_S:
+            return None
+        if not done:
+            self.import_sig, self.last_import = sig, now
+            return None
+        try:
+            available = self.parallax.get(f"/api/scouting/{urllib.parse.quote(event)}/metrics") or {}
+            keys = {str(m.get("key") or m.get("metric")) for m in available.get("metrics") or [] if isinstance(m, dict)}
+            envelopes = [self.parallax.get(f"/api/scouting/{urllib.parse.quote(event)}/metric/{k}", timeout=300)
+                         for k in METRICS if not keys or k in keys]
+            docs = build_ai_docs(event, [e for e in envelopes if e], self.log)
+            existing = self.db.by_prefix(f"ai-{slug(event)}-")
+            written = 0
+            for doc_id, doc in docs.items():
+                if same_content(existing.get(doc_id), doc):
+                    continue
+                doc["updatedAt"] = int(now * 1000)
+                self.db.put(doc)
+                written += 1
+            info = {"at": int(now * 1000), "event": event, "teams": len(docs), "written": written,
+                    "matches": len(done), "metrics": sorted({m for d in docs.values() for m in d["metrics"]}), "error": None}
+            self.log(f"results: {len(docs)} teams from {len(done)} matches, {written} updated")
+        except HttpError as e:
+            info = {"at": int(now * 1000), "event": event, "error": str(e)}
+            self.log(f"results import failed: {e}")
+            self.last_import_info = info
+            return info
+        self.import_sig, self.last_import, self.last_import_info = sig, now, info
+        return info
+
+    def run(self, once: bool = False, results: bool = True) -> bool:
+        """Loops forever; with `once`, sends one update and says whether it worked."""
+        failures = 0
+        while True:
+            started = self.clock()
+            try:
+                _, raw = self.heartbeat()
+                if failures:
+                    self.log("connected again")
+                failures = 0
+                if results and self.import_results(raw, force=once):
+                    self.heartbeat()  # show the import result right away
+            except HttpError as e:
+                failures += 1
+                if once or failures == 1 or failures % 20 == 0:
+                    self.log(f"couldn't update {self.db.describe()}: {e}")
+                if e.status in (401, 403) and self.db.key and failures in (1, 3):
+                    self.log("the agent key was refused; make a new one in Settings → Parallax")
+            if once:
+                return failures == 0
+            time.sleep(max(1.0, self.interval - (self.clock() - started)))
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="GPU status and Parallax results for Resonance Scouting.")
+    where = p.add_argument_group("where to write (pick one)")
+    where.add_argument("--key", default=os.environ.get("RESONANCE_AGENT_KEY"), help="agent key from Settings → Parallax (hosted site); or set RESONANCE_AGENT_KEY")
+    where.add_argument("--auth-url", default=os.environ.get("RESONANCE_AUTH_URL", DEFAULT_AUTH_URL), help=f"sign-in server (default {DEFAULT_AUTH_URL})")
+    where.add_argument("--couch", help="CouchDB URL of a self-hosted server, e.g. http://192.168.1.20:5984")
+    where.add_argument("--db", default="scouting", help="database on --couch (default scouting)")
+    where.add_argument("--user", help="CouchDB user for --couch, if it needs one")
+    where.add_argument("--password", default=os.environ.get("RESONANCE_COUCH_PASSWORD"), help="password for --user (or RESONANCE_COUCH_PASSWORD)")
+    p.add_argument("--parallax", default=DEFAULT_PARALLAX, help=f"Parallax server (default {DEFAULT_PARALLAX}); use http://localhost:8014 through `rp tunnel`")
+    p.add_argument("--no-parallax", action="store_true", help="GPU status only")
+    p.add_argument("--no-results", action="store_true", help="don't copy Parallax results, only report status")
+    p.add_argument("--name", default=os.environ.get("RESONANCE_AGENT_NAME") or socket.gethostname(), help="machine name on the dashboard (default: hostname)")
+    p.add_argument("--cost-per-hour", type=float, help="what the machine costs in $/hour, to show running cost")
+    p.add_argument("--gpu-cmd", help="command that prints nvidia-smi CSV, for a GPU on another machine ($QUERY is replaced with the field list)")
+    p.add_argument("--interval", type=float, default=15.0, help="seconds between updates (default 15)")
+    p.add_argument("--once", action="store_true", help="send one update and exit (a connection test)")
+    p.add_argument("--version", action="version", version=VERSION)
+    args = p.parse_args(argv)
+
+    if bool(args.key) == bool(args.couch):
+        p.error("give either --key (hosted) or --couch (self-hosted)")
+    db = Database(key=args.key, auth_url=args.auth_url, couch=args.couch, db=args.db, user=args.user, password=args.password)
+    parallax = None if args.no_parallax else Parallax(args.parallax)
+    agent = Agent(db, parallax, Machine(args.gpu_cmd), args.name, args.cost_per_hour, max(5.0, args.interval))
+    stamp = lambda m: print(f"{datetime.now().strftime('%H:%M:%S')} {m}", flush=True)
+    agent.log = stamp
+    stamp(f"resonance-agent {VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}"
+          + (f", Parallax at {parallax.url}" if parallax else ""))
+    try:
+        ok = agent.run(once=args.once, results=not args.no_results)
+    except KeyboardInterrupt:
+        stamp("stopped")
+        return 0
+    if ok:
+        stamp(f"sent one update to {db.describe()}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

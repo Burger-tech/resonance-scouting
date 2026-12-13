@@ -194,3 +194,176 @@ export function RatingChart({ points, title }: { points: RatingPoint[]; title: s
     </div>
   );
 }
+
+export interface TimePoint {
+  /** Epoch ms. */
+  t: number;
+  v: number | null;
+}
+
+const TH = 150;
+const TM = { top: 10, right: 14, bottom: 24, left: 42 };
+
+/** A clean axis maximum: 1, 2 or 5 × a power of ten at or above `v`. */
+export function niceMax(v: number): number {
+  if (!(v > 0)) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return ([1, 2, 2.5, 5, 10].find((m) => m * p >= v) ?? 10) * p;
+}
+
+/**
+ * One measure over a recent time window (the GPU page's small multiples).
+ * A 2px line with a 10% wash, the latest reading marked, and a crosshair +
+ * tooltip on hover or ← → keys. Gaps in the readings break the line.
+ */
+export function TimeChart({
+  title,
+  points,
+  start,
+  end,
+  format,
+  max,
+  color = "var(--series-auto)",
+  gapMs = 60_000,
+  endLabel = "now",
+}: {
+  title: string;
+  points: TimePoint[];
+  start: number;
+  end: number;
+  format: (v: number) => string;
+  /** Fixed axis maximum (e.g. 100 for percentages); otherwise fitted to the data. */
+  max?: number;
+  color?: string;
+  gapMs?: number;
+  /** Label for the right edge: "now" while live, a clock time once the source has gone quiet. */
+  endLabel?: string;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(320);
+  const [hover, setHover] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    setWidth(el.clientWidth);
+    const ro = new ResizeObserver(([entry]) => entry && setWidth(entry.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const data = points.filter((p) => p.t >= start && p.t <= end);
+  const values = data.map((p) => p.v).filter((v): v is number => v !== null);
+  const yMax = max ?? niceMax(Math.max(...values, 0) * 1.1);
+  const plotW = Math.max(40, width - TM.left - TM.right);
+  const plotH = TH - TM.top - TM.bottom;
+  const x = (t: number) => TM.left + ((t - start) / Math.max(1, end - start)) * plotW;
+  const y = (v: number) => TM.top + plotH - (Math.max(0, Math.min(yMax, v)) / yMax) * plotH;
+
+  // Line and wash, broken wherever a reading is missing or the agent went quiet.
+  let line = "";
+  let area = "";
+  let run: TimePoint[] = [];
+  const flush = () => {
+    if (run.length === 0) return;
+    line += run.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v!).toFixed(1)}`).join("");
+    const base = y(0).toFixed(1);
+    area +=
+      `M${x(run[0]!.t).toFixed(1)},${base}` +
+      run.map((p) => `L${x(p.t).toFixed(1)},${y(p.v!).toFixed(1)}`).join("") +
+      `L${x(run[run.length - 1]!.t).toFixed(1)},${base}Z`;
+    run = [];
+  };
+  data.forEach((p, i) => {
+    const prev = data[i - 1];
+    if (p.v === null || (prev && p.t - prev.t > gapMs)) flush();
+    if (p.v !== null) run.push(p);
+  });
+  flush();
+
+  const lastIdx = (() => {
+    for (let i = data.length - 1; i >= 0; i--) if (data[i]!.v !== null) return i;
+    return -1;
+  })();
+
+  const nearest = (clientX: number, rect: DOMRect) => {
+    if (data.length === 0) return null;
+    const t = start + ((clientX - rect.left - TM.left) / plotW) * (end - start);
+    let best = 0;
+    data.forEach((p, i) => {
+      if (Math.abs(p.t - t) < Math.abs(data[best]!.t - t)) best = i;
+    });
+    return best;
+  };
+  const onKey = (e: KeyboardEvent<SVGSVGElement>) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      setHover((h) => {
+        const cur = h ?? (e.key === "ArrowRight" ? -1 : data.length);
+        return data.length ? Math.max(0, Math.min(data.length - 1, cur + (e.key === "ArrowRight" ? 1 : -1))) : null;
+      });
+    } else if (e.key === "Escape") setHover(null);
+  };
+
+  const minutes = Math.round((end - start) / 60_000);
+  const ticks = [0, 1 / 3, 2 / 3, 1].map((f) => ({
+    t: start + f * (end - start),
+    label: f === 1 ? endLabel : `−${Math.round(minutes * (1 - f))} min`,
+  }));
+  const hp = hover !== null ? data[hover] : undefined;
+  const ttLeft = hp ? (x(hp.t) + 120 > width ? x(hp.t) - 122 : x(hp.t) + 10) : 0;
+  const clock = (t: number) =>
+    new Date(t).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+
+  return (
+    <div className="chart-card" ref={wrapRef}>
+      <svg
+        className="chart-svg"
+        width={width}
+        height={TH}
+        role="img"
+        aria-label={`${title}. Use left and right arrow keys to read each reading.`}
+        tabIndex={0}
+        onPointerMove={(e) => setHover(nearest(e.clientX, e.currentTarget.getBoundingClientRect()))}
+        onPointerLeave={() => setHover(null)}
+        onKeyDown={onKey}
+        onBlur={() => setHover(null)}
+      >
+        {[0, 0.5, 1].map((f) => (
+          <g key={f}>
+            <line x1={TM.left} x2={TM.left + plotW} y1={y(yMax * f)} y2={y(yMax * f)} stroke="var(--line)" strokeWidth={1} />
+            <text x={TM.left - 8} y={y(yMax * f) + 4} textAnchor="end">
+              {format(yMax * f)}
+            </text>
+          </g>
+        ))}
+        {ticks.map((tk, i) => (
+          <text key={tk.label} x={x(tk.t)} y={TH - 6} textAnchor={i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle"}>
+            {tk.label}
+          </text>
+        ))}
+        <path d={area} fill={color} opacity={0.1} />
+        <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+        {lastIdx >= 0 && <circle cx={x(data[lastIdx]!.t)} cy={y(data[lastIdx]!.v!)} r={4} fill={color} stroke="var(--card)" strokeWidth={2} />}
+        {hp && (
+          <g pointerEvents="none">
+            <line x1={x(hp.t)} x2={x(hp.t)} y1={TM.top} y2={TM.top + plotH} stroke="var(--muted)" strokeWidth={1} />
+            {hp.v !== null && <circle cx={x(hp.t)} cy={y(hp.v)} r={4} fill={color} stroke="var(--card)" strokeWidth={2} />}
+          </g>
+        )}
+      </svg>
+      {hp && (
+        <div className="chart-tooltip" style={{ left: ttLeft, top: 8, minWidth: 110 }} aria-live="polite">
+          <div className="tt-value">{hp.v === null ? "—" : format(hp.v)}</div>
+          <div className="tt-name" style={{ marginTop: 2 }}>
+            {clock(hp.t)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

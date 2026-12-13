@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoRoutines, PitFacts, type AiMetric } from "../components/ai";
 import { RatingChart } from "../components/charts";
 import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
-import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, SecondaryButton, Skeleton, StatusPill, Tiles } from "../components/ui";
+import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, SecondaryButton, Skeleton, StatusPill, TextAction, Tiles } from "../components/ui";
 import { href, navigate } from "../lib/router";
 import {
   formatAverage,
@@ -14,11 +15,25 @@ import {
   type TeamRow,
   type TeamSortKey,
 } from "../lib/stats";
+import { currentAi, latestPits, pitSummary } from "../lib/teamdocs";
+import type { AiStats, MatchScoutingMode, PitReport } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 
-export function Teams({ feed, teams, team, now }: { feed: ReportFeed; teams: TeamRow[]; team?: string; now: number }) {
-  if (team !== undefined) return <TeamDetail feed={feed} teams={teams} team={team} now={now} />;
-  return <TeamTable feed={feed} teams={teams} />;
+export function Teams({
+  feed,
+  teams,
+  team,
+  now,
+  mode = "both",
+}: {
+  feed: ReportFeed;
+  teams: TeamRow[];
+  team?: string;
+  now: number;
+  mode?: MatchScoutingMode;
+}) {
+  if (team !== undefined) return <TeamDetail feed={feed} teams={teams} team={team} now={now} mode={mode} />;
+  return <TeamTable feed={feed} teams={teams} mode={mode} />;
 }
 
 const columns: { key: TeamSortKey; label: string; num?: boolean; hideSm?: boolean; series?: "auto" | "teleop"; title?: string }[] = [
@@ -43,7 +58,27 @@ const firstDir: Record<TeamSortKey, "asc" | "desc"> = {
   flagged: "desc",
 };
 
-function TeamTable({ feed, teams }: { feed: ReportFeed; teams: TeamRow[] }) {
+function TeamTable({ feed, teams, mode }: { feed: ReportFeed; teams: TeamRow[]; mode: MatchScoutingMode }) {
+  const ai = useMemo(() => currentAi(feed.ai), [feed.ai]);
+  const [picked, setPicked] = useState<"people" | "ai" | null>(null);
+  const hasAi = ai.byTeam.size > 0;
+  // AI first when the team lets Parallax do match scouting, or when it's all there is.
+  const view = !hasAi ? "people" : (picked ?? (mode === "ai" || teams.length === 0 ? "ai" : "people"));
+  const toggle = hasAi ? (
+    <div className="seg" role="group" aria-label="Board">
+      <button type="button" aria-pressed={view === "people"} onClick={() => setPicked("people")}>
+        People
+      </button>
+      <button type="button" aria-pressed={view === "ai"} onClick={() => setPicked("ai")}>
+        AI
+      </button>
+    </div>
+  ) : undefined;
+  if (view === "ai") return <AiBoard feed={feed} ai={[...ai.byTeam.values()]} event={ai.event} toggle={toggle} />;
+  return <PeopleBoard feed={feed} teams={teams} toggle={toggle} />;
+}
+
+function PeopleBoard({ feed, teams, toggle }: { feed: ReportFeed; teams: TeamRow[]; toggle?: ReactNode }) {
   const [query, setQuery] = useState("");
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [minReports, setMinReports] = useState(false);
@@ -69,6 +104,7 @@ function TeamTable({ feed, teams }: { feed: ReportFeed; teams: TeamRow[] }) {
             ? `${pluralize(teams.length, "team")} ranked by composite: (avg auto × 0.75 + avg teleop) ÷ 2, the same formula the tablets use.`
             : "Loading reports…"
         }
+        trailing={toggle}
       />
       <div className="toolbar">
         <Filter value={query} onChange={setQuery} placeholder="Filter by team number" />
@@ -147,7 +183,141 @@ function TeamTable({ feed, teams }: { feed: ReportFeed; teams: TeamRow[] }) {
   );
 }
 
-function TeamDetail({ feed, teams, team, now }: { feed: ReportFeed; teams: TeamRow[]; team: string; now: number }) {
+const SMALL_HIDDEN = new Set<string>(["cycleS", "movingFrac", "autoRoutines", "coverage", "cyclesAuto"]);
+
+/** The board built from Parallax's numbers instead of scouts' ratings. */
+function AiBoard({ feed, ai, event, toggle }: { feed: ReportFeed; ai: AiStats[]; event: string | null; toggle?: ReactNode }) {
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<{ key: AiMetric["key"] | "team"; dir: "asc" | "desc" }>({ key: "cyclesTeleop", dir: "desc" });
+  const metrics = useMemo(() => AI_METRICS.filter((m) => ai.some((a) => aiValue(a, m.key) !== null)), [ai]);
+  const rows = useMemo(() => {
+    const q = query.trim();
+    const value = (a: AiStats) => (sort.key === "team" ? Number(a.team) : aiValue(a, sort.key));
+    return ai
+      .filter((a) => !q || a.team.includes(q))
+      .sort((a, b) => {
+        const va = value(a);
+        const vb = value(b);
+        if (va === null || vb === null) return va === vb ? Number(a.team) - Number(b.team) : va === null ? 1 : -1;
+        return (sort.dir === "asc" ? va - vb : vb - va) || Number(a.team) - Number(b.team);
+      });
+  }, [ai, query, sort]);
+  const sortedBy = sort.key === "team" ? "team number" : (AI_METRICS.find((m) => m.key === sort.key)?.label.toLowerCase() ?? "");
+  const toggleSort = (key: AiMetric["key"] | "team", better: "high" | "low") =>
+    setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "team" || better === "low" ? "asc" : "desc" }));
+  const header = (key: AiMetric["key"] | "team", label: string, better: "high" | "low", extra = "", title?: string) => {
+    const active = sort.key === key;
+    return (
+      <th key={key} className={extra} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined} title={title}>
+        <button type="button" className="sort-btn" onClick={() => toggleSort(key, better)}>
+          {label}
+          <span className="sort-arrow" aria-hidden="true">
+            {active ? (sort.dir === "asc" ? "▲" : "▼") : ""}
+          </span>
+        </button>
+      </th>
+    );
+  };
+
+  return (
+    <div className="page">
+      <PageHeading
+        title="Teams"
+        subtitle={`${pluralize(ai.length, "team")} from Parallax${event ? ` at ${event}` : ""}, sorted by ${sortedBy}. Click a heading to sort.`}
+        trailing={toggle}
+      />
+      <div className="toolbar">
+        <Filter value={query} onChange={setQuery} placeholder="Filter by team number" />
+        <span className="toolbar-spacer" />
+        <span className="t-body-sm c-muted">{rows.length === ai.length ? pluralize(ai.length, "team") : `${rows.length} of ${ai.length} teams`}</span>
+      </div>
+      {!feed.loaded ? (
+        <Skeleton height={360} />
+      ) : rows.length === 0 ? (
+        <EmptyStateCard title="No teams match" body="Clear the filter to see every team." />
+      ) : (
+        <Card flush>
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  {header("team", "Team", "low")}
+                  <th className="num hide-sm">Matches</th>
+                  {metrics.map((m) => header(m.key, m.short, m.better, `num ${SMALL_HIDDEN.has(m.key) ? "hide-sm" : ""}`, `${m.label}: ${m.hint}`))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((a, i) => (
+                  <tr key={a.team} className="clickable" onClick={() => navigate({ name: "teams", team: a.team })}>
+                    <td>
+                      <span className={`rank tabular ${i < 3 && sort.key !== "team" ? "top" : ""}`}>{String(i + 1).padStart(2, "0")}</span>
+                    </td>
+                    <td>
+                      <a className="team-num" href={href({ name: "teams", team: a.team })} onClick={(e) => e.stopPropagation()}>
+                        {a.team}
+                      </a>
+                      {a.summary.lowData && (
+                        <span className="t-body-sm c-muted" title="Few matches tracked well enough to count">
+                          {" "}
+                          · few matches
+                        </span>
+                      )}
+                    </td>
+                    <td className="num hide-sm c-muted">{aiValue(a, "matches") ?? a.matches.length}</td>
+                    {metrics.map((m) => {
+                      const v = aiValue(a, m.key);
+                      return (
+                        <td key={m.key} className={`num ${SMALL_HIDDEN.has(m.key) ? "hide-sm" : ""} ${sort.key === m.key ? "" : "c-silver"}`}>
+                          {v === null ? "—" : m.format(v)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/** Parallax's view of one team: numbers, auto paths and each analysed match. */
+function AiSection({ ai }: { ai: AiStats }) {
+  return (
+    <>
+      <div className="grid-2-even">
+        <Card title="AI match stats" subtitle={`From Parallax at ${ai.event}`}>
+          <AiFacts ai={ai} />
+        </Card>
+        <Card title="Auto routines" subtitle="Each distinct path, from the team's own alliance wall (left)">
+          <AutoRoutines ai={ai} />
+        </Card>
+      </div>
+      <Card title="AI match by match" subtitle="Greyed rows had too little tracking to count toward averages">
+        <AiMatchTable ai={ai} />
+      </Card>
+    </>
+  );
+}
+
+function PitCard({ pit, team, now }: { pit: PitReport | undefined; team: string; now: number }) {
+  return (
+    <Card
+      title="Pit report"
+      subtitle={pit ? pitSummary(pit) || undefined : undefined}
+      action={<TextAction href={href({ name: "pit", team })}>{pit ? "Update →" : "Scout →"}</TextAction>}
+    >
+      {pit ? <PitFacts pit={pit} now={now} /> : <div className="empty-note">Nobody has visited this team's pit yet.</div>}
+    </Card>
+  );
+}
+
+function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams: TeamRow[]; team: string; now: number; mode: MatchScoutingMode }) {
+  const ai = useMemo(() => currentAi(feed.ai).byTeam.get(team), [feed.ai, team]);
+  const pit = useMemo(() => latestPits(feed.pits).get(team), [feed.pits, team]);
   const idx = teams.findIndex((t) => t.robotNumber === team);
   const t = teams[idx];
   const prev = idx > 0 ? teams[idx - 1] : undefined;
@@ -174,13 +344,28 @@ function TeamDetail({ feed, teams, team, now }: { feed: ReportFeed; teams: TeamR
   );
 
   if (!t) {
+    const known = !!ai || !!pit;
     return (
       <div className="page">
-        <PageHeading title={`Team ${team}`} crumbs={crumbs} />
-        {feed.loaded ? (
+        <PageHeading
+          title={`Team ${team}`}
+          crumbs={crumbs}
+          subtitle={known ? "No match reports from scouts yet." : undefined}
+          trailing={
+            <SecondaryButton small href={href({ name: "pit", team })}>
+              <Icon name="build" size={14} /> Pit report
+            </SecondaryButton>
+          }
+        />
+        {!feed.loaded ? (
+          <Skeleton height={300} />
+        ) : !known ? (
           <EmptyStateCard title="No reports for this team" body="Nobody has scouted this robot yet." />
         ) : (
-          <Skeleton height={300} />
+          <>
+            {ai && <AiSection ai={ai} />}
+            <PitCard pit={pit} team={team} now={now} />
+          </>
         )}
       </div>
     );
@@ -240,6 +425,8 @@ function TeamDetail({ feed, teams, team, now }: { feed: ReportFeed; teams: TeamR
         ]}
       />
 
+      {ai && mode === "ai" && <AiSection ai={ai} />}
+
       <Card title="Ratings by match" subtitle="Hover or focus the chart and use ← → to read each match.">
         <div className="card-body">
           <RatingChart
@@ -260,6 +447,7 @@ function TeamDetail({ feed, teams, team, now }: { feed: ReportFeed; teams: TeamR
           <ReportsTable reports={t.matches} lead="match" now={now} />
         </Card>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <PitCard pit={pit} team={t.robotNumber} now={now} />
           <Card title="Scout notes" subtitle={notes.length ? `${pluralize(notes.length, "note")}, newest first` : undefined}>
             {notes.length === 0 ? (
               <div className="empty-note">No notes yet.</div>
@@ -289,6 +477,8 @@ function TeamDetail({ feed, teams, team, now }: { feed: ReportFeed; teams: TeamR
           </Card>
         </div>
       </div>
+
+      {ai && mode !== "ai" && <AiSection ai={ai} />}
     </div>
   );
 }

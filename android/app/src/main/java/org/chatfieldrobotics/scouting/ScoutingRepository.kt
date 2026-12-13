@@ -7,14 +7,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.chatfieldrobotics.scouting.data.PitReport
+import org.chatfieldrobotics.scouting.data.PitStore
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import java.io.File
 
 /**
  * Process-wide cache for data that is otherwise re-read from flash on every
- * screen visit: this tablet's reports merged with the team's reports pulled by
- * SyncEngine. The tablet's own files remain the source of truth.
+ * screen visit: this tablet's reports merged with the team's reports that
+ * SyncEngine holds in memory. The tablet's own files remain the source of truth
+ * and are the only reports kept on it.
  */
 object ScoutingRepository {
     private val registryLock = Mutex()
@@ -25,6 +28,9 @@ object ScoutingRepository {
 
     @Volatile
     private var matches: List<MatchData>? = null
+
+    @Volatile
+    private var pits: List<PitReport>? = null
 
     fun registrySnapshot(): Map<String, MatchSchedule>? = registry
 
@@ -47,9 +53,28 @@ object ScoutingRepository {
         return matchesLock.withLock {
             if (!forceRefresh) matches?.let { return@withLock it }
             withContext(Dispatchers.IO) {
-                Reports.merge(loadAllMatchesLocally(context), SyncEngine.remoteReports(context)).also { matches = it }
+                Reports.merge(loadAllMatchesLocally(context), SyncEngine.remoteReports()).also { matches = it }
             }
         }
+    }
+
+    fun pitsSnapshot(): List<PitReport>? = pits
+
+    /** This tablet's pit reports plus the team's, newest copy of each document. */
+    suspend fun loadPits(context: Context): List<PitReport> {
+        pits?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val byId = LinkedHashMap<String, PitReport>()
+            SyncEngine.remotePits().forEach { byId[it.id] = it }
+            PitStore.loadAll(context).forEach { byId[it.id] = it }
+            byId.values.sortedByDescending { it.timestamp }.also { pits = it }
+        }
+    }
+
+    @Synchronized
+    fun onPitSaved(report: PitReport) {
+        pits?.let { current -> pits = (listOf(report) + current.filter { it.id != report.id }) }
+        SyncEngine.requestSync()
     }
 
     @Synchronized
@@ -61,6 +86,7 @@ object ScoutingRepository {
     @Synchronized
     fun invalidateMatches() {
         matches = null
+        pits = null
     }
 
     @Synchronized

@@ -11,6 +11,7 @@ import {
   validate,
   type KeyValueStore,
   type MatchDoc,
+  type OutboxDoc,
   type OutboxEntry,
 } from "./scout";
 import { NORMAL_STATUS } from "./types";
@@ -77,7 +78,7 @@ describe("outbox", () => {
   });
 
   it("sends only the current target's reports", async () => {
-    const put: MatchDoc[] = [];
+    const put: OutboxDoc[] = [];
     const r = await flushOutbox([a, other, b], "db-a", async (d) => void put.push(d));
     expect(put.map((d) => d._id)).toEqual([a.doc._id, b.doc._id]);
     expect(r.left).toEqual([other]);

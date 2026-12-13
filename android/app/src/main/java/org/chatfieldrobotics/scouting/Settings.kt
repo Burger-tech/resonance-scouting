@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -192,6 +193,7 @@ private fun ConnectionCard(connection: Connection, sync: SyncStatus, onChangeSer
     val scope = rememberCoroutineScope()
     var confirmSignOut by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
+    val mode by SyncEngine.mode.collectAsState()
     val (label, color) = syncLabel(sync)
 
     BrandCard {
@@ -233,7 +235,9 @@ private fun ConnectionCard(connection: Connection, sync: SyncStatus, onChangeSer
             Divider()
             SettingRow("Last sync", sync.lastSync?.let { DateUtils.getRelativeTimeSpanString(it).toString() } ?: "Not yet")
             Divider()
-            SettingRow("Team reports on this tablet", sync.teamReports.toString())
+            SettingRow("Teammates' reports (viewed, not stored)", sync.teamReports.toString())
+            Divider()
+            SettingRow("Match scouting", mode.label)
         }
         Divider()
         SettingRow("Waiting to upload", if (sync.pending == 0) "None" else sync.pending.toString(), if (sync.pending > 0) ResonanceWarning else ResonanceText)

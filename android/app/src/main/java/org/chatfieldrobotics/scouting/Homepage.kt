@@ -46,6 +46,8 @@ import org.chatfieldrobotics.scouting.ui.BrandTextField
 import org.chatfieldrobotics.scouting.ui.PageHeading
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import org.chatfieldrobotics.scouting.ui.ScoutingBackdrop
+import org.chatfieldrobotics.scouting.data.AiStats
+import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.ui.ScoutingRoutes
 import org.chatfieldrobotics.scouting.ui.syncLabel
@@ -75,6 +77,9 @@ val Context.dataStore by preferencesDataStore(name = "settings")
 val SCOUTER_NAME = stringPreferencesKey("scouter_name")
 val TEAM_NUMBER = stringPreferencesKey("team_number")
 
+/** The team's match scouting mode, cached from the team settings document. */
+val MATCH_SCOUTING_MODE = stringPreferencesKey("match_scouting_mode")
+
 @Composable
 fun Homepage(navController: NavController) {
     val context = LocalContext.current
@@ -89,6 +94,8 @@ fun Homepage(navController: NavController) {
     var station by remember { mutableStateOf<String?>(null) }
 
     val revision by SyncEngine.revision.collectAsState()
+    val mode by SyncEngine.mode.collectAsState()
+    var pitData by remember { mutableStateOf<PitData?>(null) }
 
     LaunchedEffect(Unit) {
         val preferences = context.dataStore.data.first()
@@ -106,6 +113,7 @@ fun Homepage(navController: NavController) {
         // Cached in memory; SyncEngine clears the cache when the team's data changes.
         matches = ScoutingRepository.loadMatches(context)
         loaded = true
+        pitData = loadPitData(context)
     }
 
     val filteredMatches = remember(matches, query) {
@@ -128,6 +136,12 @@ fun Homepage(navController: NavController) {
         matches.map { it.matchNumber.trim() }.filter { it.isNotEmpty() }.distinct().size
     }
     val nextMatch = remember(matches, registry, scoutName) { suggestNextMatch(matches, scoutName, registry) }
+    // When Parallax scouts the matches, its numbers lead the board.
+    val aiBoard = remember(pitData, mode) {
+        if (mode != MatchScoutingMode.AI) emptyList()
+        else pitData?.ai?.values.orEmpty().sortedWith(compareByDescending<AiStats> { it["cyclesTeleop"] ?: -1.0 }.thenBy { it.team.toIntOrNull() ?: Int.MAX_VALUE })
+    }
+    val filteredAi = remember(aiBoard, query) { query.trim().let { q -> if (q.isEmpty()) aiBoard else aiBoard.filter { it.team.contains(q) } } }
     val searchTrailing = if (query.isBlank()) {
         pluralize(matches.size, "report")
     } else {
@@ -140,6 +154,7 @@ fun Homepage(navController: NavController) {
                 title = "Overview",
                 subtitle = when {
                     !loaded -> "Reading match reports."
+                    matches.isEmpty() && mode == MatchScoutingMode.AI -> "Parallax scouts the matches; pit reports come from this tablet."
                     matches.isEmpty() -> "No reports yet. Scout a match to get started."
                     else -> "${pluralize(matchCount, "match")} covered · ${pluralize(allStats.size, "team")} · ${pluralize(matches.size, "report")} from the whole team."
                 },
@@ -150,24 +165,35 @@ fun Homepage(navController: NavController) {
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val wide = maxWidth >= 900.dp
                 val next = @Composable { modifier: Modifier ->
-                    NextUpPanel(
-                        matchNumber = nextMatch,
-                        station = station,
-                        robot = robotAt(registry[nextMatch], station),
-                        hasSchedule = registry.isNotEmpty(),
-                        scoutName = scoutName,
-                        teamNumber = teamNumber,
-                        onScout = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
-                        onChangeScout = { navController.navigate(ScoutingRoutes.SETTINGS) },
-                        modifier = modifier,
-                    )
+                    if (mode == MatchScoutingMode.AI) {
+                        PitNextPanel(
+                            data = pitData,
+                            scoutName = scoutName,
+                            onOpenPits = { navController.navigateTopLevel(ScoutingRoutes.PIT) },
+                            onScoutMatch = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
+                            modifier = modifier,
+                        )
+                    } else {
+                        NextUpPanel(
+                            matchNumber = nextMatch,
+                            station = station,
+                            robot = robotAt(registry[nextMatch], station),
+                            hasSchedule = registry.isNotEmpty(),
+                            scoutName = scoutName,
+                            teamNumber = teamNumber,
+                            onScout = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
+                            onChangeScout = { navController.navigate(ScoutingRoutes.SETTINGS) },
+                            modifier = modifier,
+                        )
+                    }
                 }
                 val event = @Composable { modifier: Modifier ->
                     EventPanel(
                         reportCount = matches.size,
                         teamCount = allStats.size,
                         matchCount = matchCount,
-                        topTeam = allStats.firstOrNull()?.robotNumber ?: "—",
+                        topTeam = (aiBoard.firstOrNull()?.team ?: allStats.firstOrNull()?.robotNumber) ?: "—",
+                        leaderLabel = if (aiBoard.isNotEmpty()) "Most cycles" else "Leader",
                         modifier = modifier,
                     )
                 }
@@ -195,6 +221,25 @@ fun Homepage(navController: NavController) {
 
             Spacer(Modifier.height(14.dp))
 
+            val board = @Composable { modifier: Modifier ->
+                if (aiBoard.isNotEmpty()) {
+                    AiBoardPanel(
+                        ai = filteredAi,
+                        query = query,
+                        onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
+                        modifier = modifier,
+                    )
+                } else {
+                    TeamBoardPanel(
+                        stats = filteredStats,
+                        query = query,
+                        loaded = loaded,
+                        onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
+                        modifier = modifier,
+                    )
+                }
+            }
+
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val wide = maxWidth >= 980.dp
                 if (wide) {
@@ -203,13 +248,7 @@ fun Homepage(navController: NavController) {
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
-                        TeamBoardPanel(
-                            stats = filteredStats,
-                            query = query,
-                            loaded = loaded,
-                            onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
-                            modifier = Modifier.weight(1.42f),
-                        )
+                        board(Modifier.weight(1.42f))
                         RecentReportsPanel(
                             matches = filteredMatches,
                             query = query,
@@ -219,12 +258,7 @@ fun Homepage(navController: NavController) {
                     }
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        TeamBoardPanel(
-                            stats = filteredStats,
-                            query = query,
-                            loaded = loaded,
-                            onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
-                        )
+                        board(Modifier)
                         RecentReportsPanel(
                             matches = filteredMatches,
                             query = query,
@@ -236,6 +270,54 @@ fun Homepage(navController: NavController) {
 
             Spacer(Modifier.height(18.dp))
         }
+    }
+}
+
+/** When Parallax scouts matches, people's next job is the pits. */
+@Composable
+private fun PitNextPanel(
+    data: PitData?,
+    scoutName: String,
+    onOpenPits: () -> Unit,
+    onScoutMatch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val total = data?.checklist?.size ?: 0
+    val visited = data?.let { d -> d.checklist.count { it in d.pits } } ?: 0
+    val nextTeam = data?.checklist?.firstOrNull { it !in data.pits }
+    BrandCard(modifier = modifier) {
+        SectionHeading(
+            title = "Pit scouting",
+            subtitle = if (scoutName.isBlank()) "Parallax scouts the matches. Add your name in Settings." else "Parallax scouts the matches; $scoutName takes the pits.",
+        )
+        Spacer(Modifier.height(16.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            NextUpValue(label = "Visited", value = if (total > 0) "$visited/$total" else "$visited", modifier = Modifier.weight(1f))
+            NextUpValue(label = "Next team", value = nextTeam ?: "—", modifier = Modifier.weight(1f))
+        }
+        if (total > 0) {
+            Spacer(Modifier.height(10.dp))
+            ProgressTrack(visited, total)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = when {
+                data == null -> "Reading the team list."
+                total == 0 -> "No team list yet. It fills in from Parallax or the match schedule."
+                nextTeam == null -> "Every team on the list has a pit report."
+                else -> "${pluralize(total - visited, "team")} still to visit."
+            },
+            color = ResonanceMuted,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Spacer(Modifier.height(16.dp))
+        PrimaryButton(
+            text = if (nextTeam != null) "Pit checklist" else "Open pit scouting",
+            onClick = onOpenPits,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(6.dp))
+        TextAction(text = "Scout a match by hand", onClick = onScoutMatch, color = ResonanceSilver)
     }
 }
 
@@ -316,6 +398,7 @@ private fun EventPanel(
     teamCount: Int,
     matchCount: Int,
     topTeam: String,
+    leaderLabel: String,
     modifier: Modifier = Modifier,
 ) {
     BrandCard(modifier = modifier) {
@@ -326,7 +409,7 @@ private fun EventPanel(
                 StatItem("Reports", reportCount.toString()),
                 StatItem("Teams", teamCount.toString()),
                 StatItem("Matches", matchCount.toString()),
-                StatItem("Leader", topTeam),
+                StatItem(leaderLabel, topTeam),
             ),
         )
     }
@@ -384,6 +467,95 @@ private fun TeamBoardPanel(
                         if (index < minOf(stats.size, 6) - 1) {
                             Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The board's top six by Parallax's teleop cycles, for teams that let the AI scout matches. */
+@Composable
+private fun AiBoardPanel(
+    ai: List<AiStats>,
+    query: String,
+    onOpenTeamBoard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BrandCard(modifier = modifier, contentPadding = 0.dp) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionHeading(
+                title = "Team board",
+                subtitle = if (query.isNotBlank()) "Parallax numbers for this search." else "From Parallax, by teleop scoring cycles per match.",
+                modifier = Modifier.weight(1f),
+            )
+            TextAction(text = "View all", onClick = onOpenTeamBoard)
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
+        if (ai.isEmpty()) {
+            Text(
+                text = "No teams match this search.",
+                color = ResonanceMuted,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 22.dp),
+            )
+        } else {
+            BoxWithConstraints {
+                val wide = maxWidth >= 620.dp
+                val metric = AI_METRICS.associateBy { it.key }
+                Column {
+                    if (wide) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TeamBoardLabel("#", Modifier.width(38.dp))
+                            TeamBoardLabel("Team", Modifier.weight(1f))
+                            TeamBoardLabel("Auto", Modifier.width(64.dp))
+                            TeamBoardLabel("Speed", Modifier.width(84.dp))
+                            TeamBoardLabel("Teleop", Modifier.width(64.dp))
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
+                    }
+                    val shown = ai.take(6)
+                    shown.forEachIndexed { index, a ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(role = Role.Button, onClick = onOpenTeamBoard)
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = (index + 1).toString().padStart(2, '0'),
+                                color = if (index == 0) ResonanceText else ResonanceMuted,
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.width(38.dp),
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(text = a.team, color = ResonanceText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                if (!wide) {
+                                    Text(text = aiSummaryLine(a), color = ResonanceMuted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                } else if (a.lowData) {
+                                    Text(text = "Few matches tracked", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            val teleop = a["cyclesTeleop"]?.let(metric.getValue("cyclesTeleop").format) ?: "—"
+                            if (wide) {
+                                Text(a["cyclesAuto"]?.let(metric.getValue("cyclesAuto").format) ?: "—", color = ResonanceSilver, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(64.dp))
+                                Text(a["avgSpeed"]?.let(metric.getValue("avgSpeed").format) ?: "—", color = ResonanceSilver, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(84.dp))
+                                Text(teleop, color = ResonanceText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.width(64.dp))
+                            } else {
+                                Spacer(Modifier.width(12.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(teleop, color = ResonanceText, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                    Text("cycles", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        if (index < shown.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
                     }
                 }
             }

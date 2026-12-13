@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { AgentKeys, ModeCard } from "../components/parallax";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
 import { serverUrl } from "../lib/couch";
 import {
@@ -12,6 +13,7 @@ import {
 } from "../lib/session";
 import { formatReportTime, pluralize } from "../lib/stats";
 import { useNow } from "../lib/useNow";
+import type { MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 import { feedPill } from "./feedPill";
 
@@ -44,15 +46,21 @@ export function Account({
   me,
   feed,
   couchUrl,
+  authUrl,
   onSignOut,
+  onSaveMode,
 }: {
   session: Session;
   me: TeamMe;
   feed: ReportFeed;
   couchUrl: string;
+  authUrl: string;
   onSignOut: () => void;
+  /** Saves who scouts matches into the team settings document. */
+  onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
 }) {
   const admin = me.team.role === "admin";
+  const now = useNow();
   const roster = useRoster(session, me.team.number);
   const alone = roster.data?.members.length === 1;
 
@@ -68,7 +76,9 @@ export function Account({
         <Requests session={session} team={me.team.number} requests={roster.data.requests} onChange={roster.reload} />
       )}
       <Members session={session} me={me} roster={roster} />
+      <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
       <Tablets session={session} me={me} couchUrl={couchUrl} />
+      <AgentKeys session={session} team={me.team.number} admin={admin} authUrl={authUrl} now={now} />
       <Profile session={session} me={me} />
       {admin && alone && <DeleteTeam session={session} team={me.team.number} />}
     </div>

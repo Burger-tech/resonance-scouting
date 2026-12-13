@@ -19,14 +19,14 @@ import type { Outbox } from "../lib/useOutbox";
 import type { ReportFeed } from "../lib/useReports";
 
 const NAME_KEY = "resonance.scoutName";
-const loadName = () => {
+export const loadName = () => {
   try {
     return localStorage.getItem(NAME_KEY) ?? "";
   } catch {
     return "";
   }
 };
-const storeName = (name: string) => {
+export const storeName = (name: string) => {
   try {
     localStorage.setItem(NAME_KEY, name);
   } catch {
@@ -96,7 +96,9 @@ export function Scout({
     const pendingIds = new Set(outbox.pending.map((d) => d._id));
     const synced = feed.reports.filter((r) => r.scouterName === name && !pendingIds.has(r.id));
     const rows: (MatchReport & { waiting?: boolean })[] = [
-      ...outbox.pending.filter((d) => d.scouterName === name).map((d) => ({ ...d, id: d._id, waiting: true })),
+      ...outbox.pending
+        .filter((d): d is MatchDoc => d.type === "match" && d.scouterName === name)
+        .map((d) => ({ ...d, id: d._id, waiting: true })),
       ...synced,
     ];
     return rows.sort((a, b) => b.timestamp - a.timestamp).slice(0, 8);
@@ -344,7 +346,7 @@ export function Scout({
   );
 }
 
-function BigInput({
+export function BigInput({
   id,
   label,
   value,

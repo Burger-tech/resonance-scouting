@@ -221,6 +221,90 @@ describe("teams", () => {
   });
 });
 
+describe("agent keys", () => {
+  async function adminOf(team: number) {
+    const ada = await signUp("Ada", `ada-${team}@example.com`);
+    return (await call("POST", "/teams", { token: ada.accessToken, body: { number: team, name: "GPU Gang" } })).data.accessToken as string;
+  }
+
+  it("issues, lists and revokes keys that only write AI results", async () => {
+    const t = await adminOf(2102);
+    const made = await call("POST", "/teams/2102/agents", { token: t, body: { name: "Vast 5090" } });
+    expect(made.status).toBe(201);
+    expect(made.data.key).toMatch(/^rsa_[0-9a-f]{16}_[\w-]{16,}$/);
+    expect(made.data.agent).toMatchObject({ name: "Vast 5090", lastUsedAt: null });
+    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 1 });
+    expect(couch.doc("team-2102", "_design/agent-guard")?.validate_doc_update).toContain("resonance-agent");
+    // The self-test write is cleaned up.
+    expect([...couch.dbs.get("team-2102")!.docs.keys()].filter((id) => id.startsWith("guard-check"))).toEqual([]);
+    // Only the hash is stored.
+    const stored = couch.doc<Record<string, unknown>>("resonance_auth", `agent:${made.data.agent.id}`);
+    expect(JSON.stringify(stored)).not.toContain(made.data.key.split("_")[2]);
+
+    const tok = await call("POST", "/agent/token", { body: { key: made.data.key } });
+    expect(tok.status).toBe(200);
+    expect(tok.data).toMatchObject({ couchUrl: couch.url, db: "team-2102", team: 2102 });
+    const claims = await verifyJwt(secretBytes(SECRET), tok.data.accessToken);
+    expect(claims).toMatchObject({ sub: `agent:${made.data.agent.id}`, "_couchdb.roles": ["team-2102", "resonance-agent"] });
+    expect((await call("GET", "/teams/2102/agents", { token: t })).data.agents[0].lastUsedAt).toBeTruthy();
+
+    const put = (id: string) =>
+      fetch(`${couch.url}/team-2102/${id}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${tok.data.accessToken}` },
+        body: JSON.stringify({ type: id.startsWith("m-") ? "match" : "ai" }),
+      });
+    expect((await put("ai-2026test-9068")).status).toBe(201);
+    expect((await put("gpu-vast")).status).toBe(201);
+    expect((await put("m-1-254-1-abcdef")).status).toBe(403);
+
+    const id = made.data.agent.id;
+    expect((await call("DELETE", `/teams/2102/agents/${id}`, { token: t })).status).toBe(200);
+    expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(401);
+    expect((await call("DELETE", `/teams/2102/agents/${id}`, { token: t })).status).toBe(404);
+  });
+
+  it("refuses bad keys, members and other teams", async () => {
+    const t = await adminOf(2103);
+    expect((await call("POST", "/agent/token", { body: { key: "rsa_nope" } })).status).toBe(401);
+    expect((await call("POST", "/agent/token", { body: {} })).status).toBe(401);
+    const made = await call("POST", "/teams/2103/agents", { token: t, body: {} });
+    expect(made.data.agent.name).toBe("GPU");
+    const forged = made.data.key.replace(/.$/, (c: string) => (c === "A" ? "B" : "A"));
+    expect((await call("POST", "/agent/token", { body: { key: forged } })).status).toBe(401);
+
+    const bob = await signUp("Bob", "bob-2103@example.com");
+    expect((await call("GET", "/teams/2103/agents", { token: bob.accessToken })).status).toBe(403);
+    const other = await adminOf(2104);
+    expect((await call("DELETE", `/teams/2104/agents/${made.data.agent.id}`, { token: other })).status).toBe(404);
+
+    // Deleting the team removes its keys.
+    expect((await call("DELETE", "/teams/2103", { token: t })).status).toBe(200);
+    expect(couch.doc("resonance_auth", `agent:${made.data.agent.id}`)).toBeUndefined();
+    expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(401);
+  });
+
+  it("caps keys per team", async () => {
+    const t = await adminOf(2105);
+    for (let i = 0; i < 10; i++) expect((await call("POST", "/teams/2105/agents", { token: t, body: { name: `k${i}` } })).status).toBe(201);
+    const extra = await call("POST", "/teams/2105/agents", { token: t, body: { name: "one more" } });
+    expect(extra.status).toBe(409);
+    expect(extra.data.error).toBe("too_many_keys");
+  });
+
+  it("takes the guard out again if it would block members", async () => {
+    const t = await adminOf(2106);
+    const realFetch = couch.fetch.bind(couch);
+    couch.fetch = async (input, init) =>
+      String(input).includes("/guard-check-") ? new Response('{"error":"os_process_error"}', { status: 500 }) : realFetch(input, init);
+    const made = await call("POST", "/teams/2106/agents", { token: t, body: {} });
+    expect(made.status).toBe(502);
+    expect(made.data.error).toBe("guard_failed");
+    expect(couch.doc("team-2106", "_design/agent-guard")).toBeUndefined();
+    expect((await call("GET", "/teams/2106/agents", { token: t })).data.agents).toEqual([]);
+  });
+});
+
 describe("oauth", () => {
   async function start(provider: string, ret = `${DASH}/`) {
     const r = await worker.fetch(new Request(`${AUTH}/oauth/${provider}/start?return=${encodeURIComponent(ret)}`), env);

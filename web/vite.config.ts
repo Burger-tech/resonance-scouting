@@ -1,11 +1,35 @@
-import { defineConfig } from "vitest/config";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { defineConfig, type Plugin } from "vitest/config";
 import react from "@vitejs/plugin-react";
+
+const AGENT = fileURLToPath(new URL("../agent/resonance_agent.py", import.meta.url));
+const AGENT_FILE = "resonance-agent.py";
+
+/**
+ * Serves the Resonance agent (agent/resonance_agent.py) next to the dashboard,
+ * so a GPU machine can fetch the exact version that matches this build.
+ */
+function agentScript(): Plugin {
+  return {
+    name: "resonance-agent",
+    configureServer(server) {
+      server.middlewares.use(`/${AGENT_FILE}`, (_req, res) => {
+        res.setHeader("Content-Type", "text/x-python; charset=utf-8");
+        res.end(readFileSync(AGENT));
+      });
+    },
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: AGENT_FILE, source: readFileSync(AGENT, "utf8") });
+    },
+  };
+}
 
 // Relative base so the built dashboard can be served from any path
 // (a laptop in the stands, a sub-folder, or CouchDB's own _utils-style hosting).
 export default defineConfig({
   base: "./",
-  plugins: [react()],
+  plugins: [react(), agentScript()],
   server: { host: true, port: 5173 },
   test: { environment: "node" },
 });

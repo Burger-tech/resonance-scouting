@@ -112,6 +112,28 @@ if (realCouch) {
   check(elsewhere.status === 403 || elsewhere.status === 401, "tablet login can't read other databases", elsewhere);
 }
 
+// Parallax agent keys: AI results and GPU status only (validate_doc_update in the team database).
+const agentKey = await auth("POST", `/teams/${team}/agents`, { token: adaToken, body: { name: "E2E GPU" } });
+check(agentKey.status === 201 && agentKey.data?.key?.startsWith("rsa_"), "create an agent key", agentKey);
+const agentTok = await auth("POST", "/agent/token", { body: { key: agentKey.data?.key } });
+check(agentTok.status === 200 && agentTok.data?.db === `team-${team}`, "agent key → database token", agentTok);
+if (realCouch && agentTok.data?.accessToken) {
+  const asAgent = (id, body) => couch("PUT", `/team-${team}/${id}`, { token: agentTok.data.accessToken, body });
+  const ai = await asAgent("ai-e2e-254", { type: "ai", source: "parallax", event: "2026e2e", team: "254", summary: {} });
+  check(ai.status === 201, "agent writes AI results", ai);
+  check((await asAgent("gpu-e2e", { type: "gpu", gpus: [] })).status === 201, "agent writes GPU status");
+  const report = await asAgent("m-e2e-agent-1", { type: "match", matchNumber: "1", robotNumber: "254" });
+  check(report.status === 403, "agent can't write people's reports", report);
+  const member = await couch("PUT", `/team-${team}/m-e2e-web-2`, {
+    token: bobNow.data.accessToken,
+    body: { type: "match", source: "web", matchNumber: "2", robotNumber: "254", autoPerformance: "3", pointScoring: "3", timestamp: Date.now() },
+  });
+  check(member.status === 201, "members still write with the agent guard in place", member);
+}
+const revoked = await auth("DELETE", `/teams/${team}/agents/${agentKey.data?.agent?.id}`, { token: adaToken });
+check(revoked.status === 200, "revoke the agent key", revoked);
+check((await auth("POST", "/agent/token", { body: { key: agentKey.data?.key } })).status === 401, "a revoked key stops working");
+
 const demote = await auth("PATCH", `/teams/${team}/members/${ada.data.me.user.id}`, { token: adaToken, body: { role: "member" } });
 check(demote.status === 409 && demote.data?.error === "last_admin", "the last admin can't step down", demote);
 const left = await auth("DELETE", `/teams/${team}/members/${bobId}`, { token: bobNow.data.accessToken });

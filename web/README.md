@@ -2,7 +2,7 @@
 
 The stands dashboard. It pulls the match reports the tablets sync into
 CouchDB and shows them in Chatfield Robotics' colors: Overview, Scout, Teams
-(rankings + per-team detail), Matches, Pit (planned), Settings. The Scout page
+(rankings + per-team detail), Matches, Pit, GPU, Settings. The Scout page
 lets anyone on the team report a match from a laptop or phone, into the same
 database as the tablets.
 
@@ -26,6 +26,25 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   seconds and when the connection returns. "Scout" buttons on team and match
   pages open it prefilled.
 - **Matches**: every scouted match; click a row to expand its reports.
+- **Pit**: the event's teams as a checklist (from Parallax's roster, or the
+  match schedule and reports), with a progress bar and *To visit* / *Visited*
+  filters. A team's form takes drivetrain, weight, auto start positions and
+  routines, scoring, endgame and notes. It can start from the last visit, and
+  after saving it offers the next team on the list. Pit reports go through the
+  same retrying outbox as match reports.
+- **GPU**: one section per GPU machine running the
+  [Resonance agent](../agent/README.md): online status and running cost; GPU
+  load, VRAM, temperature and power as numbers and 30-minute charts; CPU,
+  memory and disk; and Parallax's progress (current match, time per match,
+  matches analysed, recent results).
+- **AI results**: when Parallax results arrive, the team board gets a
+  *People* / *AI* toggle (AI first when the team's match scouting is set to
+  AI), and team pages add AI match stats, auto routine paths and match-by-match
+  AI numbers. Overview gets an event-day row (Parallax and pit progress) and
+  the AI leaders.
+- **Match scouting**: Account (hosted) or Settings (self-hosted) sets whether
+  people, AI or both scout matches. The tablets follow it. Account also holds
+  the Parallax agent keys.
 - **Search**: `Ctrl K` / `⌘K` or `/` jumps to any team, match or page.
 
 The layout is built for a laptop or projector in the stands; on phones it
@@ -142,9 +161,18 @@ the Scout page both write them with ids like
 }
 ```
 
-`type` and `source` (`"android"` or `"web"`) are optional. Documents with a different `type` (e.g. future `"pit"`
-reports), design docs, and documents without `matchNumber`/`robotNumber` are
-ignored. Rankings use the tablet's composite: `(avg auto × 0.75 + avg teleop) ÷ 2`.
+`type` and `source` (`"android"` or `"web"`) are optional. Design docs and
+documents without `matchNumber`/`robotNumber` aren't match reports. Rankings
+use the tablet's composite: `(avg auto × 0.75 + avg teleop) ÷ 2`.
+
+The same database holds a few other kinds of document:
+
+| `_id` | `type` | Written by | What |
+| --- | --- | --- | --- |
+| `p-<team>-<timestamp>-<random>` | `pit` | tablets, Pit page | A pit visit: `team`, `drivetrain`, `weightLb`, `autoStarts`, `autoRoutines`, `scoring`, `endgame`, `notes`, `scouterName`. The newest per team counts |
+| `ai-<event>-<team>` | `ai` | [agent](../agent/README.md) | Parallax's per-team summary, ranks, auto routine paths and per-match numbers |
+| `gpu-<machine>` | `gpu` | agent | GPU machine status and 30 minutes of readings, replaced every 15 s |
+| `team-settings` | | dashboard | `{ "matchScouting": "people" \| "ai" \| "both", "updatedAt", "updatedBy" }` |
 
 ## Scripts
 
