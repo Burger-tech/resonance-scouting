@@ -6,17 +6,26 @@ FRC 9068's scouting system, in one repo, open to any FRC team.
 
 | Path | What | CI |
 | --- | --- | --- |
-| [`android/`](android) | Offline tablet app (Kotlin, Jetpack Compose) that scouts matches and saves reports locally | [![Android CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml) |
-| [`web/`](web) | Stands dashboard (React, Vite) that reads the reports the tablets sync to CouchDB. Live at **https://scout.chatfieldrobotics.org** with accounts and teams | [![Web CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml) |
+| [`android/`](android) | Tablet app (Kotlin, Jetpack Compose) that scouts matches offline-first and syncs reports to the cloud or a self-hosted server | [![Android CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml) |
+| [`web/`](web) | Stands dashboard (React, Vite): live stats from every tablet, plus a Scout page for reporting matches from a laptop or phone. Live at **https://scout.chatfieldrobotics.org** with accounts and teams | [![Web CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml) |
 | [`auth/`](auth) | Sign-in service for the public site (Cloudflare Worker): Google, GitHub and email accounts, teams, join approvals. All data in CouchDB | [![Auth CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml) |
 | [`selfhost/`](selfhost) | One-command install of CouchDB + the dashboard for a single team, no accounts | [![Self-host CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml) |
 
 ```
-tablets ──(local JSON reports)──▶ CouchDB on the stands server ──(_changes feed)──▶ web dashboard
+tablets ───┐                          ┌──▶ web dashboard (live stats)
+           ├──▶ CouchDB ──(_changes)──┤
+web Scout ─┘                          └──▶ tablets (the whole team's reports)
 ```
 
-The dashboard copies the app's look: same palette, type scale, top bar,
-cards, team board, and composite score, so numbers match across both.
+In the cloud each team has its own database (`team-<n>`) on the public
+instance; a self-hosted server has one `scouting` database on the stands
+network.
+
+Both apps share Chatfield Robotics' colors and the Resonance mark (the team
+logo in a scouting viewfinder, see [`assets/`](assets)), the same report format,
+and the same composite score, so numbers match everywhere. The layouts differ:
+the tablet app is built for thumbs in the stands, the dashboard for a laptop or
+projector (it collapses to a bottom tab bar on phones).
 
 ## Android app
 
@@ -27,9 +36,25 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
+First launch asks where reports go:
+
+- **Cloud:** sign in with Google, GitHub or email (or the team's shared
+  tablet login), then join or register your team. Reports sync to your team's
+  database on the public instance.
+- **Self-hosted:** no account, just the address of your stands server (for
+  example `http://192.168.1.20:8080`). The app finds the database through the
+  dashboard's `config.json` or CouchDB directly.
+- **Set up later:** scout offline now and connect a server from Settings.
+
+Scouting never waits on the network: reports save on the tablet first, then
+upload in the background (on save, every minute, and when the app opens), and
+the team's other reports are pulled down for the stats screens.
+
 **Releases:** push a tag like `v1.2.0`. `android-release.yml` builds a signed
 APK and attaches it to a GitHub Release here; the in-app updater
-(Settings → App updates) installs it. Needs these repo secrets:
+(Settings → App updates) downloads it, checks its SHA-256 against the release,
+and hands it to Android's installer. Settings shows a dot when an update is
+out. Needs these repo secrets:
 `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`,
 `RELEASE_KEY_PASSWORD`. Only the Android app publishes GitHub Releases, so
 "latest release" always means the latest APK.
