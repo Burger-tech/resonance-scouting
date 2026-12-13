@@ -2,7 +2,8 @@
 
 Instead of using scout.chatfieldrobotics.org, a team can run its own scouting
 server on one computer in the pits or the stands. There are no accounts, no
-internet is needed at the event, and nothing leaves your network.
+internet is needed at the event, and nothing leaves your network. Tablets sync
+over Wi-Fi when there is some, and over a USB cable when there isn't.
 
 It suits a single team that wants full control of its data. If you'd rather
 not look after a server, use the hosted site.
@@ -23,12 +24,80 @@ everything, and prints the addresses:
 | What | Where |
 | --- | --- |
 | Dashboard | `http://<computer-ip>:8080` |
-| Tablets | In the app choose **Self-hosted** and enter `http://<computer-ip>:8080` |
+| Tablets | In the app choose **Self-hosted** and enter `http://<computer-ip>:8080`, or [plug them in by USB](#getting-reports-off-the-tablets) |
 | Database admin | `http://localhost:5984/_utils`, user `admin`, password in `~/resonance-scouting/.env` |
 
 Use the computer's address on the stands network, like `192.168.1.20`. Use
 `http`, not `https`: browsers won't let an `https` page reach a plain `http`
 server.
+
+## Getting reports off the tablets
+
+Most events don't let teams run their own Wi-Fi, so tablets often can't reach
+the server. Plug them in instead: the server copies every report off a tablet
+connected to it by USB within a few seconds. Nobody has to press anything.
+
+### Set up each tablet once
+
+The server reads the tablet through Android's **USB debugging**, which is off
+until you turn it on:
+
+1. In the tablet's **Settings**, open **About tablet** (on Samsung tablets,
+   then **Software information**) and tap **Build number** 7 times, until
+   Android says you're a developer.
+2. Back in **Settings**, open **Developer options** (on some tablets it's under
+   **System**) and turn on **USB debugging**.
+
+The app's **Settings → Connection** shows whether USB debugging is on, with a
+button that opens the right screen.
+
+### Plug in
+
+Connect the tablet to the server computer with a USB cable that carries data
+(some cables only charge). The first time, the tablet asks **Allow USB
+debugging?** Tick **Always allow from this computer** and tap **Allow**.
+
+While it's plugged in:
+
+- The server copies the tablet's reports into the database, whether or not the
+  app is open. Reports it already has are skipped, so plug in as often as you
+  like.
+- With the app open, the tablet syncs over the cable as it would over Wi-Fi.
+  It shows **Synced over USB** and downloads the team's reports, pit notes and
+  AI results for its team board.
+
+This works for tablets set to **Self-hosted** and for ones set up with **Set up
+later**. A good routine is to plug each tablet in when its scout comes back to
+the pits.
+
+The dashboard's **Settings → Tablets over USB** lists the tablets plugged in,
+how many reports each has and how many were new.
+
+> [!TIP]
+> A powered USB hub lets you plug in several tablets at once.
+
+### Which computers can do it
+
+On **Linux**, the installer sets USB sync up with the rest of the server, as
+long as the computer has USB. Run the installer with `USB_SYNC=off` to turn it
+off, or `USB_SYNC=on` to turn it back on.
+
+On a **Mac or Windows** computer, Docker can't reach USB devices, so run the USB
+sync yourself beside the server:
+
+1. Install Android's platform tools, which include `adb`. On a Mac, run
+   `brew install android-platform-tools`. On Windows, download
+   [SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)
+   and add its folder to your `PATH`.
+2. Install [Python 3](https://www.python.org/downloads/).
+3. Run the USB sync and leave it running. On a Mac it's in the install folder:
+   `python3 ~/resonance-scouting/usb/resonance_usb.py`. On Windows, download
+   [resonance_usb.py](https://scout.chatfieldrobotics.org/selfhost/usb/resonance_usb.py)
+   and run `python resonance_usb.py`.
+
+Only one copy of `adb` can use a computer's USB devices at a time. If Android
+Studio or another `adb` is running on the server computer, close it or run
+`adb kill-server`, or the USB sync won't see the tablets.
 
 ## Day to day
 
@@ -41,17 +110,19 @@ server.
   `cd ~/resonance-scouting && docker compose down -v`
 
 Options such as the ports are environment variables (`TEAM`, `DASHBOARD_PORT`,
-`COUCHDB_PORT`, `RESONANCE_DIR`). After the first install they live in
-`~/resonance-scouting/.env`: edit that file and run the installer again.
+`COUCHDB_PORT`, `USB_SYNC`, `RESONANCE_DIR`). After the first install they live
+in `~/resonance-scouting/.env`: edit that file and run the installer again.
+
+To watch the USB sync, run `docker compose logs -f usb` in the install folder.
 
 ## How it differs from the hosted site
 
 - **No sign-in.** Anyone who can reach the server can read and add reports,
   which is the point on a trusted pit network. Don't open its ports to the
   internet.
-- **Settings** on the dashboard holds the connection, who scouts matches, and
-  the command to connect Parallax. There are no members, invites or tablet
-  logins.
+- **Settings** on the dashboard holds the connection, the tablets plugged in
+  by USB, who scouts matches, and the command to connect Parallax. There are no
+  members, invites or tablet logins.
 - **AI scouting** works with Parallax on a GPU you rent and run yourself. The
   Resonance agent writes to the server directly, so it has to run somewhere
   that can reach it, such as a laptop on the stands network. See

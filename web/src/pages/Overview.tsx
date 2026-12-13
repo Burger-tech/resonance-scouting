@@ -96,7 +96,7 @@ export function Overview({
           body={
             hosted
               ? "Connect your team's tablets using the details on the Settings page. Reports show up here the moment they sync."
-              : "Reports show up here the moment a tablet syncs to the database."
+              : "Reports show up here the moment a tablet syncs to the database, over Wi-Fi or by plugging it into the server computer by USB."
           }
         >
           <PrimaryButton href="#/settings">Open settings</PrimaryButton>

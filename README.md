@@ -11,7 +11,7 @@ FRC 9068's scouting system, in one repo, open to any FRC team.
 | [`auth/`](auth) | Sign-in service for the public site (Cloudflare Worker): Google, GitHub and email accounts, teams, join approvals. All data in CouchDB | [![Auth CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml) |
 | [`agent/`](agent) | Runs beside [Parallax](https://github.com/Paradox2102/frc-vision-scorer) on a GPU machine: GPU status for the dashboard's GPU page, and Parallax's AI match results for the team board. Also a runner that rents RunPod GPUs for an event when an admin presses Start. Includes the [event-day guide](agent/README.md) | [![Agent CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml) |
 | [`docs/`](docs) | User docs: getting started, tablets, scouting, the dashboard, AI scouting, self-hosting. Built into **https://scout.chatfieldrobotics.org/docs/** | (Web CI) |
-| [`selfhost/`](selfhost) | One-command install of CouchDB + the dashboard for a single team, no accounts | [![Self-host CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml) |
+| [`selfhost/`](selfhost) | One-command install of CouchDB + the dashboard for a single team, no accounts; copies reports off tablets plugged in by USB | [![Self-host CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml) |
 
 ```
 tablets ───┐                          ┌──▶ web dashboard (live stats)
@@ -76,6 +76,11 @@ First launch asks where reports go:
   dashboard's `config.json` or CouchDB directly.
 - **Set up later:** scout offline now and connect a server from Settings.
 
+With a self-hosted server there's no need for Wi-Fi at all: plug a tablet
+(USB debugging on) into the server computer and the server copies its reports
+off, and the app syncs both ways over the cable. See
+[`selfhost/README.md`](selfhost/README.md#usb-sync-reports-off-the-tablets-without-wi-fi).
+
 Scouting never waits on the network: reports save on the tablet first, then
 upload in the background (on save, every minute, and when the app opens). The
 team's other reports, AI results and pit reports are pulled down for the stats
@@ -112,7 +117,8 @@ document format.
 curl -fsSL https://scout.chatfieldrobotics.org/install.sh | sh
 ```
 
-See [`selfhost/README.md`](selfhost/README.md).
+Tablets sync over Wi-Fi or, at events without it, over a USB cable to the
+server computer. See [`selfhost/README.md`](selfhost/README.md).
 
 ## CI
 

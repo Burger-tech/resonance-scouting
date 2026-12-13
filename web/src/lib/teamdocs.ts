@@ -9,6 +9,8 @@ import type {
   RunnerState,
   RunnerStatus,
   TeamSettings,
+  UsbSync,
+  UsbTablet,
 } from "./types";
 
 /**
@@ -243,6 +245,67 @@ export function toGpuStatus(doc: Record<string, unknown> | undefined): GpuStatus
     rentedBy: strOrNull(doc.rentedBy),
     podStatus: strOrNull(doc.podStatus),
   };
+}
+
+export const USB_SYNC_ID = "usb-sync";
+
+function usbTablet(v: unknown): UsbTablet | null {
+  const t = obj(v);
+  if (!t || typeof t.key !== "string" || !t.key) return null;
+  return {
+    key: t.key,
+    model: text(t.model, "Android tablet") || "Android tablet",
+    state: text(t.state, "connecting"),
+    connected: t.connected === true,
+    lastSeen: num(t.lastSeen) ?? 0,
+    lastPull: num(t.lastPull),
+    reports: num(t.reports) ?? 0,
+    added: num(t.added) ?? 0,
+    message: text(t.message),
+    tunnel: t.tunnel === true,
+  };
+}
+
+/** The self-hosted server's USB sync status ("usb-sync"). */
+export function toUsbSync(doc: Record<string, unknown> | undefined): UsbSync | null {
+  if (!doc || doc.type !== "usb" || docId(doc) !== USB_SYNC_ID) return null;
+  const updatedAt = num(doc.updatedAt);
+  if (updatedAt === null) return null;
+  return {
+    updatedAt,
+    intervalS: num(doc.intervalS) ?? 60,
+    adbError: strOrNull(doc.adbError),
+    tablets: (Array.isArray(doc.tablets) ? doc.tablets : []).map(usbTablet).filter((t): t is UsbTablet => !!t),
+  };
+}
+
+/** Running: it rewrites its status at least once a minute, so allow a few missed beats. */
+export const usbRunning = (usb: UsbSync | null, now: number): boolean =>
+  !!usb && now - usb.updatedAt < Math.max(3 * usb.intervalS * 1000, 150_000);
+
+export type Tone = "success" | "warning" | "muted" | "error";
+
+/** One plugged-in (or recently plugged-in) tablet, in a few words. */
+export function usbTabletState(t: UsbTablet): { text: string; tone: Tone } {
+  if (!t.connected) return { text: "Unplugged", tone: "muted" };
+  switch (t.state) {
+    case "ready":
+      return { text: "Synced", tone: "success" };
+    case "no-reports":
+      return { text: "No reports yet", tone: "muted" };
+    case "unauthorized":
+      return { text: "Tap Allow on the tablet", tone: "warning" };
+    case "offline":
+      return { text: "Not responding", tone: "warning" };
+    case "no-permissions":
+      return { text: "No USB access", tone: "error" };
+    case "no-app":
+      return { text: "App not installed", tone: "muted" };
+    case "error":
+      return { text: "Problem", tone: "error" };
+    default:
+      return { text: "Connecting", tone: "warning" };
+  }
 }
 
 const isMode = (v: unknown): v is MatchScoutingMode => v === "people" || v === "ai" || v === "both";

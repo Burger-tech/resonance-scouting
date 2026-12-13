@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +43,7 @@ import org.chatfieldrobotics.scouting.data.Http
 import org.chatfieldrobotics.scouting.data.ServerMode
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.SyncStatus
+import org.chatfieldrobotics.scouting.data.UsbLink
 import org.chatfieldrobotics.scouting.ui.BrandCard
 import org.chatfieldrobotics.scouting.ui.PageHeading
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
@@ -201,8 +203,8 @@ private fun ConnectionCard(connection: Connection, sync: SyncStatus, onChangeSer
             title = "Connection",
             subtitle = when (connection.mode) {
                 ServerMode.CLOUD -> "Reports sync to your team on scout.chatfieldrobotics.org."
-                ServerMode.SELF_HOSTED -> "Reports sync to your team's own server. No sign-in."
-                ServerMode.OFFLINE -> "Reports stay on this tablet. Connect a server to share them with the team."
+                ServerMode.SELF_HOSTED -> "Reports sync to your team's own server over Wi-Fi, or over USB when plugged into its computer. No sign-in."
+                ServerMode.OFFLINE -> "Reports stay on this tablet. Plug it into a self-hosted server's computer by USB to copy them over, or connect a server."
             },
             action = {
                 Box(Modifier.size(8.dp).background(color, CircleShape))
@@ -228,10 +230,13 @@ private fun ConnectionCard(connection: Connection, sync: SyncStatus, onChangeSer
                 SettingRow("Server", connection.address.ifBlank { connection.couchUrl }.removePrefix("http://"))
                 Divider()
                 SettingRow("Database", connection.db)
+                Divider()
+                SettingRow("Syncing over", if (sync.overUsb) "USB cable" else "Wi-Fi")
             }
-            ServerMode.OFFLINE -> SettingRow("Server", "None")
+            ServerMode.OFFLINE -> SettingRow("Server", if (sync.overUsb) "Plugged in by USB" else "None")
         }
-        if (connection.mode != ServerMode.OFFLINE) {
+        val synced = connection.mode != ServerMode.OFFLINE || sync.lastSync != null || sync.overUsb
+        if (synced) {
             Divider()
             SettingRow("Last sync", sync.lastSync?.let { DateUtils.getRelativeTimeSpanString(it).toString() } ?: "Not yet")
             Divider()
@@ -247,19 +252,17 @@ private fun ConnectionCard(connection: Connection, sync: SyncStatus, onChangeSer
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (connection.mode != ServerMode.OFFLINE) {
-                PrimaryButton(
-                    text = if (syncing || sync.state == SyncStatus.State.SYNCING) "Syncing…" else "Sync now",
-                    enabled = !syncing,
-                    onClick = {
-                        syncing = true
-                        scope.launch {
-                            SyncEngine.syncNow(context)
-                            syncing = false
-                        }
-                    },
-                )
-            }
+            PrimaryButton(
+                text = if (syncing || sync.state == SyncStatus.State.SYNCING) "Syncing…" else "Sync now",
+                enabled = !syncing,
+                onClick = {
+                    syncing = true
+                    scope.launch {
+                        SyncEngine.syncNow(context)
+                        syncing = false
+                    }
+                },
+            )
             SecondaryButton(
                 text = if (connection.mode == ServerMode.OFFLINE) "Connect a server" else "Change server",
                 onClick = onChangeServer,
@@ -268,6 +271,11 @@ private fun ConnectionCard(connection: Connection, sync: SyncStatus, onChangeSer
         if (connection.mode == ServerMode.CLOUD) {
             Spacer(Modifier.height(6.dp))
             TextAction(text = "Sign out of this tablet", onClick = { confirmSignOut = true }, color = ResonanceError)
+        } else {
+            Spacer(Modifier.height(14.dp))
+            Divider()
+            Spacer(Modifier.height(12.dp))
+            UsbHelp(sync)
         }
     }
 
@@ -395,6 +403,44 @@ private fun UpdateCard(onUpdateSeen: () -> Unit) {
                 onClick = ::check,
             )
         }
+    }
+}
+
+/** Getting reports off the tablet with a cable: how the self-hosted server does it at events without Wi-Fi. */
+@Composable
+private fun UsbHelp(sync: SyncStatus) {
+    val context = LocalContext.current
+    var debugging by remember { mutableStateOf(UsbLink.debuggingOn(context)) }
+    var unlocked by remember { mutableStateOf(UsbLink.developerOptionsOn(context)) }
+    // Follows the switches as they're flipped in the tablet's Settings.
+    DisposableEffect(context) {
+        val stop = UsbLink.watchSettings(context) {
+            debugging = UsbLink.debuggingOn(context)
+            unlocked = UsbLink.developerOptionsOn(context)
+        }
+        onDispose { stop() }
+    }
+    Text("Sync over USB", color = ResonanceText, style = MaterialTheme.typography.titleSmall)
+    Spacer(Modifier.height(4.dp))
+    SettingRow("USB debugging", if (debugging) "On" else "Off", if (debugging) ResonanceSuccess else ResonanceWarning)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        when {
+            sync.overUsb -> "Plugged into the server computer: reports go over the cable, and the team's come back."
+            debugging -> "No Wi-Fi at the event? Plug this tablet into the computer running your self-hosted server with a data cable. " +
+                "Its reports copy over in a few seconds. Tap Allow if the tablet asks (tick Always allow)."
+            !unlocked -> "No Wi-Fi at the event? The computer running your self-hosted server copies reports off tablets plugged into it. " +
+                "First turn on USB debugging: open About tablet (on Samsung, then Software information), tap Build number 7 times, " +
+                "then go to Developer options and turn on USB debugging."
+            else -> "No Wi-Fi at the event? The computer running your self-hosted server copies reports off tablets plugged into it. " +
+                "Turn on USB debugging in Developer options first."
+        },
+        color = ResonanceMuted,
+        style = MaterialTheme.typography.bodySmall,
+    )
+    if (!debugging) {
+        Spacer(Modifier.height(4.dp))
+        TextAction(text = if (unlocked) "Open developer options" else "Open About tablet", onClick = { UsbLink.openSettings(context) })
     }
 }
 

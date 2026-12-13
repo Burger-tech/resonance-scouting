@@ -363,9 +363,13 @@ private fun NavTab(
 
 /** Sync state in a few words: where reports stand right now. */
 fun syncLabel(sync: SyncStatus): Pair<String, Color> = when (sync.state) {
-    SyncStatus.State.OFFLINE -> (if (sync.pending > 0) "On tablet · ${sync.pending}" else "On tablet") to ResonanceMuted
+    SyncStatus.State.OFFLINE -> when {
+        sync.pending > 0 -> "On tablet · ${sync.pending}"
+        sync.lastSync != null -> "All copied"
+        else -> "On tablet"
+    } to ResonanceMuted
     SyncStatus.State.SYNCING -> "Syncing…" to ResonanceWarning
-    SyncStatus.State.SYNCED -> "Synced" to ResonanceSuccess
+    SyncStatus.State.SYNCED -> (if (sync.overUsb) "Synced over USB" else "Synced") to ResonanceSuccess
     SyncStatus.State.ERROR -> (if (sync.pending > 0) "${sync.pending} waiting" else "Sync issue") to ResonanceError
     SyncStatus.State.NEEDS_TEAM -> "Waiting for team" to ResonanceWarning
     SyncStatus.State.IDLE -> (if (sync.pending > 0) "${sync.pending} waiting" else "Connecting…") to ResonanceMuted

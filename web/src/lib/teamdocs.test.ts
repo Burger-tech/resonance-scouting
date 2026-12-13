@@ -17,6 +17,9 @@ import {
   toGpuStatus,
   toPitReport,
   toTeamSettings,
+  toUsbSync,
+  usbRunning,
+  usbTabletState,
   validatePit,
 } from "./teamdocs";
 import type { GpuStatus } from "./types";
@@ -222,6 +225,55 @@ describe("pit checklist", () => {
   });
 });
 
+/** What selfhost/usb/resonance_usb.py writes. */
+const usbDoc = (over: Record<string, unknown> = {}) => ({
+  _id: "usb-sync",
+  _rev: "12-x",
+  type: "usb",
+  updatedAt: NOW - 20_000,
+  startedAt: NOW - 3_600_000,
+  intervalS: 60,
+  adbError: null,
+  tablets: [
+    { key: "1a2b3c4d", model: "SM X210", state: "ready", connected: true, firstSeen: NOW - 60_000, lastSeen: NOW - 2_000, lastPull: NOW - 5_000, reports: 14, added: 3, message: "", tunnel: true },
+    { key: "5e6f7a8b", model: "", state: "unauthorized", connected: true, lastSeen: NOW - 2_000, lastPull: null, reports: 0, added: 0, message: "Unlock the tablet and tap Allow." },
+    { key: "9c0d1e2f", model: "Lenovo Tab M10", state: "ready", connected: false, lastSeen: NOW - 7_200_000, lastPull: NOW - 7_200_000, reports: 9, added: 0 },
+    { model: "no key" },
+  ],
+  ...over,
+});
+
+describe("USB sync status", () => {
+  it("reads the status document", () => {
+    const usb = toUsbSync(usbDoc())!;
+    expect(usb.updatedAt).toBe(NOW - 20_000);
+    expect(usb.adbError).toBeNull();
+    expect(usb.tablets.map((t) => [t.model, t.state, t.connected])).toEqual([
+      ["SM X210", "ready", true],
+      ["Android tablet", "unauthorized", true],
+      ["Lenovo Tab M10", "ready", false],
+    ]);
+    expect(usb.tablets[0]).toMatchObject({ reports: 14, added: 3, tunnel: true, lastPull: NOW - 5_000 });
+    expect(toUsbSync(usbDoc({ adbError: "adb isn't installed" }))!.adbError).toBe("adb isn't installed");
+    expect(toUsbSync(usbDoc({ type: "gpu" }))).toBeNull();
+    expect(toUsbSync(usbDoc({ _id: "usb-other" }))).toBeNull();
+    expect(toUsbSync(usbDoc({ updatedAt: "now" }))).toBeNull();
+    expect(toUsbSync(usbDoc({ tablets: "none" }))!.tablets).toEqual([]);
+  });
+
+  it("knows when it's running and says how each tablet is doing", () => {
+    const usb = toUsbSync(usbDoc())!;
+    expect(usbRunning(usb, NOW)).toBe(true);
+    expect(usbRunning(usb, NOW + 10 * 60_000)).toBe(false);
+    expect(usbRunning(null, NOW)).toBe(false);
+    expect(usb.tablets.map(usbTabletState)).toEqual([
+      { text: "Synced", tone: "success" },
+      { text: "Tap Allow on the tablet", tone: "warning" },
+      { text: "Unplugged", tone: "muted" },
+    ]);
+  });
+});
+
 describe("TeamDocs", () => {
   it("sorts documents by kind and rebuilds only what changed", () => {
     const docs = new TeamDocs();
@@ -232,8 +284,10 @@ describe("TeamDocs", () => {
       { id: "team-settings", seq: 4, doc: { _id: "team-settings", matchScouting: "ai", updatedAt: NOW } },
       { id: "p-254-1-aa", seq: 5, doc: { _id: "p-254-1-aa", type: "pit", team: "254", timestamp: NOW, drivetrain: "Tank" } },
       { id: "_design/agent-guard", seq: 6, doc: { _id: "_design/agent-guard", validate_doc_update: "function(){}" } },
+      { id: "usb-sync", seq: 10, doc: usbDoc() },
     ]);
     const first = docs.snapshot();
+    expect(first.usb?.tablets).toHaveLength(3);
     expect(first.reports.map((r) => r.id)).toEqual(["m1"]);
     expect(first.ai).toHaveLength(1);
     expect(first.gpus).toHaveLength(1);
@@ -244,6 +298,7 @@ describe("TeamDocs", () => {
     docs.apply([{ id: "gpu-vast-5090", seq: 7, doc: gpuDoc({ updatedAt: NOW }) }]);
     const second = docs.snapshot();
     expect(second.reports).toBe(first.reports);
+    expect(second.usb).toBe(first.usb);
     expect(second.gpus).not.toBe(first.gpus);
     expect((second.gpus[0] as GpuStatus).updatedAt).toBe(NOW);
 

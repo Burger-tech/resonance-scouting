@@ -7,6 +7,8 @@
 #   TEAM=9068                 your FRC team number (asked for if omitted)
 #   RESONANCE_DIR=~/resonance-scouting   install location
 #   DASHBOARD_PORT=8080  COUCHDB_PORT=5984
+#   USB_SYNC=auto             on/off: copy reports off tablets plugged in by USB
+#                             (auto: on for Linux computers with USB)
 #   RESONANCE_BASE=<url>      where to download the bundle from
 #
 # Re-run any time to update. Your data and .env are kept.
@@ -34,7 +36,9 @@ docker info >/dev/null 2>&1 || die "Docker is installed but not running (or need
 mkdir -p "$DIR"
 cd "$DIR"
 
-# Settings persist in .env across updates.
+# Settings persist in .env across updates; these options win over it.
+USB_SYNC_ARG="${USB_SYNC:-}"
+USB_DEVICES_ARG="${USB_DEVICES:-}"
 if [ -f .env ]; then
   say "Updating existing install in $DIR"
   # shellcheck disable=SC1091
@@ -56,6 +60,17 @@ fi
 DASHBOARD_PORT="${DASHBOARD_PORT:-8080}"
 COUCHDB_PORT="${COUCHDB_PORT:-5984}"
 
+# USB sync runs in Docker only on Linux: Docker Desktop (Mac, Windows) can't reach USB devices.
+USB_SYNC="${USB_SYNC_ARG:-${USB_SYNC:-auto}}"
+USB_DEVICES="${USB_DEVICES_ARG:-${USB_DEVICES:-/dev/bus/usb}}"
+case "$USB_SYNC" in
+  on) usb=1 ;;
+  off) usb=0 ;;
+  auto) if [ "$(uname -s)" = Linux ] && [ -d "$USB_DEVICES" ]; then usb=1; else usb=0; fi ;;
+  *) die "USB_SYNC must be auto, on or off, got '$USB_SYNC'" ;;
+esac
+if [ "$usb" = 1 ]; then PROFILES=usb; else PROFILES=; fi
+
 umask 077
 cat >.env <<ENV
 # Resonance Scouting settings. Keep this file private: it holds the CouchDB admin password.
@@ -64,11 +79,15 @@ TEAM_NUMBER=$TEAM
 DASHBOARD_PORT=$DASHBOARD_PORT
 COUCHDB_PORT=$COUCHDB_PORT
 DB_NAME=$DB_NAME
+USB_SYNC=$USB_SYNC
+USB_DEVICES=$USB_DEVICES
+COMPOSE_PROFILES=$PROFILES
 ENV
 umask 022
 
 say "Downloading stack files"
-for f in docker-compose.yml nginx.conf init.sh; do
+mkdir -p usb
+for f in docker-compose.yml nginx.conf init.sh usb/Dockerfile usb/resonance_usb.py; do
   curl -fsSL "$BASE/$f" -o "$f.tmp" || die "download failed: $BASE/$f"
   mv "$f.tmp" "$f"
 done
@@ -82,8 +101,10 @@ JSON
 rm -rf dashboard && mv dashboard.new dashboard
 
 say "Starting containers"
-compose pull --quiet
-compose up -d --remove-orphans
+export COMPOSE_PROFILES="$PROFILES"
+compose pull --quiet --ignore-pull-failures
+compose up -d --build --remove-orphans
+if [ "$usb" = 0 ]; then compose rm -sf usb >/dev/null 2>&1 || true; fi
 
 say "Waiting for the database"
 i=0
@@ -113,3 +134,24 @@ Resonance Scouting is running.
   Update:      re-run this installer
   Stop:        cd $DIR && docker compose down
 DONE
+
+if [ "$usb" = 1 ]; then
+  cat <<NOTE
+  USB sync:    on. Plug a tablet into this computer to copy its reports here
+               (turn on USB debugging on the tablet first; see the docs).
+               Logs: cd $DIR && docker compose logs -f usb
+NOTE
+elif [ "$USB_SYNC" = off ]; then
+  cat <<NOTE
+  USB sync:    off. To turn it on: USB_SYNC=on sh install.sh
+NOTE
+else
+  cat <<NOTE
+  USB sync:    off here (Docker can only reach USB devices on Linux). To copy reports off tablets
+               plugged into this computer, install adb and run:
+                 python3 $DIR/usb/resonance_usb.py --couch http://localhost:$COUCHDB_PORT
+NOTE
+fi
+cat <<DOCS
+  Docs:        https://scout.chatfieldrobotics.org/docs/self-hosting/
+DOCS

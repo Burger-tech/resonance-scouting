@@ -14,7 +14,9 @@ Check the tablet's **Settings → Connection**:
   **Sync now**.
 - **Waiting for team:** the scout's account isn't on the team yet. An admin
   approves the request on the dashboard under **Settings**.
-- **On tablet:** no server is connected. Choose **Connect a server**.
+- **On tablet:** no server is connected. With a self-hosted server, plug the
+  tablet into the server computer by USB; otherwise choose **Connect a
+  server**.
 - **Synced:** the report has arrived. Check the dashboard's connection dot says
   **Live**, or reload the page.
 
@@ -24,6 +26,22 @@ The server turned the tablet away. On a shared tablet, this usually means the
 tablet login was reset. Sign out under **Settings → Connection** and sign in
 again with the new password. Reports on the tablet are kept and upload after
 you sign back in.
+
+### A tablet plugged into the server doesn't show up
+
+For a self-hosted server's [USB sync](self-hosting.md#getting-reports-off-the-tablets),
+check the dashboard's **Settings → Tablets over USB**:
+
+- **Not running** or **Stopped:** the USB sync isn't running. On Linux, run the
+  installer again (with `USB_SYNC=on` if it was turned off). On a Mac or
+  Windows computer, start `resonance_usb.py`.
+- **Tap Allow on the tablet:** unlock the tablet and tap **Allow** on the USB
+  debugging prompt. Tick **Always allow** so it doesn't ask again.
+- **The tablet isn't listed:** check that **USB debugging** is on (the app's
+  **Settings → Connection** says), and try another cable: some only charge.
+  Close Android Studio or any other `adb` on the server computer.
+- **App not installed** or **No reports yet:** the tablet is fine; there's
+  nothing to copy.
 
 ### I saved a report with the wrong team or match number
 

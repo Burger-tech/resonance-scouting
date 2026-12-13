@@ -64,6 +64,8 @@ jobs:
           mv "$RUNNER_TEMP/dashboard.tar.gz" dist/selfhost/
           cp ../selfhost/docker-compose.yml ../selfhost/nginx.conf \
              ../selfhost/init.sh ../selfhost/install.sh dist/selfhost/
+          mkdir -p dist/selfhost/usb
+          cp ../selfhost/usb/Dockerfile ../selfhost/usb/resonance_usb.py dist/selfhost/usb/
           cp ../selfhost/install.sh dist/install.sh
           printf '{ "mode": "hosted", "couchUrl": "%s", "authUrl": "%s" }\n' "$PUBLIC_COUCHDB_URL" "$PUBLIC_AUTH_URL" > dist/config.json
 

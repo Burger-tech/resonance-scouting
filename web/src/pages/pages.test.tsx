@@ -36,12 +36,13 @@ const live: ReportFeed = {
   ai: demoAi(NOW),
   gpus: demoGpus(NOW),
   settings: null,
+  usb: null,
   loaded: true,
   error: null,
   errorStatus: null,
   lastSync: NOW,
 };
-const empty: ReportFeed = { status: "unconfigured", reports: [], pits: [], ai: [], gpus: [], settings: null, loaded: true, error: null, errorStatus: null, lastSync: null };
+const empty: ReportFeed = { status: "unconfigured", reports: [], pits: [], ai: [], gpus: [], settings: null, usb: null, loaded: true, error: null, errorStatus: null, lastSync: null };
 const loading: ReportFeed = { ...empty, status: "connecting", loaded: false };
 const teams = teamRows(reports);
 const leader = teams[0]!.robotNumber;
@@ -281,6 +282,39 @@ describe("pages render", () => {
     );
     for (const s of ["Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", 'href="docs/"']) expect(html).toContain(s);
     expect(html).toMatch(/checked=""[^>]*\/?>\s*<span class="mode-text"><span class="t-label-lg">AI does matches/);
+    // No USB sync on this server: how to get it, and how to set up a tablet.
+    for (const s of ["Tablets over USB", "Not running", "USB_SYNC=on", "python3 usb/resonance_usb.py", "USB debugging", 'href="docs/self-hosting/#getting-reports-off-the-tablets"'])
+      expect(html).toContain(s);
+  });
+
+  it("local settings: tablets plugged in by USB", () => {
+    const connected = { ...defaultSettings(), source: "couch" as const, url: "/couchdb", db: "scouting" };
+    const tablet = { key: "1a2b3c4d", model: "SM X210", state: "ready", connected: true, lastSeen: NOW - 2_000, lastPull: NOW - 5_000, reports: 14, added: 3, message: "", tunnel: true };
+    const usb = {
+      updatedAt: NOW - 20_000,
+      intervalS: 60,
+      adbError: null,
+      tablets: [
+        tablet,
+        { ...tablet, key: "5e6f7a8b", model: "Lenovo Tab M10", state: "unauthorized", lastPull: null, reports: 0, added: 0, message: "Unlock the tablet and tap Allow (tick Always allow).", tunnel: false },
+        { ...tablet, key: "9c0d1e2f", model: "Galaxy Tab A9", connected: false, lastSeen: NOW - 2 * 3_600_000, reports: 9 },
+      ],
+    };
+    const html = render(<Settings settings={connected} feed={{ ...live, status: "live", usb }} onSave={() => {}} now={NOW} />);
+    for (const s of [
+      "Running",
+      "SM X210",
+      "14 reports on the tablet · 3 new · checked just now · the app syncs over the cable",
+      "Synced",
+      "Tap Allow on the tablet",
+      "Unlock the tablet and tap Allow",
+      "Last plugged in 2h ago · 9 reports on it",
+      "Unplugged",
+    ])
+      expect(html).toContain(s);
+    expect(render(<Settings settings={connected} feed={{ ...live, status: "live", usb: { ...usb, tablets: [] } }} onSave={() => {}} now={NOW} />)).toContain("No tablets plugged in yet");
+    const stale = render(<Settings settings={connected} feed={{ ...live, status: "live", usb }} onSave={() => {}} now={NOW + 3_600_000} />);
+    for (const s of ["Stopped", "stopped reporting 1h ago"]) expect(stale).toContain(s);
   });
 
   it("sign-in, sign-up and OAuth return", () => {

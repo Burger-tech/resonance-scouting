@@ -21,8 +21,8 @@ The first time the app opens, it asks where reports go.
 | Choice | What it's for |
 | --- | --- |
 | **Cloud** | Your team on scout.chatfieldrobotics.org. Most teams want this. |
-| **Self-hosted** | Your own server in the pits. Enter its address, for example `http://192.168.1.20:8080`. No sign-in. See [Self-hosting](self-hosting.md). |
-| **Set up later** | Scout now and keep reports on this tablet. Connect a server later from **Settings → Connection**. |
+| **Self-hosted** | Your own server in the pits. Enter its address, for example `http://192.168.1.20:8080`. No sign-in. It syncs over Wi-Fi, or over USB when plugged into the server computer. See [Self-hosting](self-hosting.md). |
+| **Set up later** | Scout now and keep reports on this tablet. Plug it into a self-hosted server's computer by USB to copy them over, or connect a server later from **Settings → Connection**. |
 
 ### Signing in with Cloud
 
@@ -48,18 +48,30 @@ it for the next report.
 
 ## Syncing
 
-Reports upload in the background: right after you save, every minute, and
-whenever the app opens. **Settings → Connection** shows where things stand and
-has a **Sync now** button.
+Reports upload in the background: right after you save, every minute, whenever
+the app opens, and when you plug in a cable. **Settings → Connection** shows
+where things stand and has a **Sync now** button.
 
 | Status | Meaning |
 | --- | --- |
 | **Synced** | Everything on this tablet has reached the team. |
+| **Synced over USB** | Plugged into a self-hosted server's computer, and everything on this tablet is on the server. |
 | **Syncing…** | Uploading right now. |
-| **On tablet** | No server is connected. Reports are kept on the tablet. |
+| **On tablet** | No server is connected. Reports are kept on the tablet. **On tablet · 3** counts the ones no server has yet. |
+| **All copied** | No server on Wi-Fi, but every report has been copied over USB. |
 | **3 waiting** | Reports that couldn't upload yet, usually no Wi-Fi. They go up on their own once the server is reachable. |
 | **Waiting for team** | Signed in, but not on a team yet, or still waiting for an admin to approve. |
 | **Sync issue** | The server answered with an error. See [Troubleshooting](troubleshooting.md). |
+
+### No Wi-Fi? Use USB
+
+With a self-hosted server, reports get off the tablet through a USB cable: plug
+it into the server computer and they copy over within seconds, app open or not.
+It needs **USB debugging** turned on once; **Settings → Connection** in the app
+shows whether it is and opens the right screen. See
+[Getting reports off the tablets](self-hosting.md#getting-reports-off-the-tablets).
+
+### What the tablet downloads
 
 The tablet also downloads the team's other reports, pit notes and AI results
 for its own team board and team pages. Those stay in memory only: the only

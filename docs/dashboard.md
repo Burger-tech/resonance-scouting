@@ -61,6 +61,10 @@ Your team, members, invites, the tablet login, who scouts matches, GPU and
 Parallax keys, and your profile. Most of it is for admins: see
 [Your team and accounts](team-and-accounts.md).
 
+On a [self-hosted](self-hosting.md) server, Settings instead holds the database
+connection, who scouts matches, the Parallax command, and **Tablets over USB**:
+the tablets plugged into the server computer and the reports copied off them.
+
 ## Search
 
 Press **Ctrl K** (**⌘K** on a Mac) or **/** to jump to any team, match or page.

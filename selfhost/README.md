@@ -18,12 +18,13 @@ It asks for your team number (or pass `TEAM=9068`), installs into
 | What | Where |
 | --- | --- |
 | Dashboard | `http://<computer-ip>:8080` |
-| Tablet sync | in the app choose **Self-hosted** and enter `http://<computer-ip>:8080` (or the CouchDB address `http://<computer-ip>:5984`); no login |
+| Tablet sync | in the app choose **Self-hosted** and enter `http://<computer-ip>:8080` (or the CouchDB address `http://<computer-ip>:5984`); no login. Or plug the tablet into this computer by USB (below). |
 | CouchDB admin (Fauxton) | `http://localhost:5984/_utils`, user `admin`, password in `.env` |
 
 Options are environment variables: `TEAM`, `RESONANCE_DIR`,
-`DASHBOARD_PORT` (8080), `COUCHDB_PORT` (5984). After the first install they
-live in `~/resonance-scouting/.env`; edit that file and re-run to change them.
+`DASHBOARD_PORT` (8080), `COUCHDB_PORT` (5984), `USB_SYNC` (`auto`, `on` or
+`off`). After the first install they live in `~/resonance-scouting/.env`; edit
+that file and re-run to change them.
 
 **Update:** re-run the installer. Reports and the admin password are kept.
 **Stop:** `cd ~/resonance-scouting && docker compose down`.
@@ -32,13 +33,41 @@ live in `~/resonance-scouting/.env`; edit that file and re-run to change them.
 Install before the event while you still have internet. Docker images and the
 dashboard are downloaded once; after that it all runs offline.
 
+## USB sync: reports off the tablets without Wi-Fi
+
+Most events don't allow team Wi-Fi, so the server also takes reports over USB.
+Turn on **USB debugging** on each tablet once (About tablet → tap Build number
+7 times → Developer options → USB debugging), plug it into this computer and
+tap **Allow**. Within a few seconds:
+
+- `usb/resonance_usb.py` reads the app's report files over adb and saves the
+  ones the database doesn't have (never overwriting, never bringing back a
+  report deleted on the server). This works with any version of the app, open
+  or not.
+- It opens `adb reverse tcp:5984`, so the app reaches the database at
+  `http://127.0.0.1:5984` over the cable and syncs both ways ("Synced over
+  USB"), self-hosted and "set up later" tablets alike.
+- It keeps a status document, `usb-sync`, that the dashboard's Settings shows:
+  the tablets plugged in, their state (for example "Tap Allow on the tablet")
+  and how many reports were new.
+
+On Linux the installer runs it as the `usb` service (profile `usb`, a
+privileged container with `/dev/bus/usb`; adb's key persists in the
+`usb-keys` volume so "Always allow" sticks). `USB_SYNC=auto` turns it on when
+the computer is Linux with USB. Docker Desktop on a Mac or Windows can't pass
+USB through, so there you install adb and run
+`python3 usb/resonance_usb.py --couch http://localhost:5984` yourself (standard
+library only). Only one adb server can own the USB devices: stop any other
+(`adb kill-server`) on the server computer. Logs: `docker compose logs -f usb`.
+
 ## What's in here
 
 | File | Purpose |
 | --- | --- |
 | `install.sh` | The installer above. Writes `.env`, downloads the files below and the dashboard, runs Compose. |
-| `docker-compose.yml` | CouchDB 3, an nginx container serving the dashboard, and a one-shot `init` container. |
+| `docker-compose.yml` | CouchDB 3, an nginx container serving the dashboard, a one-shot `init` container, and (Linux) the `usb` service. |
 | `init.sh` | Runs on each start: creates the `scouting` database, opens it (no login) for devices on your network, and applies CouchDB settings (CORS) through the config API. |
+| `usb/` | The USB sync: `resonance_usb.py` (with its tests, `test_resonance_usb.py`) and the `Dockerfile` the installer builds (Alpine with adb and Python). |
 | `nginx.conf` | Serves the dashboard and a same-origin proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. The proxy is read-only except for saving documents from the dashboard (`PUT /couchdb/<db>/<id>`): match and pit reports, and the match scouting setting. |
 
 The dashboard is the same build as the public site. `install.sh` writes a
@@ -60,10 +89,17 @@ port 5984, which is the point of "no auth" on a trusted pit network. Don't
 expose port 5984 to the internet. Server settings and design documents still
 require the admin password in `.env`.
 
+The `usb` service runs privileged so adb can reach tablets plugged in at any
+time. It talks only to adb and to CouchDB on the Compose network, and the tunnel
+it gives a plugged-in tablet reaches nothing a tablet on the network can't.
+
 ## CI
 
 `.github/workflows/selfhost-ci.yml` runs `install.sh` against freshly built
 files on a GitHub runner, then checks that the dashboard is served, a tablet
 can write a report anonymously, the dashboard reads it through the proxy, the
 dashboard can save a report through the proxy but can't touch design docs,
-security, deletes or other databases, and a re-install keeps data and the password.
+security, deletes or other databases, the USB sync reports in and its tunnel
+reaches the database, and a re-install keeps data, the password and the USB
+setting (and `USB_SYNC=off` removes the service). The USB sync's unit tests
+fake adb and CouchDB: `python3 -m unittest discover -s selfhost/usb`.

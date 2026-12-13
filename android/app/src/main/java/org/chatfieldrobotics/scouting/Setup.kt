@@ -242,12 +242,18 @@ private fun ChooseStep(onCloud: () -> Unit, onSelfHosted: () -> Unit, onOffline:
     Spacer(Modifier.height(12.dp))
     OptionCard(
         title = "Self-hosted",
-        detail = "Your team's own server on the event network. No sign-in, just the server's address.",
+        detail = "Your team's own server. No sign-in, just its address. Syncs over Wi-Fi, or over USB when plugged into the server computer.",
         badge = "No account",
         onClick = onSelfHosted,
     )
     Spacer(Modifier.height(16.dp))
     TextAction(text = "Set up later: keep reports on this tablet", onClick = onOffline, color = ResonanceSilver)
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "No Wi-Fi to a server? Reports still get off the tablet: plug it into the computer running your self-hosted server by USB.",
+        color = ResonanceMuted,
+        style = MaterialTheme.typography.bodySmall,
+    )
 }
 
 @Composable
@@ -337,7 +343,7 @@ private fun SelfHostedStep(onConnected: (Connection) -> Unit) {
     )
     Spacer(Modifier.height(10.dp))
     Text(
-        "The tablet needs to be on the same Wi-Fi as the server. Nothing leaves your network.",
+        "The tablet needs to be on the same Wi-Fi as the server. No Wi-Fi at the event? Plugging the tablet into the server computer by USB syncs it too. Nothing leaves your network.",
         color = ResonanceMuted,
         style = MaterialTheme.typography.bodySmall,
     )
@@ -726,7 +732,7 @@ private fun IdentityStep(connection: Connection, onDone: () -> Unit) {
     val where = when (connection.mode) {
         ServerMode.CLOUD -> if (connection.db.isNotBlank()) "Connected to FRC ${connection.teamNumber}'s cloud database." else "Signed in. Sync starts once you're on a team."
         ServerMode.SELF_HOSTED -> "Connected to ${connection.address.removePrefix("http://")} (database \"${connection.db}\")."
-        ServerMode.OFFLINE -> "Reports stay on this tablet. Connect a server any time in Settings."
+        ServerMode.OFFLINE -> "Reports stay on this tablet. Plug it into a self-hosted server's computer by USB to copy them over, or connect a server any time in Settings."
     }
 
     StepTitle("Who's scouting?", where)

@@ -1,7 +1,11 @@
 package org.chatfieldrobotics.scouting.data
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +41,8 @@ data class SyncStatus(
     val message: String? = null,
     /** Match reports from the rest of the team, held in memory while the app runs. */
     val teamReports: Int = 0,
+    /** Synced through the USB cable to a self-hosted server's computer (see [UsbLink]). */
+    val overUsb: Boolean = false,
 ) {
     enum class State { IDLE, SYNCING, SYNCED, ERROR, OFFLINE, NEEDS_TEAM }
 }
@@ -48,12 +54,21 @@ data class SyncStatus(
  * dashboard proxy too). Everything else (teammates' reports, Parallax's AI
  * results, the event roster and the team's settings) is pulled into memory
  * only and never written to the tablet, so a tablet holds just what its own
- * scout gathered. Runs while the app is open: on start, after each save, and
- * every minute; each launch pulls the team's data again from the start.
+ * scout gathered. Runs while the app is open: on start, after each save, when
+ * a cable is plugged in or out, and every minute; each launch pulls the team's
+ * data again from the start.
+ *
+ * Self-hosted and offline tablets also sync over USB: plugged into the server
+ * computer, the server's USB sync gives them a tunnel to the database
+ * ([UsbLink]), which is used ahead of the network.
  */
 object SyncEngine {
     private const val TAG = "ScoutingSync"
     private const val INTERVAL_MS = 60_000L
+
+    /** After plugging in, how often and for how long to look for the USB tunnel. */
+    private const val CABLE_CHECK_MS = 4_000L
+    private const val CABLE_WATCH_MS = 45_000L
 
     private val _status = MutableStateFlow(SyncStatus())
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
@@ -77,8 +92,11 @@ object SyncEngine {
 
     @Volatile private var remote = Remote()
 
-    /** Where the changes feed left off, for this run of the app only. */
+    /** Where the changes feed left off ("0": pull everything), for this run of the app only. */
     private var since = "0"
+
+    /** The database [since] and the pulled data are from. */
+    private var route: String? = null
 
     private val _mode = MutableStateFlow(MatchScoutingMode.BOTH)
 
@@ -100,9 +118,13 @@ object SyncEngine {
                     kicks.trySend(Unit)
                 }
             }
+            watchCable(app)
             while (true) {
                 runCatching { syncNow(app) }.onFailure { Log.w(TAG, "sync failed", it) }
-                withTimeoutOrNull(INTERVAL_MS) { kicks.receive() }
+                // Just plugged in: the server's USB sync opens the tunnel a few seconds later
+                // (longer if someone has to tap Allow), so look again soon.
+                val justPlugged = System.currentTimeMillis() - pluggedAt < CABLE_WATCH_MS && !_status.value.overUsb
+                withTimeoutOrNull(if (justPlugged) CABLE_CHECK_MS else INTERVAL_MS) { kicks.receive() }
             }
         }
     }
@@ -114,6 +136,27 @@ object SyncEngine {
         remote = remote.copy(ai = ai, rosters = rosters)
         ScoutingRepository.invalidateMatches()
         _revision.update { it + 1 }
+    }
+
+    @Volatile private var pluggedAt = 0L
+    private var cableWatched = false
+
+    /** Syncs when a cable goes in (maybe the server computer's) or comes out (back to the network). */
+    private fun watchCable(app: Context) {
+        if (cableWatched) return
+        cableWatched = true
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                pluggedAt = if (intent.action == Intent.ACTION_POWER_CONNECTED) System.currentTimeMillis() else 0L
+                kicks.trySend(Unit)
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        runCatching { ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED) }
+            .onFailure { Log.w(TAG, "can't watch the USB cable", it) }
     }
 
     /** Ask for a sync soon (after saving a report, or from "Sync now"). */
@@ -145,23 +188,32 @@ object SyncEngine {
             (localMatches.map { Triple(it.id, it.timestamp) { Reports.toDocument(it) } } + localPits.map { Triple(it.id, it.timestamp) { it.toDocument() } })
                 .sortedBy { it.second }
                 .map { it.first to it.third }
-        val saved = ConnectionStore.current(context)
+        val saved = ConnectionStore.current(context) ?: return SyncStatus(SyncStatus.State.OFFLINE, pending = local.size)
         val state = SyncState.load(context)
-        if (saved == null || saved.mode == ServerMode.OFFLINE) {
-            return SyncStatus(SyncStatus.State.OFFLINE, pending = local.size)
+        // Plugged into a self-hosted server's computer: sync over the cable, ahead of the network.
+        val usb = saved.mode != ServerMode.CLOUD && UsbLink.reachable()
+        if (!usb && saved.mode == ServerMode.OFFLINE) {
+            val copied = state.of(UsbLink.targetKey)
+            return SyncStatus(
+                SyncStatus.State.OFFLINE,
+                pending = local.count { it.first !in copied.synced },
+                lastSync = copied.lastSync,
+                teamReports = remote.matches.size,
+            )
         }
 
         // Account sign-ins read their team (and database) from the auth service.
         val headers = mutableMapOf<String, String>()
-        var conn: Connection = saved
-        when (val auth = saved.auth) {
+        var conn: Connection = if (usb) UsbLink.connection else saved
+        when (val auth = conn.auth) {
             CouchAuth.None -> Unit
             is CouchAuth.Basic -> headers["Authorization"] = Http.basic(auth.username, auth.password)
             is CouchAuth.Account -> {
                 val access = try {
                     accessToken(context, saved, auth)
                 } catch (e: HttpException) {
-                    return failed(e, local.count { it.first !in state.syncedFor(saved.targetKey) }, state)
+                    val target = state.of(saved.targetKey)
+                    return failed(e, local.count { it.first !in target.synced }, target.lastSync)
                 }
                 conn = ConnectionStore.current(context) ?: return SyncStatus(SyncStatus.State.OFFLINE, pending = local.size)
                 if (conn.db.isBlank()) {
@@ -170,29 +222,49 @@ object SyncEngine {
                 headers["Authorization"] = "Bearer ${access.token}"
             }
         }
-        val target = conn.targetKey
-        if (state.target != target) {
-            // A different database: everything uploads again (duplicates are skipped) and the old team's reports go.
-            state.reset(target)
+        // What's been uploaded is kept per database: another one gets everything (duplicates are skipped).
+        val target = state.of(conn.targetKey)
+        if (route != conn.targetKey) {
+            // Another database, or the same server over the cable instead of the network: pull it all again.
+            // A different team's reports go now; between the cable and the network they stay until the pull replaces them.
+            val sameServer = usb || route == UsbLink.targetKey
+            route = conn.targetKey
             since = "0"
-            if (remote != Remote()) {
+            if (!sameServer && remote != Remote()) {
                 remote = Remote()
                 ScoutingRepository.invalidateMatches()
                 _revision.update { it + 1 }
             }
         }
-        _status.update { it.copy(state = SyncStatus.State.SYNCING, pending = local.count { r -> r.first !in state.synced }) }
+        state.use(conn.targetKey)
+        // A self-hosted server over the network is the same one as over USB: a report copied either way is there.
+        val viaCable = state.of(UsbLink.targetKey)
+        fun waiting() = local.count { it.first !in target.synced && (saved.mode == ServerMode.CLOUD || it.first !in viaCable.synced) }
+        fun failure(e: HttpException): SyncStatus =
+            if (!usb && saved.mode == ServerMode.SELF_HOSTED && e.status == null && viaCable.lastSync != null) {
+                // No Wi-Fi to the server (as at most events), but this tablet syncs over USB: nothing's wrong.
+                SyncStatus(
+                    SyncStatus.State.OFFLINE,
+                    pending = waiting(),
+                    lastSync = listOfNotNull(viaCable.lastSync, target.lastSync).max(),
+                    message = "The server isn't reachable over Wi-Fi. Plug the tablet into the server computer to sync over USB.",
+                    teamReports = remote.matches.size,
+                )
+            } else {
+                failed(e, waiting(), target.lastSync, usb)
+            }
+        _status.update { it.copy(state = SyncStatus.State.SYNCING, pending = waiting(), overUsb = usb) }
 
         val dbUrl = "${conn.couchUrl.trimEnd('/')}/${Http.encode(conn.db)}"
 
         // Push: oldest first, stop at the first failure.
         var pushError: HttpException? = null
         for ((id, document) in local) {
-            if (id in state.synced) continue
+            if (id in target.synced) continue
             try {
                 val res = Http.request("PUT", "$dbUrl/${Http.encode(id)}", headers, document().toString())
                 if (res.ok || res.status == 409) {
-                    state.synced += id
+                    target.synced += id
                 } else {
                     pushError = Http.errorOf(res, "The server refused a report (HTTP ${res.status}).")
                     if (res.status == 401) token = null
@@ -204,15 +276,15 @@ object SyncEngine {
             }
         }
         state.save(context)
-        val pending = local.count { it.first !in state.synced }
-        if (pushError != null) return failed(pushError, pending, state)
+        if (pushError != null) return failure(pushError)
 
         // Pull everything new since last time (from the start on each launch).
         return try {
             val res = Http.request("GET", "$dbUrl/_changes?include_docs=true&style=main_only&since=${Http.encode(since)}", headers, timeoutMs = 60_000)
             if (!res.ok) throw Http.errorOf(res, "Couldn't read the team's reports (HTTP ${res.status}).")
             val json = res.json()
-            val pulled = applyChanges(remote, json.optJSONArray("results") ?: JSONArray())
+            // From the start, the feed is the whole database: build on nothing, so anything gone from it goes here too.
+            val pulled = applyChanges(if (since == "0") Remote() else remote, json.optJSONArray("results") ?: JSONArray())
             since = json.opt("last_seq")?.toString() ?: since
             pulled.mode?.let { setMode(context, it) }
             if (pulled.remote != remote) {
@@ -225,11 +297,11 @@ object SyncEngine {
                     _revision.update { it + 1 }
                 }
             }
-            state.lastSync = System.currentTimeMillis()
+            target.lastSync = System.currentTimeMillis()
             state.save(context)
-            SyncStatus(SyncStatus.State.SYNCED, pending = 0, lastSync = state.lastSync, teamReports = remote.matches.size)
+            SyncStatus(SyncStatus.State.SYNCED, pending = 0, lastSync = target.lastSync, teamReports = remote.matches.size, overUsb = usb)
         } catch (e: HttpException) {
-            failed(e, 0, state)
+            failure(e)
         }
     }
 
@@ -274,13 +346,14 @@ object SyncEngine {
         runCatching { context.dataStore.edit { it[MATCH_SCOUTING_MODE] = mode.wire } }
     }
 
-    private fun failed(e: HttpException, pending: Int, state: SyncState? = null) = SyncStatus(
+    private fun failed(e: HttpException, pending: Int, lastSync: Long?, usb: Boolean = false) = SyncStatus(
         SyncStatus.State.ERROR,
         pending = pending,
-        lastSync = state?.lastSync,
-        message = when (e.status) {
-            401 -> "The server didn't accept this tablet's sign-in. Sign in again in Settings."
-            403 -> "This login can't add reports to the team database."
+        lastSync = lastSync,
+        message = when {
+            e.status == 401 -> "The server didn't accept this tablet's sign-in. Sign in again in Settings."
+            e.status == 403 -> "This login can't add reports to the team database."
+            usb && e.status == null -> "Lost the USB connection to the server. Check the cable and plug it back in."
             else -> e.message
         },
         teamReports = remote.matches.size,
@@ -309,6 +382,7 @@ object SyncEngine {
             token = null
             remote = Remote()
             since = "0"
+            route = null
             withContext(Dispatchers.IO) {
                 File(context.filesDir, "sync").deleteRecursively()
             }
@@ -319,36 +393,57 @@ object SyncEngine {
     }
 }
 
-/** What has been uploaded to which database. */
-private class SyncState(var target: String, val synced: MutableSet<String>, var lastSync: Long?) {
-    fun syncedFor(key: String): Set<String> = if (key == target) synced else emptySet()
+/** What has been uploaded to which database (a few, most recently used first), and when each last synced. */
+internal class SyncState(private val targets: MutableMap<String, Target>) {
+    class Target(val synced: MutableSet<String> = mutableSetOf(), var lastSync: Long? = null)
 
-    fun reset(newTarget: String) {
-        target = newTarget
-        synced.clear()
-        lastSync = null
+    /** Uploads to [key]; empty for a database this tablet hasn't synced with. */
+    fun of(key: String): Target = targets[key] ?: Target().also { targets[key] = it }
+
+    /** Marks [key] as the one in use, so it's kept when old ones are dropped. */
+    fun use(key: String) {
+        val target = of(key)
+        targets.remove(key)
+        val rest = targets.toMap()
+        targets.clear()
+        targets[key] = target
+        targets.putAll(rest)
     }
 
-    fun save(context: Context) {
-        val json = JSONObject()
-            .put("target", target)
-            .put("synced", JSONArray(synced.toList()))
-            .put("lastSync", lastSync ?: 0L)
-        atomicWrite(file(context), json.toString())
-    }
+    fun keys(): List<String> = targets.keys.toList()
+
+    fun save(context: Context) = atomicWrite(file(context), toJson().toString())
+
+    fun toJson(): JSONObject = JSONObject().put(
+        "targets",
+        JSONArray(targets.entries.take(MAX_TARGETS).map { (key, t) -> JSONObject().put("key", key).put("synced", JSONArray(t.synced.toList())).put("lastSync", t.lastSync ?: 0L) }),
+    )
 
     companion object {
+        /** The network server, the same one over USB, and a couple of others. */
+        private const val MAX_TARGETS = 4
+
         private fun file(context: Context) = File(File(context.filesDir, "sync"), "state.json")
 
-        fun load(context: Context): SyncState = runCatching {
-            val json = JSONObject(file(context).readText())
-            val arr = json.optJSONArray("synced") ?: JSONArray()
-            SyncState(
-                json.optString("target"),
-                (0 until arr.length()).map { arr.getString(it) }.toMutableSet(),
-                json.optLong("lastSync").takeIf { it > 0 },
-            )
-        }.getOrElse { SyncState("", mutableSetOf(), null) }
+        fun load(context: Context): SyncState = runCatching { fromJson(JSONObject(file(context).readText())) }.getOrElse { SyncState(linkedMapOf()) }
+
+        fun fromJson(json: JSONObject): SyncState {
+            fun target(o: JSONObject): Target {
+                val arr = o.optJSONArray("synced") ?: JSONArray()
+                return Target((0 until arr.length()).map { arr.getString(it) }.toMutableSet(), o.optLong("lastSync").takeIf { it > 0 })
+            }
+            val targets = linkedMapOf<String, Target>()
+            val saved = json.optJSONArray("targets")
+            if (saved != null) {
+                for (i in 0 until saved.length()) {
+                    val o = saved.optJSONObject(i) ?: continue
+                    o.optString("key").takeIf { it.isNotEmpty() }?.let { targets[it] = target(o) }
+                }
+            } else if (json.optString("target").isNotEmpty()) {
+                targets[json.optString("target")] = target(json) // before tablets synced over USB: one database
+            }
+            return SyncState(targets)
+        }
     }
 }
 

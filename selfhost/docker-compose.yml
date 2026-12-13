@@ -5,6 +5,8 @@
 #              with a read-only same-origin proxy to CouchDB at /couchdb/
 #   init       one-shot: creates the system and "scouting" databases, opens
 #              "scouting" to the LAN, and applies CouchDB settings
+#   usb        (Linux, profile "usb") copies reports off tablets plugged into this
+#              computer by USB, and gives the app a USB tunnel to the database
 #
 # Normally set up by install.sh, which writes .env and downloads ./dashboard.
 name: resonance-scouting
@@ -44,6 +46,20 @@ services:
       - ./dashboard:/usr/share/nginx/html:ro
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
 
+  usb:
+    build: ./usb
+    profiles: ["usb"]
+    restart: unless-stopped
+    depends_on: [couchdb]
+    # adb needs the USB devices, including tablets plugged in later.
+    privileged: true
+    volumes:
+      - ${USB_DEVICES:-/dev/bus/usb}:/dev/bus/usb
+      # adb's key: a tablet that tapped "Always allow" isn't asked again.
+      - usb-keys:/root/.android
+    command: ["--couch", "http://couchdb:5984", "--db", "${DB_NAME:-scouting}", "--tunnel-to", "couchdb:5984"]
+
 volumes:
   couchdb-data:
   couchdb-config:
+  usb-keys:

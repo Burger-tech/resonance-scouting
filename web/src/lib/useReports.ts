@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
 import { demoAi, demoGpus, demoPits, demoReports } from "./demo";
-import { toAiStats, toGpuStatus, toPitReport, toTeamSettings } from "./teamdocs";
-import type { AiStats, GpuStatus, MatchReport, PitReport, TeamSettings } from "./types";
+import { toAiStats, toGpuStatus, toPitReport, toTeamSettings, toUsbSync } from "./teamdocs";
+import type { AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
 
 export type FeedStatus = "unconfigured" | "connecting" | "live" | "reconnecting" | "error" | "demo";
 
@@ -16,6 +16,8 @@ export interface ReportFeed {
   gpus: GpuStatus[];
   /** The team settings document, once someone has saved one. */
   settings: TeamSettings | null;
+  /** A self-hosted server's USB sync, when it runs. */
+  usb: UsbSync | null;
   loaded: boolean;
   error: string | null;
   /** HTTP status of the last error, when there was one. */
@@ -51,6 +53,7 @@ const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
   ai: [],
   gpus: [],
   settings: null,
+  usb: null,
   loaded,
   error: null,
   errorStatus: null,
@@ -126,10 +129,11 @@ export function useReports(source: FeedSource): ReportFeed {
   return feed;
 }
 
-type Kind = "reports" | "pits" | "ai" | "gpus" | "settings";
+type Kind = "reports" | "pits" | "ai" | "gpus" | "settings" | "usb";
 
 const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] = [
   ["settings", toTeamSettings],
+  ["usb", toUsbSync],
   ["pits", toPitReport],
   ["ai", toAiStats],
   ["gpus", toGpuStatus],
@@ -148,6 +152,7 @@ export class TeamDocs {
     ai: new Map(),
     gpus: new Map(),
     settings: new Map(),
+    usb: new Map(),
   };
   private readonly where = new Map<string, Kind>();
   private cache: Partial<Record<Kind, unknown[]>> = {};
@@ -177,13 +182,14 @@ export class TeamDocs {
     return (this.cache[kind] ??= [...this.maps[kind].values()]) as T[];
   }
 
-  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "gpus" | "settings"> {
+  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "gpus" | "settings" | "usb"> {
     return {
       reports: this.list<MatchReport>("reports"),
       pits: this.list<PitReport>("pits"),
       ai: this.list<AiStats>("ai"),
       gpus: this.list<GpuStatus>("gpus"),
       settings: this.list<TeamSettings>("settings")[0] ?? null,
+      usb: this.list<UsbSync>("usb")[0] ?? null,
     };
   }
 }

@@ -3,6 +3,10 @@ package org.chatfieldrobotics.scouting
 import org.chatfieldrobotics.scouting.data.Pkce
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SelfHosted
+import org.chatfieldrobotics.scouting.data.SyncState
+import org.chatfieldrobotics.scouting.data.SyncStatus
+import org.chatfieldrobotics.scouting.data.UsbLink
+import org.chatfieldrobotics.scouting.ui.syncLabel
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -30,6 +34,38 @@ class SyncLogicTest {
         val legacy = Reports.legacyId("12", "9068", 99, "12_2026-01-01_Avery.json")
         assertEquals(legacy, Reports.legacyId("12", "9068", 99, "12_2026-01-01_Avery.json"))
         assertNotEquals(legacy, Reports.legacyId("12", "9068", 99, "12_2026-01-01_Sam.json"))
+        // The self-hosted server's USB sync (selfhost/usb) has the same vectors: a report gets one id however it arrives.
+        assertEquals("m-12-9068-99-47458e", legacy)
+        assertEquals("m-SF_2_1-254-0-4dc52b", Reports.legacyId("SF 2-1", "254", 0, "SF 2-1_254_2026-03-14_Sam O'Neil.json"))
+    }
+
+    @Test fun syncStateKeepsEachDatabaseApart() {
+        // Saved before tablets synced over USB: one database.
+        val old = SyncState.fromJson(JSONObject("""{"target":"http://10.0.0.5:5984|scouting","synced":["a","b"],"lastSync":7}"""))
+        assertEquals(setOf("a", "b"), old.of("http://10.0.0.5:5984|scouting").synced)
+        assertEquals(7L, old.of("http://10.0.0.5:5984|scouting").lastSync)
+
+        old.of(UsbLink.targetKey).synced += "c"
+        old.use(UsbLink.targetKey)
+        val again = SyncState.fromJson(old.toJson())
+        assertEquals(listOf(UsbLink.targetKey, "http://10.0.0.5:5984|scouting"), again.keys())
+        assertEquals(setOf("c"), again.of(UsbLink.targetKey).synced)
+        assertNull(again.of(UsbLink.targetKey).lastSync)
+        assertEquals(setOf("a", "b"), again.of("http://10.0.0.5:5984|scouting").synced)
+
+        // Only the few most recently used are kept.
+        for (i in 1..5) again.use("db$i")
+        assertEquals(listOf("db5", "db4", "db3", "db2"), SyncState.fromJson(again.toJson()).keys())
+        assertTrue(SyncState.fromJson(JSONObject("{}")).keys().isEmpty())
+    }
+
+    @Test fun syncLabelsSayWhereReportsAre() {
+        assertEquals("Synced over USB", syncLabel(SyncStatus(SyncStatus.State.SYNCED, overUsb = true)).first)
+        assertEquals("Synced", syncLabel(SyncStatus(SyncStatus.State.SYNCED)).first)
+        assertEquals("On tablet · 3", syncLabel(SyncStatus(SyncStatus.State.OFFLINE, pending = 3)).first)
+        assertEquals("All copied", syncLabel(SyncStatus(SyncStatus.State.OFFLINE, lastSync = 5)).first)
+        assertEquals("On tablet", syncLabel(SyncStatus(SyncStatus.State.OFFLINE)).first)
+        assertEquals("http://127.0.0.1:5984|scouting", UsbLink.targetKey)
     }
 
     @Test fun documentsRoundTrip() {

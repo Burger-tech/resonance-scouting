@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ModeCard, SelfHostAgent } from "../components/parallax";
+import { UsbSyncCard } from "../components/usb";
 import { Card, Field, PageHeading, PrimaryButton, SecondaryButton, SectionHeading, StatusPill } from "../components/ui";
 import { getDbInfo } from "../lib/couch";
 import { docsUrl } from "../lib/router";
@@ -142,6 +143,7 @@ export function Settings({
 
       {settings.source !== "demo" && settings.url.trim() !== "" && (
         <>
+          <UsbSyncCard usb={feed.usb} now={now} />
           <ModeCard
             settings={feed.settings}
             canEdit={!!onSaveMode && feed.status === "live"}

@@ -238,3 +238,29 @@ export interface GpuStatus {
   rentedBy: string | null;
   podStatus: string | null;
 }
+
+/** A tablet the self-hosted server's USB sync has seen (selfhost/usb/resonance_usb.py). */
+export interface UsbTablet {
+  /** A short hash of the tablet's serial number. */
+  key: string;
+  model: string;
+  /** connecting, ready, unauthorized, offline, no-permissions, no-app, no-reports or error. */
+  state: string;
+  connected: boolean;
+  lastSeen: number;
+  lastPull: number | null;
+  /** Report files on the tablet, and how many of them came off it since it was plugged in. */
+  reports: number;
+  added: number;
+  message: string;
+  /** The app's own route to the database over the cable (adb reverse) is open. */
+  tunnel: boolean;
+}
+
+/** The USB sync's status document, rewritten at least every [intervalS] seconds while it runs. */
+export interface UsbSync {
+  updatedAt: number;
+  intervalS: number;
+  adbError: string | null;
+  tablets: UsbTablet[];
+}

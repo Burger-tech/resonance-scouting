@@ -494,7 +494,8 @@ private fun SavedBanner(match: MatchData, sync: SyncStatus, onUndoAdvance: () ->
             Text("Saved · Team ${match.robotNumber} in M${match.matchNumber}", color = ResonanceText, style = MaterialTheme.typography.titleMedium)
             Text(
                 when {
-                    sync.state == SyncStatus.State.OFFLINE -> "Kept on this tablet. Ready for the next match."
+                    sync.state == SyncStatus.State.OFFLINE -> "Kept on this tablet. Plug into the server computer by USB to copy it over."
+                    uploaded && sync.overUsb -> "Copied to the server over USB. Ready for the next match."
                     uploaded -> "Uploaded to the team. Ready for the next match."
                     sync.state == SyncStatus.State.ERROR -> "On the tablet; it uploads when the server is reachable."
                     else -> "Uploading… Ready for the next match."
