@@ -104,6 +104,9 @@ say "Starting containers"
 export COMPOSE_PROFILES="$PROFILES"
 compose pull --quiet --ignore-pull-failures
 compose up -d --build --remove-orphans
+# The new dashboard folder and nginx.conf replaced the old ones; a running nginx
+# still has the old (deleted) copies mounted until it restarts.
+compose restart dashboard >/dev/null
 if [ "$usb" = 0 ]; then compose rm -sf usb >/dev/null 2>&1 || true; fi
 
 say "Waiting for the database"

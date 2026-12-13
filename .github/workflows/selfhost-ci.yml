@@ -113,6 +113,8 @@ jobs:
           RESONANCE_BASE="file://$BUNDLE" sh selfhost/install.sh
           test "$before" = "$(grep COUCHDB_PASSWORD "$RESONANCE_DIR/.env")"
           curl -fsS http://localhost:5984/scouting/ci-report | grep -q '"robotNumber":"254"'
+          # The updated dashboard is served (nginx picks up the new folder).
+          curl -fsS http://localhost:8080/ | grep -q "Resonance Scouting"
           # USB sync stays on (from .env)...
           grep -qx 'USB_SYNC=on' "$RESONANCE_DIR/.env"
           test -n "$(cd "$RESONANCE_DIR" && docker compose ps -q usb)"
