@@ -28,11 +28,14 @@ jobs:
     name: Install and smoke test
     runs-on: ubuntu-latest
     env:
-      BUNDLE: ${{ runner.temp }}/bundle
-      RESONANCE_DIR: ${{ runner.temp }}/install
       TEAM: "9068"
     steps:
       - uses: actions/checkout@v4
+
+      - name: Paths
+        run: |
+          echo "BUNDLE=$RUNNER_TEMP/bundle" >> "$GITHUB_ENV"
+          echo "RESONANCE_DIR=$RUNNER_TEMP/install" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
@@ -82,5 +85,4 @@ jobs:
 
       - name: Logs
         if: failure()
-        working-directory: ${{ runner.temp }}/install
-        run: docker compose logs --tail 200 || true
+        run: cd "$RESONANCE_DIR" && docker compose logs --tail 200 || true
