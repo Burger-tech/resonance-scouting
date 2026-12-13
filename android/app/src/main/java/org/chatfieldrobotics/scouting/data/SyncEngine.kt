@@ -217,6 +217,8 @@ object SyncEngine {
                 }
                 conn = ConnectionStore.current(context) ?: return SyncStatus(SyncStatus.State.OFFLINE, pending = local.size)
                 if (conn.db.isBlank()) {
+                    // The token says which team it's for: ask again next time, so an approval shows up within a sync.
+                    token = null
                     return SyncStatus(SyncStatus.State.NEEDS_TEAM, pending = local.size, message = "Waiting to join a team")
                 }
                 headers["Authorization"] = "Bearer ${access.token}"
@@ -267,7 +269,7 @@ object SyncEngine {
                     target.synced += id
                 } else {
                     pushError = Http.errorOf(res, "The server refused a report (HTTP ${res.status}).")
-                    if (res.status == 401) token = null
+                    if (res.status == 401 || res.status == 403) token = null
                     break
                 }
             } catch (e: HttpException) {
@@ -281,7 +283,10 @@ object SyncEngine {
         // Pull everything new since last time (from the start on each launch).
         return try {
             val res = Http.request("GET", "$dbUrl/_changes?include_docs=true&style=main_only&since=${Http.encode(since)}", headers, timeoutMs = 60_000)
-            if (!res.ok) throw Http.errorOf(res, "Couldn't read the team's reports (HTTP ${res.status}).")
+            if (!res.ok) {
+                if (res.status == 401 || res.status == 403) token = null
+                throw Http.errorOf(res, "Couldn't read the team's reports (HTTP ${res.status}).")
+            }
             val json = res.json()
             // From the start, the feed is the whole database: build on nothing, so anything gone from it goes here too.
             val pulled = applyChanges(if (since == "0") Remote() else remote, json.optJSONArray("results") ?: JSONArray())

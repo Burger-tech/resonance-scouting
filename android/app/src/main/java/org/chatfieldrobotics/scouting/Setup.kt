@@ -676,6 +676,16 @@ private fun TeamStep(session: CloudSession, onReady: (Connection) -> Unit) {
         if (me.team != null) onReady(current.toConnection())
     }
 
+    /** Calls the auth service with the access token, renewing it once if it ran out (it lasts 15 minutes). */
+    suspend fun <T> signedIn(call: suspend (token: String) -> T): T = try {
+        call(current.accessToken)
+    } catch (e: HttpException) {
+        if (e.status != 401) throw e
+        val (access, me) = auth.refresh(current.refreshToken)
+        current = current.copy(accessToken = access.token, me = me)
+        call(access.token)
+    }
+
     val request = current.me.request
     if (request != null) {
         StepTitle("Waiting for approval", "You asked to join FRC ${request.team}${if (request.name.isNotBlank()) " · ${request.name}" else ""}. A team admin approves you on the dashboard.")
@@ -693,7 +703,7 @@ private fun TeamStep(session: CloudSession, onReady: (Connection) -> Unit) {
         Spacer(Modifier.height(10.dp))
         SecondaryButton(text = "Continue and scout while I wait", onClick = { onReady(current.toConnection()) }, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(8.dp))
-        TextAction(text = "Cancel request", onClick = { act { updated(auth.cancelRequest(current.accessToken)) } }, color = ResonanceMuted)
+        TextAction(text = "Cancel request", onClick = { act { updated(signedIn { auth.cancelRequest(it) }) } }, color = ResonanceMuted)
         return
     }
 
@@ -728,7 +738,7 @@ private fun TeamStep(session: CloudSession, onReady: (Connection) -> Unit) {
             Spacer(Modifier.height(14.dp))
             PrimaryButton(
                 text = if (busy) "Sending…" else "Ask to join FRC ${lookup.first}",
-                onClick = { act { updated(auth.requestJoin(current.accessToken, lookup.first)) } },
+                onClick = { act { updated(signedIn { auth.requestJoin(it, lookup.first) }) } },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -742,7 +752,7 @@ private fun TeamStep(session: CloudSession, onReady: (Connection) -> Unit) {
             Spacer(Modifier.height(14.dp))
             PrimaryButton(
                 text = if (busy) "Creating…" else "Create FRC ${lookup.first}",
-                onClick = { act { updated(auth.createTeam(current.accessToken, lookup.first, teamName.trim())) } },
+                onClick = { act { updated(signedIn { auth.createTeam(it, lookup.first, teamName.trim()) }) } },
                 enabled = !busy && teamName.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             )
