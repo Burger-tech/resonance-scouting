@@ -1,0 +1,787 @@
+package org.chatfieldrobotics.scouting.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.chatfieldrobotics.scouting.R
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccentDark
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlack
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlackSoft
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceCard
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceSuccess
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
+
+object ScoutingRoutes {
+    const val HOME = "home"
+    const val MATCH = "matchScoring"
+    const val STATS = "stats"
+    const val PIT = "pitScouting"
+    const val SETTINGS = "settings"
+}
+
+@Immutable
+data class NavDestination(
+    val route: String,
+    val label: String,
+)
+
+@Immutable
+data class StatItem(
+    val label: String,
+    val value: String,
+    val accent: Color = ResonanceText,
+)
+
+val primaryDestinations = listOf(
+    NavDestination(ScoutingRoutes.HOME, "Overview"),
+    NavDestination(ScoutingRoutes.MATCH, "Match"),
+    NavDestination(ScoutingRoutes.STATS, "Teams"),
+    NavDestination(ScoutingRoutes.PIT, "Pit"),
+)
+
+@Composable
+fun ScoutingBackdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ResonanceBlack),
+        content = content,
+    )
+}
+
+@Composable
+fun ScoutingTopBar(
+    currentRoute: String,
+    onNavigate: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(ResonanceBlack)
+            .statusBarsPadding()
+            .drawBehind {
+                drawLine(
+                    color = ResonanceLine,
+                    start = Offset(0f, size.height),
+                    end = Offset(size.width, size.height),
+                    strokeWidth = 1.dp.toPx(),
+                )
+            },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BrandBadge()
+            Spacer(Modifier.width(10.dp))
+            Column {
+                Text(
+                    text = "RESONANCE",
+                    color = ResonanceText,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.7.sp,
+                )
+                Text(
+                    text = "FRC 9068",
+                    color = ResonanceMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 0.25.sp,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            LocalStatus()
+            Spacer(Modifier.width(14.dp))
+            SettingsLink(onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
+        NavigationTabs(currentRoute = currentRoute, onNavigate = onNavigate)
+    }
+}
+
+@Composable
+private fun BrandBadge() {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(ResonanceAccentDark)
+            .border(1.dp, ResonanceAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.resonance_mark),
+            contentDescription = null,
+            modifier = Modifier.size(34.dp),
+        )
+    }
+}
+
+@Composable
+private fun NavigationTabs(
+    currentRoute: String,
+    onNavigate: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        primaryDestinations.forEach { destination ->
+            NavTab(
+                label = destination.label,
+                icon = navIcon(destination.route),
+                selected = currentRoute == destination.route,
+                onClick = { onNavigate(destination.route) },
+            )
+        }
+    }
+}
+
+private fun navIcon(route: String): ImageVector = when (route) {
+    ScoutingRoutes.HOME -> Icons.Outlined.Home
+    ScoutingRoutes.MATCH -> Icons.AutoMirrored.Outlined.List
+    ScoutingRoutes.STATS -> Icons.Outlined.Star
+    else -> Icons.Outlined.Info
+}
+
+@Composable
+private fun NavTab(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (selected) ResonanceCard else Color.Transparent)
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) ResonanceText else ResonanceMuted,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                color = if (selected) ResonanceText else ResonanceMuted,
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .width(if (selected) 26.dp else 0.dp)
+                .height(2.dp)
+                .background(ResonanceAccent, RoundedCornerShape(1.dp)),
+        )
+    }
+}
+
+@Composable
+private fun LocalStatus() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .background(ResonanceSuccess, CircleShape),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = "Local",
+            color = ResonanceMuted,
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+@Composable
+private fun SettingsLink(onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(5.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Settings,
+            contentDescription = "Settings",
+            tint = ResonanceMuted,
+            modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = "Settings",
+            color = ResonanceMuted,
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+}
+
+@Composable
+fun ScrollPage(
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = 1180.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = maxWidth)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun PageColumn(
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = 1180.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .widthIn(max = maxWidth)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun PageHeading(
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 700.dp
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title.uppercase(),
+                    color = ResonanceText,
+                    style = if (compact) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.25.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    modifier = Modifier
+                        .width(46.dp)
+                        .height(2.dp)
+                        .background(ResonanceSilver, RoundedCornerShape(1.dp)),
+                )
+                if (subtitle != null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = subtitle,
+                        color = ResonanceMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.widthIn(max = 820.dp),
+                    )
+                }
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionHeading(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    action: (@Composable RowScope.() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = ResonanceText,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    color = ResonanceMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        if (action != null) {
+            Spacer(Modifier.width(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, content = action)
+        }
+    }
+}
+
+@Composable
+fun AccentRule(width: Dp = 46.dp, height: Dp = 2.dp) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(height)
+            .background(ResonanceSilver, RoundedCornerShape(1.dp)),
+    )
+}
+
+@Composable
+fun BrandCard(
+    modifier: Modifier = Modifier,
+    background: Color = ResonanceCard,
+    borderColor: Color = ResonanceLine,
+    contentPadding: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, borderColor),
+        colors = CardDefaults.cardColors(containerColor = background),
+    ) {
+        Column(
+            modifier = Modifier.padding(contentPadding),
+            content = content,
+        )
+    }
+}
+
+@Composable
+fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(40.dp),
+        shape = RoundedCornerShape(6.dp),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = ResonanceAccent,
+            contentColor = Color.White,
+            disabledContainerColor = ResonanceAccentDark.copy(alpha = 0.5f),
+            disabledContentColor = ResonanceMuted,
+        ),
+        contentPadding = ButtonDefaults.ContentPadding,
+    ) {
+        if (leadingIcon != null) {
+            leadingIcon()
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+fun SecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(40.dp),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, if (enabled) ResonanceLine else ResonanceLine.copy(alpha = 0.5f)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color.Transparent,
+            contentColor = ResonanceSilver,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = ResonanceMuted,
+        ),
+    ) {
+        if (leadingIcon != null) {
+            leadingIcon()
+            Spacer(Modifier.width(7.dp))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+fun TextAction(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    color: Color = ResonanceAccent,
+) {
+    Text(
+        text = text,
+        color = color,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 5.dp),
+    )
+}
+
+@Composable
+fun BrandTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    readOnly: Boolean = false,
+    isError: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    supportingText: String? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
+    leadingContent: (@Composable () -> Unit)? = null,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it, color = ResonanceMuted) } },
+        singleLine = singleLine,
+        minLines = minLines,
+        readOnly = readOnly,
+        isError = isError,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        leadingIcon = leadingContent,
+        trailingIcon = trailingContent,
+        supportingText = supportingText?.let { { Text(it) } },
+        shape = RoundedCornerShape(6.dp),
+        modifier = modifier.fillMaxWidth(),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = ResonanceText,
+            unfocusedTextColor = ResonanceText,
+            disabledTextColor = ResonanceMuted,
+            focusedContainerColor = ResonanceBlackSoft,
+            unfocusedContainerColor = ResonanceBlackSoft,
+            disabledContainerColor = ResonanceBlackSoft,
+            cursorColor = ResonanceAccent,
+            focusedBorderColor = ResonanceAccent,
+            unfocusedBorderColor = ResonanceLine,
+            errorBorderColor = ResonanceMuted,
+            focusedLabelColor = ResonanceAccent,
+            unfocusedLabelColor = ResonanceMuted,
+            errorLabelColor = ResonanceMuted,
+            focusedPlaceholderColor = ResonanceMuted,
+            unfocusedPlaceholderColor = ResonanceMuted,
+            focusedSupportingTextColor = ResonanceMuted,
+            unfocusedSupportingTextColor = ResonanceMuted,
+            errorSupportingTextColor = ResonanceMuted,
+            focusedTrailingIconColor = ResonanceMuted,
+            unfocusedTrailingIconColor = ResonanceMuted,
+            focusedLeadingIconColor = ResonanceMuted,
+            unfocusedLeadingIconColor = ResonanceMuted,
+        ),
+        textStyle = MaterialTheme.typography.bodyLarge,
+    )
+}
+
+@Composable
+fun ScoutingSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Search reports and teams",
+    trailingText: String? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(7.dp))
+            .background(ResonanceBlackSoft)
+            .border(1.dp, ResonanceLine, RoundedCornerShape(7.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Search,
+            contentDescription = null,
+            tint = ResonanceMuted,
+            modifier = Modifier.size(17.dp),
+        )
+        Spacer(Modifier.width(9.dp))
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isBlank()) {
+                Text(
+                    text = placeholder,
+                    color = ResonanceMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = ResonanceText),
+                cursorBrush = SolidColor(ResonanceAccent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (trailingText != null) {
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = trailingText,
+                color = ResonanceMuted,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+@Composable
+fun RatingSelector(
+    value: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        (1..5).forEach { rating ->
+            val isSelected = rating == value
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isSelected) ResonanceAccent else ResonanceBlackSoft)
+                    .border(
+                        width = 1.dp,
+                        color = if (isSelected) ResonanceAccent else ResonanceLine,
+                        shape = RoundedCornerShape(6.dp),
+                    )
+                    .selectable(
+                        selected = isSelected,
+                        role = Role.RadioButton,
+                        onClick = { onValueChange(rating) },
+                    )
+                    .semantics { selected = isSelected },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = rating.toString(),
+                    color = if (isSelected) Color.White else ResonanceSilver,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun StatusPill(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = ResonanceSilver,
+    background: Color = color.copy(alpha = 0.13f),
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(background)
+            .border(1.dp, color.copy(alpha = 0.3f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = text,
+            color = color,
+            style = MaterialTheme.typography.labelSmall,
+        )
+    }
+}
+
+@Composable
+fun StatStrip(
+    items: List<StatItem>,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val compact = maxWidth < 680.dp
+        if (compact) {
+            Column {
+                items.chunked(2).forEachIndexed { rowIndex, rowItems ->
+                    if (rowIndex > 0) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
+                    }
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        rowItems.forEachIndexed { index, item ->
+                            if (index > 0) {
+                                Box(Modifier.width(1.dp).height(50.dp).background(ResonanceLine))
+                            }
+                            StatValue(item = item, modifier = Modifier.weight(1f))
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                items.forEachIndexed { index, item ->
+                    if (index > 0) {
+                        Box(Modifier.width(1.dp).height(50.dp).background(ResonanceLine))
+                    }
+                    StatValue(item = item, modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatValue(item: StatItem, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = item.label.uppercase(),
+            color = ResonanceMuted,
+            style = MaterialTheme.typography.labelSmall,
+        )
+        Spacer(Modifier.height(1.dp))
+        Text(
+            text = item.value,
+            color = item.accent,
+            style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+fun EmptyStateCard(
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier,
+) {
+    BrandCard(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = 20.dp,
+    ) {
+        Text(
+            text = title,
+            color = ResonanceText,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = body,
+            color = ResonanceMuted,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
