@@ -19,10 +19,10 @@ import java.security.MessageDigest
  * Checks GitHub Releases for a newer APK and hands it to the system installer.
  *
  * Only runs when the user asks; scouting never depends on the network. Releases are
- * published by `.github/workflows/release.yml` from tags like `v1.2.0`.
+ * published by `.github/workflows/android-release.yml` (monorepo root) from tags like `v1.2.0`.
  */
 object AppUpdater {
-    const val REPO = "Burger-tech/Android-Scouting"
+    const val REPO = "Burger-tech/resonance-scouting"
     private const val LATEST_URL = "https://api.github.com/repos/$REPO/releases/latest"
 
     data class Release(

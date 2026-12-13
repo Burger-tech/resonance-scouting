@@ -1,13 +1,18 @@
-name: Release APK
+name: Android release
 
 # Push a tag like v1.2.0 to build a signed APK and publish it as a GitHub Release.
-# The in-app updater downloads the .apk attached to the latest release.
+# The in-app updater downloads the .apk attached to the latest release of this repo,
+# so only the Android app publishes GitHub Releases.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
+
+defaults:
+  run:
+    working-directory: android
 
 jobs:
   release:
@@ -21,6 +26,8 @@ jobs:
           java-version: "21"
 
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          build-root-directory: android
 
       - name: Decode signing key
         env:
