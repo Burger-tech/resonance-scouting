@@ -13,6 +13,7 @@ const routes: Route[] = [
   ["GET", "/oauth/:provider/start", api.oauthStart],
   ["GET", "/oauth/:provider/callback", api.oauthCallback],
   ["POST", "/oauth/exchange", api.oauthExchange],
+  ["POST", "/oauth/claim", api.oauthClaim],
   ["GET", "/me", api.getMe],
   ["PATCH", "/me", api.patchMe],
   ["POST", "/me/password", api.changePassword],

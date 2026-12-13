@@ -240,7 +240,8 @@ function appReturnPage(target: string, setCookie: string): Response {
 <title>Back to Resonance Scouting</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e10;color:#f3f4f5;font:16px/1.5 system-ui,sans-serif;text-align:center}
 main{padding:24px}a{display:inline-block;margin-top:16px;padding:14px 22px;border-radius:8px;background:#b5121b;color:#fff;font-weight:600;text-decoration:none}</style>
-</head><body><main><p>Returning to the Resonance Scouting app…</p><a href="${attr}">Open the app</a></main>
+</head><body><main><p>Returning to the Resonance Scouting app…</p><a href="${attr}">Open the app</a>
+<p style="color:#9aa0a6;font-size:14px;margin-top:20px">If it doesn't open, switch back to the app yourself. It finishes signing in there.</p></main>
 <script>location.replace(${JSON.stringify(target).replace(/</g, "\\u003c")});</script></body></html>`;
   return new Response(html, {
     status: 200,
@@ -311,6 +312,22 @@ export const oauthExchange: Handler = async (ctx) => {
   const uid = typeof b.code === "string" ? await ctx.store.redeemCode(b.code, verifier) : null;
   const user = uid ? await ctx.store.getUser(uid) : null;
   if (!user) throw new HttpError(401, "That sign-in link was already used or expired. Try again.", "bad_code");
+  return sessionResponse(ctx, user);
+};
+
+/**
+ * The app collects a finished browser sign-in with its PKCE verifier. For when
+ * the browser didn't open the app (or the app restarted meanwhile): the app
+ * calls this when the person switches back to it.
+ */
+export const oauthClaim: Handler = async (ctx) => {
+  const b = await body<{ verifier?: unknown }>(ctx.req);
+  if (typeof b.verifier !== "string" || !/^[A-Za-z0-9._~-]{43,128}$/.test(b.verifier)) {
+    throw new HttpError(400, "That isn't a sign-in verifier.", "bad_request");
+  }
+  const uid = await ctx.store.claimCode(b.verifier);
+  const user = uid ? await ctx.store.getUser(uid) : null;
+  if (!user) throw new HttpError(404, "Sign-in hasn't finished in the browser yet.", "pending");
   return sessionResponse(ctx, user);
 };
 

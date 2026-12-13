@@ -239,7 +239,8 @@ describe("agent keys", () => {
     expect([...couch.dbs.get("team-2102")!.docs.keys()].filter((id) => id.startsWith("guard-check"))).toEqual([]);
     // Only the hash is stored.
     const stored = couch.doc<Record<string, unknown>>("resonance_auth", `agent:${made.data.agent.id}`);
-    expect(JSON.stringify(stored)).not.toContain(made.data.key.split("_")[2]);
+    // (The secret is base64url, so it can contain "_" itself.)
+    expect(JSON.stringify(stored)).not.toContain((made.data.key as string).slice("rsa_".length + 17));
 
     const tok = await call("POST", "/agent/token", { body: { key: made.data.key } });
     expect(tok.status).toBe(200);
@@ -419,6 +420,40 @@ describe("oauth", () => {
     expect(ex.status).toBe(200);
     expect(ex.data.refreshToken).toBeTruthy();
     expect(ex.data.me.user.logins).toEqual(["github"]);
+  });
+
+  it("lets the app collect its sign-in with the verifier when the browser can't open the app", async () => {
+    const app = "org.chatfieldrobotics.scouting://auth";
+    const signIn = async (verifier: string) => {
+      const challenge = await pkceChallenge(verifier);
+      const s = await worker.fetch(new Request(`${AUTH}/oauth/google/start?return=${encodeURIComponent(app)}&challenge=${challenge}`), env);
+      const cb = await worker.fetch(
+        new Request(`${AUTH}/oauth/google/callback?code=good-code&state=${encodeURIComponent(new URL(s.headers.get("Location")!).searchParams.get("state")!)}`, {
+          headers: { Cookie: s.headers.get("Set-Cookie")!.split(";")[0]! },
+        }),
+        env,
+      );
+      return new URL((await cb.text()).match(/href="([^"]+)"/)![1]!.replaceAll("&amp;", "&")).searchParams.get("code")!;
+    };
+
+    const verifier = "claim-verifier-with-plenty-of-entropy-0123456789";
+    expect((await call("POST", "/oauth/claim", { body: { verifier } })).status).toBe(404); // nothing to collect yet
+    const code = await signIn(verifier);
+    expect((await call("POST", "/oauth/claim", { body: { verifier: "short" } })).status).toBe(400);
+    expect((await call("POST", "/oauth/claim", { body: { verifier: "someone-elses-verifier-0123456789-abcdefghijk" } })).status).toBe(404);
+    const claimed = await call("POST", "/oauth/claim", { body: { verifier } });
+    expect(claimed.status).toBe(200);
+    expect(claimed.data.refreshToken).toBeTruthy();
+    expect(claimed.data.me.user.logins).toEqual(["google"]);
+    // Once only, and it spends the link code too.
+    expect((await call("POST", "/oauth/claim", { body: { verifier } })).status).toBe(404);
+    expect((await call("POST", "/oauth/exchange", { body: { code, verifier } })).status).toBe(401);
+
+    // The other way round: a redeemed link code leaves nothing to claim.
+    const verifier2 = "second-claim-verifier-with-entropy-0123456789ab";
+    const code2 = await signIn(verifier2);
+    expect((await call("POST", "/oauth/exchange", { body: { code: code2, verifier: verifier2 } })).status).toBe(200);
+    expect((await call("POST", "/oauth/claim", { body: { verifier: verifier2 } })).status).toBe(404);
   });
 
   it("only offers configured providers", async () => {

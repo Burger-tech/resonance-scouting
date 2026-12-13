@@ -92,6 +92,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         SyncEngine.requestSync()
+        OAuthReturn.resumes.value++
     }
 
     /** Google/GitHub sign-in returns here through org.chatfieldrobotics.scouting://auth. */

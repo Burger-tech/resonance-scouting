@@ -49,7 +49,10 @@ teams, join requests and sessions all live in CouchDB.
   The callback shows a small page that opens the app with the one-time code,
   and `POST /oauth/exchange` only accepts that code together with the matching
   `verifier`, so another app that catches the redirect can't use it. A wrong
-  verifier burns the code.
+  verifier burns the code. Some browsers won't open the app from that page, so
+  the app can also collect the sign-in with `POST /oauth/claim {verifier}` when
+  the person switches back to it (within 10 minutes, once; it spends the link
+  code too).
 
 ## API
 
@@ -62,6 +65,7 @@ teams, join requests and sessions all live in CouchDB.
 | `POST /logout` `{refreshToken}` | Ends the session |
 | `GET /oauth/:provider/start?return=<dashboard URL>` | Starts Google/GitHub sign-in (the app adds `&challenge=<PKCE S256>`) |
 | `POST /oauth/exchange` `{code, verifier?}` | One-time code → session (`verifier` required for app sign-ins) |
+| `POST /oauth/claim` `{verifier}` | App sign-in → session without the link back (404 `pending` until the browser part is done) |
 | `GET /me`, `PATCH /me` `{name}`, `POST /me/password` | Profile |
 | `GET /teams/:n` | Public: is this team registered, and its name |
 | `POST /teams` `{number, name}` | Register a team, become its admin |

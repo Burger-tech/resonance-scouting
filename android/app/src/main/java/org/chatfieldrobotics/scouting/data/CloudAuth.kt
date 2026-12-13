@@ -61,6 +61,13 @@ class CloudAuth(private val base: String) {
     suspend fun exchange(code: String, verifier: String): SessionResult =
         session(call("POST", "/oauth/exchange", JSONObject().put("code", code).put("verifier", verifier)))
 
+    /** Collects a browser sign-in with the PKCE verifier alone; null while it hasn't finished. */
+    suspend fun claim(verifier: String): SessionResult? = try {
+        session(call("POST", "/oauth/claim", JSONObject().put("verifier", verifier)))
+    } catch (e: HttpException) {
+        if (e.status == 404) null else throw e
+    }
+
     /** A fresh access token (and the latest account details) from a refresh token. */
     suspend fun refresh(refreshToken: String): Pair<AccessToken, Me> {
         val json = call("POST", "/token", JSONObject().put("refreshToken", refreshToken))

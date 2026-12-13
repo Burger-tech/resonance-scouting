@@ -51,13 +51,15 @@ export interface AgentKey {
 interface Expiring {
   _id: string;
   _rev?: string;
-  type: "session" | "code";
+  type: "session" | "code" | "claim";
   uid: string;
   expiresAt: number;
 }
 
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const CODE_TTL_MS = 2 * 60 * 1000;
+/** How long the app can collect a finished browser sign-in with its PKCE verifier alone (see claimCode). */
+export const CLAIM_TTL_MS = 10 * 60 * 1000;
 
 export const teamDb = (n: number) => `team-${n}`;
 export const teamCouchRole = (n: number) => `team-${n}`;
@@ -276,13 +278,20 @@ export class Store {
   /** A one-time sign-in code. `challenge` (PKCE, app sign-ins) must be matched by the verifier at redemption. */
   async createCode(uid: string, challenge?: string): Promise<string> {
     const code = randomToken(24);
+    const id = `code:${await sha256(code)}`;
     await this.couch.put(this.db, {
-      _id: `code:${await sha256(code)}`,
+      _id: id,
       type: "code",
       uid,
       expiresAt: Date.now() + CODE_TTL_MS,
       ...(challenge ? { challenge } : {}),
     });
+    if (challenge) {
+      // Some browsers won't open the app from the sign-in page, so the app can
+      // also collect this sign-in with its verifier when the person switches back.
+      const claim = { _id: `claim:${challenge}`, type: "claim" as const, uid, code: id, expiresAt: Date.now() + CLAIM_TTL_MS };
+      if (!(await this.couch.create(this.db, claim))) await this.couch.update(this.db, claim._id, () => claim);
+    }
     return code;
   }
 
@@ -293,7 +302,24 @@ export class Store {
     if (!doc || doc.type !== "code") return null;
     const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
     if (!del.ok) return null;
+    // Any attempt spends the app's claim too: one sign-in, one session.
+    if (doc.challenge) await this.couch.remove(this.db, `claim:${doc.challenge}`).catch(() => {});
     if (doc.challenge && (!verifier || (await pkceChallenge(verifier)) !== doc.challenge)) return null;
+    return doc.expiresAt >= Date.now() ? doc.uid : null;
+  }
+
+  /**
+   * The app's way back when the browser couldn't open it: the PKCE verifier
+   * (which never left the app) collects the sign-in it started. Works once,
+   * and spends the matching link code.
+   */
+  async claimCode(verifier: string): Promise<string | null> {
+    const id = `claim:${await pkceChallenge(verifier)}`;
+    const doc = await this.couch.get<Expiring & { code?: string }>(this.db, id);
+    if (!doc || doc.type !== "claim") return null;
+    const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
+    if (!del.ok) return null;
+    if (doc.code) await this.couch.remove(this.db, doc.code).catch(() => {});
     return doc.expiresAt >= Date.now() ? doc.uid : null;
   }
 }

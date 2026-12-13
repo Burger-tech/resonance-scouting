@@ -58,12 +58,15 @@ object Http {
     }
 
     /** The server's error message from a CouchDB ({reason}) or auth-service ({error, code}) body. */
+    /** The auth service says `{error: <code>, message: <for people>}`; CouchDB says `{error, reason}`. */
     fun errorOf(res: HttpResponse, fallback: String): HttpException {
         val json = runCatching { res.json() }.getOrNull()
-        val message = json?.optString("reason")?.takeIf { it.isNotBlank() }
+        val message = json?.optString("message")?.takeIf { it.isNotBlank() }
+            ?: json?.optString("reason")?.takeIf { it.isNotBlank() }
             ?: json?.optString("error")?.takeIf { it.isNotBlank() && it != "unauthorized" && it != "forbidden" }
             ?: fallback
-        return HttpException(message, res.status, json?.optString("code")?.takeIf { it.isNotBlank() })
+        val code = json?.optString("code")?.takeIf { it.isNotBlank() } ?: json?.optString("error")?.takeIf { it.isNotBlank() }
+        return HttpException(message, res.status, code)
     }
 
     fun hostOf(url: String): String = runCatching { URL(url).host }.getOrNull()?.takeIf { it.isNotBlank() } ?: url

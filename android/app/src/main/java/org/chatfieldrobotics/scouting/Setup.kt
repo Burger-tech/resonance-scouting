@@ -50,9 +50,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.chatfieldrobotics.scouting.data.Cloud
 import org.chatfieldrobotics.scouting.data.CloudAuth
 import org.chatfieldrobotics.scouting.data.Connection
@@ -89,20 +92,41 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
 /**
  * Google/GitHub sign-in happens in a browser tab, which hands a one-time code
  * back through org.chatfieldrobotics.scouting://auth (MainActivity forwards it
- * here). The PKCE verifier is kept on disk in case Android stops the app while
- * the browser is open.
+ * here). Some browsers won't open the app from that page, so when the person
+ * switches back by hand the app collects the sign-in with its PKCE verifier
+ * instead. The verifier is kept on disk in case Android stops the app while the
+ * browser is open.
  */
 object OAuthReturn {
     val pending = MutableStateFlow<Uri?>(null)
+    /** Bumped each time the app comes back to the front (MainActivity.onResume). */
+    val resumes = MutableStateFlow(0)
     private const val PREFS = "oauth"
+    /** Matches how long the auth service keeps a sign-in to collect. */
+    private const val MAX_AGE_MS = 10 * 60 * 1000L
 
     fun saveVerifier(context: Context, verifier: String) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("verifier", verifier).apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("verifier", verifier)
+            .putLong("startedAt", System.currentTimeMillis())
+            .apply()
 
-    fun takeVerifier(context: Context): String? {
+    /** The verifier of a browser sign-in still in progress, if any. */
+    fun verifier(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        return prefs.getString("verifier", null).also { prefs.edit().remove("verifier").apply() }
+        val verifier = prefs.getString("verifier", null) ?: return null
+        if (System.currentTimeMillis() - prefs.getLong("startedAt", 0L) > MAX_AGE_MS) {
+            clear(context)
+            return null
+        }
+        return verifier
     }
+
+    fun clear(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("verifier").remove("startedAt").apply()
+
+    /** Setup reopens on the sign-in step when the app restarted in the middle of one. */
+    fun inProgress(context: Context) = pending.value != null || verifier(context) != null
 
     fun isAuthReturn(uri: Uri?) = uri != null && uri.toString().startsWith(Cloud.APP_RETURN)
 }
@@ -125,7 +149,8 @@ private data class CloudSession(val authUrl: String, val couchUrl: String, val r
  */
 @Composable
 fun SetupFlow(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
-    var step by remember { mutableStateOf<Step>(Step.Choose) }
+    val context = LocalContext.current
+    var step by remember { mutableStateOf<Step>(if (OAuthReturn.inProgress(context)) Step.CloudSignIn else Step.Choose) }
     val back: (() -> Unit)? = when (step) {
         Step.Choose -> onCancel
         Step.TabletLogin -> ({ step = Step.CloudSignIn })
@@ -341,25 +366,65 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
         onSignedIn(CloudSession(e.authUrl, e.couchUrl, result.refreshToken, result.access.token, result.me))
     }
 
-    // Back from the browser with a one-time code.
+    var waiting by remember { mutableStateOf(OAuthReturn.verifier(context) != null) }
+    var collecting by remember { mutableStateOf(false) }
+    val finishing = remember { Mutex() }
+
+    /**
+     * Finishes a browser sign-in, once: with the code from the link back to the
+     * app, or without a link by collecting it with the verifier. Returns false
+     * when the browser hasn't finished yet.
+     */
+    suspend fun completeBrowserSignIn(e: Cloud.Endpoints, link: Uri?): Boolean = finishing.withLock {
+        val verifier = OAuthReturn.verifier(context) ?: return@withLock true
+        val code = link?.getQueryParameter("code")
+        if (link != null && code == null) {
+            OAuthReturn.clear(context)
+            waiting = false
+            error = link.getQueryParameter("error") ?: "Sign-in didn't finish. Try again."
+            return@withLock true
+        }
+        busy = true
+        collecting = true
+        error = null
+        try {
+            val auth = CloudAuth(e.authUrl)
+            val result = if (code != null) auth.exchange(code, verifier) else auth.claim(verifier) ?: return@withLock false
+            OAuthReturn.clear(context)
+            waiting = false
+            finish(result, e)
+        } catch (ex: HttpException) {
+            // Offline: keep the verifier so coming back later still works.
+            if (ex.status != null) {
+                OAuthReturn.clear(context)
+                waiting = false
+            }
+            error = ex.message
+        } finally {
+            busy = false
+            collecting = false
+        }
+        true
+    }
+
+    // Back from the browser through the app link.
     val returned by OAuthReturn.pending.collectAsState()
     LaunchedEffect(returned, endpoints) {
         val uri = returned ?: return@LaunchedEffect
         val e = endpoints ?: return@LaunchedEffect
         OAuthReturn.pending.value = null
-        val code = uri.getQueryParameter("code")
-        val verifier = OAuthReturn.takeVerifier(context)
-        if (code == null || verifier == null) {
-            error = uri.getQueryParameter("error") ?: "Sign-in didn't finish. Try again."
-            return@LaunchedEffect
-        }
-        busy = true
-        try {
-            finish(CloudAuth(e.authUrl).exchange(code, verifier), e)
-        } catch (ex: HttpException) {
-            error = ex.message
-        } finally {
-            busy = false
+        completeBrowserSignIn(e, uri)
+    }
+
+    // Back by hand (the browser didn't open the app, or Android restarted it):
+    // collect the finished sign-in. A few tries, in case the browser is a moment behind.
+    val resumes by OAuthReturn.resumes.collectAsState()
+    LaunchedEffect(resumes, endpoints) {
+        val e = endpoints ?: return@LaunchedEffect
+        repeat(3) { attempt ->
+            if (OAuthReturn.pending.value != null || OAuthReturn.verifier(context) == null) return@LaunchedEffect
+            if (completeBrowserSignIn(e, null)) return@LaunchedEffect
+            if (attempt < 2) delay(1_500)
         }
     }
 
@@ -367,6 +432,8 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
         val e = endpoints ?: return
         val verifier = Pkce.verifier()
         OAuthReturn.saveVerifier(context, verifier)
+        waiting = true
+        error = null
         val url = CloudAuth(e.authUrl).oauthStartUrl(provider, Pkce.challenge(verifier))
         openInBrowser(context, url)
     }
@@ -407,6 +474,19 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
             enabled = !busy,
         )
         Spacer(Modifier.height(10.dp))
+    }
+    if (waiting || collecting) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+            if (collecting) {
+                CircularProgressIndicator(color = ResonanceAccent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                if (collecting) "Finishing sign-in…" else "Finish signing in in the browser, then come back here. If the app doesn't open by itself, switch back to it.",
+                color = ResonanceMuted,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
     if (providers.isNotEmpty()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
