@@ -24,17 +24,12 @@ export const statusLook: Record<FeedStatus, { text: string; color: string; pulse
   demo: { text: "Demo data", color: "var(--accent)" },
 };
 
-function Brand({ team }: { team?: string }) {
+function Brand() {
   return (
     <a className="brand" href="#/overview" aria-label="Resonance Scouting home">
       <BrandLogo />
-      <span style={{ minWidth: 0 }}>
-        <span className="brand-name" style={{ display: "block" }}>
-          RESONANCE
-        </span>
-        <span className="brand-sub ellipsis" style={{ display: "block" }}>
-          {team ? `SCOUTING · FRC ${team}` : "SCOUTING"}
-        </span>
+      <span className="brand-name">
+        Resonance <span className="brand-name-sub">Scouting</span>
       </span>
     </a>
   );
@@ -88,7 +83,7 @@ export function Shell({
   return (
     <div className="app">
       <aside className="sidebar" aria-label="Main">
-        <Brand team={team} />
+        <Brand />
         <button type="button" className="search-trigger" onClick={onSearch}>
           <Icon name="search" />
           <span>Search</span>
@@ -101,7 +96,10 @@ export function Shell({
           <a className="status-chip" href="#/settings" title="Database connection">
             <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} />
             <div>
-              <div className="t-label">{look.text}</div>
+              <div className="t-label">
+                {look.text}
+                {team && <span className="c-muted"> · FRC {team}</span>}
+              </div>
               <div className="t-body-sm c-muted ellipsis">
                 {lastSync ? `Updated ${formatReportTime(lastSync, now)}` : "No data yet"}
               </div>
@@ -128,7 +126,7 @@ export function Shell({
       <div className="app-main">
         <header className="mobilebar">
           <div className="mobilebar-row">
-            <Brand team={team} />
+            <Brand />
             <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} title={look.text} />
             <button type="button" className="icon-btn" onClick={onSearch} aria-label="Search">
               <Icon name="search" />

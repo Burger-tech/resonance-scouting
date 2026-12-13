@@ -44,7 +44,7 @@
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --display: "Barlow Condensed", "Arial Narrow", var(--font);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --sidebar-w: 240px;
+  --sidebar-w: 256px;
   color-scheme: dark;
 }
 
@@ -115,8 +115,8 @@ kbd {
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 4px; }
 .brand-logo { width: 40px; height: 40px; flex: none; display: block; border-radius: 9px; }
-.brand-name { font-family: var(--display); font-size: 21px; line-height: 22px; font-weight: 700; letter-spacing: 0.8px; }
-.brand-sub { font-family: var(--display); font-size: 13px; line-height: 16px; font-weight: 600; letter-spacing: 1.2px; color: var(--accent); }
+.brand-name { min-width: 0; font-family: var(--display); font-size: 20px; line-height: 24px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-name-sub { color: var(--muted); }
 
 .search-trigger {
   display: flex;
@@ -346,7 +346,7 @@ kbd {
 .tile-label { font-size: 12px; font-weight: 600; color: var(--muted); }
 .tile-value { font-family: var(--display); font-size: 34px; line-height: 38px; font-weight: 700; margin-top: 4px; letter-spacing: 0.3px; }
 .tile-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.tile.accent { border-color: rgb(181 18 27 / 0.6); background: linear-gradient(180deg, rgb(110 11 18 / 0.45), var(--card)); }
+.tile.accent { border-color: rgb(181 18 27 / 0.6); background: var(--accent-dark); }
 
 /* ---------- Grids ---------- */
 .grid-2 { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -471,8 +471,8 @@ a.list-row:hover { background: var(--card-hover); }
 }
 .banner-main { flex: 1; min-width: 220px; }
 
-.skeleton { border-radius: 6px; background: linear-gradient(90deg, var(--card) 0%, var(--card-hover) 50%, var(--card) 100%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
-@keyframes shimmer { to { background-position: -200% 0; } }
+.skeleton { border-radius: 6px; background: var(--card-hover); animation: pulse-fade 1.4s ease-in-out infinite; }
+@keyframes pulse-fade { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
 /* ---------- Command palette ---------- */
 .palette-backdrop { position: fixed; inset: 0; background: rgb(10 12 15 / 0.6); z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; }
@@ -637,6 +637,7 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
   .mobilebar-row { display: flex; align-items: center; gap: 10px; padding: 10px 16px; }
   .mobilebar-row .brand { flex: 1; padding: 0; min-width: 0; }
   .mobilebar-row .brand-logo { width: 34px; height: 34px; border-radius: 8px; }
+  .mobilebar-row .brand-name { font-size: 21px; }
   .app-main { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
   .bottom-nav {
     display: grid;
@@ -660,6 +661,21 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
   .page { padding: 16px 16px 40px; }
   .grid-2-even { grid-template-columns: minmax(0, 1fr); }
   .toast { left: 16px; right: 16px; bottom: calc(80px + env(safe-area-inset-bottom)); }
+  /* Phones and tablets: Save stays in reach above the tab bar while scrolling the form. */
+  .scout-foot { display: contents; }
+  .scout-name { flex: none; }
+  .scout-actions {
+    position: sticky;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    z-index: 5;
+    margin: -8px -20px -20px;
+    padding: 12px 20px;
+    background: var(--card);
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 7px 7px;
+    box-shadow: 0 -10px 20px -12px rgb(0 0 0 / 0.6);
+  }
+  .scout-actions .btn-primary { flex: 1; }
 }
 @media (max-width: 640px) {
   .list-row:has(.row-actions) { flex-wrap: wrap; }
@@ -671,8 +687,7 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
   .scout-form { padding: 16px; gap: 22px; }
   .rating-hint { display: none; }
   .rating-option { height: 56px; }
-  .scout-actions { width: 100%; }
-  .scout-actions .btn-primary { flex: 1; }
+  .scout-actions { margin: -6px -16px -16px; padding: 12px 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

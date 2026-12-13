@@ -121,7 +121,8 @@ describe("pages render", () => {
         <p>body</p>
       </Shell>,
     );
-    expect(shell).toContain("SCOUTING · FRC 9068");
+    expect(shell).toContain("Resonance <span class=\"brand-name-sub\">Scouting</span>");
+    expect(shell).toContain("Live<span class=\"c-muted\"> · FRC 9068</span>");
     expect(shell).toContain('href="#/scout"');
     expect(shell).toContain('aria-current="page"');
     const chart = render(<RatingChart title="t" points={[{ key: "a", label: "M1", auto: 3, teleop: 4 }, { key: "b", label: "M2", auto: null, teleop: 2 }]} />);
