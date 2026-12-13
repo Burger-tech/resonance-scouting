@@ -18,7 +18,7 @@ It asks for your team number (or pass `TEAM=9068`), installs into
 | What | Where |
 | --- | --- |
 | Dashboard | `http://<computer-ip>:8080` |
-| Tablet sync | server `http://<computer-ip>:5984`, database `scouting`, no login |
+| Tablet sync | in the app choose **Self-hosted** and enter `http://<computer-ip>:8080` (or the CouchDB address `http://<computer-ip>:5984`); no login |
 | CouchDB admin (Fauxton) | `http://localhost:5984/_utils`, user `admin`, password in `.env` |
 
 Options are environment variables: `TEAM`, `RESONANCE_DIR`,
@@ -39,7 +39,7 @@ dashboard are downloaded once; after that it all runs offline.
 | `install.sh` | The installer above. Writes `.env`, downloads the files below and the dashboard, runs Compose. |
 | `docker-compose.yml` | CouchDB 3, an nginx container serving the dashboard, and a one-shot `init` container. |
 | `init.sh` | Runs on each start: creates the `scouting` database, opens it (no login) for devices on your network, and applies CouchDB settings (CORS) through the config API. |
-| `nginx.conf` | Serves the dashboard and a **read-only** proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. |
+| `nginx.conf` | Serves the dashboard and a same-origin proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. The proxy is read-only except for saving new reports from the dashboard's Scout page (`PUT /couchdb/<db>/<id>`). |
 
 The dashboard is the same build as the public site. `install.sh` writes a
 `config.json` next to it that switches it to local mode (no sign-in, reads
@@ -57,4 +57,5 @@ require the admin password in `.env`.
 `.github/workflows/selfhost-ci.yml` runs `install.sh` against freshly built
 files on a GitHub runner, then checks that the dashboard is served, a tablet
 can write a report anonymously, the dashboard reads it through the proxy, the
-proxy refuses writes, and a re-install keeps data and the password.
+dashboard can save a report through the proxy but can't touch design docs,
+security, deletes or other databases, and a re-install keeps data and the password.

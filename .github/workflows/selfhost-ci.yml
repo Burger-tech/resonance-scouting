@@ -70,8 +70,17 @@ jobs:
             -d '{"type":"match","matchNumber":"1","robotNumber":"254","scouterName":"CI","autoPerformance":"4","pointScoring":"5","special":"None / Normal Operation","text":"","timestamp":1}'
           # ...and the dashboard sees it through the proxy.
           curl -fsS "http://localhost:8080/couchdb/scouting/_changes?include_docs=true" | grep -q '"robotNumber":"254"'
-          # The proxy is read-only.
-          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT http://localhost:8080/couchdb/scouting/x -d '{}')" = 403
+          # The dashboard's Scout page can save a report through the proxy...
+          code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(code -X PUT http://localhost:8080/couchdb/scouting/m-2-1619-2-abc123 -H 'Content-Type: application/json' \
+            -d '{"type":"match","source":"web","matchNumber":"2","robotNumber":"1619","scouterName":"CI","autoPerformance":"3","pointScoring":"4","special":"None / Normal Operation","text":"","timestamp":2}')" = 201
+          curl -fsS http://localhost:8080/couchdb/scouting/m-2-1619-2-abc123 | grep -q '"robotNumber":"1619"'
+          # ...but nothing else: no edits to design docs or security, no deletes, no new databases.
+          test "$(code -X PUT http://localhost:8080/couchdb/scouting/_design/x -d '{}')" = 403
+          test "$(code -X PUT http://localhost:8080/couchdb/scouting/_security -d '{}')" = 403
+          test "$(code -X DELETE http://localhost:8080/couchdb/scouting/m-2-1619-2-abc123)" = 403
+          test "$(code -X POST http://localhost:8080/couchdb/scouting -H 'Content-Type: application/json' -d '{}')" = 403
+          test "$(code -X PUT http://localhost:8080/couchdb/another)" = 403
           # Server config still needs the admin password.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5984/_node/_local/_config)" = 401
 
