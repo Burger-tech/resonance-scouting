@@ -25,6 +25,18 @@ No server handy? Click **Load demo** to use built-in sample data.
 
 Optional build-time defaults live in `.env` (see `.env.example`).
 
+## Public instance
+
+Every push to `main` that touches `web/` deploys to GitHub Pages at
+**https://scout.chatfieldrobotics.org** (see `.github/workflows/web-ci.yml`).
+That build defaults to the `scouting` database on `https://db.burgernet.work`;
+visitors can still point it elsewhere in Settings.
+
+DNS: `scout.chatfieldrobotics.org` needs a `CNAME` record to
+`burger-tech.github.io` (DNS-only / grey cloud in Cloudflare so GitHub can issue
+the HTTPS certificate). The CouchDB server's CORS `origins` must include
+`https://scout.chatfieldrobotics.org`.
+
 ## CouchDB
 
 The browser talks to CouchDB directly, so CouchDB must allow the dashboard's

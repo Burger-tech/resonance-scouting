@@ -1,5 +1,8 @@
 name: Web CI
 
+# Typecheck, test and build the dashboard on every change under web/.
+# Pushes to main also deploy the build to GitHub Pages
+# (https://scout.chatfieldrobotics.org).
 on:
   push:
     branches: [main]
@@ -16,6 +19,9 @@ concurrency:
   group: web-ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: web
@@ -24,6 +30,10 @@ jobs:
   build:
     name: Typecheck, test, build
     runs-on: ubuntu-latest
+    env:
+      # Defaults baked into the public build. Visitors can still change them in Settings.
+      VITE_COUCHDB_URL: https://db.burgernet.work
+      VITE_COUCHDB_DB: scouting
     steps:
       - uses: actions/checkout@v4
 
@@ -42,3 +52,27 @@ jobs:
         with:
           name: resonance-dashboard-dist
           path: web/dist/
+
+      - name: Upload Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist/
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

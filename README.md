@@ -7,7 +7,7 @@ FRC 9068's scouting system, in one repo.
 | Path | What | CI |
 | --- | --- | --- |
 | [`android/`](android) | Offline tablet app (Kotlin, Jetpack Compose) that scouts matches and saves reports locally | [![Android CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml) |
-| [`web/`](web) | Stands dashboard (React, Vite) that reads the reports the tablets sync to CouchDB | [![Web CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml) |
+| [`web/`](web) | Stands dashboard (React, Vite) that reads the reports the tablets sync to CouchDB. Live at **https://scout.chatfieldrobotics.org** | [![Web CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml) |
 
 ```
 tablets ──(local JSON reports)──▶ CouchDB on the stands server ──(_changes feed)──▶ web dashboard
@@ -53,4 +53,4 @@ Each project has its own workflow, triggered only by changes under its folder:
 
 - `.github/workflows/android-ci.yml`: unit tests and a debug APK (uploaded as an artifact)
 - `.github/workflows/android-release.yml`: signed release APK on `v*` tags
-- `.github/workflows/web-ci.yml`: typecheck, tests, production build (uploaded as an artifact)
+- `.github/workflows/web-ci.yml`: typecheck, tests, production build; on `main` it also deploys to GitHub Pages at https://scout.chatfieldrobotics.org (pointed at the `scouting` database on https://db.burgernet.work)
