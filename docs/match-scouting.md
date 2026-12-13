@@ -1,0 +1,89 @@
+# Match scouting
+
+A match report rates one robot in one match. Each scout watches one robot,
+fills in a short form, and saves. It takes about 20 seconds after the match
+ends.
+
+## The form
+
+The tablet app and the dashboard's **Scout** page ask for the same things.
+
+| Field | What to enter |
+| --- | --- |
+| **Match** | The match number. |
+| **Team** | The team number of the robot you watched. |
+| **Autonomous** | How well the robot did on its own at the start of the match, 1 to 5. |
+| **Teleop scoring** | How well it scored once the drivers took over, 1 to 5. |
+| **Robot status** | Anything that went wrong, or *None / Normal Operation*. |
+| **Notes** | What the drive team should know. |
+| **Scout** | Your name. The app remembers it. |
+
+A saved report can't be changed, so check the match and team numbers before you
+save.
+
+## Ratings
+
+Rate against the other robots at this event, not against the best robot you've
+ever seen. **3 is a typical robot here.**
+
+| Rating | Means |
+| --- | --- |
+| 1 | Poor: did little or nothing. |
+| 2 | Below average. |
+| 3 | Average for this event. |
+| 4 | Strong. |
+| 5 | Elite: one of the best here. |
+
+Ratings from different scouts only line up if everyone agrees on what a 3
+looks like, so talk it through before the event. The dashboard turns ratings
+into a composite score: see [Scores and rankings](scores.md).
+
+## Robot status
+
+Pick one if something unusual happened:
+
+- None / Normal Operation
+- Broke Down (Mechanical)
+- Lost Connection / Died
+- Tipped Over
+- Played Heavy Defense
+
+Anything other than normal counts as a flag. Flags show up on the dashboard's
+Overview under **Needs attention** and on the team's page, so the drive team
+can see who has been breaking down.
+
+## Good notes
+
+Short and specific beats long. Useful things to note:
+
+- How fast it cycles, and where it scores from.
+- Whether it played defense, or how it handled being defended.
+- What broke, and whether it came back.
+- Anything that would change how you'd pick or play against it.
+
+## On a tablet
+
+Open the **Scout** tab, or tap **Scout match** on Home. After you save, the
+banner says **Saved** and whether the report has uploaded yet. The form then
+moves to the next match and clears the ratings, ready for the next robot. If
+you're staying on the same match, tap **Edit match #** in the banner to go
+back to it.
+
+Reports save on the tablet first, so you can keep scouting with no Wi-Fi. See
+[Tablets and the app](tablets.md#syncing).
+
+## In a browser
+
+The dashboard's **Scout** page works on a laptop or phone, for scouts without a
+tablet.
+
+- Known teams are suggested as you type the team number.
+- **Ctrl + Enter** (**⌘ + Enter** on a Mac) saves.
+- After saving, the form keeps the match number for the next robot.
+- The side panel shows who has already scouted that match, and **Your reports**
+  lists what you've saved.
+- If a report can't upload (no connection, or you were signed out), it waits in
+  the browser and retries every 20 seconds and when the connection is back.
+
+The **Scout** buttons on a team's page and a match's page open the form with
+the team or match already filled in.

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { href, type Route } from "../lib/router";
+import { docsUrl, href, type Route } from "../lib/router";
 import { formatReportTime } from "../lib/stats";
 import type { FeedStatus } from "../lib/useReports";
 import { BrandLogo, Icon, type IconName } from "./icons";
@@ -110,6 +110,10 @@ export function Shell({
               </div>
             </div>
           </a>
+          <a className="nav-item" href={docsUrl()} target="_blank" rel="noreferrer">
+            <Icon name="help" />
+            <span>Docs</span>
+          </a>
           <a className={`nav-item ${route.name === "settings" ? "active" : ""}`} href="#/settings">
             <Icon name="settings" />
             <span>Settings</span>
@@ -167,6 +171,9 @@ export function AuthShell({ children }: { children: ReactNode }) {
     <div className="auth-shell">
       <Brand />
       {children}
+      <a className="auth-help t-body-sm" href={docsUrl()} target="_blank" rel="noreferrer">
+        Help and docs
+      </a>
     </div>
   );
 }

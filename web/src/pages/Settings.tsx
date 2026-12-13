@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ModeCard, SelfHostAgent } from "../components/parallax";
 import { Card, Field, PageHeading, PrimaryButton, SecondaryButton, SectionHeading, StatusPill } from "../components/ui";
 import { getDbInfo } from "../lib/couch";
+import { docsUrl } from "../lib/router";
 import type { DashboardSettings } from "../lib/settings";
 import type { MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
@@ -52,7 +53,15 @@ export function Settings({
 
   return (
     <div className="page narrow">
-      <PageHeading title="Settings" subtitle="Where the dashboard reads tablet reports from." />
+      <PageHeading
+        title="Settings"
+        subtitle="Where the dashboard reads tablet reports from."
+        trailing={
+          <a className="text-action" href={docsUrl()} target="_blank" rel="noreferrer">
+            Docs
+          </a>
+        }
+      />
 
       <Card>
         <SectionHeading

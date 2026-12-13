@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { href, navigate, type Route } from "../lib/router";
+import { docsUrl, href, navigate, type Route } from "../lib/router";
 import { formatScore, pluralize, type TeamRow } from "../lib/stats";
 import type { MatchSummary } from "../lib/types";
 import { Icon } from "./icons";
@@ -10,6 +10,8 @@ interface Item {
   title: string;
   detail: string;
   route: Route;
+  /** Opens in a new tab instead of a dashboard page. */
+  url?: string;
 }
 
 const pages: Item[] = [
@@ -17,6 +19,7 @@ const pages: Item[] = [
   { key: "p-teams", group: "Pages", title: "Teams", detail: "Rankings", route: { name: "teams" } },
   { key: "p-matches", group: "Pages", title: "Matches", detail: "Reports by match", route: { name: "matches" } },
   { key: "p-settings", group: "Pages", title: "Settings", detail: "Connection & account", route: { name: "settings" } },
+  { key: "p-docs", group: "Pages", title: "Docs", detail: "Help and how-to guides", route: { name: "overview" }, url: docsUrl() },
 ];
 
 /** Ctrl/⌘K search over teams, matches and pages. */
@@ -65,7 +68,7 @@ export function CommandPalette({
         detail: m.robots.join(" · "),
         route: { name: "matches", match: m.matchNumber },
       }));
-    const pageItems = pages.filter((p) => !q || p.title.toLowerCase().includes(q));
+    const pageItems = pages.filter((p) => !q || `${p.title} ${p.detail}`.toLowerCase().includes(q));
     return [...teamItems, ...matchItems, ...pageItems];
   }, [query, teams, matches]);
 
@@ -75,7 +78,8 @@ export function CommandPalette({
 
   const go = (item: Item | undefined) => {
     if (!item) return;
-    navigate(item.route);
+    if (item.url) window.open(item.url, "_blank", "noopener");
+    else navigate(item.route);
     onClose();
   };
 
@@ -123,7 +127,7 @@ export function CommandPalette({
                   role="option"
                   aria-selected={i === index}
                   className="palette-item"
-                  href={href(item.route)}
+                  href={item.url ?? href(item.route)}
                   onMouseMove={() => setIndex(i)}
                   onClick={(e) => {
                     e.preventDefault();

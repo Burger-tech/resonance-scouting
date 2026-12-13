@@ -1,0 +1,54 @@
+# Getting started
+
+Set up your team in about ten minutes: make an account, register your team,
+and follow the setup guide. One person does it and becomes the team's first
+admin. Everyone else joins after.
+
+## 1. Make an account
+
+Open [scout.chatfieldrobotics.org](https://scout.chatfieldrobotics.org/) and
+sign up with Google, GitHub, or an email and password.
+
+## 2. Register your team
+
+Enter your team number.
+
+- **Your team isn't on Resonance yet:** give it a name and register it. You
+  become its admin.
+- **Your team is already there:** ask to join. One of its admins approves you,
+  and you can start using the dashboard right after. See
+  [Your team and accounts](team-and-accounts.md).
+
+## 3. Follow the setup guide
+
+Registering a team opens the setup guide. Each step saves as you go, and you
+can skip any of them.
+
+1. **Scouting:** choose who scouts matches: people, AI, or both. See
+   [People, AI or both](scouting-modes.md).
+2. **Tablets:** the link to download the app, and a shared tablet login for
+   team-owned tablets. See [Tablets and the app](tablets.md).
+3. **Team:** invite teammates by email, or share the sign-up link, and approve
+   people as they ask to join.
+4. **GPUs:** only if you chose AI scouting. Save your team's RunPod, Hugging
+   Face and The Blue Alliance keys. See [Cloud GPUs](cloud-gpus.md).
+
+Until you finish or dismiss the guide, the Overview page offers it again. You
+can reopen it any time from **Settings → Setup guide**.
+
+## 4. Before your first event
+
+- **Install the app** on every tablet and phone your scouts will use, and sign
+  each one in. See [Tablets and the app](tablets.md).
+- **Set each scout's name.** Reports carry the scout's name, so the dashboard
+  can show who scouted what. On a tablet it's under **Settings → This tablet**.
+- **Check that reports arrive.** Once a tablet has a report saved, its
+  **Settings → Connection** should say **Synced**, and the report should be on
+  the dashboard's Overview within a few seconds.
+- **Train your scouts** with [Match scouting](match-scouting.md) and
+  [Pit scouting](pit-scouting.md). Agree as a team on what a 3 means (a typical
+  robot at this event), so ratings from different scouts line up.
+
+> [!TIP]
+> Scouts without a tablet can scout from any browser. The dashboard's **Scout**
+> page saves to the same database as the tablets.

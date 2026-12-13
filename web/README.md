@@ -60,6 +60,24 @@ feed with long-polling, so a tablet sync shows up within a second or two.
 The layout is built for a laptop or projector in the stands; on phones it
 switches to a bottom tab bar with Scout in the middle.
 
+## Docs library
+
+`<dashboard>/docs/` is the user guide, built from the Markdown in
+[`../docs`](../docs) by a Vite plugin (`plugins/docs.ts`): one static page per
+file, with a sidebar, an "on this page" list and search, in the dashboard's
+colors. `docs/SUMMARY.md` sets the order and groups; every page must be in it.
+
+- Link pages as `tablets.md` or `tablets.md#syncing`, and the dashboard as
+  `https://scout.chatfieldrobotics.org/#/settings`. Both become relative links,
+  so the copy on a self-hosted server links to itself, and the Markdown still
+  works on GitHub. Other relative links (`../agent/README.md`) go to GitHub.
+- GitHub's `> [!TIP]` / `> [!NOTE]` / `> [!WARNING]` alerts become callouts.
+- A link to a missing page or heading fails the build (and `npm test`).
+- `npm run dev` serves the docs at `/docs/`, re-rendered on every reload.
+
+The dashboard links to it from the sidebar (**Docs**), the Settings page, the
+search palette, the setup guide and the sign-in pages.
+
 ## Run it
 
 ```sh

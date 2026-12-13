@@ -519,6 +519,10 @@ a.list-row:hover { background: var(--card-hover); }
 .auth-page { width: 100%; max-width: 480px; display: flex; flex-direction: column; gap: 16px; }
 .auth-form { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; }
 .auth-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.auth-help { color: var(--muted); font-weight: 600; }
+.auth-help:hover { color: var(--silver); }
+.text-link { color: var(--accent); font-weight: 600; }
+.text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .spacer { flex: 1; }
 .mono { font-family: var(--mono); font-size: 12px; font-weight: 500; }
 .runner-log { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

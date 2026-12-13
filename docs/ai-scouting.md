@@ -1,0 +1,62 @@
+# AI scouting with Parallax
+
+Let Parallax scout matches from video while your people cover the pits.
+[Parallax](https://github.com/Paradox2102/frc-vision-scorer) is FRC 2102's
+open-source vision scorer. It watches each match's video on a GPU and measures
+every robot: scoring cycles, cycle time, speed, time spent defending, and auto
+routines.
+
+Resonance doesn't change Parallax. It runs Parallax for you, or alongside you,
+and brings its results into your team's database, where the dashboard and the
+tablets show them.
+
+## What you get
+
+- **An AI team board.** The team board gets an **AI** view that ranks teams by
+  teleop scoring cycles per match.
+- **AI stats on each team's page:** averages, the auto routines it ran, and
+  numbers for every match. See [Scores and rankings](scores.md#ai-numbers).
+- **The event's team list** for the [pit checklist](pit-scouting.md).
+- **The GPU page:** how hard the GPUs are working, what they cost so far, and
+  what Parallax is working on.
+
+Results come in as matches finish: Parallax follows the event on The Blue
+Alliance and starts on each match as soon as its video is posted. One GPU takes
+about 7 minutes a match, so a second GPU helps it keep up on a busy schedule.
+
+Results are saved with the event's key, so one event's numbers never mix with
+the next.
+
+## Ways to run it
+
+| | What you need | Best for |
+| --- | --- | --- |
+| **Cloud GPUs** | Your team's RunPod, Hugging Face and The Blue Alliance keys. Nothing to install. | Teams on scout.chatfieldrobotics.org. See [Cloud GPUs](cloud-gpus.md). |
+| **Run Parallax yourself** | A laptop to set up Parallax, a rented GPU, and the Resonance agent. | Teams that already use Parallax, or want full control. |
+| **A runner on your own computer** | An always-on Linux computer with Parallax set up. | Self-hosted servers that want Start and Stop on the GPU page. |
+
+The second and third ways are covered step by step in the
+[event-day guide](../agent/README.md#event-day-guide) and the
+[runner guide](../agent/README.md#runner-runpod-gpus-from-the-gpu-page).
+
+## Running Parallax yourself
+
+The short version:
+
+1. Set up Parallax on a laptop and rent a GPU, following Parallax's README.
+2. On the dashboard, an admin makes an agent key under
+   **Settings → Parallax → Create agent key**. It's shown once, with the
+   commands to run. The key can only write GPU status and AI results; it can't
+   read or change people's reports.
+3. Start the Resonance agent on the GPU machine. It sends the GPU's status every
+   15 seconds and copies Parallax's results into your team's database.
+4. When the event is over, stop the GPU (it bills until you do) and revoke the
+   key under **Settings → Parallax**.
+
+Self-hosted servers don't need an agent key; **Settings** on the dashboard
+shows the command with your server's address.
+
+## Choosing AI for matches
+
+To let Parallax take over match scouting, set **Settings → Match scouting** to
+**AI does matches**. See [People, AI or both](scouting-modes.md).

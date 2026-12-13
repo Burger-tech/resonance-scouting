@@ -2,9 +2,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { docs } from "./plugins/docs.ts";
 
 const AGENT = fileURLToPath(new URL("../agent/resonance_agent.py", import.meta.url));
 const AGENT_FILE = "resonance-agent.py";
+const DOCS = fileURLToPath(new URL("../docs/", import.meta.url));
 
 /**
  * Serves the Resonance agent (agent/resonance_agent.py) next to the dashboard,
@@ -29,7 +31,7 @@ function agentScript(): Plugin {
 // (a laptop in the stands, a sub-folder, or CouchDB's own _utils-style hosting).
 export default defineConfig({
   base: "./",
-  plugins: [react(), agentScript()],
+  plugins: [react(), agentScript(), docs({ dir: DOCS })],
   server: { host: true, port: 5173 },
   test: { environment: "node" },
 });

@@ -3,6 +3,7 @@ name: Web CI
 # Typecheck, test and build the dashboard on every change under web/.
 # Pushes to main also deploy to GitHub Pages (https://scout.chatfieldrobotics.org):
 #   /                 the public, account-based dashboard (config.json → hosted mode)
+#   /docs/            the docs library, built from docs/*.md
 #   /install.sh       the self-host installer
 #   /selfhost/*       files the installer downloads, incl. a mode-neutral dashboard bundle
 on:
@@ -10,12 +11,14 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "docs/**"
       - "agent/resonance_agent.py"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   pull_request:
     paths:
       - "web/**"
+      - "docs/**"
       - "agent/resonance_agent.py"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"

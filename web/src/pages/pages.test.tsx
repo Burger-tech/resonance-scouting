@@ -3,7 +3,7 @@ import { renderToString as rts } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
 import { RatingChart } from "../components/charts";
-import { Shell } from "../components/Shell";
+import { AuthShell, Shell } from "../components/Shell";
 import { demoAi, demoGpus, demoPits, demoReports } from "../lib/demo";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
@@ -266,6 +266,11 @@ describe("pages render", () => {
     for (const s of ["Cloud GPUs", "Running", "1 of 1 × A40", "Stop and give the GPUs back", "Results", "4", "Vast RTX 5090"]) expect(running).toContain(s);
     expect(running.indexOf("Cloud GPUs")).toBeLessThan(running.indexOf("Vast RTX 5090"));
     expect(running.match(/Event run/g)).toHaveLength(1);
+
+    // Runner down mid-run: Stop still works, since the sign-in service gives the GPUs back itself.
+    const down = render(<Gpu feed={{ ...live, gpus: [doc, ...live.gpus] }} hosted now={NOW} cloud={{ info: { ...info, online: false }, control: admin }} />);
+    for (const s of ["Runner offline", "Stop shuts the GPUs down from here", "Stop and give the GPUs back"]) expect(down).toContain(s);
+    expect(down).not.toContain("Start and Stop work again");
   });
 
   it("local settings: database, mode and the agent command", () => {
@@ -274,7 +279,7 @@ describe("pages render", () => {
     const html = render(
       <Settings settings={connected} feed={{ ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard", setupAt: null, setupBy: "" } }} onSave={() => {}} onSaveMode={async () => {}} now={NOW} />,
     );
-    for (const s of ["Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py"]) expect(html).toContain(s);
+    for (const s of ["Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", 'href="docs/"']) expect(html).toContain(s);
     expect(html).toMatch(/checked=""[^>]*\/?>\s*<span class="mode-text"><span class="t-label-lg">AI does matches/);
   });
 
@@ -286,6 +291,7 @@ describe("pages render", () => {
     expect(render(<SignUp {...props} />)).toContain("Next you&#x27;ll set up your team");
     expect(render(<AuthCallback client={client} error="Sign-in was cancelled." onSignedIn={() => {}} />)).toContain("Sign-in was cancelled.");
     expect(render(<AuthCallback client={client} code="abc" onSignedIn={() => {}} />)).toContain("Signing you in");
+    expect(render(<AuthShell>{null}</AuthShell>)).toContain("Help and docs");
   });
 
   it("onboarding: find a team, or wait for approval", () => {
@@ -310,6 +316,7 @@ describe("pages render", () => {
       expect(html).toContain(s);
     }
     expect(html).toContain("Not set yet, so it&#x27;s People and AI.");
+    expect(html).toContain('href="docs/" target="_blank"');
     const member = render(
       <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} />,
     );
@@ -380,6 +387,7 @@ describe("pages render", () => {
 
     const done = at("done");
     for (const s of ["FRC 9068 is set up", "Match scouting", "People and AI", "Tablets", "No tablet login yet", "Cloud GPUs", "Not set up yet", "Open the dashboard"]) expect(done).toContain(s);
+    expect(done).toContain('href="docs/match-scouting/"');
 
     // People only: no cloud GPU step. No cloud on this server: none either.
     const peopleOnly: ReportFeed = { ...fresh, settings: { matchScouting: "people", updatedAt: NOW, updatedBy: "Ada", setupAt: null, setupBy: "" } };
@@ -424,11 +432,13 @@ describe("pages render", () => {
     expect(shell).toContain("Live<span class=\"c-muted\"> · FRC 9068</span>");
     expect(shell).toContain('href="#/scout"');
     expect(shell).toContain('aria-current="page"');
+    expect(shell).toContain('href="docs/" target="_blank"');
     const chart = render(<RatingChart title="t" points={[{ key: "a", label: "M1", auto: 3, teleop: 4 }, { key: "b", label: "M2", auto: null, teleop: 2 }]} />);
     expect(chart).toContain("<svg");
     expect(chart).toContain("Teleop");
     const palette = render(<CommandPalette open onClose={() => {}} teams={teams} matches={summarizeMatches(reports)} />);
     expect(palette).toContain(`Team ${leader}`);
+    expect(palette).toContain('href="docs/"');
     expect(render(<CommandPalette open={false} onClose={() => {}} teams={teams} matches={[]} />)).toBe("");
   });
 });

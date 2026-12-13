@@ -3,7 +3,7 @@ import { Icon } from "../components/icons";
 import { CloudGpuKeys } from "../components/parallax";
 import { InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, type Roster, type SyncLoginState } from "../components/team";
 import { Card, CopyBox, PageHeading, PrimaryButton, SecondaryButton, TextAction } from "../components/ui";
-import { href, navigate } from "../lib/router";
+import { docsUrl, href, navigate } from "../lib/router";
 import type { Me, Session } from "../lib/session";
 import { pluralize } from "../lib/stats";
 import { MODES, scoutingMode } from "../lib/teamdocs";
@@ -397,6 +397,17 @@ function DoneStep({
         )}
       </Card>
       <div className="t-body-sm c-muted">Reports show up on the dashboard as the tablets sync. You can also scout a match from the dashboard's Scout page.</div>
+      <div className="t-body-sm c-muted">
+        Before your first event, walk your scouts through{" "}
+        <a className="text-link" href={docsUrl("match-scouting")} target="_blank" rel="noreferrer">
+          match scouting
+        </a>{" "}
+        and{" "}
+        <a className="text-link" href={docsUrl("pit-scouting")} target="_blank" rel="noreferrer">
+          pit scouting
+        </a>{" "}
+        in the docs.
+      </div>
       <div className="wizard-nav">
         {back && <SecondaryButton onClick={back}>Back</SecondaryButton>}
         <span className="spacer" />

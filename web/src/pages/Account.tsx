@@ -3,7 +3,7 @@ import { AgentKeys, CloudGpuKeys, ModeCard } from "../components/parallax";
 import { Avatar, InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
 import { serverUrl } from "../lib/couch";
-import { dashboardUrl } from "../lib/router";
+import { dashboardUrl, docsUrl } from "../lib/router";
 import { api, type Me, type Session } from "../lib/session";
 import { pluralize } from "../lib/stats";
 import type { Cloud } from "../lib/useCloud";
@@ -46,7 +46,14 @@ export function Account({
       <PageHeading
         title="Settings"
         subtitle={`Signed in as ${me.user.name}${me.user.email ? ` · ${me.user.email}` : ""}`}
-        trailing={<SecondaryButton onClick={onSignOut}>Sign out</SecondaryButton>}
+        trailing={
+          <div className="toolbar">
+            <a className="text-action" href={docsUrl()} target="_blank" rel="noreferrer">
+              Docs
+            </a>
+            <SecondaryButton onClick={onSignOut}>Sign out</SecondaryButton>
+          </div>
+        }
       />
       <TeamCard session={session} me={me} feed={feed} />
       {admin && !!roster.data?.requests.length && (

@@ -500,9 +500,11 @@ function RunnerCard({
   const burn = billing.reduce((a, p) => a + (p.costPerHour ?? 0), 0);
   const until = r.startedAt && r.hours ? r.startedAt + r.hours * 3_600_000 : null;
   const ran = r.startedAt ? (active || winding ? now : (r.endedAt ?? now)) - r.startedAt : null;
+  // The sign-in service can give a cloud run's GPUs back itself, so Stop still works while the cloud runner is down.
+  const stopOffline = !live && r.id === CLOUD && active;
   const why = !control
     ? "Start and Stop need a connected team database."
-    : (control.blocked ?? (live ? null : "The runner is offline. Start and Stop work again once it's back."));
+    : (control.blocked ?? (live || stopOffline ? null : "The runner is offline. Start and Stop work again once it's back."));
 
   const send = async (command: RunnerCommand) => {
     if (!control) return;
@@ -595,7 +597,7 @@ function RunnerCard({
       )}
 
       <div className="card-body stack" style={{ gap: 10, borderTop: "1px solid var(--line)" }}>
-        {waiting && (
+        {waiting && live && (
           <div className="t-body-sm c-muted" role="status">
             Sent. The runner picks it up within a few seconds.
           </div>
@@ -607,11 +609,22 @@ function RunnerCard({
         )}
         {why ? (
           <div className="t-body-sm c-muted">{why}</div>
+        ) : active && stopOffline && waiting ? (
+          // The runner can't report back while it's down, so this card stays as it last saw the run.
+          <div className="t-body-sm c-muted" role="status">
+            Sent. With the cloud runner offline, Resonance asked RunPod to shut the GPUs down directly. RunPod's console shows them now; this card catches up when
+            the runner is back.
+          </div>
         ) : active ? (
-          <div>
-            <DangerButton onClick={stop} disabled={busy || waiting}>
-              Stop and give the GPUs back
-            </DangerButton>
+          <div className="stack" style={{ gap: 8 }}>
+            {stopOffline && (
+              <div className="t-body-sm c-muted">The cloud runner is offline. Stop shuts the GPUs down from here, with your team's RunPod key.</div>
+            )}
+            <div>
+              <DangerButton onClick={stop} disabled={busy || waiting}>
+                Stop and give the GPUs back
+              </DangerButton>
+            </div>
           </div>
         ) : winding ? (
           <div className="t-body-sm c-muted">Collecting the last results and giving the GPUs back.</div>

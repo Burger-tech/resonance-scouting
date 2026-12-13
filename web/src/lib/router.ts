@@ -103,6 +103,9 @@ export function useRoute(): Route {
 }
 
 /** The dashboard's own address without the #/route (ends in "/"), for links people open elsewhere. */
+/** The docs library (docs/ in the repo, built to <site>/docs/), or one page of it. Relative, so a self-hosted copy links to its own. */
+export const docsUrl = (page?: string) => (page ? `docs/${page}/` : "docs/");
+
 export function dashboardUrl(): string {
   if (typeof window === "undefined") return "https://scout.chatfieldrobotics.org/";
   return new URL("./", window.location.href.split("#")[0]).toString();
