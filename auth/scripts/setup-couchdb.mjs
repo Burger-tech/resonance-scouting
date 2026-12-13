@@ -82,14 +82,28 @@ for (const db of ["_users", "_replicator", appDb]) {
   if (r.status !== 412) must(r, `create ${db}`);
 }
 // Accounts are created by the auth service (as admin), so nobody else needs to
-// write to _users. Locking it stops anonymous sign-ups straight into CouchDB.
-must(
-  await couch("PUT", "/_users/_security", {
-    admins: { names: [], roles: [] },
-    members: { names: [], roles: ["_admin"] },
-  }),
-  "lock _users",
-);
+// write to _users. If anonymous visitors can still create CouchDB users there,
+// lock it (CouchDB only allows that with users_db_security_editable on).
+const probeName = `resonance-signup-probe-${Date.now().toString(36)}`;
+const probeId = `org.couchdb.user:${probeName}`;
+const probe = await couch("PUT", `/_users/${encodeURIComponent(probeId)}`, { name: probeName, type: "user", roles: [], password: crypto.randomUUID() }, {});
+if (probe.ok) {
+  const doc = must(await couch("GET", `/_users/${encodeURIComponent(probeId)}`), "read sign-up probe");
+  must(await couch("DELETE", `/_users/${encodeURIComponent(probeId)}?rev=${encodeURIComponent(doc._rev)}`), "remove sign-up probe");
+  for (const node of nodes) {
+    must(await couch("PUT", `/_node/${encodeURIComponent(node)}/_config/couchdb/users_db_security_editable`, "true"), `allow locking _users on ${node}`);
+  }
+  must(
+    await couch("PUT", "/_users/_security", {
+      admins: { names: [], roles: [] },
+      members: { names: [], roles: ["_admin"] },
+    }),
+    "lock _users",
+  );
+  console.log("✓ _users locked: anonymous visitors can no longer create CouchDB accounts");
+} else {
+  console.log(`✓ _users already closed to anonymous sign-ups (HTTP ${probe.status})`);
+}
 must(
   await couch("PUT", `/${appDb}/_security`, {
     admins: { names: [], roles: [] },
