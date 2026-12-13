@@ -847,6 +847,65 @@ describe("oauth", () => {
     expect((await call("POST", "/oauth/claim", { body: { verifier: verifier4 } })).status).toBe(404);
   });
 
+  it("app sign-ins survive replays, races and lost accounts", async () => {
+    const app = "org.chatfieldrobotics.scouting://auth";
+    const begin = async (verifier: string) => {
+      const s = await worker.fetch(new Request(`${AUTH}/oauth/google/start?return=${encodeURIComponent(app)}&challenge=${await pkceChallenge(verifier)}`), env);
+      return encodeURIComponent(new URL(s.headers.get("Location")!).searchParams.get("state")!);
+    };
+    const callback = (state: string, code = "good-code") => worker.fetch(new Request(`${AUTH}/oauth/google/callback?code=${code}&state=${state}`), env);
+    const claim = (verifier: string) => call("POST", "/oauth/claim", { body: { verifier } });
+
+    // The browser reloads the callback page (Google's code is spent by then): the finished sign-in stays collectable.
+    const reloaded = "reloaded-verifier-with-plenty-of-entropy-0123456";
+    const state = await begin(reloaded);
+    expect(await (await callback(state)).text()).toContain("Signed in.");
+    expect(await (await callback(state, "bad-code")).text()).toContain("Sign-in didn't work");
+    expect((await claim(reloaded)).status).toBe(200);
+
+    // The poll and the switch back collect at the same moment: both get in.
+    const raced = "raced-verifier-with-plenty-of-entropy-0123456789";
+    await callback(await begin(raced));
+    const both = await Promise.all([claim(raced), claim(raced)]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+
+    // Two sign-ins at once (two tablets) don't mix.
+    const [a, b] = ["tablet-a-verifier-with-plenty-of-entropy-0123456", "tablet-b-verifier-with-plenty-of-entropy-0123456"];
+    const [sa, sb] = [await begin(a), await begin(b)];
+    await callback(sa);
+    expect((await claim(b)).status).toBe(404);
+    await callback(sb);
+    expect((await claim(a)).status).toBe(200);
+    expect((await claim(b)).status).toBe(200);
+
+    // A link code for the app is useless without the verifier.
+    const stolen = "stolen-verifier-with-plenty-of-entropy-01234567";
+    const page = await (await callback(await begin(stolen))).text();
+    const code = new URL(page.match(/href="([^"]+)"/)![1]!.replaceAll("&amp;", "&")).searchParams.get("code")!;
+    expect((await call("POST", "/oauth/exchange", { body: { code } })).status).toBe(401);
+    expect((await claim(stolen)).status).toBe(404);
+
+    // The account behind the sign-in is gone: say so instead of "pending" forever.
+    const orphan = "orphan-verifier-with-plenty-of-entropy-012345678";
+    await callback(await begin(orphan));
+    const users = couch.dbs.get("resonance_auth")!.docs;
+    const uid = (users.get("login:google:google-123") as unknown as { uid: string }).uid;
+    users.delete(`user:${uid}`);
+    const lost = await claim(orphan);
+    expect(lost.status).toBe(400);
+    expect(lost.data.error).toBe("sign_in_failed");
+    // Signing in again starts a fresh account instead of failing the same way every time.
+    const again = "again-verifier-with-plenty-of-entropy-0123456789";
+    await callback(await begin(again));
+    const fresh = await claim(again);
+    expect(fresh.status).toBe(200);
+    expect(fresh.data.me.user.id).not.toBe(uid);
+
+    // An expired or forged state on the app's page says to go back to the app, not the dashboard.
+    const forged = await (await worker.fetch(new Request(`${AUTH}/oauth/google/callback?code=good-code&state=abc.def`), env)).text();
+    expect(forged).not.toMatch(/dashboard/i);
+  });
+
   it("app sign-ins don't need the browser's cookie, and the app hears about failures", async () => {
     const app = "org.chatfieldrobotics.scouting://auth";
     const begin = async (verifier: string, provider = "google") => {

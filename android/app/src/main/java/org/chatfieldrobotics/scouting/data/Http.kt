@@ -8,7 +8,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /** An HTTP error with the server's reason, or a network failure when [status] is null. */
-class HttpException(message: String, val status: Int?, val code: String? = null) : IOException(message)
+class HttpException(message: String, val status: Int?, val code: String? = null) : IOException(message) {
+    /** Offline, busy or briefly broken: worth trying again rather than giving up. */
+    val transient: Boolean get() = status == null || status >= 500 || status == 408 || status == 429
+}
 
 data class HttpResponse(val status: Int, val body: String) {
     val ok: Boolean get() = status in 200..299

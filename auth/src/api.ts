@@ -267,7 +267,7 @@ function cookie(req: Request, name: string): string | null {
 export const oauthCallback: Handler = async (ctx) => {
   const state = await verifyState(ctx.secret, ctx.url.searchParams.get("state"));
   if (!state || state.p !== ctx.params.provider) {
-    return new Response("This sign-in link has expired. Go back to the dashboard and try again.", {
+    return new Response("This sign-in link has expired. Go back to where you started signing in and try again.", {
       status: 400,
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
@@ -306,6 +306,11 @@ export const oauthCallback: Handler = async (ctx) => {
     const p = provider(state.p, ctx.env);
     const profile = await fetchProfile(p, ctx.env, code, `${ctx.url.origin}/oauth/${p}/callback`);
     let uid = await ctx.store.findLogin(p, profile.id);
+    if (uid && !(await ctx.store.getUser(uid))) {
+      // The login outlived its account: let it start a fresh one.
+      await ctx.store.forgetLogin(p, profile.id);
+      uid = null;
+    }
     if (!uid) {
       const user = await ctx.store.createAccount({ name: profile.name, email: profile.email, login: { kind: p, key: profile.id } });
       uid = user?.uid ?? (await ctx.store.findLogin(p, profile.id));
@@ -339,8 +344,9 @@ export const oauthClaim: Handler = async (ctx) => {
   }
   const claim = await ctx.store.claimCode(b.verifier);
   if (claim && "error" in claim) throw new HttpError(400, claim.error, "sign_in_failed");
-  const user = claim ? await ctx.store.getUser(claim.uid) : null;
-  if (!user) throw new HttpError(404, "Sign-in hasn't finished in the browser yet.", "pending");
+  if (!claim) throw new HttpError(404, "Sign-in hasn't finished in the browser yet.", "pending");
+  const user = await ctx.store.getUser(claim.uid);
+  if (!user) throw new HttpError(400, "That account no longer exists. Try signing in again.", "sign_in_failed");
   return sessionResponse(ctx, user);
 };
 

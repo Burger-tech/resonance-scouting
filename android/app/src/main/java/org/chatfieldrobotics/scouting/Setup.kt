@@ -406,9 +406,7 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
         try {
             val auth = CloudAuth(e.authUrl)
             // Once the request is out, the server has spent the code: never drop its answer halfway.
-            val result = withContext(NonCancellable) {
-                if (code != null) auth.exchange(code, verifier) else auth.claim(verifier)
-            } ?: return@withLock false
+            val result = withContext(NonCancellable) { auth.finishBrowserSignIn(code, verifier) } ?: return@withLock false
             // Back was pressed meanwhile: this sign-in was abandoned.
             if (OAuthReturn.verifier(context) != verifier) return@withLock true
             OAuthReturn.clear(context)
@@ -417,9 +415,9 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
             finish(result, e)
         } catch (ex: HttpException) {
             // Offline or a server hiccup during a background check: try again on the next one.
-            if (quiet && (ex.status == null || ex.status >= 500)) return@withLock false
-            // Offline: keep the verifier so coming back later still works.
-            if (ex.status != null) {
+            if (quiet && ex.transient) return@withLock false
+            // A hiccup keeps the verifier, so the next check (or coming back later) still finishes it.
+            if (!ex.transient) {
                 OAuthReturn.clear(context)
                 waiting = false
             }

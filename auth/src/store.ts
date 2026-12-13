@@ -99,6 +99,10 @@ export class Store {
     return doc?.uid ?? null;
   }
 
+  forgetLogin(kind: LoginKind, key: string) {
+    return this.couch.remove(this.db, loginId(kind, key));
+  }
+
   /**
    * Creates an account and claims its first login. Returns null when the login
    * is already taken (the partial account is cleaned up).
@@ -364,7 +368,8 @@ export class Store {
    */
   async failClaim(challenge: string, error: string): Promise<void> {
     const claim = { _id: `claim:${challenge}`, type: "claim" as const, uid: "", error, expiresAt: Date.now() + CLAIM_TTL_MS };
-    if (!(await this.couch.create(this.db, claim))) await this.couch.update(this.db, claim._id, () => claim);
+    // A reloaded callback page fails (the provider's code is spent) but mustn't undo the sign-in that already finished.
+    if (!(await this.couch.create(this.db, claim))) await this.couch.update<{ uid?: string }>(this.db, claim._id, (doc) => (doc.uid ? null : claim));
   }
 }
 

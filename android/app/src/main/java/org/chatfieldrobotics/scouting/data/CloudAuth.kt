@@ -68,6 +68,20 @@ class CloudAuth(private val base: String) {
         if (e.status == 404) null else throw e
     }
 
+    /**
+     * Finishes a browser sign-in the app started: with the code from the link back to the app,
+     * or with the verifier alone. Null while the browser part hasn't finished.
+     */
+    suspend fun finishBrowserSignIn(code: String?, verifier: String): SessionResult? {
+        if (code == null) return claim(verifier)
+        return try {
+            exchange(code, verifier)
+        } catch (e: HttpException) {
+            // The link's code lasts two minutes (or its answer got lost); the verifier still collects the sign-in.
+            if (e.status == 401) claim(verifier) ?: throw e else throw e
+        }
+    }
+
     /** A fresh access token (and the latest account details) from a refresh token. */
     suspend fun refresh(refreshToken: String): Pair<AccessToken, Me> {
         val json = call("POST", "/token", JSONObject().put("refreshToken", refreshToken))
