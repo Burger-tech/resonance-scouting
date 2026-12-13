@@ -38,9 +38,8 @@ dashboard are downloaded once; after that it all runs offline.
 | --- | --- |
 | `install.sh` | The installer above. Writes `.env`, downloads the files below and the dashboard, runs Compose. |
 | `docker-compose.yml` | CouchDB 3, an nginx container serving the dashboard, and a one-shot `init` container. |
-| `init.sh` | Creates the `scouting` database and opens it (no login) for devices on your network. |
+| `init.sh` | Runs on each start: creates the `scouting` database, opens it (no login) for devices on your network, and applies CouchDB settings (CORS) through the config API. |
 | `nginx.conf` | Serves the dashboard and a **read-only** proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. |
-| `couchdb.ini` | Single-node CouchDB with CORS on. |
 
 The dashboard is the same build as the public site. `install.sh` writes a
 `config.json` next to it that switches it to local mode (no sign-in, reads

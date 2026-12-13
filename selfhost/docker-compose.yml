@@ -3,7 +3,8 @@
 #   couchdb    stores reports; tablets sync to http://<this-machine>:5984/scouting
 #   dashboard  nginx serving the web dashboard on http://<this-machine>:8080,
 #              with a read-only same-origin proxy to CouchDB at /couchdb/
-#   init       one-shot: creates the "scouting" database and opens it to the LAN
+#   init       one-shot: creates the system and "scouting" databases, opens
+#              "scouting" to the LAN, and applies CouchDB settings
 #
 # Normally set up by install.sh, which writes .env and downloads ./dashboard.
 name: resonance-scouting
@@ -19,7 +20,8 @@ services:
       - "${COUCHDB_PORT:-5984}:5984"
     volumes:
       - couchdb-data:/opt/couchdb/data
-      - ./couchdb.ini:/opt/couchdb/etc/local.d/resonance.ini:ro
+      # Settings applied by init.sh through the config API persist here.
+      - couchdb-config:/opt/couchdb/etc/local.d
 
   init:
     image: curlimages/curl:8.11.1
@@ -44,3 +46,4 @@ services:
 
 volumes:
   couchdb-data:
+  couchdb-config:

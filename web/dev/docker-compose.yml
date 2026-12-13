@@ -11,7 +11,8 @@ services:
       COUCHDB_USER: admin
       COUCHDB_PASSWORD: admin
     volumes:
-      - ./couchdb.ini:/opt/couchdb/etc/local.d/cors.ini:ro
+      # Not read-only: the image entrypoint chowns its config directory.
+      - ./couchdb.ini:/opt/couchdb/etc/local.d/cors.ini
       - couchdb-data:/opt/couchdb/data
 
 volumes:

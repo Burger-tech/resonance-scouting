@@ -51,7 +51,7 @@ fi
 case "$TEAM" in *[!0-9]*) die "TEAM must be a number, got '$TEAM'" ;; esac
 
 if [ -z "${COUCHDB_PASSWORD:-}" ]; then
-  COUCHDB_PASSWORD=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 32)
+  COUCHDB_PASSWORD=$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 32)
 fi
 DASHBOARD_PORT="${DASHBOARD_PORT:-8080}"
 COUCHDB_PORT="${COUCHDB_PORT:-5984}"
@@ -68,7 +68,7 @@ ENV
 umask 022
 
 say "Downloading stack files"
-for f in docker-compose.yml nginx.conf couchdb.ini init.sh; do
+for f in docker-compose.yml nginx.conf init.sh; do
   curl -fsSL "$BASE/$f" -o "$f.tmp" || die "download failed: $BASE/$f"
   mv "$f.tmp" "$f"
 done
@@ -90,7 +90,8 @@ i=0
 until curl -fsS "http://localhost:$DASHBOARD_PORT/couchdb/$DB_NAME" >/dev/null 2>&1; do
   i=$((i + 1))
   if [ "$i" -gt 120 ]; then
-    compose logs --tail 50 couchdb init >&2 || true
+    compose ps -a >&2 || true
+    compose logs --no-color couchdb init >&2 || true
     die "the database didn't come up; see logs above"
   fi
   sleep 1

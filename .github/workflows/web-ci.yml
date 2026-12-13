@@ -56,7 +56,7 @@ jobs:
           tar -czf "$RUNNER_TEMP/dashboard.tar.gz" -C dist .
           mkdir -p dist/selfhost
           mv "$RUNNER_TEMP/dashboard.tar.gz" dist/selfhost/
-          cp ../selfhost/docker-compose.yml ../selfhost/nginx.conf ../selfhost/couchdb.ini \
+          cp ../selfhost/docker-compose.yml ../selfhost/nginx.conf \
              ../selfhost/init.sh ../selfhost/install.sh dist/selfhost/
           cp ../selfhost/install.sh dist/install.sh
           printf '{ "mode": "hosted", "couchUrl": "%s" }\n' "$PUBLIC_COUCHDB_URL" > dist/config.json

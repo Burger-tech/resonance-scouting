@@ -50,7 +50,7 @@ jobs:
           npm run build
           mkdir -p "$BUNDLE"
           tar -czf "$BUNDLE/dashboard.tar.gz" -C dist .
-          cp ../selfhost/docker-compose.yml ../selfhost/nginx.conf ../selfhost/couchdb.ini ../selfhost/init.sh "$BUNDLE/"
+          cp ../selfhost/docker-compose.yml ../selfhost/nginx.conf ../selfhost/init.sh "$BUNDLE/"
 
       - name: Lint shell scripts
         run: shellcheck selfhost/install.sh selfhost/init.sh
@@ -85,4 +85,8 @@ jobs:
 
       - name: Logs
         if: failure()
-        run: cd "$RESONANCE_DIR" && docker compose logs --tail 200 || true
+        run: |
+          cd "$RESONANCE_DIR"
+          docker compose ps -a || true
+          docker compose logs --no-color couchdb init || true
+          docker compose logs --no-color --tail 30 dashboard || true
