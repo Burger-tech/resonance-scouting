@@ -18,7 +18,19 @@ const statusLook: Record<FeedStatus, { text: string; color: string; pulse?: bool
   demo: { text: "Demo data", color: "var(--accent)" },
 };
 
-export function TopBar({ route, status }: { route: Route; status: FeedStatus }) {
+export function TopBar({
+  route,
+  status,
+  team,
+  showNav = true,
+}: {
+  route: Route;
+  status: FeedStatus;
+  /** Team number shown under the wordmark; omitted for a generic label. */
+  team?: string;
+  /** False on the sign-in screens of the public site. */
+  showNav?: boolean;
+}) {
   const look = statusLook[status];
   return (
     <header className="topbar">
@@ -28,9 +40,11 @@ export function TopBar({ route, status }: { route: Route; status: FeedStatus }) 
         </a>
         <div>
           <div className="brand-name">RESONANCE</div>
-          <div className="brand-sub">FRC 9068 · DASHBOARD</div>
+          <div className="brand-sub">{team ? `FRC ${team} · DASHBOARD` : "SCOUTING DASHBOARD"}</div>
         </div>
         <div className="topbar-spacer" />
+        {showNav && (
+          <>
         <a className="feed-status" href="#/settings" title={`Database: ${look.text}`}>
           <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} />
           <span className="feed-status-text t-label">{look.text}</span>
@@ -39,7 +53,10 @@ export function TopBar({ route, status }: { route: Route; status: FeedStatus }) 
           <Icon name="settings" />
           <span className="settings-link-text t-label">Settings</span>
         </a>
+          </>
+        )}
       </div>
+      {showNav && (
       <nav className="tabs" aria-label="Primary">
         {tabs.map((t) => {
           const selected = route.name === t.name;
@@ -59,6 +76,7 @@ export function TopBar({ route, status }: { route: Route; status: FeedStatus }) 
           );
         })}
       </nav>
+      )}
     </header>
   );
 }

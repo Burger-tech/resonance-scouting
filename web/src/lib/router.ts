@@ -2,15 +2,17 @@ import { useEffect, useState } from "react";
 
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
- * #/pit, #/settings. Hash routing keeps the build servable from any static
- * host with no rewrite rules.
+ * #/pit, #/settings, #/login, #/signup. Hash routing keeps the build servable
+ * from any static host with no rewrite rules.
  */
 export type Route =
   | { name: "overview" }
   | { name: "teams"; team?: string }
   | { name: "matches"; match?: string }
   | { name: "pit" }
-  | { name: "settings" };
+  | { name: "settings" }
+  | { name: "login" }
+  | { name: "signup" };
 
 export function parseHash(hash: string): Route {
   const [section, param] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
@@ -20,9 +22,10 @@ export function parseHash(hash: string): Route {
     case "matches":
       return { name: "matches", match: param || undefined };
     case "pit":
-      return { name: "pit" };
     case "settings":
-      return { name: "settings" };
+    case "login":
+    case "signup":
+      return { name: section };
     default:
       return { name: "overview" };
   }

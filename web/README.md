@@ -25,17 +25,58 @@ No server handy? Click **Load demo** to use built-in sample data.
 
 Optional build-time defaults live in `.env` (see `.env.example`).
 
-## Public instance
+## Modes
 
-Every push to `main` that touches `web/` deploys to GitHub Pages at
-**https://scout.chatfieldrobotics.org** (see `.github/workflows/web-ci.yml`).
-That build defaults to the `scouting` database on `https://db.burgernet.work`;
-visitors can still point it elsewhere in Settings.
+One build, two modes, picked at runtime by an optional `config.json` next to
+`index.html` (falls back to `VITE_MODE`, default `local`):
 
-DNS: `scout.chatfieldrobotics.org` needs a `CNAME` record to
-`burger-tech.github.io` (DNS-only / grey cloud in Cloudflare so GitHub can issue
-the HTTPS certificate). The CouchDB server's CORS `origins` must include
-`https://scout.chatfieldrobotics.org`.
+- **hosted** (the public site): teams sign up and sign in. See below.
+- **local** (dev server and [`selfhost/`](../selfhost)): no accounts; the
+  dashboard reads one database configured in Settings or `config.json`.
+
+```json
+{ "mode": "hosted", "couchUrl": "https://db.burgernet.work" }
+{ "mode": "local", "couchUrl": "/couchdb", "db": "scouting", "teamNumber": "9068" }
+```
+
+## Public instance and team accounts
+
+Every push to `main` that touches `web/` or `selfhost/` deploys to GitHub
+Pages at **https://scout.chatfieldrobotics.org** (see
+`.github/workflows/web-ci.yml`), in hosted mode against `https://db.burgernet.work`.
+
+Accounts live entirely in CouchDB; there is no other backend:
+
+- **Sign up** creates `org.couchdb.user:frc<team>` in `_users` (CouchDB lets
+  anonymous users create role-less user docs). One account per team; scouts and
+  tablets share it.
+- **Each team's data** goes in the database CouchDB's `couch_peruser` feature
+  creates for that account, `userdb-<hex of "frc<team>">`, readable and
+  writable only by that account.
+- **Sign in** checks `/_session` with HTTP Basic auth. Requests use Basic auth
+  rather than cookies because the site and database are on different domains
+  and browsers block third-party cookies. "Keep this device signed in" stores
+  the credentials in localStorage, otherwise sessionStorage.
+- **Change password** rewrites the team's own `_users` doc.
+
+Server requirements (CouchDB admin, `local.ini` or Fauxton → Config):
+
+```ini
+[couch_peruser]
+enable = true
+delete_dbs = true
+
+[chttpd]
+enable_cors = true
+
+[cors]
+origins = https://scout.chatfieldrobotics.org
+credentials = true
+methods = GET, PUT, POST, HEAD, DELETE
+headers = accept, authorization, content-type
+```
+
+DNS: `scout.chatfieldrobotics.org` is a `CNAME` to `burger-tech.github.io`.
 
 ## CouchDB
 

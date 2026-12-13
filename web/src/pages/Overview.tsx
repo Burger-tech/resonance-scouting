@@ -13,13 +13,12 @@ import {
   TextAction,
 } from "../components/ui";
 import { href } from "../lib/router";
-import type { DashboardSettings } from "../lib/settings";
 import { distinctMatchCount, filterReports, formatReportTime, pluralize, processRobotStats } from "../lib/stats";
 import type { ReportFeed } from "../lib/useReports";
 import { useNow } from "../lib/useNow";
 import { feedPill } from "./feedPill";
 
-export function Overview({ feed, settings }: { feed: ReportFeed; settings: DashboardSettings }) {
+export function Overview({ feed, conn }: { feed: ReportFeed; conn: { url: string; db: string } | null }) {
   const [query, setQuery] = useState("");
   const now = useNow();
   const { reports, loaded } = feed;
@@ -63,7 +62,7 @@ export function Overview({ feed, settings }: { feed: ReportFeed; settings: Dashb
             action={<StatusPill text={pill.text} color={pill.color} />}
           />
           <div style={{ marginTop: 12 }}>
-            {feed.status === "demo" ? (
+            {feed.status === "demo" || !conn ? (
               <div className="kv">
                 <span className="kv-label">Source</span>
                 <span className="kv-value">Built-in sample data</span>
@@ -72,11 +71,11 @@ export function Overview({ feed, settings }: { feed: ReportFeed; settings: Dashb
               <>
                 <div className="kv">
                   <span className="kv-label">Server</span>
-                  <span className="kv-value">{settings.url || "Not set"}</span>
+                  <span className="kv-value">{conn?.url || "Not set"}</span>
                 </div>
                 <div className="kv">
                   <span className="kv-label">Database</span>
-                  <span className="kv-value">{settings.db || "Not set"}</span>
+                  <span className="kv-value">{conn?.db || "Not set"}</span>
                 </div>
               </>
             )}

@@ -1,17 +1,21 @@
 name: Web CI
 
 # Typecheck, test and build the dashboard on every change under web/.
-# Pushes to main also deploy the build to GitHub Pages
-# (https://scout.chatfieldrobotics.org).
+# Pushes to main also deploy to GitHub Pages (https://scout.chatfieldrobotics.org):
+#   /                 the public, account-based dashboard (config.json → hosted mode)
+#   /install.sh       the self-host installer
+#   /selfhost/*       files the installer downloads, incl. a mode-neutral dashboard bundle
 on:
   push:
     branches: [main]
     paths:
       - "web/**"
+      - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   pull_request:
     paths:
       - "web/**"
+      - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   workflow_dispatch:
 
@@ -31,9 +35,8 @@ jobs:
     name: Typecheck, test, build
     runs-on: ubuntu-latest
     env:
-      # Defaults baked into the public build. Visitors can still change them in Settings.
-      VITE_COUCHDB_URL: https://db.burgernet.work
-      VITE_COUCHDB_DB: scouting
+      # CouchDB server behind the public site's team accounts.
+      PUBLIC_COUCHDB_URL: https://db.burgernet.work
     steps:
       - uses: actions/checkout@v4
 
@@ -47,6 +50,16 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+      - name: Assemble site (public dashboard + self-host bundle)
+        run: |
+          tar -czf "$RUNNER_TEMP/dashboard.tar.gz" -C dist .
+          mkdir -p dist/selfhost
+          mv "$RUNNER_TEMP/dashboard.tar.gz" dist/selfhost/
+          cp ../selfhost/docker-compose.yml ../selfhost/nginx.conf ../selfhost/couchdb.ini \
+             ../selfhost/init.sh ../selfhost/install.sh dist/selfhost/
+          cp ../selfhost/install.sh dist/install.sh
+          printf '{ "mode": "hosted", "couchUrl": "%s" }\n' "$PUBLIC_COUCHDB_URL" > dist/config.json
 
       - uses: actions/upload-artifact@v4
         with:

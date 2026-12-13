@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { applyChanges, getChanges, type CouchError } from "./couch";
+import { applyChanges, getChanges, type Connection, type CouchError } from "./couch";
 import { demoReports } from "./demo";
-import type { DashboardSettings } from "./settings";
 import type { MatchReport } from "./types";
 
 export type FeedStatus = "unconfigured" | "connecting" | "live" | "reconnecting" | "error" | "demo";
@@ -11,8 +10,13 @@ export interface ReportFeed {
   reports: MatchReport[];
   loaded: boolean;
   error: string | null;
+  /** HTTP status of the last error, when there was one. */
+  errorStatus: number | null;
   lastSync: number | null;
 }
+
+/** Where reports come from: a CouchDB database, the built-in demo set, or nothing yet. */
+export type FeedSource = ({ kind: "couch" } & Connection) | { kind: "demo" } | { kind: "none" };
 
 const RETRY_MS = 5_000;
 
@@ -25,36 +29,43 @@ const sleep = (ms: number, signal: AbortSignal) =>
     });
   });
 
+const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
+  status,
+  reports: [],
+  loaded,
+  error: null,
+  errorStatus: null,
+  lastSync: null,
+});
+
 /**
  * Loads every match report from CouchDB, then follows the changes feed with
  * long-polling so new tablet syncs appear without a refresh. On failure it
  * keeps the last good data on screen and retries.
  */
-export function useReports(settings: DashboardSettings): ReportFeed {
-  const [feed, setFeed] = useState<ReportFeed>({
-    status: "connecting",
-    reports: [],
-    loaded: false,
-    error: null,
-    lastSync: null,
-  });
+export function useReports(source: FeedSource): ReportFeed {
+  const [feed, setFeed] = useState<ReportFeed>(blank("connecting", false));
 
-  const { source, url, db, username, password } = settings;
+  const kind = source.kind;
+  const url = source.kind === "couch" ? source.url : "";
+  const db = source.kind === "couch" ? source.db : "";
+  const username = source.kind === "couch" ? source.username : "";
+  const password = source.kind === "couch" ? source.password : "";
 
   useEffect(() => {
-    if (source === "demo") {
-      setFeed({ status: "demo", reports: demoReports(), loaded: true, error: null, lastSync: Date.now() });
+    if (kind === "demo") {
+      setFeed({ ...blank("demo", true), reports: demoReports(), lastSync: Date.now() });
       return;
     }
-    if (!url.trim() || !db.trim()) {
-      setFeed({ status: "unconfigured", reports: [], loaded: true, error: null, lastSync: null });
+    if (kind === "none" || !url.trim() || !db.trim()) {
+      setFeed(blank("unconfigured", true));
       return;
     }
 
     const conn = { url, db, username, password };
     const controller = new AbortController();
     const { signal } = controller;
-    setFeed({ status: "connecting", reports: [], loaded: false, error: null, lastSync: null });
+    setFeed(blank("connecting", false));
 
     (async () => {
       let docs = new Map<string, MatchReport>();
@@ -64,16 +75,16 @@ export function useReports(settings: DashboardSettings): ReportFeed {
           const res = await getChanges(conn, { since, longpoll: since !== undefined, signal });
           docs = applyChanges(docs, res.results);
           since = res.last_seq;
-          const reports = [...docs.values()];
-          setFeed({ status: "live", reports, loaded: true, error: null, lastSync: Date.now() });
+          setFeed({ ...blank("live", true), reports: [...docs.values()], lastSync: Date.now() });
         } catch (err) {
           if (signal.aborted) return;
-          const message = (err as CouchError).message || "Unknown error";
+          const e = err as CouchError;
           setFeed((prev) => ({
             ...prev,
             loaded: true,
             status: prev.lastSync ? "reconnecting" : "error",
-            error: message,
+            error: e.message || "Unknown error",
+            errorStatus: e.status ?? null,
           }));
           await sleep(RETRY_MS, signal);
         }
@@ -81,7 +92,7 @@ export function useReports(settings: DashboardSettings): ReportFeed {
     })();
 
     return () => controller.abort();
-  }, [source, url, db, username, password]);
+  }, [kind, url, db, username, password]);
 
   return feed;
 }

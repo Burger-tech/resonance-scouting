@@ -39,7 +39,7 @@ export function Settings({
   }
 
   function save() {
-    onSave({ ...draft, source: "couch", url: draft.url.trim(), db: draft.db.trim() });
+    onSave({ ...draft, source: "couch", url: draft.url.trim(), db: draft.db.trim(), teamNumber: draft.teamNumber.trim() });
     setSaved(true);
   }
 
@@ -60,12 +60,22 @@ export function Settings({
             if (ready) save();
           }}
         >
-          <Field
-            label="CouchDB URL"
-            value={draft.url}
-            onChange={(url) => set({ url })}
-            placeholder="http://stands-mini-server:5984"
-          />
+          <div className="field-row">
+            <Field
+              label="CouchDB URL"
+              value={draft.url}
+              onChange={(url) => set({ url })}
+              placeholder="http://stands-mini-server:5984"
+            />
+            <div style={{ flex: "0 1 140px" }}>
+              <Field
+                label="Team number"
+                value={draft.teamNumber}
+                onChange={(teamNumber) => set({ teamNumber: teamNumber.replace(/\D/g, "") })}
+                placeholder="9068"
+              />
+            </div>
+          </div>
           <div className="field-row">
             <Field label="Database" value={draft.db} onChange={(db) => set({ db })} placeholder="scouting" />
             <Field

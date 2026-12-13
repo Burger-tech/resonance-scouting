@@ -1,20 +1,24 @@
+import type { AppConfig } from "./config";
 import type { Connection } from "./couch";
 
 export type DataSource = "couch" | "demo";
 
+/** Local-mode connection settings, plus the demo toggle used in both modes. */
 export interface DashboardSettings extends Connection {
   source: DataSource;
+  teamNumber: string;
 }
 
 const KEY = "resonance.connection";
 const PASSWORD_KEY = "resonance.password";
 
-export const defaultSettings = (): DashboardSettings => ({
+export const defaultSettings = (config?: Partial<AppConfig>): DashboardSettings => ({
   source: "couch",
-  url: import.meta.env.VITE_COUCHDB_URL ?? "",
-  db: import.meta.env.VITE_COUCHDB_DB ?? "scouting",
+  url: config?.couchUrl ?? import.meta.env.VITE_COUCHDB_URL ?? "",
+  db: config?.db ?? import.meta.env.VITE_COUCHDB_DB ?? "scouting",
   username: "",
   password: "",
+  teamNumber: config?.teamNumber ?? "",
 });
 
 function safe<T>(fn: () => T, fallback: T): T {
@@ -29,8 +33,8 @@ function safe<T>(fn: () => T, fallback: T): T {
  * URL, database and username persist in localStorage. The password lives in
  * sessionStorage only, so it is forgotten when the browser session ends.
  */
-export function loadSettings(): DashboardSettings {
-  const base = defaultSettings();
+export function loadSettings(config?: AppConfig): DashboardSettings {
+  const base = defaultSettings(config);
   const stored = safe(() => JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<DashboardSettings> | null, null);
   const password = safe(() => sessionStorage.getItem(PASSWORD_KEY) ?? "", "");
   return { ...base, ...(stored ?? {}), password };

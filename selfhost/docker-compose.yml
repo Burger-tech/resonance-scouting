@@ -1,0 +1,46 @@
+# Resonance Scouting — self-hosted for a single team, no accounts.
+#
+#   couchdb    stores reports; tablets sync to http://<this-machine>:5984/scouting
+#   dashboard  nginx serving the web dashboard on http://<this-machine>:8080,
+#              with a read-only same-origin proxy to CouchDB at /couchdb/
+#   init       one-shot: creates the "scouting" database and opens it to the LAN
+#
+# Normally set up by install.sh, which writes .env and downloads ./dashboard.
+name: resonance-scouting
+
+services:
+  couchdb:
+    image: couchdb:3
+    restart: unless-stopped
+    environment:
+      COUCHDB_USER: admin
+      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD:?set COUCHDB_PASSWORD in .env (install.sh does this)}
+    ports:
+      - "${COUCHDB_PORT:-5984}:5984"
+    volumes:
+      - couchdb-data:/opt/couchdb/data
+      - ./couchdb.ini:/opt/couchdb/etc/local.d/resonance.ini:ro
+
+  init:
+    image: curlimages/curl:8.11.1
+    depends_on: [couchdb]
+    restart: "no"
+    environment:
+      COUCHDB_PASSWORD: ${COUCHDB_PASSWORD}
+      DB_NAME: ${DB_NAME:-scouting}
+    volumes:
+      - ./init.sh:/init.sh:ro
+    entrypoint: ["/bin/sh", "/init.sh"]
+
+  dashboard:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [couchdb]
+    ports:
+      - "${DASHBOARD_PORT:-8080}:80"
+    volumes:
+      - ./dashboard:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+volumes:
+  couchdb-data:

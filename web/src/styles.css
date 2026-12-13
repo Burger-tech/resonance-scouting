@@ -385,3 +385,10 @@ button.table-row:hover { background: var(--card-hover); }
 @media (max-width: 480px) {
   .field-row { flex-direction: column; align-items: stretch; }
 }
+
+/* ---------- Sign in / sign up ---------- */
+.auth-page { max-width: 560px; }
+.auth-form { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; }
+.auth-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }

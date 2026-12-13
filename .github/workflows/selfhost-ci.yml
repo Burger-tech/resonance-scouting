@@ -1,0 +1,86 @@
+name: Self-host CI
+
+# Boots the real self-hosted stack (CouchDB + nginx dashboard) with Docker by
+# running install.sh against locally built files, then checks it end to end.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "selfhost/**"
+      - "web/**"
+      - ".github/workflows/selfhost-ci.yml"
+  pull_request:
+    paths:
+      - "selfhost/**"
+      - "web/**"
+      - ".github/workflows/selfhost-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: selfhost-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: Install and smoke test
+    runs-on: ubuntu-latest
+    env:
+      BUNDLE: ${{ runner.temp }}/bundle
+      RESONANCE_DIR: ${{ runner.temp }}/install
+      TEAM: "9068"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build dashboard bundle
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
+          mkdir -p "$BUNDLE"
+          tar -czf "$BUNDLE/dashboard.tar.gz" -C dist .
+          cp ../selfhost/docker-compose.yml ../selfhost/nginx.conf ../selfhost/couchdb.ini ../selfhost/init.sh "$BUNDLE/"
+
+      - name: Lint shell scripts
+        run: shellcheck selfhost/install.sh selfhost/init.sh
+
+      - name: Run installer
+        run: RESONANCE_BASE="file://$BUNDLE" sh selfhost/install.sh
+
+      - name: Smoke test
+        run: |
+          set -eux
+          # Dashboard is served, configured for local mode and this team.
+          curl -fsS http://localhost:8080/ | grep -q "Resonance Scouting"
+          curl -fsS http://localhost:8080/config.json | grep -q '"mode": "local"'
+          curl -fsS http://localhost:8080/config.json | grep -q '"teamNumber": "9068"'
+          # A tablet can write a report without logging in...
+          curl -fsS -X PUT http://localhost:5984/scouting/ci-report -H 'Content-Type: application/json' \
+            -d '{"type":"match","matchNumber":"1","robotNumber":"254","scouterName":"CI","autoPerformance":"4","pointScoring":"5","special":"None / Normal Operation","text":"","timestamp":1}'
+          # ...and the dashboard sees it through the proxy.
+          curl -fsS "http://localhost:8080/couchdb/scouting/_changes?include_docs=true" | grep -q '"robotNumber":"254"'
+          # The proxy is read-only.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT http://localhost:8080/couchdb/scouting/x -d '{}')" = 403
+          # Server config still needs the admin password.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5984/_node/_local/_config)" = 401
+
+      - name: Re-run installer (update keeps data and password)
+        run: |
+          set -eux
+          before=$(grep COUCHDB_PASSWORD "$RESONANCE_DIR/.env")
+          RESONANCE_BASE="file://$BUNDLE" sh selfhost/install.sh
+          test "$before" = "$(grep COUCHDB_PASSWORD "$RESONANCE_DIR/.env")"
+          curl -fsS http://localhost:5984/scouting/ci-report | grep -q '"robotNumber":"254"'
+
+      - name: Logs
+        if: failure()
+        working-directory: ${{ runner.temp }}/install
+        run: docker compose logs --tail 200 || true

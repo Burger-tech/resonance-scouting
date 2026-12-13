@@ -13,16 +13,17 @@ import { Overview } from "./Overview";
 import { Pit } from "./Pit";
 import { Settings } from "./Settings";
 import { Teams } from "./Teams";
+import { Account } from "./Account";
+import { Login, SignUp } from "./Auth";
 
 const reports = demoReports(1_750_000_000_000);
-const live: ReportFeed = { status: "demo", reports, loaded: true, error: null, lastSync: 1_750_000_000_000 };
-const empty: ReportFeed = { status: "unconfigured", reports: [], loaded: true, error: null, lastSync: null };
-const settings = { ...defaultSettings(), source: "demo" as const };
+const live: ReportFeed = { status: "demo", reports, loaded: true, error: null, errorStatus: null, lastSync: 1_750_000_000_000 };
+const empty: ReportFeed = { status: "unconfigured", reports: [], loaded: true, error: null, errorStatus: null, lastSync: null };
 const leader = processRobotStats(reports)[0]!.robotNumber;
 
 describe("pages render", () => {
   it("overview shows the leader and recent captures", () => {
-    const html = renderToString(<Overview feed={live} settings={settings} />);
+    const html = renderToString(<Overview feed={live} conn={null} />);
     expect(html).toContain("Overview");
     expect(html).toContain("Recent captures");
     expect(html).toContain(leader);
@@ -42,9 +43,22 @@ describe("pages render", () => {
   });
 
   it("empty states, pit and settings", () => {
-    expect(renderToString(<Overview feed={empty} settings={defaultSettings()} />)).toContain("No reports in the database yet");
+    expect(renderToString(<Overview feed={empty} conn={{ url: "http://x", db: "scouting" }} />)).toContain("No reports in the database yet");
     expect(renderToString(<Teams feed={empty} />)).toContain("No match reports yet");
     expect(renderToString(<Pit />)).toContain("Pit scouting");
     expect(renderToString(<Settings settings={defaultSettings()} feed={empty} onSave={() => {}} />)).toContain("enable_cors");
+  });
+
+  it("sign-in, sign-up and account pages", () => {
+    const props = { server: "https://db.example", onSignedIn: () => {}, onDemo: () => {} };
+    expect(renderToString(<Login {...props} />)).toContain("Sign in");
+    expect(renderToString(<SignUp {...props} />)).toContain("Create team account");
+    const session = { username: "frc9068", password: "pw", teamNumber: "9068", teamName: "Resonance" };
+    const html = renderToString(
+      <Account server="https://db.example/" session={session} feed={live} onSessionChange={() => {}} onSignOut={() => {}} />,
+    );
+    expect(html).toContain("userdb-66726339303638");
+    expect(html).toContain("https://db.example");
+    expect(html).toContain("Change team password");
   });
 });

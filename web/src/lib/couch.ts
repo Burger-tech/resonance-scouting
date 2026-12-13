@@ -1,13 +1,15 @@
 import type { MatchReport } from "./types";
 
 export interface Connection {
-  /** Server root, e.g. http://stands-mini-server:5984 */
+  /** Server root, e.g. http://stands-mini-server:5984 or a relative proxy path like /couchdb */
   url: string;
   /** Database the tablets sync into. */
   db: string;
   username: string;
   password: string;
 }
+
+export type Credentials = Pick<Connection, "username" | "password">;
 
 export interface ChangeRow {
   id: string;
@@ -31,23 +33,41 @@ export class CouchError extends Error {
   }
 }
 
-export function dbUrl(conn: Pick<Connection, "url" | "db">): string {
-  const base = conn.url.trim().replace(/\/+$/, "");
-  return `${base}/${encodeURIComponent(conn.db.trim())}`;
+/** Absolute server root without a trailing slash. Relative URLs resolve against the page. */
+export function serverUrl(url: string): string {
+  let base = url.trim();
+  if (base.startsWith("/") && typeof window !== "undefined") {
+    base = new URL(base, window.location.href).toString();
+  }
+  return base.replace(/\/+$/, "");
 }
 
-function headers(conn: Connection): HeadersInit {
+export function dbUrl(conn: Pick<Connection, "url" | "db">): string {
+  return `${serverUrl(conn.url)}/${encodeURIComponent(conn.db.trim())}`;
+}
+
+export function authHeaders(creds?: Partial<Credentials>): Record<string, string> {
   const h: Record<string, string> = { Accept: "application/json" };
-  if (conn.username) {
-    h.Authorization = `Basic ${btoa(`${conn.username}:${conn.password}`)}`;
+  if (creds?.username) {
+    // btoa only handles Latin-1; encode as UTF-8 first so any password works.
+    const raw = new TextEncoder().encode(`${creds.username}:${creds.password ?? ""}`);
+    h.Authorization = `Basic ${btoa(String.fromCharCode(...raw))}`;
   }
   return h;
 }
 
-async function getJson<T>(conn: Connection, url: string, signal?: AbortSignal): Promise<T> {
+/** fetch + CouchDB error handling. `notFound` customizes the 404 message. */
+export async function couchFetch<T>(
+  url: string,
+  init: RequestInit & { creds?: Partial<Credentials>; notFound?: string } = {},
+): Promise<T> {
+  const { creds, notFound, headers, ...rest } = init;
   let res: Response;
   try {
-    res = await fetch(url, { headers: headers(conn), signal });
+    res = await fetch(url, {
+      ...rest,
+      headers: { ...authHeaders(creds), ...(rest.body ? { "Content-Type": "application/json" } : {}), ...headers },
+    });
   } catch (err) {
     if ((err as Error).name === "AbortError") throw err;
     throw new CouchError(
@@ -63,7 +83,7 @@ async function getJson<T>(conn: Connection, url: string, signal?: AbortSignal): 
       /* non-JSON error body */
     }
     if (res.status === 401) reason = "CouchDB rejected the username or password.";
-    if (res.status === 404) reason = `Database "${conn.db}" does not exist on this server.`;
+    if (res.status === 404 && notFound) reason = notFound;
     throw new CouchError(reason, res.status);
   }
   return (await res.json()) as T;
@@ -75,8 +95,10 @@ export interface DbInfo {
   update_seq: string | number;
 }
 
+const missingDb = (db: string) => `Database "${db}" does not exist on this server.`;
+
 export const getDbInfo = (conn: Connection, signal?: AbortSignal) =>
-  getJson<DbInfo>(conn, dbUrl(conn), signal);
+  couchFetch<DbInfo>(dbUrl(conn), { creds: conn, signal, notFound: missingDb(conn.db) });
 
 /**
  * Reads the changes feed. With no `since` this returns every live document
@@ -94,7 +116,11 @@ export function getChanges(
     params.set("feed", "longpoll");
     params.set("timeout", String(opts.timeoutMs ?? 25_000));
   }
-  return getJson<ChangesResponse>(conn, `${dbUrl(conn)}/_changes?${params}`, opts.signal);
+  return couchFetch<ChangesResponse>(`${dbUrl(conn)}/_changes?${params}`, {
+    creds: conn,
+    signal: opts.signal,
+    notFound: missingDb(conn.db),
+  });
 }
 
 const str = (v: unknown, fallback: string) =>
