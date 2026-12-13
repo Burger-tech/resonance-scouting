@@ -9,8 +9,10 @@ import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
 import type { ReportFeed } from "../lib/useReports";
 import { Account } from "./Account";
-import { Login, SignUp } from "./Auth";
+import { AuthClient, Session, type Me } from "../lib/session";
+import { AuthCallback, Login, SignUp } from "./Auth";
 import { Matches } from "./Matches";
+import { Onboarding } from "./Onboarding";
 import { Overview } from "./Overview";
 import { Pit } from "./Pit";
 import { Settings } from "./Settings";
@@ -59,14 +61,38 @@ describe("pages render", () => {
     expect(render(<Settings settings={defaultSettings()} feed={empty} onSave={() => {}} />)).toContain("enable_cors");
   });
 
-  it("sign-in, sign-up and account pages", () => {
-    const props = { server: "https://db.example", onSignedIn: () => {}, onDemo: () => {} };
-    expect(render(<Login {...props} />)).toContain("Sign in");
-    expect(render(<SignUp {...props} />)).toContain("Create team account");
-    const session = { username: "frc9068", password: "pw", teamNumber: "9068", teamName: "Resonance" };
-    const html = render(<Account server="https://db.example/" session={session} feed={live} onSessionChange={() => {}} onSignOut={() => {}} />);
-    expect(html).toContain("userdb-66726339303638");
-    expect(html).toContain("Change team password");
+  it("sign-in, sign-up and OAuth return", () => {
+    const client = new AuthClient("https://auth.example/");
+    const props = { client, onSignedIn: () => {}, onDemo: () => {} };
+    const login = render(<Login {...props} notice="Your session ended. Sign in again." />);
+    for (const s of ["Sign in", "Email", "Your session ended", "Create an account"]) expect(login).toContain(s);
+    expect(render(<SignUp {...props} />)).toContain("Next you&#x27;ll set up your team");
+    expect(render(<AuthCallback client={client} error="Sign-in was cancelled." onSignedIn={() => {}} />)).toContain("Sign-in was cancelled.");
+    expect(render(<AuthCallback client={client} code="abc" onSignedIn={() => {}} />)).toContain("Signing you in");
+  });
+
+  it("onboarding: find a team, or wait for approval", () => {
+    const session = new Session(new AuthClient("https://auth.example"), "rt", { onMe() {}, onExpired() {} });
+    const me: Me = { user: { id: "u_1", name: "Ada Lovelace", email: "ada@example.com", logins: ["google"] }, team: null, request: null };
+    const choose = render(<Onboarding session={session} me={me} onSignOut={() => {}} />);
+    for (const s of ["Welcome, Ada", "FRC team number", "Signed in as ada@example.com"]) expect(choose).toContain(s);
+    const waiting = render(
+      <Onboarding session={session} me={{ ...me, request: { team: 9068, name: "Resonance", at: new Date(NOW).toISOString() } }} onSignOut={() => {}} />,
+    );
+    for (const s of ["Waiting for approval", "FRC 9068 · Resonance", "Cancel request"]) expect(waiting).toContain(s);
+  });
+
+  it("hosted settings: team, members, tablets, profile", () => {
+    const session = new Session(new AuthClient("https://auth.example"), "rt", { onMe() {}, onExpired() {} });
+    const team = { number: 9068, name: "Resonance", role: "admin" as const, db: "team-9068" };
+    const me = { user: { id: "u_1", name: "Ada", email: "ada@example.com", logins: ["email" as const] }, team, request: null };
+    const html = render(<Account session={session} me={me} feed={live} couchUrl="https://db.example/" onSignOut={() => {}} />);
+    for (const s of ["FRC 9068", "Rename team", "Members", "Tablets", "team-9068-sync", "https://db.example", "Change password"]) {
+      expect(html).toContain(s);
+    }
+    const member = render(<Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" onSignOut={() => {}} />);
+    expect(member).not.toContain("Rename team");
+    expect(member).not.toContain("team-9068-sync");
   });
 
   it("shell, chart and command palette", () => {

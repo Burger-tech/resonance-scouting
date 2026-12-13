@@ -16,6 +16,15 @@ describe("router", () => {
     expect(parseHash("#/teams")).toEqual({ name: "teams", team: undefined });
   });
 
+  it("reads the OAuth return", () => {
+    expect(parseHash("#/auth/callback?code=abc-123")).toEqual({ name: "callback", code: "abc-123", error: undefined });
+    expect(parseHash("#/auth/callback?error=Sign-in+was+cancelled.")).toEqual({
+      name: "callback",
+      code: undefined,
+      error: "Sign-in was cancelled.",
+    });
+  });
+
   it("falls back to overview", () => {
     expect(parseHash("")).toEqual({ name: "overview" });
     expect(parseHash("#/nope")).toEqual({ name: "overview" });

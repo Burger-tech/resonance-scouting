@@ -1,19 +1,21 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/icons";
 import { AuthShell, Shell } from "./components/Shell";
-import { PrimaryButton, SecondaryButton } from "./components/ui";
-import { clearSession, loadSession, saveSession, userDbName, type TeamSession } from "./lib/auth";
+import { Card, PageHeading, PrimaryButton, SecondaryButton, Skeleton } from "./components/ui";
 import type { AppConfig } from "./lib/config";
 import { navigate, useRoute } from "./lib/router";
 import { loadSettings, saveSettings, type DashboardSettings } from "./lib/settings";
+import { api, type Session, type SessionResponse } from "./lib/session";
 import { pluralize, summarizeMatches, teamRows } from "./lib/stats";
+import { useHostedAuth } from "./lib/useAuth";
 import { useFresh } from "./lib/useFresh";
 import { useNow } from "./lib/useNow";
 import { useReports, type FeedSource } from "./lib/useReports";
 import { Account } from "./pages/Account";
-import { Login, SignUp } from "./pages/Auth";
+import { AuthCallback, Login, SignUp } from "./pages/Auth";
 import { Matches } from "./pages/Matches";
+import { Onboarding } from "./pages/Onboarding";
 import { Overview } from "./pages/Overview";
 import { Pit } from "./pages/Pit";
 import { Settings } from "./pages/Settings";
@@ -24,19 +26,28 @@ export function App({ config }: { config: AppConfig }) {
   const now = useNow();
   const hosted = config.mode === "hosted";
   const [settings, setSettings] = useState<DashboardSettings>(() => loadSettings(config));
-  const [session, setSession] = useState<TeamSession | null>(() => (hosted ? loadSession() : null));
-  const [remember, setRemember] = useState(() => (hosted ? (loadSession()?.remember ?? false) : false));
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const auth = useHostedAuth(hosted, config.authUrl);
+  const { session, me } = auth;
+  const signedIn = auth.phase === "signed-in" && !!session && !!me;
+  const teamDb = signedIn ? me.team?.db : undefined;
 
-  const demo = settings.source === "demo";
+  const getToken = useCallback((force: boolean) => {
+    if (!session) return Promise.reject(new Error("Signed out"));
+    return session.token(force);
+  }, [session]);
+
+  // Demo data is for looking around before signing in; a signed-in user always sees their team.
+  const demo = settings.source === "demo" && !(hosted && signedIn);
   const source: FeedSource = demo
     ? { kind: "demo" }
     : hosted
-      ? session
-        ? { kind: "couch", url: config.couchUrl, db: userDbName(session.username), username: session.username, password: session.password }
+      ? teamDb
+        ? { kind: "couch", url: config.couchUrl, db: teamDb, username: "", password: "", getToken }
         : { kind: "none" }
       : { kind: "couch", url: settings.url, db: settings.db, username: settings.username, password: settings.password };
   const feed = useReports(source);
+  const requests = useJoinRequestCount(session, signedIn && me.team?.role === "admin" ? me.team.number : null);
   const sourceKey = source.kind === "couch" ? `${source.url}|${source.db}|${source.username}` : source.kind;
   const { fresh, unseen, clearUnseen } = useFresh(feed.reports, sourceKey, feed.loaded && feed.status !== "connecting");
 
@@ -69,37 +80,73 @@ export function App({ config }: { config: AppConfig }) {
   };
   const setDemo = (on: boolean) => updateSettings({ ...settings, source: on ? "demo" : "couch" });
 
-  const signedIn = (s: TeamSession, keep: boolean) => {
-    saveSession(s, keep);
-    setSession(s);
-    setRemember(keep);
+  const onSignedIn = (r: SessionResponse) => {
+    auth.signIn(r);
     if (demo) updateSettings({ ...settings, source: "couch" });
-    navigate({ name: "overview" });
-  };
-  const sessionChanged = (s: TeamSession) => {
-    saveSession(s, remember);
-    setSession(s);
+    navigate({ name: "overview" }, { replace: true });
   };
   const signOut = () => {
-    clearSession();
-    setSession(null);
+    auth.signOut();
     navigate({ name: "login" });
   };
 
-  // Public site, not signed in: sign-in / sign-up only (unless exploring demo data).
-  if (hosted && !session && !demo) {
-    const props = { server: config.couchUrl, onSignedIn: signedIn, onDemo: () => setDemo(true) };
-    return <AuthShell>{route.name === "signup" ? <SignUp {...props} /> : <Login {...props} />}</AuthShell>;
+  // Public site: everything before the dashboard (sign-in, OAuth return, joining a team).
+  if (hosted) {
+    if (route.name === "callback") {
+      return (
+        <AuthShell>
+          <AuthCallback client={auth.client} code={route.code} error={route.error} onSignedIn={onSignedIn} />
+        </AuthShell>
+      );
+    }
+    if (!demo && auth.phase === "loading") {
+      return (
+        <AuthShell>
+          <div className="auth-page" aria-busy="true">
+            <Skeleton height={36} width="50%" />
+            <Skeleton height={180} />
+          </div>
+        </AuthShell>
+      );
+    }
+    if (!demo && auth.phase === "offline") {
+      return (
+        <AuthShell>
+          <div className="auth-page">
+            <PageHeading title="Can't reach the sign-in server" />
+            <Card>
+              <div className="t-body c-silver">{auth.error}</div>
+              <div style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
+                <PrimaryButton onClick={auth.retry}>Try again</PrimaryButton>
+                <SecondaryButton onClick={signOut}>Sign out</SecondaryButton>
+              </div>
+            </Card>
+          </div>
+        </AuthShell>
+      );
+    }
+    if (!demo && !signedIn) {
+      const props = { client: auth.client, onSignedIn, onDemo: () => setDemo(true), notice: auth.error };
+      return <AuthShell>{route.name === "signup" ? <SignUp {...props} /> : <Login {...props} />}</AuthShell>;
+    }
+    if (signedIn && !me.team) {
+      return (
+        <AuthShell>
+          <Onboarding session={session} me={me} onSignOut={signOut} />
+        </AuthShell>
+      );
+    }
   }
 
   const banner = bannerFor({
     route: route.name,
     hosted,
     demo,
-    signedIn: !!session,
+    signedIn,
     status: feed.status,
     errorStatus: feed.errorStatus,
     error: feed.error,
+    requests: requests ?? 0,
     exitDemo: () => setDemo(false),
     signUp: () => {
       setDemo(false);
@@ -108,7 +155,7 @@ export function App({ config }: { config: AppConfig }) {
     signOut,
   });
 
-  const team = hosted ? session?.teamNumber : settings.teamNumber;
+  const team = hosted ? (signedIn && me.team ? String(me.team.number) : undefined) : settings.teamNumber;
 
   return (
     <Shell
@@ -118,7 +165,8 @@ export function App({ config }: { config: AppConfig }) {
       now={now}
       team={team}
       counts={feed.loaded ? { teams: teams.length, matches: matches.length } : undefined}
-      account={hosted && session ? { label: `FRC ${session.teamNumber}`, onSignOut: signOut } : undefined}
+      account={hosted && signedIn ? { label: me.user.name, onSignOut: signOut } : undefined}
+      settingsBadge={requests ?? undefined}
       onSearch={() => setPaletteOpen(true)}
     >
       {banner && (
@@ -133,7 +181,7 @@ export function App({ config }: { config: AppConfig }) {
         </div>
       )}
       <main>
-        {(route.name === "overview" || route.name === "login" || route.name === "signup") && (
+        {(route.name === "overview" || route.name === "login" || route.name === "signup" || route.name === "callback") && (
           <Overview feed={feed} teams={teams} fresh={fresh} now={now} hosted={hosted} />
         )}
         {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} />}
@@ -141,8 +189,8 @@ export function App({ config }: { config: AppConfig }) {
         {route.name === "pit" && <Pit />}
         {route.name === "settings" &&
           (hosted ? (
-            session ? (
-              <Account server={config.couchUrl} session={session} feed={feed} onSessionChange={sessionChanged} onSignOut={signOut} />
+            signedIn && me.team ? (
+              <Account session={session} me={{ ...me, team: me.team }} feed={feed} couchUrl={config.couchUrl} onSignOut={signOut} />
             ) : (
               <div className="page narrow">
                 <div className="banner">
@@ -192,6 +240,8 @@ function bannerFor(o: {
   status: string;
   errorStatus: number | null;
   error: string | null;
+  /** Pending join requests (team admins only). */
+  requests: number;
   exitDemo: () => void;
   signUp: () => void;
   signOut: () => void;
@@ -200,7 +250,7 @@ function bannerFor(o: {
   if (o.hosted && o.demo && !o.signedIn) {
     return {
       title: "You're exploring demo data",
-      body: "Sign in or create a team account to see your own scouting reports.",
+      body: "Sign in to see your own team's scouting reports.",
       action: (
         <>
           <SecondaryButton onClick={o.exitDemo}>Exit demo</SecondaryButton>
@@ -211,16 +261,16 @@ function bannerFor(o: {
   }
   if (o.hosted && o.status === "error" && o.errorStatus === 404) {
     return {
-      title: "Your team database isn't ready",
-      body: "It's created automatically right after sign-up. If this persists, the server needs couch_peruser enabled; contact the site admin.",
+      title: "Your team's database is missing",
+      body: "It's created when the team is set up. Ask the site admin to check the server.",
       action: null,
     };
   }
-  if (o.hosted && o.status === "error" && o.errorStatus === 401) {
+  if (o.hosted && o.status === "error" && (o.errorStatus === 401 || o.errorStatus === 403)) {
     return {
-      title: "Your password changed",
-      body: "Sign in again with the new team password.",
-      action: <PrimaryButton onClick={o.signOut}>Sign in</PrimaryButton>,
+      title: "The database didn't accept your sign-in",
+      body: "This usually clears up in a few seconds. If it doesn't, sign out and back in.",
+      action: <SecondaryButton onClick={o.signOut}>Sign out</SecondaryButton>,
     };
   }
   if (o.status === "unconfigured" || o.status === "error") {
@@ -233,5 +283,41 @@ function bannerFor(o: {
       action: <PrimaryButton href="#/settings">Settings</PrimaryButton>,
     };
   }
+  if (o.hosted && o.requests > 0) {
+    return {
+      title: `${pluralize(o.requests, "person", "people")} asking to join your team`,
+      body: "Approve or deny them in Settings.",
+      action: <PrimaryButton href="#/settings">Review</PrimaryButton>,
+    };
+  }
   return null;
+}
+
+const REQUEST_POLL_MS = 60_000;
+
+/** For team admins: how many join requests are waiting. Null for everyone else. */
+function useJoinRequestCount(session: Session | null, adminOf: number | null): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!session || adminOf === null) {
+      setCount(null);
+      return;
+    }
+    let live = true;
+    const load = () =>
+      api.members(session, adminOf).then(
+        (r) => live && setCount(r.requests.length),
+        () => {},
+      );
+    void load();
+    const t = setInterval(load, REQUEST_POLL_MS);
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      live = false;
+      clearInterval(t);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [session, adminOf]);
+  return count;
 }

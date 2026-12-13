@@ -1,0 +1,108 @@
+/**
+ * Just enough of CouchDB's HTTP API, in memory, to exercise the Worker:
+ * documents with revisions, databases, _security, equality-only Mango _find,
+ * and POST /_session password checks against _users.
+ */
+type Doc = Record<string, unknown> & { _id: string; _rev: string };
+
+interface Db {
+  docs: Map<string, Doc>;
+  security: unknown;
+}
+
+export class FakeCouch {
+  readonly dbs = new Map<string, Db>();
+  constructor(
+    readonly url = "https://couch.test",
+    readonly admin = { user: "admin", password: "admin-pass" },
+  ) {
+    this.createDb("_users");
+  }
+
+  createDb(name: string): void {
+    this.dbs.set(name, { docs: new Map(), security: { admins: { names: [], roles: [] }, members: { names: [], roles: ["_admin"] } } });
+  }
+
+  doc<T = Record<string, unknown>>(db: string, id: string): T | undefined {
+    return this.dbs.get(db)?.docs.get(id) as T | undefined;
+  }
+
+  handles(url: string): boolean {
+    return url.startsWith(this.url);
+  }
+
+  async fetch(input: string, init: RequestInit = {}): Promise<Response> {
+    const url = new URL(input);
+    const method = (init.method ?? "GET").toUpperCase();
+    const headers = new Headers(init.headers);
+    const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
+
+    if (parts[0] === "_session" && method === "POST") {
+      const user = this.doc<{ password?: string }>("_users", `org.couchdb.user:${String(body?.name)}`);
+      return user?.password !== undefined && user.password === body?.password
+        ? res(200, { ok: true, name: body?.name })
+        : res(401, { error: "unauthorized" });
+    }
+
+    const expected = `Basic ${btoa(`${this.admin.user}:${this.admin.password}`)}`;
+    if (headers.get("Authorization") !== expected) return res(401, { error: "unauthorized" });
+
+    const [dbName, id, ...rest] = parts;
+    if (!dbName) return res(200, { couchdb: "Welcome" });
+    const db = this.dbs.get(dbName);
+
+    if (!id) {
+      if (method === "PUT") {
+        if (db) return res(412, { error: "file_exists" });
+        this.createDb(dbName);
+        return res(201, { ok: true });
+      }
+      if (method === "DELETE") {
+        if (!db) return res(404, { error: "not_found" });
+        this.dbs.delete(dbName);
+        return res(200, { ok: true });
+      }
+      return db ? res(200, { db_name: dbName, doc_count: db.docs.size }) : res(404, { error: "not_found" });
+    }
+    if (!db) return res(404, { error: "not_found", reason: "Database does not exist." });
+
+    if (id === "_security") {
+      if (method === "PUT") db.security = body;
+      return res(200, method === "PUT" ? { ok: true } : db.security);
+    }
+    if (id === "_find" && method === "POST") {
+      const selector = (body?.selector ?? {}) as Record<string, unknown>;
+      const docs = [...db.docs.values()].filter((d) =>
+        Object.entries(selector).every(([path, want]) => get(d, path) === want),
+      );
+      return res(200, { docs: docs.slice(0, Number(body?.limit ?? 25)) });
+    }
+    if (rest.length) return res(404, { error: "not_found" });
+
+    const current = db.docs.get(id);
+    if (method === "GET") return current ? res(200, current) : res(404, { error: "not_found", reason: "missing" });
+    if (method === "PUT") {
+      const rev = body?._rev;
+      if (current ? rev !== current._rev : rev !== undefined) return res(409, { error: "conflict" });
+      const n = current ? Number(current._rev.split("-")[0]) + 1 : 1;
+      const doc = { ...body, _id: id, _rev: `${n}-${Math.random().toString(16).slice(2, 10)}` } as Doc;
+      db.docs.set(id, doc);
+      return res(201, { ok: true, id, rev: doc._rev });
+    }
+    if (method === "DELETE") {
+      if (!current) return res(404, { error: "not_found" });
+      if (url.searchParams.get("rev") !== current._rev) return res(409, { error: "conflict" });
+      db.docs.delete(id);
+      return res(200, { ok: true });
+    }
+    return res(405, { error: "method_not_allowed" });
+  }
+}
+
+function get(doc: unknown, path: string): unknown {
+  return path.split(".").reduce<unknown>((v, k) => (v && typeof v === "object" ? (v as Record<string, unknown>)[k] : undefined), doc);
+}
+
+const res = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

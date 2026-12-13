@@ -1,0 +1,98 @@
+# Resonance Scouting: auth service
+
+Sign-in and team membership for the public dashboard
+(https://scout.chatfieldrobotics.org). It's a Cloudflare Worker at
+**https://auth.chatfieldrobotics.org**. It holds no data of its own: accounts,
+teams, join requests and sessions all live in CouchDB.
+
+## How it works
+
+- **Accounts:** one per person, signed in with Google, GitHub or email +
+  password. Email passwords are stored and hashed by CouchDB in `_users`
+  (the Worker checks them with `POST /_session`). Profiles, logins, teams,
+  join requests and sessions are documents in the `resonance_auth` database,
+  which only CouchDB admins can open.
+- **Teams:** the first person from a team registers it (number + name) and
+  becomes its admin. Later people ask to join, and an admin approves or denies
+  them. Admins can promote/demote, remove members and rename the team. A team
+  always keeps at least one admin, and a sole admin can delete the team
+  (including its data).
+- **Data access:** each team gets a database `team-<n>` whose `_security`
+  admits only the CouchDB role `team-<n>`. After sign-in the dashboard gets
+  a 30-day refresh token plus 15-minute access tokens: HS256 JWTs with
+  `sub` = account id and `_couchdb.roles` = `["team-<n>"]`. CouchDB verifies
+  them itself (`jwt_authentication_handler`, shared key in `[jwt_keys]`), so
+  the dashboard reads its team's database directly. Membership changes take
+  effect at the next token refresh (at most 15 minutes).
+- **Tablets:** admins create a per-team CouchDB user `team-<n>-sync` (role
+  `team-<n>`) whose password is shown once and can be reset.
+- **OAuth:** `/oauth/<provider>/start` redirects to Google/GitHub with a
+  signed, expiring `state` tied to a cookie. The callback sends the browser
+  back to the dashboard with a one-time code (`#/auth/callback?code=…`,
+  valid 2 minutes), which the dashboard trades for a session at
+  `POST /oauth/exchange`. Accounts are matched by provider id, never by email,
+  so one person signing in with Google and GitHub gets two separate accounts.
+
+## API
+
+| | |
+| --- | --- |
+| `GET /config` | Which providers are configured |
+| `POST /signup` `{name, email, password}` | Email account → session |
+| `POST /login` `{email, password}` | → session |
+| `POST /token` `{refreshToken}` | New access token + profile |
+| `POST /logout` `{refreshToken}` | Ends the session |
+| `GET /oauth/:provider/start?return=<dashboard URL>` | Starts Google/GitHub sign-in |
+| `POST /oauth/exchange` `{code}` | One-time code → session |
+| `GET /me`, `PATCH /me` `{name}`, `POST /me/password` | Profile |
+| `GET /teams/:n` | Public: is this team registered, and its name |
+| `POST /teams` `{number, name}` | Register a team, become its admin |
+| `PATCH /teams/:n` `{name}`, `DELETE /teams/:n` | Rename / delete (admin) |
+| `POST /teams/:n/requests`, `DELETE /me/request` | Ask to join / cancel |
+| `GET /teams/:n/members` | Roster (+ pending requests for admins) |
+| `POST /teams/:n/requests/:id/approve`, `DELETE /teams/:n/requests/:id` | Approve / deny (admin) |
+| `PATCH /teams/:n/members/:id` `{role}`, `DELETE /teams/:n/members/:id` | Change role / remove (admin) or leave (self) |
+| `GET`/`POST /teams/:n/sync` | Tablet login details / create or reset its password (admin) |
+
+Authenticated calls use `Authorization: Bearer <access token>`. Errors are
+`{ "error": "<code>", "message": "<for people>" }`.
+
+## Setting up the public instance
+
+`.github/workflows/auth-ci.yml` does everything on each push to `main` once
+these **repository secrets** exist (until then the deploy job is skipped with a
+warning):
+
+| Secret | What |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | API token from the "Edit Cloudflare Workers" template, with the `chatfieldrobotics.org` zone included (it adds the `auth.` custom domain) |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account id |
+| `COUCHDB_ADMIN_USER`, `COUCHDB_ADMIN_PASSWORD` | A server admin on https://db.burgernet.work |
+| `JWT_SECRET` | 32 random bytes, base64 (`openssl rand -base64 32`). Shared by the Worker and CouchDB |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Google Cloud → APIs & Services → Credentials → OAuth client (Web). Redirect URI `https://auth.chatfieldrobotics.org/oauth/google/callback` |
+| `OAUTH_GITHUB_CLIENT_ID`, `OAUTH_GITHUB_CLIENT_SECRET` | Optional. GitHub → Settings → Developer settings → OAuth Apps. Callback URL `https://auth.chatfieldrobotics.org/oauth/github/callback`. (GitHub doesn't allow secret names starting with `GITHUB_`.) |
+
+The deploy job:
+
+1. runs `scripts/setup-couchdb.mjs`, which turns on JWT auth in CouchDB with
+   `JWT_SECRET`, creates and locks `resonance_auth`, locks `_users` to admins
+   (no anonymous sign-ups straight into CouchDB), adds the dashboard origin to
+   CORS, and checks that CouchDB accepts a test token;
+2. deploys the Worker with its secrets (`wrangler deploy --secrets-file`);
+3. checks that https://auth.chatfieldrobotics.org/config answers.
+
+A sign-in button appears only for providers whose id and secret are both set.
+
+## Development
+
+```sh
+npm install
+npm test            # unit tests against an in-memory CouchDB
+npm run typecheck
+```
+
+To run it for real: start a CouchDB (e.g. `web/dev/docker-compose.yml`), copy
+`.dev.vars.example` to `.dev.vars` and fill it in, run
+`node scripts/setup-couchdb.mjs` with the same values, then `npm run dev`
+(http://localhost:8787). `scripts/e2e.mjs` walks the whole flow against a
+running Worker and CouchDB. CI runs it in the `e2e` job.

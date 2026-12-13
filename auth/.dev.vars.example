@@ -1,0 +1,10 @@
+# Copy to .dev.vars for `npm run dev` (wrangler dev). Never commit .dev.vars.
+COUCHDB_URL=http://localhost:5984
+COUCHDB_ADMIN_USER=admin
+COUCHDB_ADMIN_PASSWORD=devpassword
+# 32 random bytes, base64. Must match [jwt_keys] hmac:_default in CouchDB.
+JWT_SECRET=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=

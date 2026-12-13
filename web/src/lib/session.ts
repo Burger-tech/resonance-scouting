@@ -1,0 +1,231 @@
+/**
+ * Accounts on the public site. Sign-in, teams and membership are handled by
+ * the auth service (auth/ in this repo, a Cloudflare Worker); everything it
+ * stores lives in CouchDB.
+ *
+ *  - A refresh token (30 days) is kept in localStorage.
+ *  - Short-lived access tokens (JWTs, 15 minutes) are kept in memory. CouchDB
+ *    checks them itself, so the dashboard reads its team's database directly
+ *    with `Authorization: Bearer <token>`.
+ */
+
+export type Provider = "google" | "github";
+export type LoginKind = "email" | Provider;
+export type Role = "admin" | "member";
+
+export interface Me {
+  user: { id: string; name: string; email: string | null; logins: LoginKind[] };
+  team: { number: number; name: string; role: Role; db: string } | null;
+  request: { team: number; name: string; at: string } | null;
+}
+
+export interface TokenResponse {
+  accessToken: string;
+  /** ms since epoch */
+  expiresAt: number;
+  me: Me;
+}
+
+export interface SessionResponse extends TokenResponse {
+  refreshToken: string;
+}
+
+export interface Member {
+  id: string;
+  name: string;
+  email: string | null;
+  logins: LoginKind[];
+  role: Role;
+  joinedAt: string | null;
+}
+
+export interface JoinRequest {
+  id: string;
+  name: string;
+  email: string | null;
+  logins: LoginKind[];
+  at: string | null;
+}
+
+export interface SyncLogin {
+  url: string;
+  db: string;
+  username: string;
+  exists?: boolean;
+  /** Only returned right after (re)creating the login. */
+  password?: string;
+}
+
+export class AuthError extends Error {
+  constructor(
+    message: string,
+    readonly status = 0,
+    readonly code = "",
+  ) {
+    super(message);
+    this.name = "AuthError";
+  }
+}
+
+export const providerLabel: Record<LoginKind, string> = { google: "Google", github: "GitHub", email: "Email" };
+
+/** Thin client for the auth service's JSON API. */
+export class AuthClient {
+  readonly base: string;
+
+  constructor(base: string) {
+    this.base = base.trim().replace(/\/+$/, "");
+  }
+
+  async call<T>(method: string, path: string, opts: { body?: unknown; token?: string } = {}): Promise<T> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+    let res: Response;
+    try {
+      res = await fetch(`${this.base}${path}`, {
+        method,
+        headers,
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      });
+    } catch {
+      throw new AuthError("Can't reach the sign-in server. Check your connection and try again.", 0, "offline");
+    }
+    const data = (await res.json().catch(() => null)) as { message?: string; error?: string } | null;
+    if (!res.ok) throw new AuthError(data?.message ?? `Request failed (${res.status}).`, res.status, data?.error ?? "");
+    return data as T;
+  }
+
+  providers = () => this.call<{ providers: Provider[] }>("GET", "/config").then((r) => r.providers);
+  signUp = (input: { name: string; email: string; password: string }) => this.call<SessionResponse>("POST", "/signup", { body: input });
+  logIn = (email: string, password: string) => this.call<SessionResponse>("POST", "/login", { body: { email, password } });
+  exchange = (code: string) => this.call<SessionResponse>("POST", "/oauth/exchange", { body: { code } });
+  refresh = (refreshToken: string) => this.call<TokenResponse>("POST", "/token", { body: { refreshToken } });
+  logOut = (refreshToken: string) => this.call<{ ok: true }>("POST", "/logout", { body: { refreshToken } });
+  team = (n: number) => this.call<{ number: number; name: string }>("GET", `/teams/${n}`);
+
+  /** Where the browser goes to start Google/GitHub sign-in; it comes back to `returnTo`. */
+  oauthUrl(p: Provider, returnTo: string): string {
+    return `${this.base}/oauth/${p}/start?${new URLSearchParams({ return: returnTo })}`;
+  }
+}
+
+export interface SessionListener {
+  onMe(me: Me): void;
+  /** The refresh token stopped working (signed out elsewhere, or expired). */
+  onExpired(): void;
+}
+
+/** One signed-in browser session: hands out fresh access tokens on demand. */
+export class Session {
+  private access: { token: string; expiresAt: number } | null = null;
+  private pending: Promise<TokenResponse> | null = null;
+
+  constructor(
+    readonly client: AuthClient,
+    readonly refreshToken: string,
+    private readonly listener: SessionListener,
+  ) {}
+
+  /** Takes a token response (sign-in, team changes) and publishes the new profile. */
+  accept(r: TokenResponse): Me {
+    this.access = { token: r.accessToken, expiresAt: r.expiresAt };
+    this.listener.onMe(r.me);
+    return r.me;
+  }
+
+  /** Publishes a profile returned by an API call that doesn't change tokens. */
+  update(me: Me): Me {
+    this.listener.onMe(me);
+    return me;
+  }
+
+  /** New access token + profile. Concurrent callers share one request. */
+  refresh(): Promise<TokenResponse> {
+    this.pending ??= this.client
+      .refresh(this.refreshToken)
+      .then(
+        (r) => {
+          this.accept(r);
+          return r;
+        },
+        (err: unknown) => {
+          if (err instanceof AuthError && err.status === 401) this.listener.onExpired();
+          throw err;
+        },
+      )
+      .finally(() => {
+        this.pending = null;
+      });
+    return this.pending;
+  }
+
+  /** A valid access token, refreshed when it has under a minute left (or when forced). */
+  async token(force = false): Promise<string> {
+    if (!force && this.access && this.access.expiresAt - Date.now() > 60_000) return this.access.token;
+    return (await this.refresh()).accessToken;
+  }
+
+  /** Calls the auth API as this user, retrying once with a new token on 401. */
+  async api<T>(method: string, path: string, body?: unknown): Promise<T> {
+    try {
+      return await this.client.call<T>(method, path, { body, token: await this.token() });
+    } catch (err) {
+      if (!(err instanceof AuthError) || err.status !== 401) throw err;
+      return this.client.call<T>(method, path, { body, token: await this.token(true) });
+    }
+  }
+}
+
+/** Typed calls for the signed-in user. */
+export const api = {
+  rename: (s: Session, name: string) => s.api<Me>("PATCH", "/me", { name }).then((me) => s.update(me)),
+  changePassword: (s: Session, current: string, password: string) => s.api<{ ok: true }>("POST", "/me/password", { current, password }),
+  createTeam: (s: Session, number: number, name: string) =>
+    s.api<TokenResponse>("POST", "/teams", { number, name }).then((r) => s.accept(r)),
+  requestJoin: (s: Session, n: number) => s.api<Me>("POST", `/teams/${n}/requests`).then((me) => s.update(me)),
+  cancelRequest: (s: Session) => s.api<Me>("DELETE", "/me/request").then((me) => s.update(me)),
+  members: (s: Session, n: number) => s.api<{ members: Member[]; requests: JoinRequest[] }>("GET", `/teams/${n}/members`),
+  approve: (s: Session, n: number, uid: string) => s.api<Member>("POST", `/teams/${n}/requests/${encodeURIComponent(uid)}/approve`),
+  deny: (s: Session, n: number, uid: string) => s.api<{ ok: true }>("DELETE", `/teams/${n}/requests/${encodeURIComponent(uid)}`),
+  setRole: (s: Session, n: number, uid: string, role: Role) =>
+    s.api<Member>("PATCH", `/teams/${n}/members/${encodeURIComponent(uid)}`, { role }),
+  remove: (s: Session, n: number, uid: string) => s.api<{ ok: true }>("DELETE", `/teams/${n}/members/${encodeURIComponent(uid)}`),
+  leave: (s: Session, n: number, uid: string) =>
+    s.api<TokenResponse>("DELETE", `/teams/${n}/members/${encodeURIComponent(uid)}`).then((r) => s.accept(r)),
+  renameTeam: (s: Session, n: number, name: string) => s.api<{ number: number; name: string }>("PATCH", `/teams/${n}`, { name }),
+  deleteTeam: (s: Session, n: number) => s.api<TokenResponse>("DELETE", `/teams/${n}`).then((r) => s.accept(r)),
+  syncLogin: (s: Session, n: number) => s.api<SyncLogin>("GET", `/teams/${n}/sync`),
+  resetSyncLogin: (s: Session, n: number) => s.api<SyncLogin>("POST", `/teams/${n}/sync`),
+};
+
+// Storage ----------------------------------------------------------------------
+
+const KEY = "resonance.auth";
+const LEGACY_KEY = "resonance.session";
+
+export function loadRefreshToken(): string | null {
+  try {
+    localStorage.removeItem(LEGACY_KEY);
+    sessionStorage.removeItem(LEGACY_KEY);
+    const raw = localStorage.getItem(KEY);
+    const parsed = raw ? (JSON.parse(raw) as { refreshToken?: unknown }) : null;
+    return typeof parsed?.refreshToken === "string" ? parsed.refreshToken : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRefreshToken(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(KEY, JSON.stringify({ refreshToken: token }));
+    else localStorage.removeItem(KEY);
+  } catch {
+    /* storage blocked: the session lasts until reload */
+  }
+}
+
+/** The dashboard URL OAuth providers should send people back to. */
+export const returnAddress = () => `${window.location.origin}${window.location.pathname}`;
+
+export const isValidTeamNumber = (t: string) => /^\d{1,5}$/.test(t.trim()) && Number(t) > 0;

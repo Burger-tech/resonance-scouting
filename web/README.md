@@ -45,51 +45,44 @@ Optional build-time defaults live in `.env` (see `.env.example`).
 One build, two modes, picked at runtime by an optional `config.json` next to
 `index.html` (falls back to `VITE_MODE`, default `local`):
 
-- **hosted** (the public site): teams sign up and sign in. See below.
+- **hosted** (the public site): people sign in and join their team. See below.
 - **local** (dev server and [`selfhost/`](../selfhost)): no accounts; the
   dashboard reads one database configured in Settings or `config.json`.
 
 ```json
-{ "mode": "hosted", "couchUrl": "https://db.burgernet.work" }
+{ "mode": "hosted", "couchUrl": "https://db.burgernet.work", "authUrl": "https://auth.chatfieldrobotics.org" }
 { "mode": "local", "couchUrl": "/couchdb", "db": "scouting", "teamNumber": "9068" }
 ```
 
-## Public instance and team accounts
+## Public instance and accounts
 
 Every push to `main` that touches `web/` or `selfhost/` deploys to GitHub
 Pages at **https://scout.chatfieldrobotics.org** (see
 `.github/workflows/web-ci.yml`), in hosted mode against `https://db.burgernet.work`.
 
-Accounts live entirely in CouchDB; there is no other backend:
+Sign-in goes through the auth service in [`../auth`](../auth) at
+`https://auth.chatfieldrobotics.org`; everything it stores lives in CouchDB.
 
-- **Sign up** creates `org.couchdb.user:frc<team>` in `_users` (CouchDB lets
-  anonymous users create role-less user docs). One account per team; scouts and
-  tablets share it.
-- **Each team's data** goes in the database CouchDB's `couch_peruser` feature
-  creates for that account, `userdb-<hex of "frc<team>">`, readable and
-  writable only by that account.
-- **Sign in** checks `/_session` with HTTP Basic auth. Requests use Basic auth
-  rather than cookies because the site and database are on different domains
-  and browsers block third-party cookies. "Keep this device signed in" stores
-  the credentials in localStorage, otherwise sessionStorage.
-- **Change password** rewrites the team's own `_users` doc.
+- Everyone has their own account: **Google**, **GitHub**, or **email and
+  password**.
+- After signing up, people find their team by number. The **first person from a
+  team registers it** (number + name) and becomes its admin. Everyone after
+  that **asks to join**, and an admin approves them in Settings → Members.
+- Each team gets a private CouchDB database, `team-<number>`, that only its
+  members can open. The dashboard reads it directly with short-lived tokens
+  (JWTs) that CouchDB verifies itself, refreshed in the background.
+- Tablets sync with a per-team **tablet login** (`team-<number>-sync`) that
+  admins create or reset in Settings → Tablets.
 
-Server requirements (CouchDB admin, `local.ini` or Fauxton → Config):
+`config.json` for the public site:
 
-```ini
-[couch_peruser]
-enable = true
-delete_dbs = true
-
-[chttpd]
-enable_cors = true
-
-[cors]
-origins = https://scout.chatfieldrobotics.org
-credentials = true
-methods = GET, PUT, POST, HEAD, DELETE
-headers = accept, authorization, content-type
+```json
+{ "mode": "hosted", "couchUrl": "https://db.burgernet.work", "authUrl": "https://auth.chatfieldrobotics.org" }
 ```
+
+To run the hosted mode locally, start the auth Worker (`cd ../auth && npm run
+dev`, see its README) and set `VITE_MODE=hosted`, `VITE_COUCHDB_URL` and
+`VITE_AUTH_URL` in `.env`.
 
 DNS: `scout.chatfieldrobotics.org` is a `CNAME` to `burger-tech.github.io`.
 

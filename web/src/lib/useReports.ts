@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { applyChanges, getChanges, type Connection, type CouchError } from "./couch";
 import { demoReports } from "./demo";
 import type { MatchReport } from "./types";
@@ -15,8 +15,15 @@ export interface ReportFeed {
   lastSync: number | null;
 }
 
-/** Where reports come from: a CouchDB database, the built-in demo set, or nothing yet. */
-export type FeedSource = ({ kind: "couch" } & Connection) | { kind: "demo" } | { kind: "none" };
+/**
+ * Where reports come from: a CouchDB database, the built-in demo set, or
+ * nothing yet. A couch source may supply `getToken` instead of a password;
+ * it's called before every request (`force` after the server rejects a token).
+ */
+export type FeedSource =
+  | ({ kind: "couch"; getToken?: (force: boolean) => Promise<string> } & Connection)
+  | { kind: "demo" }
+  | { kind: "none" };
 
 const RETRY_MS = 5_000;
 
@@ -51,6 +58,10 @@ export function useReports(source: FeedSource): ReportFeed {
   const db = source.kind === "couch" ? source.db : "";
   const username = source.kind === "couch" ? source.username : "";
   const password = source.kind === "couch" ? source.password : "";
+  const getToken = source.kind === "couch" ? source.getToken : undefined;
+  const tokenRef = useRef(getToken);
+  tokenRef.current = getToken;
+  const usesToken = !!getToken;
 
   useEffect(() => {
     if (kind === "demo") {
@@ -70,15 +81,20 @@ export function useReports(source: FeedSource): ReportFeed {
     (async () => {
       let docs = new Map<string, MatchReport>();
       let since: string | number | undefined;
+      let rejected = false;
       while (!signal.aborted) {
         try {
-          const res = await getChanges(conn, { since, longpoll: since !== undefined, signal });
+          const token = usesToken ? await tokenRef.current?.(rejected) : undefined;
+          if (signal.aborted) return;
+          const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, signal });
+          rejected = false;
           docs = applyChanges(docs, res.results);
           since = res.last_seq;
           setFeed({ ...blank("live", true), reports: [...docs.values()], lastSync: Date.now() });
         } catch (err) {
           if (signal.aborted) return;
           const e = err as CouchError;
+          rejected = e.status === 401 || e.status === 403;
           setFeed((prev) => ({
             ...prev,
             loaded: true,
@@ -92,7 +108,7 @@ export function useReports(source: FeedSource): ReportFeed {
     })();
 
     return () => controller.abort();
-  }, [kind, url, db, username, password]);
+  }, [kind, url, db, username, password, usesToken]);
 
   return feed;
 }

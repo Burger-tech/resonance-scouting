@@ -64,6 +64,7 @@ export function Shell({
   team,
   counts,
   account,
+  settingsBadge,
   onSearch,
   children,
 }: {
@@ -75,6 +76,8 @@ export function Shell({
   counts?: Partial<Record<Route["name"], number>>;
   /** Signed-in team on the public site. */
   account?: { label: string; onSignOut: () => void };
+  /** Count shown next to Settings (pending join requests). */
+  settingsBadge?: number;
   onSearch: () => void;
   children: ReactNode;
 }) {
@@ -105,6 +108,11 @@ export function Shell({
           <a className={`nav-item ${route.name === "settings" ? "active" : ""}`} href="#/settings">
             <Icon name="settings" />
             <span>Settings</span>
+            {!!settingsBadge && (
+              <span className="nav-count nav-count-alert" aria-label={`${settingsBadge} pending`}>
+                {settingsBadge}
+              </span>
+            )}
           </a>
           {account && (
             <button type="button" className="nav-item" style={{ background: "none", border: "none", cursor: "pointer", textAlign: "left" }} onClick={account.onSignOut}>
@@ -123,8 +131,9 @@ export function Shell({
             <button type="button" className="icon-btn" onClick={onSearch} aria-label="Search">
               <Icon name="search" />
             </button>
-            <a className="icon-btn" href="#/settings" aria-label="Settings">
+            <a className="icon-btn" href="#/settings" aria-label={settingsBadge ? `Settings, ${settingsBadge} pending` : "Settings"} style={{ position: "relative" }}>
               <Icon name="settings" />
+              {!!settingsBadge && <span className="badge-dot" />}
             </a>
           </div>
           <nav className="mobile-tabs" aria-label="Main">

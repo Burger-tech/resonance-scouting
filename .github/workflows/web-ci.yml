@@ -37,6 +37,7 @@ jobs:
     env:
       # CouchDB server behind the public site's team accounts.
       PUBLIC_COUCHDB_URL: https://db.burgernet.work
+      PUBLIC_AUTH_URL: https://auth.chatfieldrobotics.org
     steps:
       - uses: actions/checkout@v4
 
@@ -59,7 +60,7 @@ jobs:
           cp ../selfhost/docker-compose.yml ../selfhost/nginx.conf \
              ../selfhost/init.sh ../selfhost/install.sh dist/selfhost/
           cp ../selfhost/install.sh dist/install.sh
-          printf '{ "mode": "hosted", "couchUrl": "%s" }\n' "$PUBLIC_COUCHDB_URL" > dist/config.json
+          printf '{ "mode": "hosted", "couchUrl": "%s", "authUrl": "%s" }\n' "$PUBLIC_COUCHDB_URL" "$PUBLIC_AUTH_URL" > dist/config.json
 
       - uses: actions/upload-artifact@v4
         with:

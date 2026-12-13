@@ -7,9 +7,11 @@ export interface Connection {
   db: string;
   username: string;
   password: string;
+  /** Bearer token (JWT). When set, it's used instead of username/password. */
+  token?: string;
 }
 
-export type Credentials = Pick<Connection, "username" | "password">;
+export type Credentials = Pick<Connection, "username" | "password" | "token">;
 
 export interface ChangeRow {
   id: string;
@@ -48,7 +50,9 @@ export function dbUrl(conn: Pick<Connection, "url" | "db">): string {
 
 export function authHeaders(creds?: Partial<Credentials>): Record<string, string> {
   const h: Record<string, string> = { Accept: "application/json" };
-  if (creds?.username) {
+  if (creds?.token) {
+    h.Authorization = `Bearer ${creds.token}`;
+  } else if (creds?.username) {
     // btoa only handles Latin-1; encode as UTF-8 first so any password works.
     const raw = new TextEncoder().encode(`${creds.username}:${creds.password ?? ""}`);
     h.Authorization = `Basic ${btoa(String.fromCharCode(...raw))}`;
@@ -82,7 +86,9 @@ export async function couchFetch<T>(
     } catch {
       /* non-JSON error body */
     }
-    if (res.status === 401) reason = "CouchDB rejected the username or password.";
+    if (res.status === 401) {
+      reason = creds?.token ? "The database didn't accept your sign-in." : "CouchDB rejected the username or password.";
+    }
     if (res.status === 404 && notFound) reason = notFound;
     throw new CouchError(reason, res.status);
   }

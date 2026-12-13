@@ -1,8 +1,9 @@
 /**
  * Runtime configuration. One build serves both deployments:
  *
- *  - hosted: the public site. Teams sign up / log in with CouchDB accounts and
- *    each team reads its own per-user database (couch_peruser).
+ *  - hosted: the public site. People sign in through the auth service
+ *    (Google, GitHub or email), join their team, and read the team's private
+ *    database with short-lived tokens CouchDB verifies itself.
  *  - local:  a team's own install (selfhost/). No accounts; the dashboard reads
  *    one shared database, usually through the same-origin /couchdb proxy.
  *
@@ -16,6 +17,8 @@ export interface AppConfig {
   mode: Mode;
   /** CouchDB server root. May be relative (e.g. "/couchdb") to use a same-origin proxy. */
   couchUrl: string;
+  /** Hosted mode only: the auth service (auth/ in this repo). */
+  authUrl: string;
   /** Local mode only: the shared database. */
   db: string;
   /** Local mode only: the team this install belongs to. */
@@ -27,6 +30,7 @@ export function envConfig(): AppConfig {
   return {
     mode: env.VITE_MODE === "hosted" ? "hosted" : "local",
     couchUrl: env.VITE_COUCHDB_URL ?? "",
+    authUrl: env.VITE_AUTH_URL ?? "",
     db: env.VITE_COUCHDB_DB ?? "scouting",
     teamNumber: env.VITE_TEAM_NUMBER ?? "",
   };
@@ -39,6 +43,7 @@ export function mergeConfig(base: AppConfig, override: unknown): AppConfig {
   return {
     mode: o.mode === "hosted" || o.mode === "local" ? o.mode : base.mode,
     couchUrl: s("couchUrl"),
+    authUrl: s("authUrl"),
     db: s("db"),
     teamNumber: s("teamNumber"),
   };

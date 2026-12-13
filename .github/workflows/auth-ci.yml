@@ -1,0 +1,180 @@
+name: Auth CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "auth/**"
+      - ".github/workflows/auth-ci.yml"
+  pull_request:
+    paths:
+      - "auth/**"
+      - ".github/workflows/auth-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: auth-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: auth
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: auth/.nvmrc
+          cache: npm
+          cache-dependency-path: auth/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Bundle
+        run: npx wrangler deploy --dry-run --outdir dist
+
+  e2e:
+    # The real thing: CouchDB 3 in a container, configured by the setup
+    # script, with the Worker running in workerd via `wrangler dev`.
+    runs-on: ubuntu-latest
+    services:
+      couchdb:
+        image: couchdb:3
+        env:
+          COUCHDB_USER: admin
+          COUCHDB_PASSWORD: e2e-admin-pass
+        ports:
+          - 5984:5984
+    env:
+      COUCHDB_URL: http://localhost:5984
+      COUCHDB_ADMIN_USER: admin
+      COUCHDB_ADMIN_PASSWORD: e2e-admin-pass
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: auth/.nvmrc
+          cache: npm
+          cache-dependency-path: auth/package-lock.json
+      - run: npm ci
+      - name: Wait for CouchDB
+        run: |
+          for i in $(seq 1 60); do curl -fsS http://localhost:5984/_up && exit 0; sleep 1; done
+          exit 1
+      - name: Configure CouchDB
+        env:
+          DASHBOARD_ORIGINS: http://localhost:5173
+        run: |
+          secret="$(head -c 32 /dev/urandom | base64)"
+          echo "::add-mask::$secret"
+          echo "JWT_SECRET=$secret" >> "$GITHUB_ENV"
+          JWT_SECRET="$secret" node scripts/setup-couchdb.mjs
+          # Idempotent: a second run must also succeed.
+          JWT_SECRET="$secret" node scripts/setup-couchdb.mjs > /dev/null
+      - name: Start Worker
+        run: |
+          printf 'COUCHDB_URL=%s\nCOUCHDB_ADMIN_USER=%s\nCOUCHDB_ADMIN_PASSWORD=%s\nJWT_SECRET=%s\n' \
+            "$COUCHDB_URL" "$COUCHDB_ADMIN_USER" "$COUCHDB_ADMIN_PASSWORD" "$JWT_SECRET" > .dev.vars
+          nohup npx wrangler dev --port 8787 --ip 127.0.0.1 > "$RUNNER_TEMP/wrangler.log" 2>&1 &
+          for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8787/config && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/wrangler.log"
+          exit 1
+      - name: End-to-end checks
+        env:
+          AUTH_URL: http://127.0.0.1:8787
+          COUCHDB_ADMIN_BASIC: admin:e2e-admin-pass
+        run: node scripts/e2e.mjs
+      - name: Logs
+        if: failure()
+        run: |
+          cat "$RUNNER_TEMP/wrangler.log" || true
+          docker logs "${{ job.services.couchdb.id }}" 2>&1 | tail -100 || true
+
+  deploy:
+    needs: [test, e2e]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: auth-deploy
+      cancel-in-progress: false
+    env:
+      COUCHDB_URL: https://db.burgernet.work
+      DASHBOARD_ORIGINS: https://scout.chatfieldrobotics.org
+    steps:
+      - name: Check secrets
+        id: secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          COUCHDB_ADMIN_USER: ${{ secrets.COUCHDB_ADMIN_USER }}
+          COUCHDB_ADMIN_PASSWORD: ${{ secrets.COUCHDB_ADMIN_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        working-directory: .
+        run: |
+          missing=""
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID COUCHDB_ADMIN_USER COUCHDB_ADMIN_PASSWORD JWT_SECRET; do
+            [ -n "${!name}" ] || missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning title=Auth deploy skipped::Add these repository secrets to deploy the auth Worker:$missing"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.secrets.outputs.ready == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.secrets.outputs.ready == 'true'
+        with:
+          node-version-file: auth/.nvmrc
+          cache: npm
+          cache-dependency-path: auth/package-lock.json
+      - run: npm ci
+        if: steps.secrets.outputs.ready == 'true'
+
+      - name: Configure CouchDB
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          COUCHDB_ADMIN_USER: ${{ secrets.COUCHDB_ADMIN_USER }}
+          COUCHDB_ADMIN_PASSWORD: ${{ secrets.COUCHDB_ADMIN_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: node scripts/setup-couchdb.mjs
+
+      - name: Deploy Worker
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          COUCHDB_ADMIN_USER: ${{ secrets.COUCHDB_ADMIN_USER }}
+          COUCHDB_ADMIN_PASSWORD: ${{ secrets.COUCHDB_ADMIN_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GITHUB_CLIENT_ID: ${{ secrets.OAUTH_GITHUB_CLIENT_ID }}
+          GITHUB_CLIENT_SECRET: ${{ secrets.OAUTH_GITHUB_CLIENT_SECRET }}
+        run: |
+          secrets="$RUNNER_TEMP/worker-secrets.json"
+          node -e '
+            const keys = ["COUCHDB_ADMIN_USER", "COUCHDB_ADMIN_PASSWORD", "JWT_SECRET",
+              "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"];
+            const out = {};
+            for (const k of keys) if (process.env[k]) out[k] = process.env[k];
+            process.stdout.write(JSON.stringify(out));
+          ' > "$secrets"
+          npx wrangler deploy --secrets-file "$secrets"
+          rm -f "$secrets"
+
+      - name: Smoke test
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS https://auth.chatfieldrobotics.org/config; then echo; exit 0; fi
+            sleep 5
+          done
+          echo "::error::auth.chatfieldrobotics.org didn't answer after deploy"
+          exit 1

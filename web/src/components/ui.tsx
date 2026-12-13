@@ -116,6 +116,7 @@ function ButtonBase({ variant, children, onClick, href, disabled, block, small, 
 
 export const PrimaryButton = (p: ButtonProps) => <ButtonBase variant="btn-primary" {...p} />;
 export const SecondaryButton = (p: ButtonProps) => <ButtonBase variant="btn-secondary" {...p} />;
+export const DangerButton = (p: ButtonProps) => <ButtonBase variant="btn-danger" {...p} />;
 
 export function TextAction({ children, href, onClick }: { children: ReactNode; href?: string; onClick?: () => void }) {
   return href ? (

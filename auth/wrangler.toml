@@ -1,0 +1,14 @@
+# Cloudflare Worker: sign-in and team membership for https://scout.chatfieldrobotics.org
+# Deployed by .github/workflows/auth-ci.yml. Secrets (set by CI from GitHub secrets):
+#   COUCHDB_ADMIN_USER, COUCHDB_ADMIN_PASSWORD, JWT_SECRET,
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET
+name = "resonance-scouting-auth"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "auth.chatfieldrobotics.org", custom_domain = true }]
+
+[vars]
+COUCHDB_URL = "https://db.burgernet.work"
+DASHBOARD_ORIGINS = "https://scout.chatfieldrobotics.org,http://localhost:5173"
+APP_DB = "resonance_auth"

@@ -1,0 +1,118 @@
+#!/usr/bin/env node
+// Prepares a CouchDB server for the auth Worker. Safe to run repeatedly.
+//
+//   COUCHDB_URL=https://db.example.org COUCHDB_ADMIN_USER=admin \
+//   COUCHDB_ADMIN_PASSWORD=... JWT_SECRET=<base64> \
+//   [DASHBOARD_ORIGINS=https://scout.example.org] node scripts/setup-couchdb.mjs
+//
+// It turns on JWT authentication (so CouchDB accepts the Worker's tokens),
+// creates the resonance_auth database, locks it and _users to admins, adds indexes,
+// makes sure the dashboard origins pass CORS, and then checks that a token
+// signed with JWT_SECRET is accepted.
+import { createHmac } from "node:crypto";
+
+const env = process.env;
+for (const k of ["COUCHDB_URL", "COUCHDB_ADMIN_USER", "COUCHDB_ADMIN_PASSWORD", "JWT_SECRET"]) {
+  if (!env[k]) {
+    console.error(`Missing ${k}.`);
+    process.exit(2);
+  }
+}
+const base = env.COUCHDB_URL.replace(/\/+$/, "");
+const appDb = env.APP_DB || "resonance_auth";
+const auth = `Basic ${Buffer.from(`${env.COUCHDB_ADMIN_USER}:${env.COUCHDB_ADMIN_PASSWORD}`).toString("base64")}`;
+
+async function couch(method, path, body, headers = { Authorization: auth }) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = text;
+  }
+  return { status: res.status, ok: res.ok, data };
+}
+
+function must(r, what) {
+  if (!r.ok) {
+    console.error(`✗ ${what}: HTTP ${r.status} ${JSON.stringify(r.data)}`);
+    process.exit(1);
+  }
+  return r.data;
+}
+
+const session = must(await couch("GET", "/_session"), "sign in as admin");
+if (!session.userCtx?.roles?.includes("_admin")) {
+  console.error(`✗ ${env.COUCHDB_ADMIN_USER} isn't a CouchDB server admin.`);
+  process.exit(1);
+}
+console.log(`✓ Signed in to ${base} as ${session.userCtx.name}`);
+
+const nodes = must(await couch("GET", "/_membership"), "list nodes").all_nodes;
+const secret = env.JWT_SECRET.trim();
+const settings = [
+  ["chttpd", "authentication_handlers",
+    "{chttpd_auth, cookie_authentication_handler}, {chttpd_auth, jwt_authentication_handler}, {chttpd_auth, default_authentication_handler}"],
+  ["jwt_auth", "required_claims", "exp"],
+  ["jwt_keys", "hmac:_default", secret],
+  ["chttpd", "enable_cors", "true"],
+];
+for (const node of nodes) {
+  for (const [section, key, value] of settings) {
+    must(await couch("PUT", `/_node/${encodeURIComponent(node)}/_config/${section}/${encodeURIComponent(key)}`, value), `set ${section}/${key} on ${node}`);
+  }
+  if (env.DASHBOARD_ORIGINS) {
+    const current = await couch("GET", `/_node/${encodeURIComponent(node)}/_config/cors/origins`);
+    const have = current.ok && typeof current.data === "string" ? current.data.split(",").map((s) => s.trim()).filter(Boolean) : [];
+    if (!have.includes("*")) {
+      const want = [...new Set([...have, ...env.DASHBOARD_ORIGINS.split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean)])];
+      must(await couch("PUT", `/_node/${encodeURIComponent(node)}/_config/cors/origins`, want.join(",")), `set CORS origins on ${node}`);
+    }
+  }
+}
+console.log(`✓ JWT authentication and CORS configured on ${nodes.length} node(s)`);
+
+for (const db of ["_users", "_replicator", appDb]) {
+  const r = await couch("PUT", `/${db}`);
+  if (r.status !== 412) must(r, `create ${db}`);
+}
+// Accounts are created by the auth service (as admin), so nobody else needs to
+// write to _users. Locking it stops anonymous sign-ups straight into CouchDB.
+must(
+  await couch("PUT", "/_users/_security", {
+    admins: { names: [], roles: [] },
+    members: { names: [], roles: ["_admin"] },
+  }),
+  "lock _users",
+);
+must(
+  await couch("PUT", `/${appDb}/_security`, {
+    admins: { names: [], roles: [] },
+    members: { names: [], roles: ["_admin"] },
+  }),
+  `lock ${appDb}`,
+);
+for (const [name, fields] of [
+  ["user-team", ["type", "team"]],
+  ["user-request", ["type", "request.team"]],
+]) {
+  must(await couch("POST", `/${appDb}/_index`, { index: { fields }, name, ddoc: name, type: "json" }), `index ${name}`);
+}
+console.log(`✓ ${appDb} ready (admins only, indexed)`);
+
+// Prove CouchDB accepts tokens signed with this secret and reads their roles.
+const b64url = (b) => Buffer.from(b).toString("base64url");
+const head = b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+const body = b64url(JSON.stringify({ sub: "resonance-setup-check", "_couchdb.roles": ["resonance-check"], exp: Math.floor(Date.now() / 1000) + 60 }));
+const sig = createHmac("sha256", Buffer.from(secret, "base64")).update(`${head}.${body}`).digest("base64url");
+const check = must(await couch("GET", "/_session", undefined, { Authorization: `Bearer ${head}.${body}.${sig}` }), "JWT check");
+if (check.userCtx?.name !== "resonance-setup-check" || !check.userCtx.roles?.includes("resonance-check")) {
+  console.error(`✗ CouchDB didn't accept the test token: ${JSON.stringify(check)}`);
+  process.exit(1);
+}
+console.log("✓ CouchDB accepts tokens signed with JWT_SECRET");

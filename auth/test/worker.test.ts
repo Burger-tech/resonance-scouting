@@ -1,0 +1,318 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import type { Env } from "../src/env";
+import { secretBytes, signJwt, verifyJwt } from "../src/jwt";
+import { FakeCouch } from "./fake-couch";
+
+const SECRET = btoa("0123456789abcdef0123456789abcdef");
+const DASH = "https://scout.example.org";
+const AUTH = "https://auth.example.org";
+
+let couch: FakeCouch;
+let env: Env;
+let providerCalls: string[];
+
+beforeEach(() => {
+  couch = new FakeCouch();
+  couch.createDb("resonance_auth");
+  env = {
+    COUCHDB_URL: couch.url,
+    COUCHDB_ADMIN_USER: couch.admin.user,
+    COUCHDB_ADMIN_PASSWORD: couch.admin.password,
+    JWT_SECRET: SECRET,
+    DASHBOARD_ORIGINS: `${DASH}, http://localhost:5173`,
+    APP_DB: "resonance_auth",
+    GOOGLE_CLIENT_ID: "google-id",
+    GOOGLE_CLIENT_SECRET: "google-secret",
+    GITHUB_CLIENT_ID: "github-id",
+    GITHUB_CLIENT_SECRET: "github-secret",
+  };
+  providerCalls = [];
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (couch.handles(url)) return couch.fetch(url, init);
+    providerCalls.push(url);
+    const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url === "https://oauth2.googleapis.com/token") {
+      const form = new URLSearchParams(String(init?.body));
+      return form.get("code") === "good-code" ? ok({ access_token: "g-token" }) : new Response("{}", { status: 400 });
+    }
+    if (url === "https://openidconnect.googleapis.com/v1/userinfo") {
+      return ok({ sub: "google-123", email: "Ada@Example.com", email_verified: true, name: "Ada Lovelace" });
+    }
+    if (url === "https://github.com/login/oauth/access_token") return ok({ access_token: "gh-token" });
+    if (url === "https://api.github.com/user") return ok({ id: 42, login: "octo", name: null });
+    if (url === "https://api.github.com/user/emails") {
+      return ok([
+        { email: "old@example.com", primary: false, verified: true },
+        { email: "octo@example.com", primary: true, verified: true },
+      ]);
+    }
+    return new Response("not stubbed", { status: 599 });
+  });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+async function call(method: string, path: string, opts: { body?: unknown; token?: string; headers?: Record<string, string> } = {}) {
+  const headers: Record<string, string> = { Origin: DASH, ...opts.headers };
+  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+  if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
+  const res = await worker.fetch(
+    new Request(`${AUTH}${path}`, { method, headers, body: opts.body === undefined ? undefined : JSON.stringify(opts.body) }),
+    env,
+  );
+  const text = await res.text();
+  return { status: res.status, headers: res.headers, data: text ? (JSON.parse(text) as any) : null };
+}
+
+async function signUp(name: string, email: string, password = "correct horse") {
+  const r = await call("POST", "/signup", { body: { name, email, password } });
+  expect(r.status).toBe(200);
+  return r.data as { refreshToken: string; accessToken: string; me: any };
+}
+
+const roles = async (token: string) => (await verifyJwt(secretBytes(SECRET), token))?.["_couchdb.roles"];
+
+describe("accounts", () => {
+  it("signs up, signs in and refreshes", async () => {
+    const s = await signUp("Ada", "Ada@Example.com");
+    expect(s.me).toMatchObject({ user: { name: "Ada", email: "ada@example.com", logins: ["email"] }, team: null, request: null });
+    expect(await roles(s.accessToken)).toEqual([]);
+
+    // CouchDB holds the password, not the app database.
+    const uid = s.me.user.id as string;
+    expect(couch.doc("_users", `org.couchdb.user:${uid}`)).toMatchObject({ name: uid, roles: [] });
+    expect(JSON.stringify(couch.doc("resonance_auth", `user:${uid}`))).not.toContain("correct horse");
+
+    expect((await call("POST", "/signup", { body: { name: "X", email: "ada@example.com", password: "something else" } })).status).toBe(409);
+    expect((await call("POST", "/login", { body: { email: "ada@example.com", password: "nope nope" } })).status).toBe(401);
+    expect((await call("POST", "/login", { body: { email: "nobody@example.com", password: "nope nope" } })).status).toBe(401);
+    const login = await call("POST", "/login", { body: { email: " ADA@example.com ", password: "correct horse" } });
+    expect(login.status).toBe(200);
+    expect(login.data.me.user.id).toBe(uid);
+
+    const refreshed = await call("POST", "/token", { body: { refreshToken: s.refreshToken } });
+    expect(refreshed.status).toBe(200);
+    expect((await verifyJwt(secretBytes(SECRET), refreshed.data.accessToken))?.sub).toBe(uid);
+
+    expect((await call("POST", "/logout", { body: { refreshToken: s.refreshToken } })).status).toBe(200);
+    expect((await call("POST", "/token", { body: { refreshToken: s.refreshToken } })).status).toBe(401);
+  });
+
+  it("validates sign-up input", async () => {
+    expect((await call("POST", "/signup", { body: { name: "A", email: "not-an-email", password: "longenough" } })).status).toBe(400);
+    expect((await call("POST", "/signup", { body: { name: "A", email: "a@b.co", password: "short" } })).status).toBe(400);
+    expect((await call("POST", "/signup", { body: { email: "a@b.co", password: "longenough" } })).status).toBe(400);
+  });
+
+  it("rejects bad, expired and tampered access tokens", async () => {
+    const s = await signUp("Ada", "ada@example.com");
+    expect((await call("GET", "/me")).status).toBe(401);
+    expect((await call("GET", "/me", { token: s.accessToken })).status).toBe(200);
+    const expired = await signJwt(secretBytes(SECRET), { sub: s.me.user.id, exp: Math.floor(Date.now() / 1000) - 5 });
+    expect((await call("GET", "/me", { token: expired })).status).toBe(401);
+    const [h, , sig] = s.accessToken.split(".");
+    const forged = `${h}.${btoa(JSON.stringify({ sub: s.me.user.id, "_couchdb.roles": ["_admin"], exp: 9e9 })).replace(/=+$/, "")}.${sig}`;
+    expect((await call("GET", "/me", { token: forged })).status).toBe(401);
+  });
+
+  it("changes names and passwords", async () => {
+    const s = await signUp("Ada", "ada@example.com");
+    expect((await call("PATCH", "/me", { token: s.accessToken, body: { name: "Countess" } })).data.user.name).toBe("Countess");
+    expect((await call("POST", "/me/password", { token: s.accessToken, body: { current: "wrong pass", password: "new password" } })).status).toBe(401);
+    expect((await call("POST", "/me/password", { token: s.accessToken, body: { current: "correct horse", password: "new password" } })).status).toBe(200);
+    expect((await call("POST", "/login", { body: { email: "ada@example.com", password: "new password" } })).status).toBe(200);
+  });
+});
+
+describe("teams", () => {
+  it("lets the first member register the team and approves the rest", async () => {
+    const ada = await signUp("Ada", "ada@example.com");
+    const bob = await signUp("Bob", "bob@example.com");
+
+    expect((await call("GET", "/teams/9068")).status).toBe(404);
+    expect((await call("POST", "/teams", { token: ada.accessToken, body: { number: "abc", name: "R" } })).status).toBe(400);
+    const created = await call("POST", "/teams", { token: ada.accessToken, body: { number: "9068", name: "Resonance" } });
+    expect(created.status).toBe(201);
+    expect(created.data.me.team).toEqual({ number: 9068, name: "Resonance", role: "admin", db: "team-9068" });
+    expect(await roles(created.data.accessToken)).toEqual(["team-9068"]);
+    expect(couch.dbs.get("team-9068")?.security).toEqual({
+      admins: { names: [], roles: [] },
+      members: { names: [], roles: ["team-9068"] },
+    });
+    const adaToken = created.data.accessToken as string;
+
+    // Someone else can't claim the same number.
+    const dup = await call("POST", "/teams", { token: bob.accessToken, body: { number: 9068, name: "Imposters" } });
+    expect(dup.status).toBe(409);
+    expect(dup.data.error).toBe("team_exists");
+
+    expect((await call("GET", "/teams/9068")).data).toEqual({ number: 9068, name: "Resonance" });
+    const asked = await call("POST", "/teams/9068/requests", { token: bob.accessToken });
+    expect(asked.status).toBe(201);
+    expect(asked.data.request).toMatchObject({ team: 9068, name: "Resonance" });
+    expect((await call("GET", "/teams/9068/members", { token: bob.accessToken })).status).toBe(403);
+
+    const list = await call("GET", "/teams/9068/members", { token: adaToken });
+    expect(list.data.members.map((m: any) => m.name)).toEqual(["Ada"]);
+    expect(list.data.requests.map((m: any) => m.name)).toEqual(["Bob"]);
+
+    const bobId = bob.me.user.id as string;
+    expect((await call("POST", `/teams/9068/requests/${bobId}/approve`, { token: bob.accessToken })).status).toBe(403);
+    expect((await call("POST", `/teams/9068/requests/${bobId}/approve`, { token: adaToken })).status).toBe(200);
+    expect((await call("POST", `/teams/9068/requests/${bobId}/approve`, { token: adaToken })).status).toBe(404);
+
+    const bobNow = await call("POST", "/token", { body: { refreshToken: bob.refreshToken } });
+    expect(bobNow.data.me.team).toMatchObject({ number: 9068, role: "member" });
+    expect(await roles(bobNow.data.accessToken)).toEqual(["team-9068"]);
+    const bobToken = bobNow.data.accessToken as string;
+
+    // Members see the roster but not requests, and can't manage it.
+    const asMember = await call("GET", "/teams/9068/members", { token: bobToken });
+    expect(asMember.data.members.map((m: any) => [m.name, m.role])).toEqual([["Ada", "admin"], ["Bob", "member"]]);
+    expect(asMember.data.requests).toEqual([]);
+    expect((await call("PATCH", `/teams/9068/members/${bobId}`, { token: bobToken, body: { role: "admin" } })).status).toBe(403);
+    expect((await call("GET", "/teams/9068/sync", { token: bobToken })).status).toBe(403);
+
+    // A team always keeps one admin.
+    const adaId = ada.me.user.id as string;
+    expect((await call("PATCH", `/teams/9068/members/${adaId}`, { token: adaToken, body: { role: "member" } })).status).toBe(409);
+    expect((await call("DELETE", `/teams/9068/members/${adaId}`, { token: adaToken })).status).toBe(409);
+    expect((await call("PATCH", `/teams/9068/members/${bobId}`, { token: adaToken, body: { role: "admin" } })).data.role).toBe("admin");
+    expect((await call("PATCH", `/teams/9068/members/${adaId}`, { token: adaToken, body: { role: "member" } })).status).toBe(200);
+
+    // Ada leaves; Bob (now the only admin) can't delete a team that still has... just himself.
+    const left = await call("DELETE", `/teams/9068/members/${adaId}`, { token: adaToken });
+    expect(left.status).toBe(200);
+    expect(left.data.me.team).toBeNull();
+    expect(await roles(left.data.accessToken)).toEqual([]);
+  });
+
+  it("denies and cancels join requests", async () => {
+    const ada = await signUp("Ada", "ada@example.com");
+    const bob = await signUp("Bob", "bob@example.com");
+    const t = (await call("POST", "/teams", { token: ada.accessToken, body: { number: 254, name: "Cheesy" } })).data.accessToken;
+    expect((await call("POST", "/teams/1/requests", { token: bob.accessToken })).status).toBe(404);
+    await call("POST", "/teams/254/requests", { token: bob.accessToken });
+    expect((await call("DELETE", `/teams/254/requests/${bob.me.user.id}`, { token: t })).status).toBe(200);
+    expect((await call("GET", "/me", { token: bob.accessToken })).data.request).toBeNull();
+    await call("POST", "/teams/254/requests", { token: bob.accessToken });
+    expect((await call("DELETE", "/me/request", { token: bob.accessToken })).data.request).toBeNull();
+    expect((await call("GET", "/teams/254/members", { token: t })).data.requests).toEqual([]);
+  });
+
+  it("creates tablet sync logins and deletes empty teams", async () => {
+    const ada = await signUp("Ada", "ada@example.com");
+    const t = (await call("POST", "/teams", { token: ada.accessToken, body: { number: 1678, name: "Citrus" } })).data.accessToken;
+    expect((await call("GET", "/teams/1678/sync", { token: t })).data).toMatchObject({ username: "team-1678-sync", exists: false });
+    const sync = await call("POST", "/teams/1678/sync", { token: t });
+    expect(sync.data).toMatchObject({ username: "team-1678-sync", url: couch.url, db: "team-1678" });
+    expect(sync.data.password).toMatch(/^[\w-]{20,}$/);
+    expect(couch.doc("_users", "org.couchdb.user:team-1678-sync")).toMatchObject({ roles: ["team-1678"], password: sync.data.password });
+
+    const del = await call("DELETE", "/teams/1678", { token: t });
+    expect(del.status).toBe(200);
+    expect(del.data.me.team).toBeNull();
+    expect(couch.dbs.has("team-1678")).toBe(false);
+    expect(couch.doc("_users", "org.couchdb.user:team-1678-sync")).toBeUndefined();
+    expect((await call("GET", "/teams/1678")).status).toBe(404);
+  });
+});
+
+describe("oauth", () => {
+  async function start(provider: string, ret = `${DASH}/`) {
+    const r = await worker.fetch(new Request(`${AUTH}/oauth/${provider}/start?return=${encodeURIComponent(ret)}`), env);
+    return r;
+  }
+
+  async function finish(provider: string, code = "good-code") {
+    const s = await start(provider);
+    expect(s.status).toBe(302);
+    const location = new URL(s.headers.get("Location")!);
+    const cookie = s.headers.get("Set-Cookie")!.split(";")[0]!;
+    const cb = await worker.fetch(
+      new Request(`${AUTH}/oauth/${provider}/callback?code=${code}&state=${encodeURIComponent(location.searchParams.get("state")!)}`, {
+        headers: { Cookie: cookie },
+      }),
+      env,
+    );
+    expect(cb.status).toBe(302);
+    const back = cb.headers.get("Location")!;
+    expect(back.startsWith(`${DASH}/#/auth/callback?`)).toBe(true);
+    return { location, params: new URLSearchParams(back.split("?")[1]) };
+  }
+
+  it("signs in with Google and returns a one-time code", async () => {
+    const { location, params } = await finish("google");
+    expect(location.origin).toBe("https://accounts.google.com");
+    expect(location.searchParams.get("redirect_uri")).toBe(`${AUTH}/oauth/google/callback`);
+    const code = params.get("code")!;
+    const ex = await call("POST", "/oauth/exchange", { body: { code } });
+    expect(ex.status).toBe(200);
+    expect(ex.data.me.user).toMatchObject({ name: "Ada Lovelace", email: "ada@example.com", logins: ["google"] });
+    expect((await call("POST", "/oauth/exchange", { body: { code } })).status).toBe(401);
+
+    // Signing in again finds the same account.
+    const again = await call("POST", "/oauth/exchange", { body: { code: (await finish("google")).params.get("code") } });
+    expect(again.data.me.user.id).toBe(ex.data.me.user.id);
+  });
+
+  it("signs in with GitHub using the primary verified email", async () => {
+    const { params } = await finish("github");
+    const ex = await call("POST", "/oauth/exchange", { body: { code: params.get("code") } });
+    expect(ex.data.me.user).toMatchObject({ name: "octo", email: "octo@example.com", logins: ["github"] });
+  });
+
+  it("reports provider failures back to the dashboard", async () => {
+    const { params } = await finish("google", "bad-code");
+    expect(params.get("code")).toBeNull();
+    expect(params.get("error")).toMatch(/Google sign-in failed/);
+  });
+
+  it("refuses foreign return addresses, forged state and missing cookies", async () => {
+    expect((await start("google", "https://evil.example.com/")).status).toBe(400);
+    expect((await start("facebook")).status).toBe(404);
+    const forged = await worker.fetch(new Request(`${AUTH}/oauth/google/callback?code=good-code&state=abc.def`), env);
+    expect(forged.status).toBe(400);
+
+    const s = await start("google");
+    const state = new URL(s.headers.get("Location")!).searchParams.get("state")!;
+    const noCookie = await worker.fetch(new Request(`${AUTH}/oauth/google/callback?code=good-code&state=${encodeURIComponent(state)}`), env);
+    expect(new URLSearchParams(noCookie.headers.get("Location")!.split("?")[1]).get("error")).toMatch(/different browser/);
+    expect(providerCalls).toEqual([]);
+  });
+
+  it("only offers configured providers", async () => {
+    delete env.GITHUB_CLIENT_SECRET;
+    expect((await call("GET", "/config")).data.providers).toEqual(["google"]);
+    expect((await start("github")).status).toBe(404);
+  });
+});
+
+describe("http", () => {
+  it("answers CORS preflights only for dashboard origins", async () => {
+    const ok = await worker.fetch(new Request(`${AUTH}/me`, { method: "OPTIONS", headers: { Origin: DASH } }), env);
+    expect(ok.status).toBe(204);
+    expect(ok.headers.get("Access-Control-Allow-Origin")).toBe(DASH);
+    const other = await worker.fetch(new Request(`${AUTH}/me`, { method: "OPTIONS", headers: { Origin: "https://evil.example.com" } }), env);
+    expect(other.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    const local = await call("GET", "/config", { headers: { Origin: "http://localhost:5173" } });
+    expect(local.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
+  });
+
+  it("returns JSON errors for unknown routes and methods", async () => {
+    expect((await call("GET", "/nope")).status).toBe(404);
+    expect((await call("GET", "/signup")).status).toBe(405);
+    expect((await call("POST", "/login", { body: undefined, headers: { "Content-Type": "application/json" } })).data.error).toBe("bad_request");
+  });
+
+  it("reports an unreachable database as 502", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("connect ECONNREFUSED");
+    });
+    const r = await call("POST", "/login", { body: { email: "a@b.co", password: "whatever1" } });
+    expect(r.status).toBe(502);
+    expect(r.data.error).toBe("db_unreachable");
+  });
+});

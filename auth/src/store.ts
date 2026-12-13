@@ -1,0 +1,230 @@
+import { Couch } from "./couch";
+import { appDb, type Env } from "./env";
+import { randomToken, sha256 } from "./jwt";
+
+export type Role = "admin" | "member";
+export type LoginKind = "email" | "google" | "github";
+
+export interface User {
+  _id: string;
+  _rev?: string;
+  type: "user";
+  uid: string;
+  name: string;
+  email: string | null;
+  logins: LoginKind[];
+  team: number | null;
+  teamRole: Role | null;
+  joinedAt: string | null;
+  request: { team: number; name: string; at: string } | null;
+  createdAt: string;
+}
+
+export interface Team {
+  _id: string;
+  _rev?: string;
+  type: "team";
+  number: number;
+  name: string;
+  createdAt: string;
+  createdBy: string;
+}
+
+interface Expiring {
+  _id: string;
+  _rev?: string;
+  type: "session" | "code";
+  uid: string;
+  expiresAt: number;
+}
+
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const CODE_TTL_MS = 2 * 60 * 1000;
+
+export const teamDb = (n: number) => `team-${n}`;
+export const teamCouchRole = (n: number) => `team-${n}`;
+export const syncUsername = (n: number) => `team-${n}-sync`;
+export const couchUserId = (name: string) => `org.couchdb.user:${name}`;
+const userId = (uid: string) => `user:${uid}`;
+const loginId = (kind: LoginKind, key: string) => `login:${kind}:${key}`;
+const nowIso = () => new Date().toISOString();
+
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+/** Everything the auth service keeps in CouchDB, behind one small API. */
+export class Store {
+  readonly couch: Couch;
+  readonly db: string;
+
+  constructor(env: Env) {
+    this.couch = new Couch(env);
+    this.db = appDb(env);
+  }
+
+  // Accounts --------------------------------------------------------------
+
+  getUser(uid: string) {
+    return this.couch.get<User>(this.db, userId(uid));
+  }
+
+  updateUser(uid: string, fn: (u: User) => User | null) {
+    return this.couch.update<User>(this.db, userId(uid), fn);
+  }
+
+  async findLogin(kind: LoginKind, key: string): Promise<string | null> {
+    const doc = await this.couch.get<{ uid: string }>(this.db, loginId(kind, key));
+    return doc?.uid ?? null;
+  }
+
+  /**
+   * Creates an account and claims its first login. Returns null when the login
+   * is already taken (the partial account is cleaned up).
+   */
+  async createAccount(opts: {
+    name: string;
+    email: string | null;
+    login: { kind: LoginKind; key: string };
+    password?: string;
+  }): Promise<User | null> {
+    const uid = `u_${randomHex(12)}`;
+    if (opts.password !== undefined) {
+      // Passwords live in CouchDB's own _users database, hashed by CouchDB.
+      await this.couch.put("_users", { _id: couchUserId(uid), name: uid, type: "user", roles: [], password: opts.password });
+    }
+    const user: User = {
+      _id: userId(uid),
+      type: "user",
+      uid,
+      name: opts.name,
+      email: opts.email,
+      logins: [opts.login.kind],
+      team: null,
+      teamRole: null,
+      joinedAt: null,
+      request: null,
+      createdAt: nowIso(),
+    };
+    await this.couch.put(this.db, user);
+    const claimed = await this.couch.create(this.db, { _id: loginId(opts.login.kind, opts.login.key), type: "login", uid });
+    if (!claimed) {
+      await this.couch.remove(this.db, user._id).catch(() => {});
+      if (opts.password !== undefined) await this.couch.remove("_users", couchUserId(uid)).catch(() => {});
+      return null;
+    }
+    return { ...user };
+  }
+
+  checkPassword(uid: string, password: string) {
+    return this.couch.checkPassword(uid, password);
+  }
+
+  /** Sets a CouchDB password, keeping the user's roles unless new ones are given. */
+  async setPassword(username: string, password: string, roles?: string[]): Promise<void> {
+    const id = couchUserId(username);
+    const existing = await this.couch.get<{ roles?: string[] }>("_users", id);
+    await this.couch.put("_users", {
+      ...(existing ?? {}),
+      _id: id,
+      name: username,
+      type: "user",
+      roles: roles ?? existing?.roles ?? [],
+      password,
+    });
+  }
+
+  // Teams -----------------------------------------------------------------
+
+  getTeam(n: number) {
+    return this.couch.get<Team>(this.db, `team:${n}`);
+  }
+
+  /** False when the team number is already registered. */
+  createTeam(n: number, name: string, createdBy: string) {
+    return this.couch.create(this.db, { _id: `team:${n}`, type: "team", number: n, name, createdAt: nowIso(), createdBy });
+  }
+
+  renameTeam(n: number, name: string) {
+    return this.couch.update<Team>(this.db, `team:${n}`, (t) => ({ ...t, name }));
+  }
+
+  members(n: number) {
+    return this.couch.find<User>(this.db, { type: "user", team: n });
+  }
+
+  requests(n: number) {
+    return this.couch.find<User>(this.db, { type: "user", "request.team": n });
+  }
+
+  /** The team's private scouting database, readable only by its members. */
+  async provisionTeamDb(n: number): Promise<void> {
+    await this.couch.ensureDb(teamDb(n));
+    await this.couch.setSecurity(teamDb(n), {
+      admins: { names: [], roles: [] },
+      members: { names: [], roles: [teamCouchRole(n)] },
+    });
+  }
+
+  async deleteTeam(n: number): Promise<void> {
+    await this.couch.deleteDb(teamDb(n));
+    await this.couch.remove("_users", couchUserId(syncUsername(n)));
+    for (const u of await this.requests(n)) {
+      await this.updateUser(u.uid, (doc) => (doc.request?.team === n ? { ...doc, request: null } : null));
+    }
+    await this.couch.remove(this.db, `team:${n}`);
+  }
+
+  async syncLogin(n: number): Promise<{ username: string; exists: boolean }> {
+    const username = syncUsername(n);
+    return { username, exists: !!(await this.couch.get("_users", couchUserId(username))) };
+  }
+
+  /** (Re)creates the tablet login for a team and returns its new password. */
+  async resetSyncLogin(n: number): Promise<{ username: string; password: string }> {
+    const username = syncUsername(n);
+    const password = randomToken(18);
+    await this.setPassword(username, password, [teamCouchRole(n)]);
+    return { username, password };
+  }
+
+  // Sessions & one-time codes ------------------------------------------------
+
+  async createSession(uid: string): Promise<string> {
+    const token = randomToken(32);
+    await this.couch.put(this.db, { _id: `session:${await sha256(token)}`, type: "session", uid, expiresAt: Date.now() + SESSION_TTL_MS });
+    return token;
+  }
+
+  async sessionUid(token: string): Promise<string | null> {
+    const doc = await this.couch.get<Expiring>(this.db, `session:${await sha256(token)}`);
+    if (!doc || doc.type !== "session") return null;
+    if (doc.expiresAt < Date.now()) {
+      await this.couch.remove(this.db, doc._id).catch(() => {});
+      return null;
+    }
+    return doc.uid;
+  }
+
+  async deleteSession(token: string): Promise<void> {
+    await this.couch.remove(this.db, `session:${await sha256(token)}`);
+  }
+
+  async createCode(uid: string): Promise<string> {
+    const code = randomToken(24);
+    await this.couch.put(this.db, { _id: `code:${await sha256(code)}`, type: "code", uid, expiresAt: Date.now() + CODE_TTL_MS });
+    return code;
+  }
+
+  /** Redeems a one-time sign-in code. A code works once, within two minutes. */
+  async redeemCode(code: string): Promise<string | null> {
+    const id = `code:${await sha256(code)}`;
+    const doc = await this.couch.get<Expiring>(this.db, id);
+    if (!doc || doc.type !== "code") return null;
+    const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
+    if (!del.ok) return null;
+    return doc.expiresAt >= Date.now() ? doc.uid : null;
+  }
+}
+
+function randomHex(bytes: number): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
