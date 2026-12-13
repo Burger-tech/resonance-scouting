@@ -221,6 +221,10 @@ export function demoGpus(now = Date.now()): GpuStatus[] {
         lastImport: { at: now - 150_000, event: DEMO_EVENT, teams: TEAMS.length, written: 6, matches: 14, error: null },
       },
       history,
+      role: null,
+      runner: null,
+      rentedBy: null,
+      podStatus: null,
     },
   ];
 }

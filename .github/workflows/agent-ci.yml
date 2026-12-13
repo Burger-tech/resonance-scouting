@@ -35,4 +35,6 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest -v
       - name: Starts and parses its options
-        run: python resonance_agent.py --help > /dev/null
+        run: |
+          python resonance_agent.py --help > /dev/null
+          python parallax_runner.py --help > /dev/null

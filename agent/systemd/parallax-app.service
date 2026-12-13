@@ -1,0 +1,15 @@
+# Parallax's app, local only, for the Resonance runner (parallax_runner.py).
+# It has no login: keep it on 127.0.0.1.
+[Unit]
+Description=Parallax app (local, for the Resonance runner)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/parallax/frc-vision-scorer
+Environment=AUTO_CALIB_ON_LOAD=0 PYTHONUNBUFFERED=1
+ExecStart=%h/parallax/frc-vision-scorer/.venv/bin/python -m uvicorn --app-dir web app:app --host 127.0.0.1 --port 8004
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

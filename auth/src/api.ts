@@ -481,15 +481,21 @@ export const removeMember: Handler = async (ctx) => {
 export const AGENT_ROLE = "resonance-agent";
 const MAX_AGENT_KEYS = 10;
 const AGENT_GUARD_ID = "_design/agent-guard";
-const AGENT_GUARD_VERSION = 1;
+const AGENT_GUARD_VERSION = 2;
 /**
  * validate_doc_update for team databases: agent tokens (GPU machines, often
  * rented from strangers) may only write AI results and GPU status, never
- * people's reports. Everyone else is unaffected.
+ * people's reports. A runner's Start/Stop document (`runner-*`) rents GPUs
+ * with the team's money, so only this service writes it, after checking the
+ * person is a team admin. Everyone else is unaffected.
  */
 export const AGENT_GUARD = `function (newDoc, oldDoc, userCtx) {
-  if (userCtx.roles.indexOf("${AGENT_ROLE}") === -1 || userCtx.roles.indexOf("_admin") !== -1) return;
+  if (userCtx.roles.indexOf("_admin") !== -1) return;
   var id = newDoc._id || "";
+  if (id.indexOf("runner-") === 0) {
+    throw({ forbidden: "Only team admins can start or stop a Parallax runner, from the GPU page." });
+  }
+  if (userCtx.roles.indexOf("${AGENT_ROLE}") === -1) return;
   if (id.indexOf("ai-") !== 0 && id.indexOf("gpu-") !== 0) {
     throw({ forbidden: "Agent keys can only write AI results and GPU status." });
   }
@@ -574,8 +580,60 @@ export const agentToken: Handler = async (ctx) => {
     iat: now,
     exp,
   });
+  // Keeps the guard current where agents run (older databases have v1, without the runner rule).
+  await ensureAgentGuard(ctx, agent.team);
   await ctx.store.touchAgent(agent);
   return json({ accessToken, expiresAt: exp * 1000, couchUrl: ctx.env.COUCHDB_URL, db: teamDb(agent.team), team: agent.team });
+};
+
+/** TBA event keys: a year and a short code. */
+const EVENT_KEY = /^20\d\d[a-z0-9]{2,16}$/;
+const RUNNER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+/**
+ * Start or Stop for a Parallax runner (agent/parallax_runner.py), which rents
+ * RunPod GPUs: team admins only. The runner watches `runner-<id>` and applies
+ * its own limits (GPU types, how many, how long) on top of these checks.
+ */
+export const runnerCommand: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  const runner = String(ctx.params.runner ?? "");
+  if (!RUNNER_ID.test(runner)) throw new HttpError(400, "That isn't a runner name.", "bad_request");
+  const b = await body<{ action?: unknown; event?: unknown; gpu?: unknown; count?: unknown; hours?: unknown }>(ctx.req);
+  const command: Record<string, unknown> = { id: randomToken(8), requestedBy: user.name, requestedAt: Date.now() };
+  if (b.action === "stop") {
+    command.action = "stop";
+  } else if (b.action === "start") {
+    const event = typeof b.event === "string" ? b.event.trim().toLowerCase() : "";
+    if (!EVENT_KEY.test(event)) throw new HttpError(400, "Use a Blue Alliance event key, like 2026cocc.", "bad_event");
+    const count = Number(b.count ?? 1);
+    if (!Number.isInteger(count) || count < 1 || count > 8) throw new HttpError(400, "Rent 1 to 8 GPUs.", "bad_request");
+    const hours = Number(b.hours ?? 10);
+    if (!Number.isFinite(hours) || hours <= 0 || hours > 24) throw new HttpError(400, "Run for up to 24 hours.", "bad_request");
+    const gpu = b.gpu === undefined || b.gpu === null || b.gpu === "" ? null : str(b.gpu, "gpu", 80);
+    Object.assign(command, { action: "start", event, gpu, count, hours });
+  } else {
+    throw new HttpError(400, "The action is start or stop.", "bad_request");
+  }
+  const couch = ctx.store.couch;
+  const db = teamDb(n);
+  const status = await couch.get<{ runner?: unknown }>(db, `gpu-${runner}`);
+  if (!status?.runner) throw new HttpError(404, `No runner called ${runner} has reported in.`, "not_found");
+  await ensureAgentGuard(ctx, n);
+  const id = `runner-${runner}`;
+  const doc = { _id: id, type: "runner", runner, command, updatedAt: Date.now() };
+  for (let attempt = 0; ; attempt++) {
+    const current = await couch.get(db, id);
+    try {
+      await couch.put(db, current ? { ...doc, _rev: current._rev } : doc);
+      break;
+    } catch (e) {
+      if (attempt >= 2 || !(e instanceof HttpError) || e.status !== 409) throw e;
+    }
+  }
+  return json({ ok: true, command }, 202);
 };
 
 export const getSync: Handler = async (ctx) => {

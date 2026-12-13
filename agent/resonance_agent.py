@@ -43,7 +43,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 USER_AGENT = f"resonance-agent/{VERSION}"
 DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
 DEFAULT_PARALLAX = "http://127.0.0.1:8004"
@@ -602,6 +602,16 @@ class Database:
                 continue
             raise HttpError(status, f"writing {doc_id} failed (HTTP {status}): {_reason(res)}")
 
+    def delete(self, doc_id: str) -> None:
+        """Deletes a document if it exists (agent keys may delete only their own ai-*/gpu-* docs)."""
+        rev = self.revs.get(doc_id) or (self.get(doc_id) or {}).get("_rev")
+        if not rev:
+            return
+        status, res = self._call("DELETE", f"/{urllib.parse.quote(doc_id, safe='')}?rev={urllib.parse.quote(rev)}")
+        if status not in (200, 202, 404):
+            raise HttpError(status, f"deleting {doc_id} failed (HTTP {status}): {_reason(res)}")
+        self.revs.pop(doc_id, None)
+
 
 def _reason(res: Any) -> str:
     if isinstance(res, dict):
@@ -636,12 +646,15 @@ def _read(path: str) -> Optional[str]:
 
 
 class Machine:
-    def __init__(self, gpu_cmd: Optional[str] = None, disk_path: Optional[str] = None):
+    def __init__(self, gpu_cmd: Optional[str] = None, disk_path: Optional[str] = None, has_gpu: bool = True):
         self.gpu_cmd = gpu_cmd
+        self.has_gpu = has_gpu
         self.disk_path = disk_path or ("/workspace" if os.path.isdir("/workspace") else "/")
         self.prev_cpu = cpu_times(_read("/proc/stat") or "")
 
     def gpus(self) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        if not self.has_gpu:
+            return [], None
         if self.gpu_cmd:
             cmd = self.gpu_cmd.replace("$QUERY", GPU_QUERY)
             argv, shell = cmd, True
@@ -686,9 +699,14 @@ class Machine:
 class Agent:
     def __init__(self, db: Database, parallax: Optional[Parallax], machine: Machine, name: str,
                  cost_per_hour: Optional[float] = None, interval: float = 15.0,
-                 log: Callable[[str], None] = print, clock: Callable[[], float] = time.time):
+                 log: Callable[[str], None] = print, clock: Callable[[], float] = time.time,
+                 role: Optional[str] = None):
         self.db, self.parallax, self.machine = db, parallax, machine
         self.name, self.cost_per_hour, self.interval = name, cost_per_hour, interval
+        #: "coordinator" for a runner that rents GPUs rather than having one (parallax_runner.py).
+        self.role = role
+        #: Extra top-level fields for the status doc, computed at each heartbeat.
+        self.extras: Dict[str, Callable[[], Any]] = {}
         self.log, self.clock = log, clock
         self.doc_id = f"gpu-{slug(name)}"
         self.started_at = int(clock() * 1000)
@@ -763,6 +781,10 @@ class Agent:
             "historyFields": ["t", "gpuUtil", "memUsedMb", "tempC", "powerW", "cpuUtil"],
             "history": self.history,
         }
+        if self.role:
+            doc["role"] = self.role
+        for key, fn in self.extras.items():
+            doc[key] = fn()
         self.db.put(doc)
         return doc, raw
 

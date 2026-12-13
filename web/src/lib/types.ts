@@ -169,6 +169,44 @@ export interface ParallaxStatus {
   lastImport: { at: number; event?: string; teams?: number; written?: number; matches?: number; error: string | null } | null;
 }
 
+export type RunnerState = "idle" | "starting" | "running" | "stopping" | "finishing" | "error";
+
+/** A GPU a runner rented, as the runner last saw it. */
+export interface RunnerPod {
+  id: string;
+  status: string | null;
+  gpu: string | null;
+  costPerHour: number | null;
+  /** Dollars since it was created (until it was terminated). */
+  cost: number | null;
+  match: string | null;
+}
+
+/** A Parallax runner (agent/parallax_runner.py): rents RunPod GPUs for an event on Start. */
+export interface RunnerStatus {
+  id: string;
+  /** The document Start/Stop goes to (`runner-<id>`). */
+  controlId: string;
+  state: RunnerState;
+  /** The Parallax step running or next: load, up, live, pull, terminate. */
+  step: string | null;
+  event: string | null;
+  gpu: string | null;
+  count: number | null;
+  hours: number | null;
+  startedAt: number | null;
+  endedAt: number | null;
+  /** Id of the last command it acted on. */
+  handled: string | null;
+  message: string | null;
+  log: string[];
+  limits: { gpus: string[]; maxPods: number; maxHours: number };
+  pods: RunnerPod[];
+  cost: number | null;
+}
+
+export type RunnerCommand = { action: "start"; event: string; gpu: string | null; count: number; hours: number } | { action: "stop" };
+
 /** One GPU machine's status (doc `gpu-<name>`), refreshed every ~15 s by the agent. */
 export interface GpuStatus {
   id: string;
@@ -188,4 +226,11 @@ export interface GpuStatus {
   parallax: ParallaxStatus | null;
   /** [t (epoch s), gpuUtil %, memUsedMb, tempC, powerW, cpuUtil %], oldest first. */
   history: (number | null)[][];
+  /** "coordinator" for a runner (no GPU of its own), "rented" for a GPU a runner rented. */
+  role: string | null;
+  /** A coordinator's run: state, controls, rented GPUs. */
+  runner: RunnerStatus | null;
+  /** For a rented GPU: the runner that rented it, and RunPod's state for it. */
+  rentedBy: string | null;
+  podStatus: string | null;
 }

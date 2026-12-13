@@ -86,6 +86,42 @@ describe("team document parsers", () => {
     expect(toGpuStatus({ ...gpuDoc(), updatedAt: "soon" })).toBeNull();
   });
 
+  it("reads a runner's controls and the GPUs it rented", () => {
+    const coordinator = toGpuStatus(
+      gpuDoc({
+        _id: "gpu-home-server",
+        role: "coordinator",
+        gpus: [],
+        runner: {
+          id: "home-server",
+          controlId: "runner-home-server",
+          state: "running",
+          step: "live",
+          event: "2026cocc",
+          gpu: "NVIDIA GeForce RTX 5090",
+          count: 2,
+          hours: 8,
+          startedAt: NOW - 3_600_000,
+          handled: "c1",
+          log: ["up", 7, "live"],
+          limits: { gpus: ["NVIDIA GeForce RTX 5090", 3], maxPods: 2.7, maxHours: "ten" },
+          pods: [{ id: "pod-a", status: "ready", costPerHour: 0.89, cost: 0.89, match: "2026cocc_qm7" }, { status: "ready" }],
+          cost: 0.89,
+        },
+      }),
+    )!;
+    expect(coordinator.role).toBe("coordinator");
+    expect(coordinator.runner).toMatchObject({ id: "home-server", state: "running", event: "2026cocc", count: 2, handled: "c1", log: ["up", "live"] });
+    expect(coordinator.runner?.limits).toEqual({ gpus: ["NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10 });
+    expect(coordinator.runner?.pods).toEqual([{ id: "pod-a", status: "ready", gpu: null, costPerHour: 0.89, cost: 0.89, match: "2026cocc_qm7" }]);
+    expect(toGpuStatus(gpuDoc({ runner: { id: "home-server", state: "exploded" } }))!.runner?.state).toBe("idle");
+    expect(toGpuStatus(gpuDoc({ runner: { id: "../_users" } }))!.runner).toBeNull();
+    expect(toGpuStatus(gpuDoc({ runner: "home-server" }))!.runner).toBeNull();
+
+    const pod = toGpuStatus(gpuDoc({ _id: "gpu-home-server-pod-a", role: "rented", rentedBy: "home-server", podStatus: "bootstrapping" }))!;
+    expect(pod).toMatchObject({ role: "rented", rentedBy: "home-server", podStatus: "bootstrapping", runner: null });
+  });
+
   it("reads pit reports and team settings", () => {
     const pit = toPitReport({ _id: "p-254-1-aa", type: "pit", team: 254, scouterName: "Ada", timestamp: NOW, drivetrain: "Swerve", weightLb: "heavy", autoStarts: ["Left", 3] })!;
     expect(pit).toMatchObject({ team: "254", drivetrain: "Swerve", weightLb: null, autoStarts: ["Left"] });

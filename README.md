@@ -9,7 +9,7 @@ FRC 9068's scouting system, in one repo, open to any FRC team.
 | [`android/`](android) | Tablet app (Kotlin, Jetpack Compose) that scouts matches offline-first and syncs reports to the cloud or a self-hosted server | [![Android CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml) |
 | [`web/`](web) | Stands dashboard (React, Vite): live stats from every tablet, plus a Scout page for reporting matches from a laptop or phone. Live at **https://scout.chatfieldrobotics.org** with accounts and teams | [![Web CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml) |
 | [`auth/`](auth) | Sign-in service for the public site (Cloudflare Worker): Google, GitHub and email accounts, teams, join approvals. All data in CouchDB | [![Auth CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml) |
-| [`agent/`](agent) | Runs beside [Parallax](https://github.com/Paradox2102/frc-vision-scorer) on a GPU machine: GPU status for the dashboard's GPU page, and Parallax's AI match results for the team board. Includes the [event-day guide](agent/README.md) | [![Agent CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml) |
+| [`agent/`](agent) | Runs beside [Parallax](https://github.com/Paradox2102/frc-vision-scorer) on a GPU machine: GPU status for the dashboard's GPU page, and Parallax's AI match results for the team board. Also a runner that rents RunPod GPUs for an event when an admin presses Start. Includes the [event-day guide](agent/README.md) | [![Agent CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml) |
 | [`selfhost/`](selfhost) | One-command install of CouchDB + the dashboard for a single team, no accounts | [![Self-host CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml) |
 
 ```
@@ -27,7 +27,9 @@ network.
 (Account → Match scouting). With AI, Parallax scouts the matches from video on a
 rented GPU and people do pit scouting: the tablets and the dashboard put the pit
 checklist first and rank the team board by Parallax's numbers. See the
-[event-day guide](agent/README.md).
+[event-day guide](agent/README.md), or leave the
+[runner](agent/README.md#runner-runpod-gpus-from-the-gpu-page) on an always-on
+computer and start the GPUs from the GPU page.
 
 Both apps share Chatfield Robotics' colors and the Resonance mark (the team
 logo in a scouting viewfinder, see [`assets/`](assets)), the same report format,

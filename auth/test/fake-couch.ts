@@ -62,10 +62,20 @@ export class FakeCouch {
     if (roles) {
       const members = ((this.dbs.get(dbName ?? "")?.security as { members?: { roles?: string[] } } | undefined)?.members?.roles) ?? [];
       if (!dbName || !id || id.startsWith("_") || !roles.some((r) => members.includes(r))) return res(403, { error: "forbidden" });
-      // Stand-in for the agent guard's validate_doc_update.
+    }
+    // The agent guard's validate_doc_update, run for real (the server admin is "_admin").
+    if ((method === "PUT" || method === "DELETE") && dbName && id && !id.startsWith("_")) {
       const guard = this.doc<{ validate_doc_update?: string }>(dbName, "_design/agent-guard");
-      if (method === "PUT" && guard && roles.includes("resonance-agent") && !/^(ai|gpu)-/.test(id)) {
-        return res(403, { error: "forbidden", reason: "Agent keys can only write AI results and GPU status." });
+      if (guard?.validate_doc_update) {
+        const validate = new Function(`return (${guard.validate_doc_update});`)() as (n: unknown, o: unknown, u: unknown) => void;
+        const old = this.dbs.get(dbName)?.docs.get(id) ?? null;
+        try {
+          validate(method === "DELETE" ? { _id: id, _deleted: true } : { ...(body ?? {}), _id: id }, old, { roles: roles ?? ["_admin"] });
+        } catch (e) {
+          const forbidden = (e as { forbidden?: string }).forbidden;
+          if (!forbidden) throw e;
+          return res(403, { error: "forbidden", reason: forbidden });
+        }
       }
     }
     if (!dbName) return res(200, { couchdb: "Welcome" });

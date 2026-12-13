@@ -33,6 +33,7 @@ const routes: Route[] = [
   ["GET", "/teams/:team/agents", api.listAgents],
   ["POST", "/teams/:team/agents", api.createAgent],
   ["DELETE", "/teams/:team/agents/:id", api.deleteAgent],
+  ["POST", "/teams/:team/runners/:runner/command", api.runnerCommand],
   ["POST", "/agent/token", api.agentToken],
 ];
 

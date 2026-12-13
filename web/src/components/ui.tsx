@@ -217,6 +217,36 @@ export function Skeleton({ height = 16, width = "100%" }: { height?: number; wid
   return <div className="skeleton" style={{ height, width }} aria-hidden="true" />;
 }
 
+export function SelectField({
+  label,
+  value,
+  onChange,
+  options,
+  hint,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: { value: string; label: string }[];
+  hint?: string;
+}) {
+  return (
+    <div className="field">
+      <label>
+        {label}
+        <select value={value} onChange={(e) => onChange(e.target.value)}>
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {hint && <div className="field-hint">{hint}</div>}
+    </div>
+  );
+}
+
 export function Field({
   label,
   value,

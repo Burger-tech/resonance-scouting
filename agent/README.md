@@ -127,6 +127,84 @@ second one and start an agent with a different `--name` on it.
 The AI results stay in your team's database with the event key in their ids, so
 the next event's numbers don't mix with these.
 
+## Runner: RunPod GPUs from the GPU page
+
+Instead of renting and starting a GPU yourself, leave a runner on an always-on
+Linux computer (a home server or an old laptop; it needs no GPU) and press
+**Start** on the GPU page. `parallax_runner.py` then uses Parallax's own swarm
+tooling:
+
+1. It loads the event into a Parallax install on that computer.
+2. It rents the GPUs on RunPod and sets Parallax up on them
+   (`rp swarm up`, about 10 minutes).
+3. It follows the event (`rp swarm live`): when The Blue Alliance posts a
+   match video, the computer downloads it (YouTube blocks data-center
+   addresses, so downloads can't happen on the GPUs) and hands it to an idle
+   GPU, then pulls the results back into the local Parallax.
+4. After the hours you chose, it finishes the last matches and gives the GPUs
+   back. **Stop** does that right away.
+
+Meanwhile the GPU page shows the run (state, GPUs, cost so far, Parallax's
+output), each rented GPU as its own machine, and the results reach the team
+board like the agent's. On the hosted site only team admins can press Start or
+Stop.
+
+**Cost.** Parallax's swarm is tuned for 48 GB cards. An A40 is about $0.59/h on
+RunPod's secure cloud, and one GPU takes about 7 minutes a match, so one or two
+cover a regional. The GPU page shows the real rate once they're rented.
+
+### Setting up the computer
+
+1. Install Parallax following its README: clone it with Git LFS, then make its
+   `.venv`. A CPU-only PyTorch is enough here, since nothing runs on this
+   computer's GPU. Put the keys in Parallax's `.env` (`chmod 600`):
+   `RUNPOD_API`, `TBA_API_KEY`, `HF_TOKEN` (with access to `facebook/sam3`)
+   and `JEV_TYPESAFE_API_TOKEN`.
+2. Install `ffmpeg` and `deno`, which the video downloads need. Make an SSH key
+   for the pods: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/resonance_runpod`.
+3. Make an agent key: **Account → Parallax** (hosted) for a machine called, for
+   example, "Home server".
+4. Copy `parallax_runner.py` and `resonance_agent.py` into one folder, then
+   start Parallax's app and the runner. The `systemd/` folder here has user
+   units for both:
+
+   ```sh
+   mkdir -p ~/.config/systemd/user ~/.config/resonance-runner
+   cp systemd/*.service ~/.config/systemd/user/     # edit the paths and --name first
+   printf 'RESONANCE_AGENT_KEY=%s\n' 'rsa_…' > ~/.config/resonance-runner/env
+   chmod 600 ~/.config/resonance-runner/env
+   systemctl --user daemon-reload
+   systemctl --user enable --now parallax-app resonance-runner
+   loginctl enable-linger "$USER"     # keep them running after you log out
+   ```
+
+The runner shows up on the GPU page as **Idle** with a Start form. Parallax's
+app listens on `127.0.0.1` only. It has no login, so don't expose it.
+
+### Limits and safety
+
+| Option | What |
+| --- | --- |
+| `--gpu` | The GPU types the Start form offers (repeatable). `default` (the default) lets Parallax pick a 48 GB card; add e.g. `--gpu "NVIDIA GeForce RTX 5090"` to offer that too |
+| `--max-pods` | Most GPUs one run may rent (default 2) |
+| `--max-hours` | Longest run (default 10). The form's hours can't exceed it |
+| `--cloud` | `SECURE` or `COMMUNITY` (default: Parallax's choice) |
+| `--ssh-key` | The pods' SSH key (passed to Parallax as `RUNPOD_SSH_KEY`) |
+| `--parallax-dir`, `--app` | The Parallax checkout, and its local app (default `http://127.0.0.1:8004`) |
+
+- If GPUs don't come up, anything that was created is terminated, and the
+  card says why.
+- **Stop** pulls the results that are done, then terminates the GPUs. If
+  Parallax refuses because a match was mid-analysis, it terminates anyway.
+- A run that is still going 2 hours past its time limit is stopped.
+- A Start sent while the runner was off is ignored after 15 minutes, instead
+  of renting GPUs hours later. A Stop always counts.
+- If the runner restarts mid-run (a reboot, an update), it picks the run up
+  again. While it's down, rented GPUs keep running and billing, so check
+  RunPod's console if the computer may stay off.
+- Logs: `journalctl --user -u resonance-runner`, plus Parallax's full output
+  in `~/.local/state/resonance-runner/logs/`.
+
 ## Self-hosted server
 
 Talk to CouchDB directly instead of using a key. The GPU machine must be able
@@ -191,7 +269,7 @@ change, the agent skips metrics it doesn't recognise instead of guessing.
 ## Development
 
 ```sh
-python3 -m unittest -v      # from agent/
+python3 -m unittest -v      # from agent/: the agent and the runner
 ```
 
 CI runs the tests on every change to `agent/` (`.github/workflows/agent-ci.yml`).

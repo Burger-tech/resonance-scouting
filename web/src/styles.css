@@ -292,7 +292,8 @@ kbd {
 .field { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0; }
 .field label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .field:focus-within label { color: var(--accent); }
-.field input {
+.field input,
+.field select {
   height: 44px;
   padding: 0 12px;
   border-radius: 6px;
@@ -303,7 +304,9 @@ kbd {
   outline: none;
   width: 100%;
 }
-.field input:focus { border-color: var(--accent); }
+.field input:focus,
+.field select:focus { border-color: var(--accent); }
+.field select { cursor: pointer; }
 .field input::placeholder { color: var(--muted); }
 .field-hint { font-size: 12px; color: var(--muted); }
 .field-row { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
@@ -518,6 +521,7 @@ a.list-row:hover { background: var(--card-hover); }
 .auth-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .spacer { flex: 1; }
 .mono { font-family: var(--mono); font-size: 12px; font-weight: 500; }
+.runner-log { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .oauth-buttons { display: flex; flex-direction: column; gap: 10px; }
 .oauth-btn { height: 42px; gap: 10px; color: var(--text); background: var(--black-soft); font-weight: 600; }

@@ -1,0 +1,18 @@
+# Starts and stops RunPod GPUs for an event from the dashboard's GPU page.
+# The agent key goes in ~/.config/resonance-runner/env as RESONANCE_AGENT_KEY=… (chmod 600).
+[Unit]
+Description=Resonance Parallax runner
+After=network-online.target parallax-app.service
+Wants=parallax-app.service
+
+[Service]
+EnvironmentFile=%h/.config/resonance-runner/env
+ExecStart=/usr/bin/python3 %h/parallax/runner/parallax_runner.py --parallax-dir %h/parallax/frc-vision-scorer --name "Home server" --ssh-key %h/.ssh/resonance_runpod
+# Ctrl-C reaches the runner first, so it can stop Parallax's command cleanly; a restart picks the run up again.
+KillMode=mixed
+TimeoutStopSec=90
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

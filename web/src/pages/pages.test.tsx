@@ -7,7 +7,7 @@ import { Shell } from "../components/Shell";
 import { demoAi, demoGpus, demoPits, demoReports } from "../lib/demo";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
-import { blankPitForm, buildPitDoc } from "../lib/teamdocs";
+import { blankPitForm, buildPitDoc, toGpuStatus } from "../lib/teamdocs";
 import type { ReportFeed } from "../lib/useReports";
 import { Account } from "./Account";
 import { AuthClient, Session, type Me } from "../lib/session";
@@ -144,6 +144,82 @@ describe("pages render", () => {
     expect(render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />)).toContain("Offline · last seen 10 min ago");
     expect(render(<Gpu feed={empty} hosted now={NOW} />)).toContain("No GPU machine connected");
     expect(render(<Gpu feed={loading} hosted now={NOW} />)).not.toContain("No GPU machine connected");
+  });
+
+  it("gpu: a runner starts and stops RunPod GPUs for an event", () => {
+    const runnerDoc = (runner: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+      toGpuStatus({
+        _id: "gpu-home-server",
+        type: "gpu",
+        name: "Home server",
+        role: "coordinator",
+        host: "nas",
+        updatedAt: NOW - 5_000,
+        intervalS: 15,
+        gpus: [],
+        parallax: { url: "http://127.0.0.1:8004", reachable: true, event: "2026cocc", analysed: 9, teams: [] },
+        runner: {
+          id: "home-server",
+          state: "idle",
+          limits: { gpus: ["default", "NVIDIA GeForce RTX 5090", "NVIDIA RTX PRO 4500 Blackwell"], maxPods: 3, maxHours: 10 },
+          ...runner,
+        },
+        ...over,
+      })!;
+    const send = async () => "c1";
+    const admin = { blocked: null, send };
+    const feed = (...gpus: ReturnType<typeof runnerDoc>[]) => ({ ...live, gpus });
+
+    const idle = render(<Gpu feed={feed(runnerDoc({}))} hosted now={NOW} control={admin} />);
+    for (const s of ["Home server", "Runner · rents GPUs on RunPod", "Event run", "Idle", "Event key", "2026cocc", "48 GB card (Parallax picks)", "RTX PRO 4500 Blackwell", "3 GPUs", "Start", "Results on this machine"])
+      expect(idle).toContain(s);
+    expect(idle).not.toContain("Working on");
+
+    const running = runnerDoc({
+      state: "running",
+      step: "live",
+      event: "2026cocc",
+      gpu: "NVIDIA GeForce RTX 5090",
+      count: 2,
+      hours: 8,
+      startedAt: NOW - 90 * 60_000,
+      cost: 2.67,
+      message: "Started by Ada.",
+      log: ["[pod-a] 2026cocc_qm7 42%"],
+      pods: [
+        { id: "pod-a1b2c3d4e5", status: "ready", gpu: "NVIDIA GeForce RTX 5090", costPerHour: 0.89, cost: 1.34, match: "2026cocc_qm7" },
+        { id: "pod-b", status: "bootstrapping", gpu: "NVIDIA GeForce RTX 5090", costPerHour: 0.89, cost: 1.33, match: null },
+      ],
+    });
+    const pod = toGpuStatus({
+      _id: "gpu-home-server-pod-b",
+      type: "gpu",
+      name: "RTX 5090 · pod-b",
+      provider: "runpod",
+      role: "rented",
+      rentedBy: "home-server",
+      podStatus: "bootstrapping",
+      gpuError: "Starting up: no SSH address yet.",
+      updatedAt: NOW - 5_000,
+      startedAt: NOW - 90 * 60_000,
+      costPerHour: 0.89,
+      gpus: [],
+    })!;
+    const busy = render(<Gpu feed={feed(pod, running)} hosted now={NOW} control={admin} />);
+    for (const s of ["Running", "2 of 2 × RTX 5090", "1 h 30 min", "$2.67", "$1.78/h now", "pod-a1b2", "Q7", "Stop and give the GPUs back", "Started by Ada.", "Parallax output", "rented by home-server", "Setting up (bootstrapping)", "Rented for"])
+      expect(busy).toContain(s);
+    expect(busy.indexOf("Home server")).toBeLessThan(busy.indexOf("RTX 5090 · pod-b"));
+    expect(busy).not.toContain("Event key");
+
+    const member = render(<Gpu feed={feed(running)} hosted now={NOW} control={{ blocked: "Only team admins can start or stop the runner, since it rents GPUs.", send }} />);
+    expect(member).toContain("Only team admins");
+    expect(member).not.toContain("Stop and give the GPUs back");
+    expect(render(<Gpu feed={feed(running)} hosted now={NOW + 10 * 60_000} control={admin} />)).toContain("The runner is offline");
+
+    const failed = render(
+      <Gpu feed={feed(runnerDoc({ state: "error", event: "2026cocc", startedAt: NOW - 600_000, endedAt: NOW - 300_000, message: "No GPU came up." }))} hosted now={NOW} control={admin} />,
+    );
+    for (const s of ["Needs a look", "No GPU came up.", "Ran for", "Event key"]) expect(failed).toContain(s);
   });
 
   it("local settings: database, mode and the agent command", () => {

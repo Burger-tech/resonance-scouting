@@ -15,10 +15,10 @@ import { useNow } from "./lib/useNow";
 import { useOutbox, type WriteTarget } from "./lib/useOutbox";
 import { useReports, type FeedSource } from "./lib/useReports";
 import { scoutingMode, SETTINGS_ID } from "./lib/teamdocs";
-import type { MatchScoutingMode } from "./lib/types";
+import type { MatchScoutingMode, RunnerCommand } from "./lib/types";
 import { Account } from "./pages/Account";
 import { AuthCallback, Login, SignUp } from "./pages/Auth";
-import { Gpu } from "./pages/Gpu";
+import { Gpu, type RunnerControl } from "./pages/Gpu";
 import { Matches } from "./pages/Matches";
 import { Onboarding } from "./pages/Onboarding";
 import { Overview } from "./pages/Overview";
@@ -89,6 +89,31 @@ export function App({ config }: { config: AppConfig }) {
     const by = hosted && signedIn ? me.user.name : "Dashboard";
     return (mode: MatchScoutingMode) => writeTarget.upsert(SETTINGS_ID, { matchScouting: mode, updatedAt: Date.now(), updatedBy: by });
   }, [demo, writeTarget, hosted, signedIn, me]);
+  const runnerControl = useMemo<RunnerControl>(() => {
+    const no = (blocked: string): RunnerControl => ({ blocked, send: () => Promise.reject(new Error(blocked)) });
+    if (demo) return no("Demo data is on, so there's no runner to start.");
+    if (hosted) {
+      if (!signedIn || !session || !me.team) return no("Sign in to start or stop the runner.");
+      if (me.team.role !== "admin") return no("Only team admins can start or stop the runner, since it rents GPUs.");
+      const n = me.team.number;
+      return { blocked: null, send: async (runner, command) => (await api.runnerCommand(session, n, runner, command)).command.id };
+    }
+    if (!writeTarget) return no("Connect a database in Settings to start or stop the runner.");
+    // Self-hosted: anyone who can write the database can rent GPUs with it.
+    return {
+      blocked: null,
+      send: async (runner: string, command: RunnerCommand) => {
+        const id = Math.random().toString(36).slice(2, 12);
+        await writeTarget.upsert(`runner-${runner}`, {
+          type: "runner",
+          runner,
+          command: { id, ...command, requestedBy: "Dashboard", requestedAt: Date.now() },
+          updatedAt: Date.now(),
+        });
+        return id;
+      },
+    };
+  }, [demo, hosted, signedIn, session, me, writeTarget]);
   const requests = useJoinRequestCount(session, signedIn && me.team?.role === "admin" ? me.team.number : null);
   const sourceKey = source.kind === "couch" ? `${source.url}|${source.db}|${source.username}` : source.kind;
   const { fresh, unseen, clearUnseen } = useFresh(feed.reports, sourceKey, feed.loaded && feed.status !== "connecting");
@@ -274,7 +299,7 @@ export function App({ config }: { config: AppConfig }) {
             now={now}
           />
         )}
-        {route.name === "gpu" && <Gpu feed={feed} hosted={hosted} />}
+        {route.name === "gpu" && <Gpu feed={feed} hosted={hosted} control={runnerControl} />}
         {route.name === "settings" &&
           (hosted ? (
             signedIn && me.team ? (

@@ -6,6 +6,8 @@ import type {
   MatchScoutingMode,
   ParallaxStatus,
   PitReport,
+  RunnerState,
+  RunnerStatus,
   TeamSettings,
 } from "./types";
 
@@ -174,6 +176,42 @@ function parallaxBlock(v: unknown): ParallaxStatus | null {
   };
 }
 
+const RUNNER_STATES: RunnerState[] = ["idle", "starting", "running", "stopping", "finishing", "error"];
+const strOrNull = (v: unknown) => (typeof v === "string" && v ? v : null);
+
+function runnerBlock(v: unknown): RunnerStatus | null {
+  const r = obj(v);
+  if (!r || typeof r.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(r.id)) return null;
+  const limits = obj(r.limits);
+  const state = RUNNER_STATES.includes(r.state as RunnerState) ? (r.state as RunnerState) : "idle";
+  return {
+    id: r.id,
+    controlId: text(r.controlId, `runner-${r.id}`),
+    state,
+    step: strOrNull(r.step),
+    event: strOrNull(r.event),
+    gpu: strOrNull(r.gpu),
+    count: num(r.count),
+    hours: num(r.hours),
+    startedAt: num(r.startedAt),
+    endedAt: num(r.endedAt),
+    handled: strOrNull(r.handled),
+    message: strOrNull(r.message),
+    log: (Array.isArray(r.log) ? r.log : []).filter((l): l is string => typeof l === "string").slice(-40),
+    limits: {
+      gpus: (Array.isArray(limits?.gpus) ? limits.gpus : []).filter((g): g is string => typeof g === "string" && !!g),
+      maxPods: Math.max(1, Math.floor(num(limits?.maxPods) ?? 1)),
+      maxHours: Math.max(0.5, num(limits?.maxHours) ?? 10),
+    },
+    pods: (Array.isArray(r.pods) ? r.pods : []).flatMap((v) => {
+      const p = obj(v);
+      if (!p || typeof p.id !== "string") return [];
+      return [{ id: p.id, status: strOrNull(p.status), gpu: strOrNull(p.gpu), costPerHour: num(p.costPerHour), cost: num(p.cost), match: strOrNull(p.match) }];
+    }),
+    cost: num(r.cost),
+  };
+}
+
 export function toGpuStatus(doc: Record<string, unknown> | undefined): GpuStatus | null {
   if (!doc || doc.type !== "gpu") return null;
   const updatedAt = num(doc.updatedAt);
@@ -200,6 +238,10 @@ export function toGpuStatus(doc: Record<string, unknown> | undefined): GpuStatus
     history: (Array.isArray(doc.history) ? doc.history : [])
       .filter((h): h is unknown[] => Array.isArray(h) && typeof h[0] === "number")
       .map((h) => h.map((x) => (typeof x === "number" && Number.isFinite(x) ? x : null))),
+    role: strOrNull(doc.role),
+    runner: runnerBlock(doc.runner),
+    rentedBy: strOrNull(doc.rentedBy),
+    podStatus: strOrNull(doc.podStatus),
   };
 }
 

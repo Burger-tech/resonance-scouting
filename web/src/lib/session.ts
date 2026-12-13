@@ -9,6 +9,8 @@
  *    with `Authorization: Bearer <token>`.
  */
 
+import type { RunnerCommand } from "./types";
+
 export type Provider = "google" | "github";
 export type LoginKind = "email" | Provider;
 export type Role = "admin" | "member";
@@ -208,6 +210,9 @@ export const api = {
   createAgent: (s: Session, n: number, name: string) => s.api<{ agent: AgentKeyInfo; key: string }>("POST", `/teams/${n}/agents`, { name }),
   deleteAgent: (s: Session, n: number, id: string) => s.api<{ ok: true }>("DELETE", `/teams/${n}/agents/${encodeURIComponent(id)}`),
   resetSyncLogin: (s: Session, n: number) => s.api<SyncLogin>("POST", `/teams/${n}/sync`),
+  /** Start or Stop for a Parallax runner (admins). */
+  runnerCommand: (s: Session, n: number, runner: string, command: RunnerCommand) =>
+    s.api<{ ok: true; command: { id: string } }>("POST", `/teams/${n}/runners/${encodeURIComponent(runner)}/command`, command),
 };
 
 // Storage ----------------------------------------------------------------------

@@ -36,6 +36,13 @@ teams, join requests and sessions all live in CouchDB.
   The Worker test-writes with a member token right after installing it, and
   takes the guard out again (and refuses the key) if that write fails.
   Revoking a key stops the agent at its next token refresh.
+- **Parallax runners:** a runner (`agent/parallax_runner.py`) rents RunPod
+  GPUs when someone presses Start on the GPU page, so its controls
+  (`runner-<name>`) are written only by this Worker, for team admins
+  (`POST /teams/:n/runners/:runner/command`). The guard refuses `runner-*`
+  writes from everyone but the server admin. Version 2 of the guard adds that
+  rule; a team's guard is brought up to date when a key is made, when an agent
+  signs in, and before each command.
 - **OAuth:** `/oauth/<provider>/start` redirects to Google/GitHub with a
   signed, expiring `state` tied to a cookie. The callback sends the browser
   back to the dashboard with a one-time code (`#/auth/callback?code=…`,
@@ -77,6 +84,7 @@ teams, join requests and sessions all live in CouchDB.
 | `GET`/`POST /teams/:n/sync` | Tablet login details / create or reset its password (admin) |
 | `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
 | `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
+| `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin) |
 
 Authenticated calls use `Authorization: Bearer <access token>`. Errors are
 `{ "error": "<code>", "message": "<for people>" }`.

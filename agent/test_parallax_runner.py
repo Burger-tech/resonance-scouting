@@ -1,0 +1,410 @@
+"""Tests for parallax_runner.py. Run: python3 -m unittest -v (from agent/)."""
+import io
+import json
+import signal
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import parallax_runner as pr
+import resonance_agent as ra
+
+SMI = "0, NVIDIA GeForce RTX 5090, 87, 20480, 32607, 66, 455.1, 575.00, 40, 2700\n"
+
+
+class FakeDb:
+    def __init__(self):
+        self.docs = {}
+        self.deleted = []
+
+    def get(self, doc_id):
+        return self.docs.get(doc_id)
+
+    def put(self, doc):
+        self.docs[doc["_id"]] = dict(doc)
+
+    def delete(self, doc_id):
+        self.deleted.append(doc_id)
+        self.docs.pop(doc_id, None)
+
+    def by_prefix(self, prefix):
+        return {k: v for k, v in self.docs.items() if k.startswith(prefix)}
+
+
+class FakeProc:
+    def __init__(self, argv, lines, **kw):
+        self.argv, self.kw = argv, kw
+        self.stdout = list(lines)
+        self.stdin = io.StringIO() if kw.get("stdin") == subprocess.PIPE else None
+        self.sent = ""
+        if self.stdin:
+            self.stdin.close = lambda: setattr(self, "sent", self.stdin.getvalue())
+        self.code = None
+        self.pid = 4242
+
+    def poll(self):
+        return self.code
+
+
+class Harness:
+    """A Parallax checkout on disk, RunPod pods as swarm-file entries, and fake commands."""
+
+    def __init__(self, test, **opts):
+        self.tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.parallax = root / "frc-vision-scorer"
+        (self.parallax / "deploy" / "runpod" / ".swarm").mkdir(parents=True)
+        self.state_dir = root / "state"
+        self.now = 1_800_000_000.0
+        self.procs = []
+        self.signals = []
+        self.requests = []
+        self.load_status = 200
+        self.app_event = None
+        self.ssh_calls = []
+        self.db = FakeDb()
+        self.messages = []
+        self.opts = dict(gpus=["NVIDIA GeForce RTX 5090", "NVIDIA RTX PRO 4500 Blackwell"], max_pods=3, max_hours=10)
+        self.opts.update(opts)
+        self.runner = self.make()
+
+    def make(self):
+        return pr.Runner(self.db, "Home server", self.parallax, state_dir=self.state_dir, log=self.messages.append,
+                         clock=lambda: self.now, popen=self.popen, killpg=lambda pid, sig: self.signals.append(sig),
+                         request=self.request, ssh_run=self.ssh, ssh_key=Path("/keys/runpod"), **self.opts)
+
+    def popen(self, argv, **kw):
+        proc = FakeProc(argv, [f"\x1b[32m{argv[3]}\x1b[0m starting\n", "\n", "working...\r\n"], **kw)
+        self.procs.append(proc)
+        return proc
+
+    def request(self, method, url, body=None, headers=None, timeout=30):
+        self.requests.append((method, url, body))
+        if url.endswith("/api/event/load"):
+            if self.load_status == 200:
+                self.app_event = body["event_key"]
+                return 200, {"ok": True}
+            return self.load_status, {"error": "TBA_API_KEY isn't set"}
+        if url.endswith("/api/status"):
+            return 200, {"event_key": self.app_event}
+        return 404, None
+
+    def ssh(self, argv):
+        self.ssh_calls.append(argv)
+        return 0, SMI, ""
+
+    @property
+    def proc(self):
+        return self.procs[-1]
+
+    def step(self):
+        """The Parallax subcommand of the latest process: up, live, pull, terminate."""
+        return self.proc.argv[3]
+
+    def finish(self, code=0):
+        self.proc.code = code
+        self.runner.tick()
+
+    def command(self, action, cid="c1", **fields):
+        self.db.put({"_id": "runner-home-server", "type": "runner",
+                     "command": {"id": cid, "action": action, "requestedBy": "Coach",
+                                 "requestedAt": int(self.now * 1000), **fields}})
+        self.runner.tick()
+
+    def swarm(self, members, run=None):
+        data = {"name": "rs-2026cocc", "members": members}
+        if run:
+            data["run"] = run
+        (self.parallax / "deploy" / "runpod" / ".swarm" / "rs-2026cocc.json").write_text(json.dumps(data))
+
+    def pod(self, pod_id, status="ready", **kw):
+        return {"pod_id": pod_id, "status": status, "created_at": self.now - 3600, "cost_per_hr": 0.89,
+                "gpu_name": "NVIDIA GeForce RTX 5090", "ssh_host": "1.2.3.4", "ssh_port": 22001, **kw}
+
+
+class StartAndStop(unittest.TestCase):
+    def test_start_loads_the_event_rents_gpus_then_goes_live(self):
+        h = Harness(self)
+        h.command("start", event="2026COCC", gpu="NVIDIA RTX PRO 4500 Blackwell", count=2, hours=8)
+        self.assertEqual(h.app_event, "2026cocc")
+        self.assertEqual(h.runner.state["phase"], "starting")
+        self.assertEqual(h.step(), "up")
+        argv = h.proc.argv
+        self.assertEqual(argv[1:3], ["deploy/runpod/runpod_cli.py", "swarm"])
+        self.assertIn("--yes", argv)
+        self.assertIn("--secrets-from-env", argv)
+        self.assertIn("--no-judge", argv)
+        self.assertEqual(argv[argv.index("--name") + 1], "rs-2026cocc")
+        self.assertEqual(argv[argv.index("--count") + 1], "2")
+        self.assertEqual(argv[argv.index("--gpu") + 1], "NVIDIA RTX PRO 4500 Blackwell")
+        self.assertEqual(h.proc.kw["cwd"], str(h.parallax))
+        self.assertEqual(h.proc.kw["env"]["RUNPOD_SSH_KEY"], "/keys/runpod")
+        self.assertEqual(h.proc.kw["env"]["PYTHONUNBUFFERED"], "1")
+        self.assertTrue(h.proc.kw["start_new_session"])
+
+        h.runner.tick()  # still renting
+        self.assertEqual(len(h.procs), 1)
+        h.swarm([h.pod("pod-a"), h.pod("pod-b")])
+        h.finish(0)
+        self.assertEqual(h.step(), "live")
+        self.assertEqual(h.runner.state["phase"], "running")
+        argv = h.proc.argv
+        for flag in ("--auto-import", "--terminate-when-done"):
+            self.assertIn(flag, argv)
+        self.assertEqual(argv[argv.index("--event") + 1], "2026cocc")
+        self.assertEqual(argv[argv.index("--hours") + 1], "8")
+
+        block = h.runner.block()
+        self.assertEqual(block["state"], "running")
+        self.assertEqual(block["step"], "live")
+        self.assertEqual(block["controlId"], "runner-home-server")
+        self.assertEqual([p["id"] for p in block["pods"]], ["pod-a", "pod-b"])
+        self.assertEqual(block["cost"], 1.78)
+        self.assertEqual(block["limits"]["maxPods"], 3)
+        self.assertIn("live starting", block["log"])  # colours stripped
+        self.assertNotIn("", block["log"])
+        log = (h.state_dir / "logs" / "rs-2026cocc.log").read_text()
+        self.assertIn("swarm up --name rs-2026cocc", log)
+
+    def test_stop_pulls_then_terminates_and_reports_the_cost(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([h.pod("pod-a")])
+        h.finish(0)
+        h.command("stop", cid="c2")
+        self.assertEqual(h.signals, [signal.SIGINT])
+        self.assertEqual(h.runner.state["phase"], "stopping")
+        self.assertIn("Coach", h.runner.state["message"])
+        h.finish(130)
+        self.assertEqual(h.step(), "pull")
+        h.finish(0)
+        self.assertEqual(h.step(), "terminate")
+        self.assertEqual(h.proc.sent, "terminate swarm rs-2026cocc\n")
+        h.swarm([h.pod("pod-a", status="terminated", terminated_at=h.now)])
+        h.finish(0)
+        self.assertEqual(h.runner.state["phase"], "idle")
+        self.assertIn("$0.89", h.runner.state["message"])
+        self.assertEqual(len(h.procs), 4)
+
+    def test_a_refused_terminate_is_forced(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([h.pod("pod-a")])
+        h.finish(0)
+        h.command("stop", cid="c2")
+        h.finish(130)
+        h.finish(0)  # pull
+        h.finish(1)  # terminate refused: a job was still running
+        self.assertEqual(h.step(), "terminate")
+        self.assertIn("--force", h.proc.argv)
+        h.swarm([h.pod("pod-a", status="terminated", terminated_at=h.now)])
+        h.finish(0)
+        self.assertEqual(h.runner.state["phase"], "idle")
+
+    def test_the_default_gpu_leaves_the_choice_to_parallax(self):
+        h = Harness(self, gpus=[])
+        self.assertEqual(h.runner.block()["limits"]["gpus"], ["default"])
+        h.command("start", event="2026cocc", count=1, hours=4)
+        self.assertNotIn("--gpu", h.proc.argv)
+        self.assertIsNone(h.runner.state["gpu"])
+        h = Harness(self, gpus=["default", "NVIDIA GeForce RTX 5090"])
+        h.command("start", event="2026cocc", gpu="NVIDIA GeForce RTX 5090", count=1, hours=4)
+        self.assertEqual(h.proc.argv[h.proc.argv.index("--gpu") + 1], "NVIDIA GeForce RTX 5090")
+
+    def test_stop_while_renting_skips_the_pull(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=2, hours=4)
+        h.command("stop", cid="c2")
+        h.swarm([h.pod("pod-a", status="bootstrapping")])
+        h.finish(130)
+        self.assertEqual(h.step(), "terminate")
+
+    def test_no_gpu_coming_up_cleans_up_and_says_why(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([h.pod("pod-a", status="setup_failed")])
+        h.proc.stdout = []
+        h.runner.tail.append("no RTX 5090 available in any data center")
+        h.finish(1)
+        self.assertEqual(h.step(), "terminate")
+        h.swarm([h.pod("pod-a", status="terminated", terminated_at=h.now)])
+        h.finish(0)
+        self.assertEqual(h.runner.state["phase"], "error")
+        self.assertIn("No GPU came up", h.runner.state["message"])
+        self.assertIn("no RTX 5090 available", h.runner.state["message"])
+
+    def test_nothing_rented_means_nothing_to_terminate(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.finish(1)  # up failed before creating a pod
+        self.assertEqual(len(h.procs), 1)
+        self.assertEqual(h.runner.state["phase"], "error")
+
+    def test_live_mode_ending_on_its_own_finishes_the_run(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([h.pod("pod-a")])
+        h.finish(0)
+        h.swarm([h.pod("pod-a", status="terminated", terminated_at=h.now)])
+        h.finish(0)  # live drained, pulled and terminated by itself
+        self.assertEqual(len(h.procs), 2)
+        self.assertEqual(h.runner.state["phase"], "idle")
+        self.assertIn("Finished 2026cocc", h.runner.state["message"])
+
+    def test_a_failed_event_load_rents_nothing(self):
+        h = Harness(self)
+        h.load_status = 500
+        h.command("start", event="2026cocc", count=1, hours=4)
+        self.assertEqual(h.procs, [])
+        self.assertEqual(h.runner.state["phase"], "error")
+        self.assertIn("TBA_API_KEY", h.runner.state["message"])
+        self.assertIn("Nothing was rented", h.runner.state["message"])
+
+    def test_refuses_starts_outside_its_limits(self):
+        h = Harness(self)
+        cases = [
+            (dict(event="cocc", count=1, hours=4), "isn't an event key"),
+            (dict(event="2026cocc", count=4, hours=4), "1 to 3 GPUs"),
+            (dict(event="2026cocc", count=1, hours=11), "at most 10 hours"),
+            (dict(event="2026cocc", count=1, hours=4, gpu="NVIDIA H100 80GB HBM3"), "only rents"),
+            (dict(event="2026cocc", count="lots", hours=4), "must be numbers"),
+        ]
+        for i, (fields, why) in enumerate(cases):
+            h.command("start", cid=f"c{i}", **fields)
+            self.assertIn(why, h.runner.state["message"])
+        self.assertEqual(h.procs, [])
+        self.assertEqual(h.runner.state["phase"], "idle")
+
+    def test_a_command_runs_once_and_a_stale_start_not_at_all(self):
+        h = Harness(self)
+        h.db.put({"_id": "runner-home-server", "command": {"id": "old", "action": "start", "event": "2026cocc",
+                                                            "requestedAt": int((h.now - 3600) * 1000)}})
+        h.runner.tick()
+        self.assertEqual(h.procs, [])
+        self.assertIn("while the runner was off", h.runner.state["message"])
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.runner.tick()
+        h.runner.tick()
+        self.assertEqual(len(h.procs), 1)
+        h.command("start", cid="c9", event="2026casj", count=1, hours=4)
+        self.assertIn("Already working on 2026cocc", h.runner.state["message"])
+
+    def test_picks_the_run_up_again_after_a_restart(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([h.pod("pod-a")])
+        h.finish(0)
+        h.runner.shutdown(wait_s=0)
+        self.assertEqual(h.signals[0], signal.SIGINT)
+        h.runner = h.make()
+        h.runner.tick()
+        self.assertEqual(h.step(), "live")
+        self.assertEqual(len(h.procs), 3)
+        self.assertIn("after a restart", h.runner.state["message"])
+
+    def test_the_watchdog_stops_a_run_that_overstays(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=2)
+        h.swarm([h.pod("pod-a")])
+        h.finish(0)
+        h.now += 3 * 3600
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "running")
+        h.now += 2 * 3600
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "stopping")
+        self.assertIn("time limit", h.runner.state["message"])
+
+    def test_reloads_the_event_if_the_local_app_forgot_it(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=2)
+        h.swarm([h.pod("pod-a")])
+        h.finish(0)
+        h.app_event = None
+        h.now += 120
+        h.runner.tick()
+        self.assertEqual(h.app_event, "2026cocc")
+
+
+class Reporting(unittest.TestCase):
+    RUN = {"event": "2026cocc", "current": {"pod-a": "2026cocc_qm7", "pod-b": None}, "items": {
+        "2026cocc_qm5": {"match_key": "2026cocc_qm5", "pod": "pod-a", "status": "done", "launched_at": 1000,
+                         "finished_at": 1400, "wall_final_s": 380},
+        "2026cocc_qm6": {"match_key": "2026cocc_qm6", "pod": "pod-b", "status": "done", "launched_at": 1000,
+                         "finished_at": 1420},
+        "2026cocc_qm7": {"match_key": "2026cocc_qm7", "pod": "pod-a", "status": "running", "launched_at": 1500,
+                         "progress": 42, "job_id": "j7"},
+        "2026cocc_qm8": {"match_key": "2026cocc_qm8", "pod": "pod-a", "status": "failed"},
+    }}
+
+    def test_each_rented_gpu_is_a_machine_until_it_is_terminated(self):
+        h = Harness(self)
+        h.db.put({"_id": "gpu-home-server-2", "type": "gpu", "source": "resonance-agent"})  # someone else's box
+        h.db.put({"_id": "gpu-home-server-old", "type": "gpu", "source": "resonance-runner", "rentedBy": "home-server"})
+        h.command("start", event="2026cocc", count=2, hours=4)
+        h.swarm([h.pod("pod-a"), h.pod("pod-b", ssh_host=None, status="bootstrapping")], self.RUN)
+        h.runner.report_pods()
+        a = h.db.docs["gpu-home-server-pod-a"]
+        self.assertEqual(a["provider"], "runpod")
+        self.assertEqual(a["role"], "rented")
+        self.assertEqual(a["costPerHour"], 0.89)
+        self.assertEqual(a["name"], "RTX 5090 · pod-a")
+        self.assertEqual(a["gpus"][0]["util"], 87)
+        self.assertEqual(len(a["history"]), 1)
+        self.assertEqual(a["parallax"]["job"]["match"], "2026cocc_qm7")
+        self.assertEqual(a["parallax"]["job"]["progress"], 0.42)
+        self.assertEqual(a["parallax"]["analysed"], 1)
+        self.assertEqual(a["parallax"]["failed"], 1)
+        self.assertEqual(a["parallax"]["avgMatchS"], 380)
+        self.assertEqual(a["parallax"]["recent"][0]["match"], "2026cocc_qm5")
+        ssh = h.ssh_calls[0]
+        self.assertIn("root@1.2.3.4", ssh)
+        self.assertEqual(ssh[ssh.index("-p") + 1], "22001")
+        self.assertEqual(ssh[ssh.index("-i") + 1], "/keys/runpod")
+        self.assertIn("BatchMode=yes", ssh)
+        b = h.db.docs["gpu-home-server-pod-b"]
+        self.assertEqual(b["gpus"], [])
+        self.assertIn("no SSH address", b["gpuError"])
+        self.assertEqual(b["parallax"]["avgMatchS"], 420)
+        self.assertTrue(b["parallax"]["reachable"])
+        self.assertEqual(b["podStatus"], "bootstrapping")
+        self.assertEqual(h.db.deleted, ["gpu-home-server-old"])
+
+        h.swarm([h.pod("pod-a", status="terminated", terminated_at=h.now), h.pod("pod-b")], self.RUN)
+        h.runner.report_pods()
+        self.assertNotIn("gpu-home-server-pod-a", h.db.docs)
+        self.assertIn("gpu-home-server-pod-b", h.db.docs)
+        self.assertIn("gpu-home-server-2", h.db.docs)
+
+    def test_pods_of_an_earlier_day_are_not_counted(self):
+        h = Harness(self)
+        old = h.pod("pod-old", status="terminated", created_at=h.now - 90000, terminated_at=h.now - 80000)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([old, h.pod("pod-a", created_at=h.now)])
+        h.now += 1800
+        self.assertEqual([p["id"] for p in h.runner.block()["pods"]], ["pod-a"])
+        self.assertEqual(h.runner.block()["cost"], 0.45)
+
+    def test_coordinator_status_carries_the_runner_block(self):
+        h = Harness(self)
+        agent = ra.Agent(h.db, None, ra.Machine(has_gpu=False), "Home server", None, 15, log=lambda m: None,
+                         clock=lambda: h.now, role="coordinator")
+        agent.extras["runner"] = h.runner.block
+        doc, _ = agent.heartbeat()
+        self.assertEqual(doc["_id"], "gpu-home-server")
+        self.assertEqual(doc["role"], "coordinator")
+        self.assertEqual(doc["gpus"], [])
+        self.assertIsNone(doc["gpuError"])
+        self.assertEqual(doc["runner"]["state"], "idle")
+        self.assertEqual(doc["runner"]["limits"]["gpus"][0], "NVIDIA GeForce RTX 5090")
+
+    def test_member_cost_stops_at_termination(self):
+        m = {"cost_per_hr": 2.0, "created_at": 0, "terminated_at": 1800}
+        self.assertEqual(pr.member_cost(m, 99999), 1.0)
+        self.assertEqual(pr.member_cost({"cost_per_hr": 2.0, "created_at": 0}, 3600), 2.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

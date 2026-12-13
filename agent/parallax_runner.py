@@ -1,0 +1,705 @@
+#!/usr/bin/env python3
+"""Resonance Parallax runner: rents RunPod GPUs for an event, started and stopped from the dashboard.
+
+Runs on an always-on Linux machine next to a Parallax checkout
+(https://github.com/Paradox2102/frc-vision-scorer). That machine needs no GPU:
+Parallax's own swarm tooling rents the GPUs on RunPod, and this machine
+follows the event on The Blue Alliance, downloads each match video (YouTube
+blocks datacenter IPs, so downloads happen here), hands it to an idle GPU and
+imports the results into its local Parallax app. On top of that the runner:
+
+- takes Start / Stop from the dashboard's GPU page (document `runner-<name>`;
+  on the hosted site only team admins can write it),
+- reports itself (`gpu-<name>`, role "coordinator"): the run's state, the
+  rented GPUs and what they cost so far, and the last lines of Parallax's log,
+- reports each rented GPU as its own machine (`gpu-<name>-<pod>`): nvidia-smi
+  over SSH plus the match it's working on, and
+- copies Parallax's results to the team board, like resonance_agent.py.
+
+    python3 parallax_runner.py --parallax-dir ~/parallax/frc-vision-scorer \\
+        --name "Home server" --max-pods 2 --max-hours 10
+
+Writes with RESONANCE_AGENT_KEY (or --key) on the hosted site, or --couch/--db
+on a self-hosted server. Parallax's .env must hold RUNPOD_API, TBA_API_KEY,
+HF_TOKEN and JEV_TYPESAFE_API_TOKEN. Standard library only; resonance_agent.py
+must sit next to this file. See agent/README.md ("Runner").
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import resonance_agent as ra  # noqa: E402
+
+#: The GPU choice that leaves it to Parallax: its list of 48 GB cards (A40, RTX A6000, L40S,
+#: RTX 6000 Ada), whichever RunPod has. Its swarm is tuned for those; 32 GB cards work but
+#: get Parallax's smallest memory profile.
+DEFAULT_GPU = "default"
+#: TBA event keys: a year and a short code.
+EVENT_RE = re.compile(r"^20\d\d[a-z0-9]{2,16}$")
+#: How often the control document is checked (status docs go out every --interval).
+TICK_S = 5.0
+#: How long Stop waits for a Parallax command to exit after Ctrl-C before killing it.
+GRACE_S = 180.0
+#: Live mode stops polling after --hours and then drains; past this much extra, Stop anyway.
+WATCHDOG_EXTRA_S = 2 * 3600
+#: Pod states that bill (or may: "lost" means SSH stopped answering), as Parallax counts them.
+BILLING = ("created", "ssh_wait", "pushing", "secrets", "bootstrapping", "ready", "setup_failed", "lost")
+#: A Start older than this (the runner was off) is ignored rather than acted on late; Stop always counts.
+COMMAND_TTL_S = 15 * 60
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
+ACTIVE = ("starting", "running", "stopping", "finishing")
+
+
+def swarm_name(event: str) -> str:
+    """Parallax swarm names allow letters, digits, - and _."""
+    return f"rs-{event}"
+
+
+def short_gpu(name: Optional[str]) -> str:
+    if not name:
+        return "GPU"
+    return re.sub(r"^NVIDIA (GeForce )?", "", name)
+
+
+def _ms(seconds: Any) -> Optional[int]:
+    v = ra._num(seconds)
+    return int(v * 1000) if v else None
+
+
+def member_cost(m: Dict[str, Any], now: float) -> float:
+    """GPU dollars since the pod was created (until terminated), as Parallax counts them."""
+    rate = float(m.get("cost_per_hr") or 0)
+    t0 = now if m.get("created_at") is None else m["created_at"]
+    t1 = now if m.get("terminated_at") is None else m["terminated_at"]
+    return max(0.0, float(t1) - float(t0)) / 3600 * rate
+
+
+def pod_parallax(pod_id: str, member: Dict[str, Any], swarm: Dict[str, Any]) -> Dict[str, Any]:
+    """The `parallax` block of a rented GPU's status, from the swarm's run state."""
+    run = swarm.get("run") or {}
+    items = run.get("items") or {}
+    mine = [it for it in items.values() if isinstance(it, dict) and it.get("pod") == pod_id]
+    done = sorted((it for it in mine if it.get("status") == "done"), key=lambda it: it.get("finished_at") or 0)
+    cur_key = (run.get("current") or {}).get(pod_id)
+    cur = items.get(cur_key) if cur_key else None
+
+    def wall(it: Dict[str, Any]) -> Optional[float]:
+        w = ra._num(it.get("wall_final_s"))
+        if not w and it.get("finished_at") and it.get("launched_at"):
+            w = float(it["finished_at"]) - float(it["launched_at"])
+        return w if w and w > 0 else None
+
+    walls = [w for w in (wall(it) for it in done) if w]
+    return {
+        "url": f"runpod:{pod_id}",
+        # Setting up isn't a fault; the GPU page says "Setting up" from podStatus.
+        "reachable": member.get("status") not in ("lost", "setup_failed"),
+        "error": (member.get("error") or f"RunPod says {member.get('status')}") if member.get("status") in ("lost", "setup_failed") else None,
+        "event": run.get("event"),
+        "eventName": None,
+        "job": {
+            "id": cur.get("job_id"),
+            "status": "running",
+            "match": cur.get("match_key"),
+            "progress": ra.normalize_progress(cur.get("progress")),
+            "message": None,
+            "startedAt": _ms(cur.get("launched_at") or cur.get("assigned_at")),
+            "jevUsd": None,
+        } if isinstance(cur, dict) else None,
+        "analysed": len(done),
+        "failed": sum(1 for it in mine if it.get("status") in ("failed", "dead")),
+        "scheduled": None,
+        "avgMatchS": round(sum(walls[-10:]) / len(walls[-10:]), 1) if walls else None,
+        "lastDoneAt": _ms(done[-1].get("finished_at")) if done else None,
+        "recent": [{"match": it.get("match_key"), "status": "done", "seconds": ra._round(wall(it), 0),
+                    "at": _ms(it.get("finished_at"))} for it in done[-8:]][::-1],
+        "teams": [],
+    }
+
+
+class Step:
+    """One Parallax CLI command running in the background, its output kept in a log file."""
+
+    def __init__(self, name: str, argv: List[str], cwd: Path, env: Dict[str, str], log_path: Path,
+                 tail: Deque[str], stdin_text: Optional[str] = None,
+                 popen: Callable[..., Any] = subprocess.Popen, killpg: Callable[[int, int], None] = os.killpg):
+        self.name, self.argv, self.tail, self.killpg = name, argv, tail, killpg
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        self.log = open(log_path, "a", encoding="utf-8")
+        self.log.write(f"\n=== {datetime.now().isoformat(timespec='seconds')} {' '.join(argv)}\n")
+        self.log.flush()
+        self.proc = popen(argv, cwd=str(cwd), env=env,
+                          stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                          start_new_session=True)
+        if stdin_text is not None and self.proc.stdin:
+            try:
+                self.proc.stdin.write(stdin_text)
+                self.proc.stdin.close()
+            except OSError:
+                pass
+        self.interrupted_at: Optional[float] = None
+        self.thread = threading.Thread(target=self._pump, daemon=True)
+        self.thread.start()
+
+    def _pump(self) -> None:
+        try:
+            for line in self.proc.stdout or []:
+                clean = ANSI.sub("", line).rstrip()
+                self.log.write(clean + "\n")
+                self.log.flush()
+                if clean.strip():
+                    self.tail.append(clean[:240])
+        finally:
+            self.log.close()
+
+    def poll(self) -> Optional[int]:
+        code = self.proc.poll()
+        if code is not None:
+            self.thread.join(timeout=5)
+        return code
+
+    def signal(self, sig: int) -> None:
+        try:
+            self.killpg(self.proc.pid, sig)
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
+
+
+class Runner:
+    """Starts and stops a Parallax swarm on command, and reports it."""
+
+    def __init__(self, db: ra.Database, name: str, parallax_dir: Path, *, gpus: List[str], max_pods: int,
+                 max_hours: float, cloud: Optional[str] = None, app_url: str = "http://127.0.0.1:8004",
+                 ssh_key: Optional[Path] = None, state_dir: Path, interval: float = 15.0,
+                 log: Callable[[str], None] = print, clock: Callable[[], float] = time.time,
+                 popen: Callable[..., Any] = subprocess.Popen, killpg: Callable[[int, int], None] = os.killpg,
+                 request: Callable[..., Tuple[int, Any]] = ra.http,
+                 ssh_run: Optional[Callable[[List[str]], Tuple[int, str, str]]] = None):
+        self.db, self.name, self.dir = db, name, Path(parallax_dir)
+        self.slug = ra.slug(name)
+        self.control_id = f"runner-{self.slug}"
+        self.gpus, self.max_pods, self.max_hours, self.cloud = list(gpus) or [DEFAULT_GPU], max_pods, max_hours, cloud
+        self.app_url = app_url.rstrip("/")
+        self.ssh_key = ssh_key
+        self.state_dir = Path(state_dir)
+        self.state_path = self.state_dir / f"{self.slug}.json"
+        self.interval = interval
+        self.log, self.clock, self.popen, self.killpg, self.request = log, clock, popen, killpg, request
+        self.ssh_run = ssh_run or self._ssh_run
+        self.tail: Deque[str] = deque(maxlen=40)
+        self.step: Optional[Step] = None
+        self.state: Dict[str, Any] = self._load_state()
+        self.pod_history: Dict[str, List[List[Any]]] = {}
+        self.pod_docs: set = set()
+        self.cleaned = False
+        self.event_checked = 0.0
+        # Back after a restart in the middle of a run: re-run the step that was going
+        # (Parallax's swarm commands resume and re-attach).
+        if self.state.get("phase") in ACTIVE and self.state.get("current"):
+            self.state["next"] = self.state["current"]
+            self.state["message"] = f"Picked up again after a restart ({self.state['current']})."
+
+    # -- state -------------------------------------------------------------
+    def _load_state(self) -> Dict[str, Any]:
+        try:
+            data = json.loads(self.state_path.read_text())
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+        return {"phase": "idle"}
+
+    def _save(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.state, indent=1))
+        tmp.replace(self.state_path)
+
+    def _note(self, message: str) -> None:
+        self.state["message"] = message
+        self.log(message)
+
+    # -- commands ------------------------------------------------------------
+    def tick(self) -> None:
+        self._check_command()
+        self._advance()
+
+    def _check_command(self) -> None:
+        try:
+            doc = self.db.get(self.control_id)
+        except ra.HttpError as e:
+            self.log(f"couldn't read {self.control_id}: {e}")
+            return
+        cmd = (doc or {}).get("command")
+        if not isinstance(cmd, dict) or not cmd.get("id") or cmd.get("id") == self.state.get("handled"):
+            return
+        self.state["handled"] = cmd["id"]
+        by = str(cmd.get("requestedBy") or (doc or {}).get("requestedBy") or "someone")
+        at = ra._num(cmd.get("requestedAt"))
+        if cmd.get("action") == "start" and at and self.clock() - at / 1000 > COMMAND_TTL_S:
+            self._note(f"Ignored a Start from {by} that was sent while the runner was off. Start again.")
+            self._save()
+            return
+        action = cmd.get("action")
+        if action == "start":
+            self._start(cmd, by)
+        elif action == "stop":
+            self.stop(f"Stopped by {by}.")
+        else:
+            self._note(f"Ignored an unknown command ({action!r}).")
+        self._save()
+
+    def _start(self, cmd: Dict[str, Any], by: str) -> None:
+        if self.state.get("phase") in ACTIVE:
+            self._note(f"Already working on {self.state.get('event')}. Stop it before starting another event.")
+            return
+        event = str(cmd.get("event") or "").strip().lower()
+        if not EVENT_RE.match(event):
+            self._note(f"{event or 'That'} isn't an event key. It looks like 2026cocc.")
+            return
+        try:
+            count = int(cmd.get("count") or 1)
+            hours = float(cmd.get("hours") or self.max_hours)
+        except (TypeError, ValueError):
+            self._note("The number of GPUs and hours must be numbers.")
+            return
+        if not 1 <= count <= self.max_pods:
+            self._note(f"This runner rents 1 to {self.max_pods} GPUs at a time.")
+            return
+        if not 0 < hours <= self.max_hours:
+            self._note(f"This runner runs at most {self.max_hours:g} hours at a time.")
+            return
+        gpu = str(cmd.get("gpu") or self.gpus[0])
+        if gpu not in self.gpus:
+            self._note(f"This runner only rents {', '.join(self.gpus)}.")
+            return
+        self.tail.clear()
+        self.state.update({
+            "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
+            "swarm": swarm_name(event), "startedAt": int(self.clock() * 1000), "endedAt": None,
+            "next": "load", "current": None, "failed": None, "message": f"Started by {by}.",
+        })
+        self.log(f"start {event}: {count} x {gpu} GPU for up to {hours:g} h ({by})")
+
+    def stop(self, why: str) -> None:
+        phase = self.state.get("phase")
+        if phase not in ACTIVE:
+            self._note("Nothing is running.")
+            return
+        if phase in ("stopping", "finishing"):
+            self._note("Already stopping.")
+            return
+        was = self.step.name if self.step else self.state.get("next")
+        self.state["phase"] = "stopping"
+        self.state["message"] = why
+        self.log(why)
+        # Nothing ran on the GPUs before live mode, so there's nothing to pull.
+        self.state["next"] = "pull" if was == "live" else "terminate"
+        if self.step:
+            self.step.interrupted_at = self.clock()
+            self.step.signal(signal.SIGINT)
+
+    # -- steps ---------------------------------------------------------------
+    def _rp(self, *args: str) -> List[str]:
+        py = self.dir / ".venv" / "bin" / "python"
+        return [str(py if py.exists() else sys.executable), "deploy/runpod/runpod_cli.py", *args]
+
+    def _env(self) -> Dict[str, str]:
+        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        if self.ssh_key:
+            env["RUNPOD_SSH_KEY"] = str(self.ssh_key)
+        return env
+
+    def _spawn(self, name: str, argv: List[str], stdin_text: Optional[str] = None) -> None:
+        self.state["current"] = name
+        self.state["next"] = None
+        log_path = self.state_dir / "logs" / f"{self.state.get('swarm') or 'runner'}.log"
+        try:
+            self.step = Step(name, argv, self.dir, self._env(), log_path, self.tail, stdin_text, self.popen, self.killpg)
+        except OSError as e:
+            self.state.update(phase="error", current=None, endedAt=int(self.clock() * 1000))
+            self._note(f"Couldn't run Parallax's {name} step: {e}")
+
+    def _advance(self) -> None:
+        if self.step:
+            code = self.step.poll()
+            if code is None:
+                self._watchdog()
+                if self.state.get("phase") == "running":
+                    self._ensure_event()
+                return
+            name = self.step.name
+            self.step = None
+            self.state["current"] = None
+            self._finished(name, code)
+            self._save()
+        if not self.state.get("next"):
+            return
+        for _ in range(4):  # steps that finish at once (loading the event, nothing to terminate) chain on
+            nxt = self.state.get("next")
+            if not nxt or self.step:
+                break
+            self._begin(nxt)
+        self._save()
+
+    def _watchdog(self) -> None:
+        now = self.clock()
+        if self.step and self.step.interrupted_at and now - self.step.interrupted_at > GRACE_S:
+            self.log(f"{self.step.name} didn't exit after Ctrl-C; killing it")
+            self.step.signal(signal.SIGKILL)
+            self.step.interrupted_at = now
+        started = (self.state.get("startedAt") or 0) / 1000
+        limit = float(self.state.get("hours") or self.max_hours) * 3600 + WATCHDOG_EXTRA_S
+        if self.state.get("phase") == "running" and started and now - started > limit:
+            self.stop("Stopped: past the run's time limit.")
+
+    def _begin(self, name: str) -> None:
+        s = self.state
+        swarm = s.get("swarm") or ""
+        if name == "load":
+            if self._load_event():
+                s["next"] = "up"
+            return
+        if name == "up":
+            args = ["swarm", "up", "--name", swarm, "--count", str(s.get("count") or 1),
+                    "--yes", "--secrets-from-env", "--no-judge"]
+            if s.get("gpu"):
+                args += ["--gpu", s["gpu"]]
+            if self.cloud:
+                args += ["--cloud", self.cloud]
+            self._spawn("up", self._rp(*args))
+        elif name == "live":
+            s["phase"] = "running"
+            self._spawn("live", self._rp("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
+                                         "--auto-import", "--hours", f"{float(s.get('hours') or self.max_hours):g}",
+                                         "--terminate-when-done"))
+        elif name == "pull":
+            self._spawn("pull", self._rp("swarm", "pull", "--name", swarm))
+        elif name in ("terminate", "terminate-force"):
+            if not self._billing_members():
+                self._done()
+                return
+            args = ["swarm", "terminate", "--name", swarm] + (["--force"] if name == "terminate-force" else [])
+            self._spawn(name, self._rp(*args), stdin_text=f"terminate swarm {swarm}\n")
+        else:
+            self._note(f"Unknown step {name}.")
+            s["next"] = None
+
+    def _finished(self, name: str, code: int) -> None:
+        s = self.state
+        last = self.tail[-1] if self.tail else ""
+        if name == "up":
+            ready = [m for m in self._members() if m.get("status") == "ready"]
+            if s.get("phase") == "stopping":
+                return  # stop() already chose the next step
+            if ready:
+                s["next"] = "live"
+                if len(ready) < int(s.get("count") or 1):
+                    self._note(f"Only {len(ready)} of {s.get('count')} GPUs came up; carrying on with {len(ready)}.")
+            else:
+                s["phase"] = "stopping"
+                s["failed"] = f"No GPU came up. {last}".strip()
+                s["next"] = "terminate"
+                self._note(s["failed"])
+        elif name == "live":
+            if s.get("phase") == "stopping":
+                return
+            # Live mode ended on its own (--hours reached, then drained): it pulls and
+            # terminates the GPUs itself; terminate whatever might be left.
+            s["phase"] = "finishing"
+            s["next"] = "terminate"
+            if code:
+                s["failed"] = f"Parallax's live mode exited (code {code}). {last}".strip()
+        elif name == "pull":
+            s["next"] = "terminate"
+        elif name == "terminate":
+            s["next"] = "terminate-force" if code and self._billing_members() else None
+            if not s["next"]:
+                self._done()
+        elif name == "terminate-force":
+            if self._billing_members():
+                s["failed"] = "Some GPUs may still be running. Check RunPod's console."
+            self._done()
+
+    def _done(self) -> None:
+        s = self.state
+        cost = sum(member_cost(m, self.clock()) for m in self._members())
+        s["cost"] = round(cost, 2)
+        s["endedAt"] = int(self.clock() * 1000)
+        s["next"] = None
+        s["current"] = None
+        if s.get("failed"):
+            s["phase"] = "error"
+            s["message"] = f"{s['failed']} GPU time so far: about ${cost:.2f}."
+        else:
+            s["phase"] = "idle"
+            s["message"] = f"Finished {s.get('event')}. GPU time: about ${cost:.2f}."
+        self.log(s["message"])
+
+    def _load_event(self) -> bool:
+        """The local app has to know the event: the live mode imports into it, and the results come from it."""
+        event = self.state.get("event")
+        try:
+            status, res = self.request("POST", f"{self.app_url}/api/event/load", {"event_key": event}, None, 120)
+        except ra.HttpError as e:
+            status, res = 0, {"error": str(e)}
+        if status == 200:
+            self.event_checked = self.clock()
+            return True
+        why = (res or {}).get("error") if isinstance(res, dict) else None
+        self.state.update(phase="error", next=None, endedAt=int(self.clock() * 1000))
+        self._note(f"Parallax on this machine couldn't load {event}: {why or f'HTTP {status}'}. Nothing was rented.")
+        return False
+
+    def _ensure_event(self) -> None:
+        """If the local app restarted, load the event again."""
+        if self.clock() - self.event_checked < 60:
+            return
+        self.event_checked = self.clock()
+        try:
+            status, res = self.request("GET", f"{self.app_url}/api/status", None, None, 10)
+        except ra.HttpError:
+            return
+        if status == 200 and isinstance(res, dict) and res.get("event_key") != self.state.get("event"):
+            self.log(f"Parallax here forgot the event; loading {self.state.get('event')} again")
+            try:
+                self.request("POST", f"{self.app_url}/api/event/load", {"event_key": self.state.get("event")}, None, 120)
+            except ra.HttpError:
+                pass
+
+    def shutdown(self, wait_s: float = 45.0) -> None:
+        """The runner is going away: Ctrl-C whatever Parallax command is running, so a
+        restart can pick it up again (the swarm commands re-attach) without two of
+        them fighting over the swarm. Rented GPUs keep running (and billing)."""
+        step = self.step
+        if not step:
+            return
+        step.signal(signal.SIGINT)
+        deadline = time.time() + wait_s
+        while step.poll() is None and time.time() < deadline:
+            time.sleep(0.5)
+        if step.poll() is None:
+            step.signal(signal.SIGKILL)
+        self.state["next"] = step.name
+        self.state["current"] = step.name
+        self._save()
+
+    # -- reporting -----------------------------------------------------------
+    def swarm(self) -> Dict[str, Any]:
+        name = self.state.get("swarm")
+        if not name:
+            return {}
+        try:
+            data = json.loads((self.dir / "deploy" / "runpod" / ".swarm" / f"{name}.json").read_text())
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _members(self, sw: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        """This run's pods (a swarm is reused when an event runs again the next day)."""
+        since = (self.state.get("startedAt") or 0) / 1000 - 120
+        sw = self.swarm() if sw is None else sw
+        return [m for m in sw.get("members") or [] if isinstance(m, dict) and m.get("pod_id")
+                and (m.get("backend") or "pod") == "pod"
+                and (m.get("status") != "terminated" or float(m.get("terminated_at") or 0) >= since)]
+
+    def _billing_members(self) -> List[Dict[str, Any]]:
+        """Anything `swarm terminate` would still act on (stopped pods keep a billed volume)."""
+        return [m for m in self._members() if m.get("status") != "terminated"]
+
+    def block(self) -> Dict[str, Any]:
+        """The `runner` field of the coordinator's status doc."""
+        s, now = self.state, self.clock()
+        sw = self.swarm() if s.get("swarm") else {}
+        run = sw.get("run") or {}
+        items = run.get("items") or {}
+        pods = []
+        for m in self._members(sw) if sw else []:
+            cur = (run.get("current") or {}).get(m["pod_id"])
+            pods.append({
+                "id": m["pod_id"], "status": m.get("status"),
+                "gpu": m.get("gpu_name") or (m.get("gpu_priority") or [None])[0],
+                "costPerHour": ra._num(m.get("cost_per_hr")), "cost": round(member_cost(m, now), 2),
+                "match": (items.get(cur) or {}).get("match_key") if cur else None,
+                "doc": f"gpu-{self.slug}-{ra.slug(m['pod_id'], 24)}",
+            })
+        return {
+            "id": self.slug, "controlId": self.control_id, "mode": "runpod",
+            "state": s.get("phase", "idle"), "step": self.step.name if self.step else s.get("next"),
+            "event": s.get("event"), "gpu": s.get("gpu"), "count": s.get("count"), "hours": s.get("hours"),
+            "startedAt": s.get("startedAt"), "endedAt": s.get("endedAt"), "handled": s.get("handled"),
+            "message": s.get("message"), "log": list(self.tail)[-10:],
+            "limits": {"gpus": self.gpus, "maxPods": self.max_pods, "maxHours": self.max_hours},
+            "pods": pods, "cost": round(sum(p["cost"] for p in pods), 2),
+        }
+
+    def _ssh_run(self, argv: List[str]) -> Tuple[int, str, str]:
+        try:
+            out = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+            return out.returncode, out.stdout, out.stderr
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return 1, "", str(e)
+
+    def pod_gpus(self, m: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+        if m.get("status") == "lost":
+            return [], "Not answering over SSH; RunPod may have stopped it."
+        if not m.get("ssh_host"):
+            return [], "Starting up: no SSH address yet."
+        argv = ["ssh", "-p", str(m.get("ssh_port") or 22), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no",
+                "-o", "UserKnownHostsFile=/dev/null", "-o", "ConnectTimeout=8", "-o", "LogLevel=ERROR"]
+        if self.ssh_key:
+            argv += ["-i", str(self.ssh_key)]
+        argv += [f"root@{m['ssh_host']}", "nvidia-smi", f"--query-gpu={ra.GPU_QUERY}", "--format=csv,noheader,nounits"]
+        code, out, err = self.ssh_run(argv)
+        gpus = ra.parse_nvidia_smi(out) if code == 0 else []
+        if gpus:
+            return gpus, None
+        return [], (err.strip() or out.strip() or f"ssh exited {code}")[:200]
+
+    def pod_doc(self, m: Dict[str, Any], sw: Dict[str, Any], now: float) -> Dict[str, Any]:
+        pod_id = m["pod_id"]
+        gpus, error = self.pod_gpus(m)
+        history = self.pod_history.setdefault(pod_id, [])
+        if gpus:
+            util = [g["util"] for g in gpus if g["util"] is not None]
+            history.append([int(now), round(sum(util) / len(util)) if util else None,
+                            sum(g["memUsedMb"] or 0 for g in gpus),
+                            max((g["tempC"] for g in gpus if g["tempC"] is not None), default=None),
+                            sum(g["powerW"] or 0 for g in gpus) if any(g["powerW"] is not None for g in gpus) else None,
+                            None])
+        self.pod_history[pod_id] = ra.trim_history(history, now)
+        gpu = m.get("gpu_name") or (gpus[0]["name"] if gpus else None) or (m.get("gpu_priority") or [None])[0]
+        return {
+            "_id": f"gpu-{self.slug}-{ra.slug(pod_id, 24)}",
+            "type": "gpu", "source": "resonance-runner", "agentVersion": ra.VERSION,
+            "name": f"{short_gpu(gpu)} · {pod_id[:8]}", "host": pod_id, "provider": "runpod",
+            "role": "rented", "rentedBy": self.slug,
+            "updatedAt": int(now * 1000), "startedAt": _ms(m.get("created_at")), "intervalS": self.interval,
+            "costPerHour": ra._num(m.get("cost_per_hr")),
+            "gpus": gpus, "gpuError": error, "cpu": None, "memory": None, "disk": None,
+            "parallax": pod_parallax(pod_id, m, sw),
+            "podStatus": m.get("status"),
+            "historyFields": ["t", "gpuUtil", "memUsedMb", "tempC", "powerW", "cpuUtil"],
+            "history": self.pod_history[pod_id],
+        }
+
+    def report_pods(self) -> None:
+        """One status doc per rented GPU; a GPU's doc goes away once it's terminated."""
+        now = self.clock()
+        if not self.cleaned:
+            self.cleaned = True
+            try:
+                old = self.db.by_prefix(f"gpu-{self.slug}-")
+                self.pod_docs |= {k for k, d in old.items() if d.get("source") == "resonance-runner" and d.get("rentedBy") == self.slug}
+            except ra.HttpError as e:
+                self.log(f"couldn't list old GPU docs: {e}")
+        sw = self.swarm()
+        live = [m for m in self._members(sw) if m.get("status") in BILLING] if self.state.get("swarm") else []
+        wanted = set()
+        for m in live:
+            doc = self.pod_doc(m, sw, now)
+            wanted.add(doc["_id"])
+            self.db.put(doc)
+            self.pod_docs.add(doc["_id"])
+        for doc_id in sorted(self.pod_docs - wanted):
+            try:
+                self.db.delete(doc_id)
+                self.pod_docs.discard(doc_id)
+            except ra.HttpError as e:
+                self.log(f"couldn't remove {doc_id}: {e}")
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="Starts and stops RunPod GPUs running Parallax for an event, from the Resonance dashboard.")
+    where = p.add_argument_group("where to write (pick one)")
+    where.add_argument("--key", default=os.environ.get("RESONANCE_AGENT_KEY"), help="agent key from Account → Parallax (hosted site); or set RESONANCE_AGENT_KEY")
+    where.add_argument("--auth-url", default=os.environ.get("RESONANCE_AUTH_URL", ra.DEFAULT_AUTH_URL))
+    where.add_argument("--couch", help="CouchDB URL of a self-hosted server")
+    where.add_argument("--db", default="scouting")
+    where.add_argument("--user")
+    where.add_argument("--password", default=os.environ.get("RESONANCE_COUCH_PASSWORD"))
+    p.add_argument("--parallax-dir", required=True, type=Path, help="the Parallax checkout (with its .venv and .env)")
+    p.add_argument("--name", default=os.environ.get("RESONANCE_AGENT_NAME") or socket.gethostname(), help="runner name on the GPU page")
+    p.add_argument("--gpu", action="append", help="RunPod GPU type the dashboard may pick, e.g. \"NVIDIA GeForce RTX 5090\" (repeatable; the first is "
+                   "preselected). \"default\" leaves it to Parallax: 48 GB cards (A40, RTX A6000, L40S, RTX 6000 Ada). Default: default")
+    p.add_argument("--max-pods", type=int, default=2, help="most GPUs one run may rent (default 2)")
+    p.add_argument("--max-hours", type=float, default=10.0, help="longest run (default 10 hours)")
+    p.add_argument("--cloud", choices=("SECURE", "COMMUNITY"), help="RunPod cloud (default: Parallax's choice)")
+    p.add_argument("--app", default="http://127.0.0.1:8004", help="the local Parallax app (default http://127.0.0.1:8004)")
+    p.add_argument("--ssh-key", type=Path, help="private key Parallax uses for the pods (sets RUNPOD_SSH_KEY)")
+    p.add_argument("--state-dir", type=Path, default=Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "resonance-runner")
+    p.add_argument("--interval", type=float, default=15.0, help="seconds between status updates (default 15)")
+    p.add_argument("--no-results", action="store_true", help="don't copy Parallax results to the team board")
+    p.add_argument("--version", action="version", version=ra.VERSION)
+    args = p.parse_args(argv)
+
+    if bool(args.key) == bool(args.couch):
+        p.error("give either --key (hosted) or --couch (self-hosted)")
+    if not (args.parallax_dir / "deploy" / "runpod" / "runpod_cli.py").exists():
+        p.error(f"{args.parallax_dir} isn't a Parallax checkout (no deploy/runpod/runpod_cli.py)")
+    stamp = lambda m: print(f"{datetime.now().strftime('%H:%M:%S')} {m}", flush=True)  # noqa: E731
+    db = ra.Database(key=args.key, auth_url=args.auth_url, couch=args.couch, db=args.db, user=args.user, password=args.password)
+    interval = max(5.0, args.interval)
+    runner = Runner(db, args.name, args.parallax_dir, gpus=args.gpu or [DEFAULT_GPU],
+                    max_pods=max(1, args.max_pods), max_hours=max(0.5, args.max_hours), cloud=args.cloud,
+                    app_url=args.app, ssh_key=args.ssh_key, state_dir=args.state_dir, interval=interval, log=stamp)
+    agent = ra.Agent(db, ra.Parallax(args.app), ra.Machine(has_gpu=False), args.name, None, interval, log=stamp,
+                     role="coordinator")
+    agent.extras["runner"] = runner.block
+    stamp(f"parallax-runner {ra.VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}; "
+          f"Parallax in {args.parallax_dir}; up to {runner.max_pods} x {', '.join(runner.gpus)} for {runner.max_hours:g} h")
+
+    def on_term(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, on_term)
+    last_beat, failures = 0.0, 0
+    try:
+        while True:
+            started = time.time()
+            try:
+                runner.tick()
+            except ra.HttpError as e:
+                stamp(f"control: {e}")
+            if started - last_beat >= interval:
+                last_beat = started
+                try:
+                    _, raw = agent.heartbeat()
+                    runner.report_pods()
+                    if not args.no_results:
+                        agent.import_results(raw)
+                    if failures:
+                        stamp("connected again")
+                    failures = 0
+                except ra.HttpError as e:
+                    failures += 1
+                    if failures == 1 or failures % 20 == 0:
+                        stamp(f"couldn't update {db.describe()}: {e}")
+            time.sleep(max(0.5, TICK_S - (time.time() - started)))
+    except KeyboardInterrupt:
+        runner.shutdown()
+        if runner.state.get("phase") in ACTIVE:
+            stamp(f"stopped in the middle of {runner.state.get('event')}: rented GPUs keep running (and billing) "
+                  "until the runner is back, which picks the run up again")
+        else:
+            stamp("stopped")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

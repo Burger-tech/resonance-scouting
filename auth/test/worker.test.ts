@@ -233,7 +233,7 @@ describe("agent keys", () => {
     expect(made.status).toBe(201);
     expect(made.data.key).toMatch(/^rsa_[0-9a-f]{16}_[\w-]{16,}$/);
     expect(made.data.agent).toMatchObject({ name: "Vast 5090", lastUsedAt: null });
-    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 1 });
+    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 2 });
     expect(couch.doc("team-2102", "_design/agent-guard")?.validate_doc_update).toContain("resonance-agent");
     // The self-test write is cleaned up.
     expect([...couch.dbs.get("team-2102")!.docs.keys()].filter((id) => id.startsWith("guard-check"))).toEqual([]);
@@ -291,6 +291,70 @@ describe("agent keys", () => {
     const extra = await call("POST", "/teams/2105/agents", { token: t, body: { name: "one more" } });
     expect(extra.status).toBe(409);
     expect(extra.data.error).toBe("too_many_keys");
+  });
+
+  it("lets only admins start and stop a Parallax runner", async () => {
+    const t = await adminOf(2107);
+    const made = await call("POST", "/teams/2107/agents", { token: t, body: { name: "Home server" } });
+    const agent = (await call("POST", "/agent/token", { body: { key: made.data.key } })).data.accessToken as string;
+    const put = (token: string, id: string, doc: Record<string, unknown>) =>
+      fetch(`${couch.url}/team-2107/${id}`, { method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(doc) });
+    const command = (token: string, body: unknown, runner = "home-server") =>
+      call("POST", `/teams/2107/runners/${runner}/command`, { token, body });
+
+    // Nobody has reported in under that name yet.
+    expect((await command(t, { action: "stop" })).status).toBe(404);
+    expect((await put(agent, "gpu-home-server", { type: "gpu", role: "coordinator", runner: { state: "idle" } })).status).toBe(201);
+
+    const start = await command(t, { action: "start", event: " 2026COCC ", gpu: "NVIDIA GeForce RTX 5090", count: 2, hours: 9 });
+    expect(start.status).toBe(202);
+    const doc = couch.doc<{ command: Record<string, unknown> }>("team-2107", "runner-home-server");
+    expect(doc?.command).toMatchObject({ action: "start", event: "2026cocc", gpu: "NVIDIA GeForce RTX 5090", count: 2, hours: 9, requestedBy: "Ada" });
+    expect(typeof doc?.command.requestedAt).toBe("number");
+    const stop = await command(t, { action: "stop" });
+    expect(stop.status).toBe(202);
+    const after = couch.doc<{ command: Record<string, unknown> }>("team-2107", "runner-home-server");
+    expect(after?.command).toMatchObject({ action: "stop" });
+    expect(after?.command.id).not.toBe(doc?.command.id);
+
+    for (const [body, error] of [
+      [{ action: "start", event: "cocc" }, "bad_event"],
+      [{ action: "start", event: "2026cocc", count: 9 }, "bad_request"],
+      [{ action: "start", event: "2026cocc", count: 1.5 }, "bad_request"],
+      [{ action: "start", event: "2026cocc", hours: 48 }, "bad_request"],
+      [{ action: "reboot" }, "bad_request"],
+    ] as const) {
+      const res = await command(t, body);
+      expect(res.status).toBe(400);
+      expect(res.data.error).toBe(error);
+    }
+    expect((await command(t, { action: "stop" }, "Home_Server")).status).toBe(400);
+
+    // Members, agent keys and other teams can't, through the API or straight to the database.
+    const bob = await signUp("Bob", "bob-2107@example.com");
+    await call("POST", "/teams/2107/requests", { token: bob.accessToken, body: {} });
+    await call("POST", `/teams/2107/requests/${bob.me.user.id}/approve`, { token: t, body: {} });
+    const bobToken = (await call("POST", "/token", { body: { refreshToken: bob.refreshToken } })).data.accessToken as string;
+    expect((await command(bobToken, { action: "stop" })).status).toBe(403);
+    const other = await adminOf(2108);
+    expect((await command(other, { action: "stop" })).status).toBe(403);
+    const forged = { type: "runner", command: { id: "x", action: "start", event: "2026cocc", count: 8, hours: 24 } };
+    const byMember = await put(bobToken, "runner-home-server", forged);
+    expect(byMember.status).toBe(403);
+    expect(((await byMember.json()) as { reason: string }).reason).toContain("Only team admins");
+    expect((await put(agent, "runner-home-server", forged)).status).toBe(403);
+    expect((await put(agent, "runner-other", forged)).status).toBe(403);
+    // Members still write their own reports.
+    expect((await put(bobToken, "m-1-254-1-abcdef", { type: "match" })).status).toBe(201);
+  });
+
+  it("upgrades an older guard when the agent next signs in", async () => {
+    const t = await adminOf(2109);
+    const made = await call("POST", "/teams/2109/agents", { token: t, body: {} });
+    const guard = couch.doc<Record<string, unknown>>("team-2109", "_design/agent-guard")!;
+    couch.dbs.get("team-2109")!.docs.set("_design/agent-guard", { ...guard, version: 1 } as never);
+    expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(200);
+    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 2 });
   });
 
   it("takes the guard out again if it would block members", async () => {

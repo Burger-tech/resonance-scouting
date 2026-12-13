@@ -1,8 +1,22 @@
-import { useMemo } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { TimeChart, type TimePoint } from "../components/charts";
-import { Card, EmptyStateCard, Meter, PageHeading, PrimaryButton, SectionHeading, Skeleton, StatusPill, Tiles, type TileItem } from "../components/ui";
+import {
+  Card,
+  DangerButton,
+  EmptyStateCard,
+  Field,
+  Meter,
+  PageHeading,
+  PrimaryButton,
+  SectionHeading,
+  SelectField,
+  Skeleton,
+  StatusPill,
+  Tiles,
+  type TileItem,
+} from "../components/ui";
 import { gpuOnline, matchName, sessionCost } from "../lib/teamdocs";
-import type { GpuStatus, ParallaxStatus } from "../lib/types";
+import type { GpuStatus, ParallaxStatus, RunnerCommand, RunnerState, RunnerStatus } from "../lib/types";
 import { useNow } from "../lib/useNow";
 import type { ReportFeed } from "../lib/useReports";
 
@@ -29,15 +43,54 @@ const PROVIDERS: Record<string, string> = {
   local: "Local",
 };
 
+/** Start and Stop for Parallax runners. `blocked` says why this person can't use them (null: they can). */
+export interface RunnerControl {
+  blocked: string | null;
+  /** Sends a command and returns its id (the runner reports the last id it handled). */
+  send: (runner: string, command: RunnerCommand) => Promise<string>;
+}
+
+const EVENT_KEY = /^20\d\d[a-z0-9]{2,16}$/;
+const shortGpu = (name: string | null | undefined) => (name ? name.replace(/^NVIDIA (GeForce )?/, "") : "GPU");
+/** A runner's GPU choice; "default" leaves it to Parallax (48 GB cards, whichever RunPod has). */
+const gpuChoice = (name: string) => (name === "default" ? "48 GB card (Parallax picks)" : shortGpu(name));
+const money = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(2)}`);
+const BILLING = new Set(["created", "ssh_wait", "pushing", "secrets", "bootstrapping", "ready", "setup_failed", "lost"]);
+
+const RUNNER_PILL: Record<RunnerState, { text: string; color: string }> = {
+  idle: { text: "Idle", color: "var(--muted)" },
+  starting: { text: "Renting GPUs", color: "var(--accent)" },
+  running: { text: "Running", color: "var(--success)" },
+  stopping: { text: "Stopping", color: "var(--warning)" },
+  finishing: { text: "Finishing", color: "var(--warning)" },
+  error: { text: "Needs a look", color: "var(--warning)" },
+};
+
 /** GPU machines running Parallax, as reported by the Resonance agent every ~15 s. */
-export function Gpu({ feed, hosted, now: fixedNow }: { feed: ReportFeed; hosted: boolean; /** For tests: a fixed clock. */ now?: number }) {
+export function Gpu({
+  feed,
+  hosted,
+  control,
+  now: fixedNow,
+}: {
+  feed: ReportFeed;
+  hosted: boolean;
+  control?: RunnerControl;
+  /** For tests: a fixed clock. */
+  now?: number;
+}) {
   const ticking = useNow(5_000);
   const now = fixedNow ?? ticking;
+  // Runners first: that's where an event is started and stopped.
   const machines = useMemo(
-    () => [...feed.gpus].sort((a, b) => Number(gpuOnline(b, now)) - Number(gpuOnline(a, now)) || b.updatedAt - a.updatedAt),
+    () =>
+      [...feed.gpus].sort(
+        (a, b) =>
+          Number(!!b.runner) - Number(!!a.runner) || Number(gpuOnline(b, now)) - Number(gpuOnline(a, now)) || b.updatedAt - a.updatedAt,
+      ),
     [feed.gpus, now],
   );
-  const online = machines.filter((g) => gpuOnline(g, now)).length;
+  const online = machines.filter((g) => gpuOnline(g, now) && !g.runner).length;
 
   const heading = (
     <PageHeading
@@ -68,7 +121,8 @@ export function Gpu({ feed, hosted, now: fixedNow }: { feed: ReportFeed; hosted:
           body={
             <>
               Rent a GPU and start Parallax on it, then run the Resonance agent beside it. The agent reports the GPU here and sends Parallax's match results to
-              your team's database. {hosted ? "Make an agent key" : "The command to run is"} in Settings, under Parallax.
+              your team's database. Or run the Parallax runner on an always-on computer, and start and stop RunPod GPUs for an event from this page.{" "}
+              {hosted ? "Make an agent key" : "The command to run is"} in Settings, under Parallax.
             </>
           }
         >
@@ -81,9 +135,9 @@ export function Gpu({ feed, hosted, now: fixedNow }: { feed: ReportFeed; hosted:
   return (
     <div className="page">
       {heading}
-      {machines.map((g) => (
-        <Machine key={g.id} g={g} now={now} />
-      ))}
+      {machines.map((g) =>
+        g.runner ? <RunnerSection key={g.id} g={g} r={g.runner} now={now} control={control} /> : <Machine key={g.id} g={g} now={now} />,
+      )}
     </div>
   );
 }
@@ -154,9 +208,15 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
     },
   ];
 
-  const where = [g.provider ? (PROVIDERS[g.provider] ?? g.provider) : null, g.host, g.agentVersion ? `agent ${g.agentVersion}` : null]
+  const rented = g.role === "rented";
+  const where = [
+    g.provider ? (PROVIDERS[g.provider] ?? g.provider) : null,
+    rented ? (g.rentedBy ? `rented by ${g.rentedBy}` : "rented") : g.host,
+    g.agentVersion ? `agent ${g.agentVersion}` : null,
+  ]
     .filter(Boolean)
     .join(" · ");
+  const settingUp = rented && g.podStatus !== null && g.podStatus !== "ready";
   const endLabel = live ? undefined : clock(end);
 
   return (
@@ -174,7 +234,7 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
       {g.gpuError && (
         <div className="banner" role="status">
           <div className="banner-main">
-            <div className="t-title">Can't read the GPU</div>
+            <div className="t-title">{settingUp ? `Setting up (${g.podStatus?.replace("_", " ")})` : "Can't read the GPU"}</div>
             <div className="t-body-sm c-muted">{g.gpuError}</div>
           </div>
         </div>
@@ -210,7 +270,7 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
               </div>
             ))}
             <div className="kv">
-              <span className="kv-label">Agent running for</span>
+              <span className="kv-label">{rented ? "Rented for" : "Agent running for"}</span>
               <span className="kv-value tabular">{g.startedAt ? duration(end - g.startedAt) : "—"}</span>
             </div>
           </div>
@@ -314,17 +374,273 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
   );
 }
 
-function ParallaxCard({ p, now }: { p: ParallaxStatus | null; now: number }) {
+function RunnerSection({ g, r, now, control }: { g: GpuStatus; r: RunnerStatus; now: number; control?: RunnerControl }) {
+  const live = gpuOnline(g, now);
+  const where = ["Runner · rents GPUs on RunPod", g.host, g.agentVersion ? `agent ${g.agentVersion}` : null].filter(Boolean).join(" · ");
+  return (
+    <section className="stack" style={{ gap: 16 }} aria-label={g.name}>
+      <SectionHeading
+        title={g.name}
+        subtitle={where}
+        action={
+          <StatusPill
+            text={live ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
+            color={live ? "var(--success)" : "var(--muted)"}
+          />
+        }
+      />
+      <div className="grid-2">
+        <RunnerCard r={r} live={live} now={now} control={control} suggestedEvent={g.parallax?.event ?? null} />
+        <ParallaxCard p={g.parallax} now={now} title="Results on this machine" collector />
+      </div>
+    </section>
+  );
+}
+
+function RunnerCard({
+  r,
+  live,
+  now,
+  control,
+  suggestedEvent,
+}: {
+  r: RunnerStatus;
+  live: boolean;
+  now: number;
+  control?: RunnerControl;
+  suggestedEvent: string | null;
+}) {
+  const [sent, setSent] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const active = r.state === "starting" || r.state === "running";
+  const winding = r.state === "stopping" || r.state === "finishing";
+  const waiting = sent !== null && r.handled !== sent;
+  const pill = RUNNER_PILL[r.state];
+  const billing = r.pods.filter((p) => BILLING.has(p.status ?? ""));
+  const burn = billing.reduce((a, p) => a + (p.costPerHour ?? 0), 0);
+  const until = r.startedAt && r.hours ? r.startedAt + r.hours * 3_600_000 : null;
+  const ran = r.startedAt ? (active || winding ? now : (r.endedAt ?? now)) - r.startedAt : null;
+  const why = !control
+    ? "Start and Stop need a connected team database."
+    : (control.blocked ?? (live ? null : "The runner is offline. Start and Stop work again once it's back."));
+
+  const send = async (command: RunnerCommand) => {
+    if (!control) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setSent(await control.send(r.id, command));
+    } catch (e) {
+      setError((e as Error).message || "That didn't go through. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const stop = () => {
+    if (!window.confirm(`Stop ${r.event ?? "the run"} and give the GPUs back? A match that's still being analysed is lost.`)) return;
+    void send({ action: "stop" });
+  };
+
+  return (
+    <Card title="Event run" subtitle={r.event ?? "RunPod GPUs for one event"} action={<StatusPill text={pill.text} color={pill.color} />}>
+      <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
+        {r.startedAt !== null && r.state !== "idle" ? (
+          <>
+            <div className="kv">
+              <span className="kv-label">GPUs</span>
+              <span className="kv-value">
+                {active || winding ? `${billing.length} of ${r.count ?? billing.length}` : (r.count ?? "—")} × {r.gpu ?? r.pods[0]?.gpu ? shortGpu(r.gpu ?? r.pods[0]?.gpu) : "48 GB card"}
+              </span>
+            </div>
+            <div className="kv">
+              <span className="kv-label">{active || winding ? "Running for" : "Ran for"}</span>
+              <span className="kv-value tabular">{ran !== null ? duration(ran) : "—"}</span>
+            </div>
+            {active && until !== null && (
+              <div className="kv">
+                <span className="kv-label">Gives the GPUs back by</span>
+                <span className="kv-value tabular">{clock(until)}</span>
+              </div>
+            )}
+            <div className="kv">
+              <span className="kv-label">GPU cost</span>
+              <span className="kv-value tabular">
+                {money(r.cost)}
+                {burn > 0 && <span className="c-muted t-body-sm"> · ${burn.toFixed(2)}/h now</span>}
+              </span>
+            </div>
+          </>
+        ) : r.endedAt !== null ? (
+          <div className="kv">
+            <span className="kv-label">Last run</span>
+            <span className="kv-value">
+              {r.event ?? "—"} <span className="c-muted t-body-sm">· {ago(r.endedAt, now)}</span>
+            </span>
+          </div>
+        ) : null}
+        {r.message && (
+          <div className={`t-body-sm ${r.state === "error" ? "c-warning" : "c-muted"}`} style={{ padding: "8px 0", overflowWrap: "anywhere" }} role="status">
+            {r.message}
+          </div>
+        )}
+      </div>
+
+      {r.pods.length > 0 && (
+        <div className="table-wrap" style={{ borderTop: "1px solid var(--line)" }}>
+          <table className="data">
+            <thead>
+              <tr>
+                <th>GPU</th>
+                <th>Status</th>
+                <th>Match</th>
+                <th className="num">Rate</th>
+                <th className="num">Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              {r.pods.map((p) => (
+                <tr key={p.id}>
+                  <td>
+                    {shortGpu(p.gpu)} <span className="c-muted mono">{p.id.slice(0, 8)}</span>
+                  </td>
+                  <td className={p.status === "ready" ? "c-silver" : "c-muted"}>{(p.status ?? "—").replace("_", " ")}</td>
+                  <td>{p.match ? matchName(p.match) : <span className="c-muted">—</span>}</td>
+                  <td className="num">{p.costPerHour != null ? `$${p.costPerHour.toFixed(2)}/h` : "—"}</td>
+                  <td className="num">{money(p.cost)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="card-body stack" style={{ gap: 10, borderTop: "1px solid var(--line)" }}>
+        {waiting && (
+          <div className="t-body-sm c-muted" role="status">
+            Sent. The runner picks it up within a few seconds.
+          </div>
+        )}
+        {error && (
+          <div className="t-body-sm c-warning" role="alert">
+            {error}
+          </div>
+        )}
+        {why ? (
+          <div className="t-body-sm c-muted">{why}</div>
+        ) : active ? (
+          <div>
+            <DangerButton onClick={stop} disabled={busy || waiting}>
+              Stop and give the GPUs back
+            </DangerButton>
+          </div>
+        ) : winding ? (
+          <div className="t-body-sm c-muted">Collecting the last results and giving the GPUs back.</div>
+        ) : (
+          <StartForm r={r} busy={busy || waiting} suggestedEvent={suggestedEvent} onStart={(c) => void send(c)} />
+        )}
+      </div>
+
+      {r.log.length > 0 && (
+        <details className="readings" style={{ borderTop: "1px solid var(--line)" }}>
+          <summary className="t-label-lg">Parallax output</summary>
+          <div className="card-body" style={{ paddingTop: 0 }}>
+            <div className="code-box">
+              <pre className="runner-log">{r.log.join("\n")}</pre>
+            </div>
+          </div>
+        </details>
+      )}
+    </Card>
+  );
+}
+
+function StartForm({
+  r,
+  busy,
+  suggestedEvent,
+  onStart,
+}: {
+  r: RunnerStatus;
+  busy: boolean;
+  suggestedEvent: string | null;
+  onStart: (c: RunnerCommand) => void;
+}) {
+  const { gpus, maxPods, maxHours } = r.limits;
+  const [event, setEvent] = useState(r.event ?? suggestedEvent ?? "");
+  const [gpu, setGpu] = useState(r.gpu && gpus.includes(r.gpu) ? r.gpu : (gpus[0] ?? ""));
+  const [count, setCount] = useState(String(Math.min(r.count ?? 1, maxPods)));
+  const [hours, setHours] = useState(String(Math.min(r.hours ?? maxHours, maxHours)));
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const key = event.trim().toLowerCase();
+    const h = Number(hours);
+    const n = Number(count);
+    if (!EVENT_KEY.test(key)) return setProblem("Use the event's key from The Blue Alliance, like 2026cocc.");
+    if (!(h > 0 && h <= maxHours)) return setProblem(`Pick up to ${maxHours} hours.`);
+    setProblem(null);
+    const what = `${n} × ${gpuChoice(gpu)}`;
+    if (!window.confirm(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.`)) return;
+    onStart({ action: "start", event: key, gpu: gpu || null, count: n, hours: h });
+  };
+
+  return (
+    <form className="stack" style={{ gap: 12 }} onSubmit={submit} aria-label="Start an event run">
+      <div className="field-row">
+        <Field label="Event key" value={event} onChange={setEvent} placeholder="2026cocc" hint="From The Blue Alliance" />
+        {gpus.length > 1 && <SelectField label="GPU" value={gpu} onChange={setGpu} options={gpus.map((g) => ({ value: g, label: gpuChoice(g) }))} />}
+      </div>
+      <div className="field-row">
+        <SelectField
+          label="How many"
+          value={count}
+          onChange={setCount}
+          options={Array.from({ length: maxPods }, (_, i) => ({ value: String(i + 1), label: i ? `${i + 1} GPUs` : "1 GPU" }))}
+          hint="One GPU takes about 7 minutes a match"
+        />
+        <Field label="Follow the event for (hours)" type="number" value={hours} onChange={setHours} hint={`Up to ${maxHours}`} />
+      </div>
+      {problem && (
+        <div className="t-body-sm c-warning" role="alert">
+          {problem}
+        </div>
+      )}
+      <div className="toolbar">
+        <PrimaryButton type="submit" disabled={busy}>
+          Start
+        </PrimaryButton>
+        <span className="t-body-sm c-muted">
+          {gpus.length === 1 ? `${gpuChoice(gpus[0]!)} on RunPod. ` : ""}Parallax follows the event for new match videos, then gives the GPUs back.
+        </span>
+      </div>
+    </form>
+  );
+}
+
+function ParallaxCard({
+  p,
+  now,
+  title = "Parallax",
+  collector = false,
+}: {
+  p: ParallaxStatus | null;
+  now: number;
+  title?: string;
+  /** A runner's own Parallax: it collects results from the rented GPUs rather than analysing. */
+  collector?: boolean;
+}) {
   if (!p) {
     return (
-      <Card title="Parallax">
+      <Card title={title}>
         <div className="card-body t-body c-muted">This agent isn't watching Parallax (it was started with --no-parallax), so only the GPU is reported.</div>
       </Card>
     );
   }
   if (!p.reachable) {
     return (
-      <Card title="Parallax" action={<StatusPill text="Unreachable" color="var(--warning)" />}>
+      <Card title={title} action={<StatusPill text="Unreachable" color="var(--warning)" />}>
         <div className="card-body">
           <div className="t-body">The agent can't reach Parallax at {p.url}.</div>
           {p.error && (
@@ -347,18 +663,20 @@ function ParallaxCard({ p, now }: { p: ParallaxStatus | null; now: number }) {
   const imp = p.lastImport;
 
   return (
-    <Card title="Parallax" subtitle={p.eventName ? `${p.eventName}${p.event ? ` (${p.event})` : ""}` : (p.event ?? "No event loaded")}>
+    <Card title={title} subtitle={p.eventName ? `${p.eventName}${p.event ? ` (${p.event})` : ""}` : (p.event ?? "No event loaded")}>
       <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
-        <div className="kv">
-          <span className="kv-label">Working on</span>
-          {job ? (
-            <span className="kv-value">
-              {matchName(job.match)} <span className="c-muted t-body-sm">· {job.message ?? job.status ?? "running"}</span>
-            </span>
-          ) : (
-            <span className="kv-value c-muted">Idle</span>
-          )}
-        </div>
+        {!collector && (
+          <div className="kv">
+            <span className="kv-label">Working on</span>
+            {job ? (
+              <span className="kv-value">
+                {matchName(job.match)} <span className="c-muted t-body-sm">· {job.message ?? job.status ?? "running"}</span>
+              </span>
+            ) : (
+              <span className="kv-value c-muted">Idle</span>
+            )}
+          </div>
+        )}
         {job?.progress != null && (
           <div className="kv">
             <span className="kv-label">{jobEta !== null ? `About ${duration(jobEta)} left` : "Progress"}</span>

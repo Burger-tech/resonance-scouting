@@ -121,7 +121,7 @@ if (realCouch && agentTok.data?.accessToken) {
   const asAgent = (id, body) => couch("PUT", `/team-${team}/${id}`, { token: agentTok.data.accessToken, body });
   const ai = await asAgent("ai-e2e-254", { type: "ai", source: "parallax", event: "2026e2e", team: "254", summary: {} });
   check(ai.status === 201, "agent writes AI results", ai);
-  check((await asAgent("gpu-e2e", { type: "gpu", gpus: [] })).status === 201, "agent writes GPU status");
+  check((await asAgent("gpu-e2e", { type: "gpu", gpus: [], role: "coordinator", runner: { state: "idle" } })).status === 201, "agent writes GPU status");
   const report = await asAgent("m-e2e-agent-1", { type: "match", matchNumber: "1", robotNumber: "254" });
   check(report.status === 403, "agent can't write people's reports", report);
   const member = await couch("PUT", `/team-${team}/m-e2e-web-2`, {
@@ -129,6 +129,18 @@ if (realCouch && agentTok.data?.accessToken) {
     body: { type: "match", source: "web", matchNumber: "2", robotNumber: "254", autoPerformance: "3", pointScoring: "3", timestamp: Date.now() },
   });
   check(member.status === 201, "members still write with the agent guard in place", member);
+
+  // A runner's Start/Stop rents GPUs: admins only, through this service.
+  const forged = { type: "runner", command: { id: "forged", action: "start", event: "2026e2e", count: 8, hours: 24 } };
+  const memberRunner = await couch("PUT", `/team-${team}/runner-e2e`, { token: bobNow.data.accessToken, body: forged });
+  check(memberRunner.status === 403, "members can't write a runner's controls", memberRunner);
+  check((await asAgent("runner-e2e", forged)).status === 403, "agent keys can't write a runner's controls");
+  const notAdmin = await auth("POST", `/teams/${team}/runners/e2e/command`, { token: bobNow.data.accessToken, body: { action: "stop" } });
+  check(notAdmin.status === 403, "members can't start or stop a runner", notAdmin);
+  const started = await auth("POST", `/teams/${team}/runners/e2e/command`, { token: adaToken, body: { action: "start", event: "2026e2e", count: 1, hours: 1 } });
+  check(started.status === 202, "admin starts a runner", started);
+  const control = await couch("GET", `/team-${team}/runner-e2e`, { token: agentTok.data.accessToken });
+  check(control.data?.command?.id === started.data?.command?.id, "the runner reads its controls", control.data);
 }
 const revoked = await auth("DELETE", `/teams/${team}/agents/${agentKey.data?.agent?.id}`, { token: adaToken });
 check(revoked.status === 200, "revoke the agent key", revoked);

@@ -36,7 +36,12 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   [Resonance agent](../agent/README.md): online status and running cost; GPU
   load, VRAM, temperature and power as numbers and 30-minute charts; CPU,
   memory and disk; and Parallax's progress (current match, time per match,
-  matches analysed, recent results).
+  matches analysed, recent results). A
+  [Parallax runner](../agent/README.md#runner-runpod-gpus-from-the-gpu-page)
+  gets a card at the top with **Start** (event key, GPU type, how many, how
+  long) and **Stop**, the GPUs it rented with their cost, and Parallax's
+  output; each rented GPU then shows up as its own machine until it's given
+  back. On the hosted site only team admins can press Start or Stop.
 - **AI results**: when Parallax results arrive, the team board gets a
   *People* / *AI* toggle (AI first when the team's match scouting is set to
   AI), and team pages add AI match stats, auto routine paths and match-by-match
@@ -172,6 +177,7 @@ The same database holds a few other kinds of document:
 | `p-<team>-<timestamp>-<random>` | `pit` | tablets, Pit page | A pit visit: `team`, `drivetrain`, `weightLb`, `autoStarts`, `autoRoutines`, `scoring`, `endgame`, `notes`, `scouterName`. The newest per team counts |
 | `ai-<event>-<team>` | `ai` | [agent](../agent/README.md) | Parallax's per-team summary, ranks, auto routine paths and per-match numbers |
 | `gpu-<machine>` | `gpu` | agent | GPU machine status and 30 minutes of readings, replaced every 15 s |
+| `runner-<name>` | `runner` | auth service (admins), or the dashboard when self-hosted | A runner's Start/Stop: `command {id, action, event, gpu, count, hours, requestedBy, requestedAt}` |
 | `team-settings` | | dashboard | `{ "matchScouting": "people" \| "ai" \| "both", "updatedAt", "updatedBy" }` |
 
 ## Scripts
