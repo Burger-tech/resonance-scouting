@@ -1,17 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { AgentKeys, CloudGpuKeys, ModeCard } from "../components/parallax";
+import { Avatar, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
 import { serverUrl } from "../lib/couch";
-import {
-  api,
-  providerLabel,
-  type JoinRequest,
-  type Me,
-  type Member,
-  type Session,
-  type SyncLogin,
-} from "../lib/session";
-import { formatReportTime, pluralize } from "../lib/stats";
+import { api, type Me, type Session } from "../lib/session";
+import { pluralize } from "../lib/stats";
 import type { Cloud } from "../lib/useCloud";
 import { useNow } from "../lib/useNow";
 import type { MatchScoutingMode } from "../lib/types";
@@ -19,27 +12,6 @@ import type { ReportFeed } from "../lib/useReports";
 import { feedPill } from "./feedPill";
 
 type TeamMe = Me & { team: NonNullable<Me["team"]> };
-
-const ROSTER_POLL_MS = 30_000;
-
-function useRoster(session: Session, team: number) {
-  const [data, setData] = useState<{ members: Member[]; requests: JoinRequest[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(async () => {
-    try {
-      setData(await api.members(session, team));
-      setError(null);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }, [session, team]);
-  useEffect(() => {
-    void reload();
-    const t = setInterval(() => void reload(), ROSTER_POLL_MS);
-    return () => clearInterval(t);
-  }, [reload]);
-  return { data, error, reload };
-}
 
 /** Settings on the public site: team, members, tablets and the signed-in profile. */
 export function Account({
@@ -149,88 +121,17 @@ function TeamCard({ session, me, feed }: { session: Session; me: TeamMe; feed: R
             </SecondaryButton>
           </form>
         ) : (
-          <div style={{ marginTop: 10 }}>
+          <div className="toolbar" style={{ marginTop: 10 }}>
             <SecondaryButton small onClick={() => setEditing(true)}>
               Rename team
+            </SecondaryButton>
+            <SecondaryButton small href="#/setup">
+              Setup guide
             </SecondaryButton>
           </div>
         ))}
       {error && <div className="t-body-sm c-warning" style={{ marginTop: 8 }}>{error}</div>}
       </div>
-    </Card>
-  );
-}
-
-function Avatar({ name }: { name: string }) {
-  const initials = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join("");
-  return (
-    <span className="avatar" aria-hidden="true">
-      {initials || "?"}
-    </span>
-  );
-}
-
-const via = (logins: string[]) => logins.map((l) => providerLabel[l as keyof typeof providerLabel] ?? l).join(", ");
-
-function Requests({
-  session,
-  team,
-  requests,
-  onChange,
-}: {
-  session: Session;
-  team: number;
-  requests: JoinRequest[];
-  onChange: () => Promise<void>;
-}) {
-  const now = useNow();
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function act(id: string, fn: () => Promise<unknown>) {
-    setBusy(id);
-    setError(null);
-    try {
-      await fn();
-      await onChange();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  return (
-    <Card flush title="Join requests" subtitle={`${pluralize(requests.length, "person", "people")} asking to join FRC ${team}`}>
-      {requests.map((r) => {
-        const at = r.at ? Date.parse(r.at) : NaN;
-        return (
-          <div className="list-row" key={r.id}>
-            <Avatar name={r.name} />
-            <div className="list-main">
-              <div className="t-label-lg ellipsis">{r.name}</div>
-              <div className="t-body-sm c-muted ellipsis">
-                {r.email ?? `via ${via(r.logins)}`}
-                {Number.isFinite(at) ? ` · asked ${formatReportTime(at, now)}` : ""}
-              </div>
-            </div>
-            <div className="row-actions">
-              <SecondaryButton small disabled={busy === r.id} onClick={() => act(r.id, () => api.deny(session, team, r.id))}>
-                Deny
-              </SecondaryButton>
-              <PrimaryButton small disabled={busy === r.id} onClick={() => act(r.id, () => api.approve(session, team, r.id))}>
-                Approve
-              </PrimaryButton>
-            </div>
-          </div>
-        );
-      })}
-      {error && <div className="t-body-sm c-warning" style={{ padding: "0 16px 12px" }}>{error}</div>}
     </Card>
   );
 }
@@ -242,7 +143,7 @@ function Members({
 }: {
   session: Session;
   me: TeamMe;
-  roster: ReturnType<typeof useRoster>;
+  roster: Roster;
 }) {
   const team = me.team.number;
   const admin = me.team.role === "admin";
@@ -335,32 +236,8 @@ function Members({
 
 function Tablets({ session, me, couchUrl }: { session: Session; me: TeamMe; couchUrl: string }) {
   const admin = me.team.role === "admin";
-  const [login, setLogin] = useState<SyncLogin | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!admin) return;
-    api.syncLogin(session, me.team.number).then(setLogin, (err: unknown) => setError((err as Error).message));
-  }, [admin, session, me.team.number]);
-
-  async function reset() {
-    if (login?.exists && !window.confirm("Make a new tablet password? Tablets using the old one stop syncing until you update them.")) return;
-    setBusy(true);
-    setError(null);
-    try {
-      setLogin(await api.resetSyncLogin(session, me.team.number));
-      setCopied(false);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const server = login?.url ?? serverUrl(couchUrl);
-  const username = login?.username ?? `team-${me.team.number}-sync`;
+  const sync = useSyncLogin(session, me.team.number, admin);
+  const server = sync.login?.url ?? serverUrl(couchUrl);
 
   return (
     <Card
@@ -372,49 +249,15 @@ function Tablets({ session, me, couchUrl }: { session: Session; me: TeamMe; couc
       }
     >
       <div className="card-body">
-      <div className="kv">
-        <span className="kv-label">Server</span>
-        <span className="kv-value mono">{server}</span>
-      </div>
-      <div className="kv">
-        <span className="kv-label">Database</span>
-        <span className="kv-value mono">{me.team.db}</span>
-      </div>
-      {admin && (
-        <>
-          <div className="kv">
-            <span className="kv-label">Username</span>
-            <span className="kv-value mono">{username}</span>
-          </div>
-          {login?.password ? (
-            <div className="secret-box">
-              <div className="t-body-sm c-muted">Password. Copy it now; it won't be shown again.</div>
-              <div className="secret-row">
-                <code className="mono">{login.password}</code>
-                <SecondaryButton
-                  small
-                  onClick={() => {
-                    void navigator.clipboard?.writeText(login.password ?? "").then(() => setCopied(true));
-                  }}
-                >
-                  {copied ? "Copied" : "Copy"}
-                </SecondaryButton>
-              </div>
-            </div>
-          ) : (
-            <div className="kv">
-              <span className="kv-label">Password</span>
-              <span className="kv-value c-muted">{login ? (login.exists ? "Hidden. Reset to see a new one." : "Not created yet") : "…"}</span>
-            </div>
-          )}
-          <div style={{ marginTop: 10 }}>
-            <SecondaryButton small disabled={busy || !login} onClick={reset}>
-              {busy ? "Working…" : login?.exists || login?.password ? "Reset tablet password" : "Create tablet login"}
-            </SecondaryButton>
-          </div>
-        </>
-      )}
-      {error && <div className="t-body-sm c-warning" style={{ marginTop: 8 }}>{error}</div>}
+        <div className="kv">
+          <span className="kv-label">Server</span>
+          <span className="kv-value mono">{server}</span>
+        </div>
+        <div className="kv">
+          <span className="kv-label">Database</span>
+          <span className="kv-value mono">{me.team.db}</span>
+        </div>
+        {admin && <TabletLoginFields state={sync} />}
       </div>
     </Card>
   );

@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Icon } from "./icons";
 
 /** Shared building blocks, styled after the tablet app's ScoutingComponents.kt. */
@@ -278,6 +278,19 @@ export function Field({
         />
       </label>
       {hint && <div className="field-hint">{hint}</div>}
+    </div>
+  );
+}
+
+/** Text to hand on (a link, a command) with a Copy button. */
+export function CopyBox({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="code-box copy-box">
+      <pre aria-label={label}>{text}</pre>
+      <SecondaryButton small onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
+        {copied ? "Copied" : "Copy"}
+      </SecondaryButton>
     </div>
   );
 }

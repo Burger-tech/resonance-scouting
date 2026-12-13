@@ -253,6 +253,8 @@ export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSe
     matchScouting: isMode(doc.matchScouting) ? doc.matchScouting : "both",
     updatedAt: num(doc.updatedAt) ?? 0,
     updatedBy: text(doc.updatedBy),
+    setupAt: num(doc.setupAt),
+    setupBy: text(doc.setupBy),
   };
 }
 

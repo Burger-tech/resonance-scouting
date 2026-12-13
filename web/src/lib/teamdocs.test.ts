@@ -128,6 +128,9 @@ describe("team document parsers", () => {
     expect(toPitReport({ type: "pit", team: "", timestamp: NOW })).toBeNull();
     expect(toTeamSettings({ _id: "team-settings", matchScouting: "ai", updatedAt: NOW })).toMatchObject({ matchScouting: "ai" });
     expect(toTeamSettings({ _id: "team-settings", matchScouting: "robots" })!.matchScouting).toBe("both");
+    // The setup guide's mark, on its own or beside the mode.
+    expect(toTeamSettings({ _id: "team-settings", setupAt: NOW, setupBy: "Ada" })).toMatchObject({ matchScouting: "both", updatedAt: 0, setupAt: NOW, setupBy: "Ada" });
+    expect(toTeamSettings({ _id: "team-settings", matchScouting: "ai" })!.setupAt).toBeNull();
     expect(scoutingMode(null)).toBe("both");
   });
 });

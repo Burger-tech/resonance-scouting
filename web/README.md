@@ -106,6 +106,14 @@ Sign-in goes through the auth service in [`../auth`](../auth) at
 - After signing up, people find their team by number. The **first person from a
   team registers it** (number + name) and becomes its admin. Everyone after
   that **asks to join**, and an admin approves them in Settings → Members.
+- Registering a team opens the **setup guide** (`#/setup`): how the team
+  scouts matches, getting the tablets connected (the app's download link and
+  the tablet login), inviting teammates and approving them as they ask, and,
+  for AI scouting, the cloud GPU keys. Every step saves as it goes and can be
+  skipped. Until an admin finishes or dismisses it, a new team's Overview
+  offers it again; Settings → Setup guide reopens it any time.
+- `<dashboard>/app` (`public/app/`) is a short link for tablets: it points
+  straight at the newest APK in this repo's GitHub Releases.
 - Each team gets a private CouchDB database, `team-<number>`, that only its
   members can open. The dashboard reads it directly with short-lived tokens
   (JWTs) that CouchDB verifies itself, refreshed in the background.
@@ -183,7 +191,7 @@ The same database holds a few other kinds of document:
 | `ai-<event>-<team>` | `ai` | [agent](../agent/README.md) | Parallax's per-team summary, ranks, auto routine paths and per-match numbers |
 | `gpu-<machine>` | `gpu` | agent | GPU machine status and 30 minutes of readings, replaced every 15 s |
 | `runner-<name>` | `runner` | auth service (admins), or the dashboard when self-hosted | A runner's Start/Stop: `command {id, action, event, gpu, count, hours, requestedBy, requestedAt}` |
-| `team-settings` | | dashboard | `{ "matchScouting": "people" \| "ai" \| "both", "updatedAt", "updatedBy" }` |
+| `team-settings` | | dashboard | `{ "matchScouting": "people" \| "ai" \| "both", "updatedAt", "updatedBy", "setupAt", "setupBy" }` (`setupAt`: when an admin finished or dismissed the setup guide) |
 
 ## Scripts
 

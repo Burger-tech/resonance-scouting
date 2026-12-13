@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Card, Field, PageHeading, PrimaryButton, SecondaryButton, TextAction } from "../components/ui";
+import { navigate } from "../lib/router";
 import { api, AuthError, isValidTeamNumber, type Me, type Session } from "../lib/session";
 import { formatReportTime } from "../lib/stats";
 import { useNow } from "../lib/useNow";
@@ -106,14 +107,19 @@ function ChooseTeam({ session, me }: { session: Session; me: Me }) {
             className="onboard-step"
             onSubmit={(e) => {
               e.preventDefault();
-              if (teamName.trim()) void run(() => api.createTeam(session, lookup.number, teamName.trim()));
+              if (!teamName.trim()) return;
+              void run(async () => {
+                await api.createTeam(session, lookup.number, teamName.trim());
+                // Straight into the setup guide (replace: the change lands in the same render as the new team).
+                navigate({ name: "setup" }, { replace: true });
+              });
             }}
           >
             <div className="t-overline">New team</div>
             <div className="t-title-lg">Set up FRC {lookup.number}</div>
             <div className="t-body-sm c-muted">
-              You're the first one here from team {lookup.number}, so you'll be its admin. Teammates who sign up later ask to join,
-              and you approve them in Settings.
+              You're the first one here from team {lookup.number}, so you'll be its admin. Next, a short setup guide gets your tablets
+              connected and your teammates in.
             </div>
             <Field label="Team name" value={teamName} onChange={setTeamName} placeholder="Resonance" autoComplete="organization" />
             <div>

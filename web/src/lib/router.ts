@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
- * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/gpu, #/settings, #/login, #/signup, #/auth/callback?code=… (where the
+ * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/gpu, #/settings, #/setup, #/setup/tablets (the new-team
+ * setup guide), #/login, #/signup, #/auth/callback?code=… (where the
  * auth service sends people back after Google/GitHub sign-in). Hash routing
  * keeps the build servable from any static host with no rewrite rules.
  */
@@ -14,6 +15,7 @@ export type Route =
   | { name: "pit"; team?: string }
   | { name: "gpu" }
   | { name: "settings" }
+  | { name: "setup"; step?: string }
   | { name: "login" }
   | { name: "signup" }
   | { name: "callback"; code?: string; error?: string };
@@ -36,6 +38,8 @@ export function parseHash(hash: string): Route {
     }
     case "pit":
       return { name: "pit", team: param || undefined };
+    case "setup":
+      return { name: "setup", step: param || undefined };
     case "gpu":
     case "settings":
     case "login":
@@ -61,6 +65,8 @@ export function href(route: Route): string {
     }
     case "pit":
       return route.team ? `#/pit/${encodeURIComponent(route.team)}` : "#/pit";
+    case "setup":
+      return route.step ? `#/setup/${encodeURIComponent(route.step)}` : "#/setup";
     case "callback":
       return "#/auth/callback";
     default:

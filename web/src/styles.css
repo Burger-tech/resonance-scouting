@@ -532,6 +532,30 @@ a.list-row:hover { background: var(--card-hover); }
 .onboard-step { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
 .pending-row { display: flex; align-items: center; gap: 8px; }
 
+/* ---------- Setup guide (new teams) ---------- */
+.auth-page.wizard { max-width: 560px; }
+.wizard-progress { display: flex; flex-direction: column; gap: 10px; }
+.wizard-progress ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.wizard-progress a { display: flex; flex-direction: column; gap: 6px; color: var(--muted); border-radius: 2px; }
+.wizard-progress a:hover { color: var(--silver); }
+.wizard-progress a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.wizard-bar { height: 3px; border-radius: 2px; background: var(--line); }
+.wizard-progress li.done .wizard-bar { background: var(--brand-deep); }
+.wizard-progress li.current .wizard-bar { background: var(--accent); }
+.wizard-progress li.current a { color: var(--text); }
+.wizard-label { font-size: 11px; font-weight: 600; letter-spacing: 0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wizard-nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.wizard-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 20px; }
+.wizard-list > li { display: flex; gap: 12px; align-items: flex-start; }
+.wizard-num { width: 24px; height: 24px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--accent-dark); color: var(--silver); font-size: 12px; font-weight: 700; }
+.wizard-list-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.wizard-option { padding: 12px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); display: flex; flex-direction: column; gap: 6px; }
+.wizard-needs { margin: 0; padding: 16px 16px 16px 34px; display: flex; flex-direction: column; gap: 8px; color: var(--silver); font-size: 13px; line-height: 19px; }
+.wizard-needs a { color: var(--accent); font-weight: 600; }
+.wizard-needs a:hover { text-decoration: underline; }
+.check-mark { width: 22px; height: 22px; flex: none; border-radius: 50%; display: grid; place-items: center; border: 1.5px solid var(--line); color: var(--black); }
+.check-mark.ok { background: var(--success); border-color: var(--success); }
+
 /* ---------- Settings: members, tablets ---------- */
 .avatar {
   width: 32px;

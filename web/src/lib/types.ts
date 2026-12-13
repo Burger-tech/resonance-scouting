@@ -41,8 +41,12 @@ export type MatchScoutingMode = "people" | "ai" | "both";
 
 export interface TeamSettings {
   matchScouting: MatchScoutingMode;
+  /** When the match scouting mode was last chosen (0: never). */
   updatedAt: number;
   updatedBy: string;
+  /** When an admin finished (or dismissed) the new-team setup guide. */
+  setupAt: number | null;
+  setupBy: string;
 }
 
 /**

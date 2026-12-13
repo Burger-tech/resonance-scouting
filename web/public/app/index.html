@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Get the Resonance Scouting app</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <!-- Short link for tablets (<dashboard>/app): the latest Android app from this repo's GitHub Releases. -->
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        box-sizing: border-box;
+        display: grid;
+        place-items: center;
+        padding: 24px 16px;
+        background: #0d0e10;
+        color: #f3f4f5;
+        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      }
+      main { width: 100%; max-width: 420px; background: #17191c; border: 1px solid #2b2f34; border-radius: 12px; padding: 24px; }
+      h1 { font-size: 22px; line-height: 28px; margin: 0 0 4px; }
+      .muted { color: #8b9096; font-size: 13px; }
+      .btn { display: block; text-align: center; margin: 20px 0 8px; padding: 14px; border-radius: 8px; background: #b5121b; color: #fff; font-weight: 700; text-decoration: none; }
+      .btn:hover { background: #c41a23; }
+      .btn:focus-visible { outline: 2px solid #ef5a61; outline-offset: 2px; }
+      ol { padding-left: 20px; margin: 18px 0 0; color: #bfc3c7; font-size: 14px; }
+      li + li { margin-top: 6px; }
+      b { color: #f3f4f5; }
+      p { margin: 16px 0 0; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Resonance Scouting for Android</h1>
+      <div class="muted" id="version">For Android tablets and phones</div>
+      <a class="btn" id="download" href="https://github.com/Burger-tech/resonance-scouting/releases/latest">Download the app</a>
+      <div class="muted" id="note">Opens the latest release. Download the .apk file listed under Assets.</div>
+      <ol>
+        <li>Open the downloaded file. Android asks to allow installs from this browser the first time.</li>
+        <li>Open the app and choose <b>Cloud</b>.</li>
+        <li>Sign in with your own account, or tap <b>Use a tablet login</b> on a shared team tablet.</li>
+      </ol>
+      <p class="muted">After that the app updates itself from Settings → App updates.</p>
+    </main>
+    <script>
+      // Point the button straight at the newest APK; without this (offline, rate-limited) it opens the release page.
+      fetch("https://api.github.com/repos/Burger-tech/resonance-scouting/releases/latest", { headers: { Accept: "application/vnd.github+json" } })
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+        .then((release) => {
+          const apk = (release.assets || []).find((a) => /\.apk$/i.test(a.name));
+          if (!apk) return;
+          document.getElementById("download").href = apk.browser_download_url;
+          document.getElementById("version").textContent =
+            "Version " + String(release.tag_name).replace(/^v/, "") + " · " + Math.max(1, Math.round(apk.size / 1e6)) + " MB";
+          document.getElementById("note").textContent = "If the browser warns about this kind of file, choose to keep it.";
+        })
+        .catch(() => {});
+    </script>
+  </body>
+</html>

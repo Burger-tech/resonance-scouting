@@ -20,6 +20,7 @@ import { Pit } from "./Pit";
 import { Scout } from "./Scout";
 import type { Outbox } from "../lib/useOutbox";
 import { Settings } from "./Settings";
+import { needsSetup, Setup, setupSteps } from "./Setup";
 import { Teams } from "./Teams";
 
 // Strip the <!-- --> markers React puts between adjacent text nodes.
@@ -270,7 +271,7 @@ describe("pages render", () => {
     expect(render(<Settings settings={defaultSettings()} feed={empty} onSave={() => {}} />)).toContain("enable_cors");
     const connected = { ...defaultSettings(), source: "couch" as const, url: "http://10.0.0.5:5984", db: "scouting" };
     const html = render(
-      <Settings settings={connected} feed={{ ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard" } }} onSave={() => {}} onSaveMode={async () => {}} now={NOW} />,
+      <Settings settings={connected} feed={{ ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard", setupAt: null, setupBy: "" } }} onSave={() => {}} onSaveMode={async () => {}} now={NOW} />,
     );
     for (const s of ["Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py"]) expect(html).toContain(s);
     expect(html).toMatch(/checked=""[^>]*\/?>\s*<span class="mode-text"><span class="t-label-lg">AI does matches/);
@@ -304,7 +305,7 @@ describe("pages render", () => {
     const html = render(
       <Account session={session} me={me} feed={live} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} />,
     );
-    for (const s of ["FRC 9068", "Rename team", "Members", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches", "Parallax", "Create agent key"]) {
+    for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches", "Parallax", "Create agent key"]) {
       expect(html).toContain(s);
     }
     expect(html).toContain("Not set yet, so it&#x27;s People and AI.");
@@ -312,6 +313,7 @@ describe("pages render", () => {
       <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} />,
     );
     expect(member).not.toContain("Rename team");
+    expect(member).not.toContain("Setup guide");
     expect(member).not.toContain("team-9068-sync");
     expect(member).not.toContain("Create agent key");
     expect(member).toContain("A team admin can change this.");
@@ -343,6 +345,51 @@ describe("pages render", () => {
     expect(memberCloud).toContain("A team admin can set up cloud GPUs here.");
     expect(memberCloud).not.toContain("Check and save");
     expect(render(<Account session={session} me={me} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} />)).not.toContain("Cloud GPUs");
+  });
+
+  it("setup guide: scouting, tablets, team, cloud GPUs, done", () => {
+    const session = new Session(new AuthClient("https://auth.example"), "rt", { onMe() {}, onExpired() {} });
+    const me = { user: { id: "u_1", name: "Ada", email: "ada@example.com", logins: ["google" as const] }, team: { number: 9068, name: "Resonance", role: "admin" as const, db: "team-9068" }, request: null };
+    const info = { online: true, gpus: ["default"], maxPods: 2, maxHours: 10 };
+    const cloud = { info, keys: null, reloadKeys: () => {}, setKeys: () => {} };
+    const fresh: ReportFeed = { ...empty, status: "live" };
+    const at = (step?: string, c: typeof cloud | null = cloud, feed = fresh) =>
+      render(<Setup session={session} me={me} feed={feed} step={step} siteUrl="https://scout.example/" cloud={c ?? undefined} onSaveMode={async () => {}} onDone={async () => {}} />);
+
+    expect(setupSteps("both", true)).toEqual(["scouting", "tablets", "people", "gpus", "done"]);
+    expect(setupSteps("people", true)).toEqual(["scouting", "tablets", "people", "done"]);
+    expect(setupSteps("ai", false)).toEqual(["scouting", "tablets", "people", "done"]);
+
+    const first = at();
+    for (const s of ["Set up FRC 9068 · Step 1 of 5", "How will you scout matches?", "People and AI", "AI does matches", "People only", "Finish later", "Continue"]) expect(first).toContain(s);
+    expect(first).toContain('href="#/setup/tablets"');
+    expect(first).not.toContain(">Back<");
+    expect(at("nonsense")).toContain("How will you scout matches?");
+
+    const tablets = at("tablets");
+    for (const s of ["Step 2 of 5", "Get the tablets ready", "scout.example/app", "Use a tablet login", "team-9068-sync", "Create tablet login", "Back"]) expect(tablets).toContain(s);
+
+    const people = at("people");
+    for (const s of ["Bring in your team", "https://scout.example/#/signup", "team number <strong class=\"c-silver\">9068</strong>", "Join requests show up here"]) expect(people).toContain(s);
+
+    const gpus = at("gpus");
+    for (const s of ["AI scouting on cloud GPUs", "What you&#x27;ll need", "facebook/sam3", "RunPod API key", "Check and save", "Skip for now"]) expect(gpus).toContain(s);
+
+    const done = at("done");
+    for (const s of ["FRC 9068 is set up", "Match scouting", "People and AI", "Tablets", "No tablet login yet", "Cloud GPUs", "Not set up yet", "Open the dashboard"]) expect(done).toContain(s);
+
+    // People only: no cloud GPU step. No cloud on this server: none either.
+    const peopleOnly: ReportFeed = { ...fresh, settings: { matchScouting: "people", updatedAt: NOW, updatedBy: "Ada", setupAt: null, setupBy: "" } };
+    expect(at(undefined, cloud, peopleOnly)).toContain("Step 1 of 4");
+    expect(at("gpus", cloud, peopleOnly)).toContain("How will you scout matches?");
+    expect(at("done", null)).not.toContain("Cloud GPUs");
+    expect(at("done", null)).toContain("Step 4 of 4");
+
+    // The Overview offers the guide to a new team until it's done or the team has reports.
+    expect(needsSetup(fresh)).toBe(true);
+    expect(needsSetup({ ...fresh, settings: { ...peopleOnly.settings!, setupAt: NOW } })).toBe(false);
+    expect(needsSetup(live)).toBe(false);
+    expect(needsSetup(loading)).toBe(false);
   });
 
   it("shell, chart and command palette", () => {

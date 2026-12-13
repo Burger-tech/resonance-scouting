@@ -23,6 +23,11 @@ In the cloud each team has its own database (`team-<n>`) on the public
 instance; a self-hosted server has one `scouting` database on the stands
 network.
 
+**New team?** Sign up at https://scout.chatfieldrobotics.org and register your
+team number. A setup guide walks you through choosing how you scout, putting
+the app on your tablets (https://scout.chatfieldrobotics.org/app), inviting
+your teammates and, for AI scouting, adding the keys for cloud GPUs.
+
 **Matches by people, AI or both.** Teams choose in the dashboard
 (Account → Match scouting). With AI, Parallax scouts the matches from video on a
 rented GPU and people do pit scouting: the tablets and the dashboard put the pit

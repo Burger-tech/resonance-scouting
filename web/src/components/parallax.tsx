@@ -3,7 +3,7 @@ import { api, type AgentKeyInfo, type CloudInfo, type GpuKeyName, type GpuKeys, 
 import { formatReportTime } from "../lib/stats";
 import { MODES } from "../lib/teamdocs";
 import type { MatchScoutingMode, TeamSettings } from "../lib/types";
-import { Card, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
+import { Card, CopyBox, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
 
 /** Where the dashboard serves the agent script (built in from agent/resonance_agent.py). */
 export function agentScriptUrl(): string {
@@ -73,18 +73,6 @@ export function ModeCard({
         {error && <div className="t-body-sm c-warning" style={{ marginTop: 6 }}>{error}</div>}
       </div>
     </Card>
-  );
-}
-
-function CopyBox({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="code-box copy-box">
-      <pre aria-label={label}>{text}</pre>
-      <SecondaryButton small onClick={() => void navigator.clipboard?.writeText(text).then(() => setCopied(true))}>
-        {copied ? "Copied" : "Copy"}
-      </SecondaryButton>
-    </div>
   );
 }
 

@@ -26,6 +26,7 @@ import { Overview } from "./pages/Overview";
 import { Pit } from "./pages/Pit";
 import { Scout } from "./pages/Scout";
 import { Settings } from "./pages/Settings";
+import { needsSetup, Setup } from "./pages/Setup";
 import { Teams } from "./pages/Teams";
 
 export function App({ config }: { config: AppConfig }) {
@@ -90,6 +91,13 @@ export function App({ config }: { config: AppConfig }) {
     const by = hosted && signedIn ? me.user.name : "Dashboard";
     return (mode: MatchScoutingMode) => writeTarget.upsert(SETTINGS_ID, { matchScouting: mode, updatedAt: Date.now(), updatedBy: by });
   }, [demo, writeTarget, hosted, signedIn, me]);
+  const admin = hosted && signedIn && me.team?.role === "admin";
+  // The setup guide: finished (or dismissed) once for the whole team.
+  const markSetupDone = useMemo(() => {
+    if (demo || !writeTarget || !admin) return undefined;
+    return () => writeTarget.upsert(SETTINGS_ID, { setupAt: Date.now(), setupBy: me.user.name });
+  }, [demo, writeTarget, admin, me]);
+  const [setupDismissed, setSetupDismissed] = useState(false);
   const runnerControl = useMemo<RunnerControl>(() => {
     const no = (blocked: string): RunnerControl => ({ blocked, send: () => Promise.reject(new Error(blocked)) });
     if (demo) return no("Demo data is on, so there's no runner to start.");
@@ -219,6 +227,22 @@ export function App({ config }: { config: AppConfig }) {
         </AuthShell>
       );
     }
+    if (signedIn && me.team && admin && route.name === "setup") {
+      return (
+        <AuthShell>
+          <Setup
+            session={session}
+            me={{ ...me, team: me.team }}
+            feed={feed}
+            step={route.step}
+            siteUrl={siteUrl()}
+            cloud={cloud}
+            onSaveMode={saveMode}
+            onDone={markSetupDone}
+          />
+        </AuthShell>
+      );
+    }
   }
 
   const banner = bannerFor({
@@ -230,6 +254,11 @@ export function App({ config }: { config: AppConfig }) {
     errorStatus: feed.errorStatus,
     error: feed.error,
     requests: requests ?? 0,
+    setupTeam: admin && !setupDismissed && needsSetup(feed) ? (me.team?.number ?? null) : null,
+    dismissSetup: () => {
+      setSetupDismissed(true);
+      void markSetupDone?.().catch(() => {});
+    },
     exitDemo: () => setDemo(false),
     signUp: () => {
       setDemo(false);
@@ -264,7 +293,7 @@ export function App({ config }: { config: AppConfig }) {
         </div>
       )}
       <main>
-        {(route.name === "overview" || route.name === "login" || route.name === "signup" || route.name === "callback") && (
+        {(route.name === "overview" || route.name === "login" || route.name === "signup" || route.name === "callback" || route.name === "setup") && (
           <Overview feed={feed} teams={teams} fresh={fresh} now={now} hosted={hosted} mode={mode} />
         )}
         {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} mode={mode} />}
@@ -391,6 +420,9 @@ function bannerFor(o: {
   error: string | null;
   /** Pending join requests (team admins only). */
   requests: number;
+  /** A new team whose admin hasn't been through the setup guide. */
+  setupTeam: number | null;
+  dismissSetup: () => void;
   exitDemo: () => void;
   signUp: () => void;
   signOut: () => void;
@@ -440,7 +472,24 @@ function bannerFor(o: {
       action: <PrimaryButton href="#/settings">Review</PrimaryButton>,
     };
   }
+  if (o.setupTeam !== null && o.route === "overview") {
+    return {
+      title: `Finish setting up FRC ${o.setupTeam}`,
+      body: "Choose how you scout, get the tablets connected and invite your team. It takes a few minutes.",
+      action: (
+        <>
+          <SecondaryButton onClick={o.dismissSetup}>Dismiss</SecondaryButton>
+          <PrimaryButton href="#/setup">Continue setup</PrimaryButton>
+        </>
+      ),
+    };
+  }
   return null;
+}
+
+/** The dashboard's own address (no #/route), for links people open elsewhere. */
+function siteUrl(): string {
+  return new URL("./", window.location.href.split("#")[0]).toString();
 }
 
 const REQUEST_POLL_MS = 60_000;
