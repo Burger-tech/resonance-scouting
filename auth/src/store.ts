@@ -317,26 +317,45 @@ export class Store {
     if (!doc || doc.type !== "code") return null;
     const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
     if (!del.ok) return null;
-    // Any attempt spends the app's claim too: one sign-in, one session.
-    if (doc.challenge) await this.couch.remove(this.db, `claim:${doc.challenge}`).catch(() => {});
-    if (doc.challenge && (!verifier || (await pkceChallenge(verifier)) !== doc.challenge)) return null;
+    if (doc.challenge && (!verifier || (await pkceChallenge(verifier)) !== doc.challenge)) {
+      // Someone without the app's verifier tried the link: the sign-in is spent for everyone.
+      await this.couch.remove(this.db, `claim:${doc.challenge}`).catch(() => {});
+      return null;
+    }
+    // The app's claim stays (see claimCode): if this answer never reaches the app, its verifier still collects the sign-in.
     return doc.expiresAt >= Date.now() ? doc.uid : null;
   }
 
   /**
-   * The app's way back when the browser couldn't open it: the PKCE verifier
-   * (which never left the app) collects the sign-in it started. Works once,
-   * and spends the matching link code.
+   * The app's way back when the browser couldn't open it, or when the answer to
+   * its link code got lost: the PKCE verifier (which never left the app)
+   * collects the sign-in it started, as often as it needs to until the claim
+   * expires. Spends the matching link code. A failure is reported once.
    */
   async claimCode(verifier: string): Promise<{ uid: string } | { error: string } | null> {
     const id = `claim:${await pkceChallenge(verifier)}`;
     const doc = await this.couch.get<Expiring & { code?: string; error?: string }>(this.db, id);
     if (!doc || doc.type !== "claim") return null;
-    const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
-    if (!del.ok) return null;
+    if (doc.error || doc.expiresAt < Date.now() || !doc.uid) {
+      const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
+      if (!del.ok || doc.expiresAt < Date.now()) return null;
+      return doc.error ? { error: doc.error } : null;
+    }
     if (doc.code) await this.couch.remove(this.db, doc.code).catch(() => {});
-    if (doc.expiresAt < Date.now()) return null;
-    return doc.error ? { error: doc.error } : doc.uid ? { uid: doc.uid } : null;
+    return { uid: doc.uid };
+  }
+
+  /** Sign-in codes and app claims nobody collected (cron, see index.ts). */
+  async sweepExpiredSignIns(now = Date.now()): Promise<number> {
+    let removed = 0;
+    for (const prefix of ["code:", "claim:"]) {
+      for (const doc of await this.couch.byPrefix<Expiring & { _id: string }>(this.db, prefix)) {
+        if (doc.expiresAt >= now) continue;
+        const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(doc._id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
+        if (del.ok) removed++;
+      }
+    }
+    return removed;
   }
 
   /**

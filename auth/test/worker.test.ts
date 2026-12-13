@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/env";
 import { secretBytes, signJwt, verifyJwt } from "../src/jwt";
-import { pkceChallenge } from "../src/store";
+import { pkceChallenge, Store } from "../src/store";
 import { sweepCloudRuns } from "../src/cloud";
 import { FakeCouch } from "./fake-couch";
 
@@ -820,15 +820,31 @@ describe("oauth", () => {
     expect(claimed.status).toBe(200);
     expect(claimed.data.refreshToken).toBeTruthy();
     expect(claimed.data.me.user.logins).toEqual(["google"]);
-    // Once only, and it spends the link code too.
-    expect((await call("POST", "/oauth/claim", { body: { verifier } })).status).toBe(404);
+    // It spends the link code. The verifier can collect again (an answer can get lost on the way to the tablet).
     expect((await call("POST", "/oauth/exchange", { body: { code, verifier } })).status).toBe(401);
+    expect((await call("POST", "/oauth/claim", { body: { verifier } })).status).toBe(200);
 
-    // The other way round: a redeemed link code leaves nothing to claim.
+    // The link came back, but the answer to the exchange never reached the app: the verifier still collects it.
     const verifier2 = "second-claim-verifier-with-entropy-0123456789ab";
     const code2 = await signIn(verifier2);
     expect((await call("POST", "/oauth/exchange", { body: { code: code2, verifier: verifier2 } })).status).toBe(200);
-    expect((await call("POST", "/oauth/claim", { body: { verifier: verifier2 } })).status).toBe(404);
+    const again = await call("POST", "/oauth/claim", { body: { verifier: verifier2 } });
+    expect(again.status).toBe(200);
+    expect(again.data.me.user.logins).toEqual(["google"]);
+
+    // Someone else tried the link without the verifier: the sign-in is spent for everyone.
+    const verifier3 = "third-claim-verifier-with-entropy-0123456789abcd";
+    const code3 = await signIn(verifier3);
+    expect((await call("POST", "/oauth/exchange", { body: { code: code3, verifier: "not-the-apps-verifier-0123456789-abcdefghijkl" } })).status).toBe(401);
+    expect((await call("POST", "/oauth/claim", { body: { verifier: verifier3 } })).status).toBe(404);
+
+    // Claims expire with the sign-in, and the cron clears what nobody collected.
+    const verifier4 = "fourth-claim-verifier-with-entropy-0123456789abc";
+    await signIn(verifier4);
+    const store = new Store(env);
+    expect(await store.sweepExpiredSignIns()).toBe(0);
+    expect(await store.sweepExpiredSignIns(Date.now() + 11 * 60_000)).toBeGreaterThanOrEqual(3); // claims 1, 2 and 4, code 4
+    expect((await call("POST", "/oauth/claim", { body: { verifier: verifier4 } })).status).toBe(404);
   });
 
   it("app sign-ins don't need the browser's cookie, and the app hears about failures", async () => {

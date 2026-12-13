@@ -33,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,12 +49,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.Cloud
 import org.chatfieldrobotics.scouting.data.CloudAuth
 import org.chatfieldrobotics.scouting.data.Connection
@@ -404,7 +405,12 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
         }
         try {
             val auth = CloudAuth(e.authUrl)
-            val result = if (code != null) auth.exchange(code, verifier) else auth.claim(verifier) ?: return@withLock false
+            // Once the request is out, the server has spent the code: never drop its answer halfway.
+            val result = withContext(NonCancellable) {
+                if (code != null) auth.exchange(code, verifier) else auth.claim(verifier)
+            } ?: return@withLock false
+            // Back was pressed meanwhile: this sign-in was abandoned.
+            if (OAuthReturn.verifier(context) != verifier) return@withLock true
             OAuthReturn.clear(context)
             waiting = false
             error = null
@@ -427,13 +433,15 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
         true
     }
 
-    // Back from the browser through the app link.
-    val returned by OAuthReturn.pending.collectAsState()
-    LaunchedEffect(returned, endpoints) {
-        val uri = returned ?: return@LaunchedEffect
+    // Back from the browser through the app link. One long-running collector, so taking the link
+    // off the queue doesn't restart this effect and cancel the request finishing the sign-in.
+    LaunchedEffect(endpoints) {
         val e = endpoints ?: return@LaunchedEffect
-        OAuthReturn.pending.value = null
-        completeBrowserSignIn(e, uri)
+        OAuthReturn.pending.collect { uri ->
+            if (uri == null) return@collect
+            OAuthReturn.pending.value = null
+            completeBrowserSignIn(e, uri)
+        }
     }
 
     // While the browser is open, keep checking: the sign-in completes as soon as it's done
@@ -451,19 +459,21 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
 
     // Back by hand (the browser didn't open the app, or Android restarted it):
     // collect the finished sign-in. A few tries, in case the browser is a moment behind.
-    val resumes by OAuthReturn.resumes.collectAsState()
-    LaunchedEffect(resumes, endpoints) {
+    LaunchedEffect(endpoints) {
         val e = endpoints ?: return@LaunchedEffect
-        repeat(3) { attempt ->
-            if (OAuthReturn.pending.value != null || OAuthReturn.verifier(context) == null) return@LaunchedEffect
-            if (completeBrowserSignIn(e, null)) return@LaunchedEffect
-            if (attempt < 2) delay(1_500)
+        OAuthReturn.resumes.collect {
+            repeat(3) { attempt ->
+                if (OAuthReturn.pending.value != null || OAuthReturn.verifier(context) == null) return@collect
+                if (completeBrowserSignIn(e, null)) return@collect
+                if (attempt < 2) delay(1_500)
+            }
         }
     }
 
     fun browserSignIn(provider: String) {
         val e = endpoints ?: return
-        val verifier = Pkce.verifier()
+        // Tapped again (or twice): keep the same verifier, so whichever browser tab finishes counts.
+        val verifier = OAuthReturn.verifier(context) ?: Pkce.verifier()
         OAuthReturn.saveVerifier(context, verifier)
         waiting = true
         error = null

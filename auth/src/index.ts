@@ -2,6 +2,7 @@ import * as api from "./api";
 import * as cloud from "./cloud";
 import * as invites from "./invites";
 import type { Env } from "./env";
+import { Store } from "./store";
 import { corsHeaders, HttpError, json } from "./http";
 
 type Route = [method: string, pattern: string, handler: api.Handler];
@@ -100,11 +101,15 @@ export default {
     return out;
   },
 
-  /** Every 10 minutes (wrangler.toml): the cloud GPU failsafe. */
+  /** Every 10 minutes (wrangler.toml): the cloud GPU failsafe, and sign-ins nobody collected. */
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(cloud.sweepCloudRuns(env).then(
       () => {},
       (e) => console.error("cloud sweep failed", e),
+    ));
+    ctx.waitUntil(new Store(env).sweepExpiredSignIns().then(
+      () => {},
+      (e) => console.error("sign-in sweep failed", e),
     ));
   },
 } satisfies ExportedHandler<Env>;

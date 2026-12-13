@@ -78,10 +78,12 @@ teams, join requests and sessions all live in CouchDB.
   The callback shows a small page that opens the app with the one-time code,
   and `POST /oauth/exchange` only accepts that code together with the matching
   `verifier`, so another app that catches the redirect can't use it. A wrong
-  verifier burns the code. Some browsers won't open the app from that page, so
-  the app also collects the sign-in with `POST /oauth/claim {verifier}`: every
-  few seconds while the browser is open, and when the person switches back
-  (within 10 minutes, once; it spends the link code too). If the browser part
+  verifier burns the code and the claim below. Some browsers won't open the app
+  from that page, so the app also collects the sign-in with `POST /oauth/claim
+  {verifier}`: every few seconds while the browser is open, and when the person
+  switches back. It spends the link code but works again with the same verifier
+  for 10 minutes, so an answer lost on the way to the tablet (after either call)
+  doesn't strand the sign-in; the cron clears claims and codes nobody collected. If the browser part
   fails (cancelled, provider error), the claim answers 400 `sign_in_failed`
   with the reason instead of `pending`, so the app doesn't wait forever. App
   sign-ins skip the state cookie check: the PKCE verifier, which never leaves
