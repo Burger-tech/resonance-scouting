@@ -67,7 +67,8 @@ if (realCouch) {
   const signup = await couch("PUT", `/_users/org.couchdb.user:e2e-${run}`, { body: { name: `e2e-${run}`, type: "user", roles: [], password: "x" } });
   check(signup.status === 401 || signup.status === 403, "anonymous sign-ups straight into CouchDB are blocked", signup);
   const forged = await couch("GET", `/team-${team}`, { token: `${adaToken.slice(0, -4)}AAAA` });
-  check(forged.status === 401, "CouchDB rejects a tampered token", forged);
+  // CouchDB answers a bad signature with 400 "Bad HMAC" (expired tokens get 401).
+  check(forged.status === 400 || forged.status === 401, "CouchDB rejects a tampered token", forged);
 }
 
 const lookup = await auth("GET", `/teams/${team}`);
