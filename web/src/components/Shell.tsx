@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { href, type Route } from "../lib/router";
 import { formatReportTime } from "../lib/stats";
 import type { FeedStatus } from "../lib/useReports";
@@ -79,10 +79,14 @@ export function Shell({
   children: ReactNode;
 }) {
   const look = statusLook[status];
+  // While scouting, or once the page scrolls, the brand shrinks out of the way.
+  const scouting = route.name === "scout";
+  const scrolled = useScrolled(24);
+  const quietHeader = scouting || scrolled;
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   return (
     <div className="app">
-      <aside className="sidebar" aria-label="Main">
+      <aside className={`sidebar ${scouting ? "quiet" : ""}`} aria-label="Main">
         <Brand />
         <button type="button" className="search-trigger" onClick={onSearch}>
           <Icon name="search" />
@@ -124,7 +128,7 @@ export function Shell({
       </aside>
 
       <div className="app-main">
-        <header className="mobilebar">
+        <header className={`mobilebar ${quietHeader ? "compact" : ""}`}>
           <div className="mobilebar-row">
             <Brand />
             <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} title={look.text} />
@@ -164,4 +168,18 @@ export function AuthShell({ children }: { children: ReactNode }) {
       {children}
     </div>
   );
+}
+
+/** True once the window has scrolled past `threshold` pixels. */
+function useScrolled(threshold: number): boolean {
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    // Hysteresis: the header getting shorter moves the page, so don't flip back right away.
+    const update = () => setScrolled((was) => (was ? window.scrollY > 4 : window.scrollY > threshold));
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+    return () => window.removeEventListener("scroll", update);
+  }, [threshold]);
+  return scrolled;
 }

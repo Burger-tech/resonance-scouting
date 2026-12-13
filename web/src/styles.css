@@ -178,6 +178,13 @@ kbd {
 @keyframes pulse { 50% { opacity: 0.35; } }
 
 .mobilebar { display: none; }
+/* Scouting: the brand steps back so the form has the screen. */
+.brand-logo, .brand-name { transition: width 0.18s ease, height 0.18s ease, font-size 0.18s ease, opacity 0.18s ease; }
+.sidebar.quiet .brand-logo { width: 30px; height: 30px; border-radius: 7px; }
+.sidebar.quiet .brand-name { font-size: 16px; color: var(--muted); }
+.sidebar.quiet .brand-name-sub { color: inherit; }
+.scout-page .page-title.t-display { font-size: 24px; line-height: 28px; }
+.scout-page .accent-rule { display: none; }
 .bottom-nav { display: none; }
 
 /* ---------- Page ---------- */
@@ -638,6 +645,12 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
   .mobilebar-row .brand { flex: 1; padding: 0; min-width: 0; }
   .mobilebar-row .brand-logo { width: 34px; height: 34px; border-radius: 8px; }
   .mobilebar-row .brand-name { font-size: 21px; }
+  .mobilebar-row { transition: padding 0.18s ease; }
+  .mobilebar.compact .mobilebar-row { padding-top: 6px; padding-bottom: 6px; }
+  .mobilebar.compact .brand-logo { width: 26px; height: 26px; border-radius: 6px; }
+  .mobilebar.compact .brand-name { font-size: 0; opacity: 0; }
+  .scout-page .page-subtitle { display: none; }
+  .scout-page .page-title.t-display { font-size: 20px; line-height: 24px; }
   .app-main { padding-bottom: calc(68px + env(safe-area-inset-bottom)); }
   .bottom-nav {
     display: grid;

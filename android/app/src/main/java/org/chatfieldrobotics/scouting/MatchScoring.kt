@@ -55,7 +55,6 @@ import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.SyncStatus
 import org.chatfieldrobotics.scouting.ui.BrandCard
 import org.chatfieldrobotics.scouting.ui.BrandTextField
-import org.chatfieldrobotics.scouting.ui.PageHeading
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import org.chatfieldrobotics.scouting.ui.RatingSelector
 import org.chatfieldrobotics.scouting.ui.ScoutingBackdrop
@@ -306,11 +305,7 @@ fun MatchScoring(navController: NavController) {
 
     ScoutingBackdrop {
         ScrollPage(maxWidth = 1160.dp) {
-            PageHeading(
-                title = "Scout a match",
-                subtitle = "One robot per report. Saved on the tablet first, then uploaded.",
-            )
-            Spacer(Modifier.height(14.dp))
+            // No big page title while scouting; the nav already shows where you are.
 
             saved?.let { SavedBanner(it.match, sync, onUndoAdvance = { matchNumber = it.match.matchNumber; robotNumber = it.match.robotNumber; saved = null }) }
 

@@ -95,6 +95,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.runtime.getValue
 
 object ScoutingRoutes {
     const val HOME = "home"
@@ -145,6 +152,8 @@ fun ScoutingTopBar(
     teamNumber: String,
     updateAvailable: Boolean,
     showTabs: Boolean,
+    /** Scouting: shrink the brand to a small mark so the form gets the screen. */
+    minimal: Boolean = false,
 ) {
     Column(
         modifier = Modifier
@@ -163,13 +172,14 @@ fun ScoutingTopBar(
         BoxWithConstraints(Modifier.fillMaxWidth()) {
         // Narrow phones keep the name whole and show sync as a dot.
         val roomForLabel = maxWidth >= 400.dp
+        val vertical by animateDpAsState(if (minimal) 2.dp else 10.dp, label = "topBarPadding")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = 16.dp, end = 8.dp, top = vertical, bottom = vertical),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BrandLockup(modifier = Modifier.weight(1f))
+            BrandLockup(modifier = Modifier.weight(1f), compact = minimal)
             Spacer(Modifier.width(8.dp))
             // Wide screens have room to say which team this tablet scouts for.
             if (showTabs && teamNumber.isNotBlank()) {
@@ -341,9 +351,22 @@ fun syncLabel(sync: SyncStatus): Pair<String, Color> = when (sync.state) {
 
 /** The logo tile plus "RESONANCE SCOUTING" on one line. */
 @Composable
-fun BrandLockup(modifier: Modifier = Modifier, badge: Dp = 36.dp, fontSize: TextUnit = 21.sp) {
+fun BrandLockup(
+    modifier: Modifier = Modifier,
+    badge: Dp = 36.dp,
+    fontSize: TextUnit = 21.sp,
+    /** Just a small mark, no name. */
+    compact: Boolean = false,
+) {
+    val size by animateDpAsState(if (compact) 24.dp else badge, label = "brandBadge")
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        BrandBadge(size = badge)
+        BrandBadge(size = size)
+        AnimatedVisibility(
+            visible = !compact,
+            enter = fadeIn() + expandHorizontally(expandFrom = Alignment.Start),
+            exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.Start),
+        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(10.dp))
         Text(
             text = buildAnnotatedString {
@@ -359,6 +382,8 @@ fun BrandLockup(modifier: Modifier = Modifier, badge: Dp = 36.dp, fontSize: Text
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        }
+        }
     }
 }
 

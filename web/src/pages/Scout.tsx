@@ -146,7 +146,7 @@ export function Scout({
     );
 
   return (
-    <div className="page">
+    <div className="page scout-page">
       <PageHeading
         title="Scout a match"
         subtitle={

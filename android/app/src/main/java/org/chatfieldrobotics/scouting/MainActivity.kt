@@ -154,6 +154,7 @@ fun Shell(connection: Connection) {
                     teamNumber = connection.teamNumber.ifBlank { AppState.teamNumber.takeUnless { it == "Unknown Team" }.orEmpty() },
                     updateAvailable = updateAvailable,
                     showTabs = !compact,
+                    minimal = currentRoute == ScoutingRoutes.MATCH,
                 )
             },
             bottomBar = {
