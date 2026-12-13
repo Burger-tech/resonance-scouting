@@ -1,0 +1,18 @@
+# Local CouchDB for developing the dashboard:
+#   docker compose -f dev/docker-compose.yml up -d
+#   npm run seed
+# Fauxton admin UI: http://localhost:5984/_utils  (admin / admin)
+services:
+  couchdb:
+    image: couchdb:3
+    ports:
+      - "5984:5984"
+    environment:
+      COUCHDB_USER: admin
+      COUCHDB_PASSWORD: admin
+    volumes:
+      - ./couchdb.ini:/opt/couchdb/etc/local.d/cors.ini:ro
+      - couchdb-data:/opt/couchdb/data
+
+volumes:
+  couchdb-data:

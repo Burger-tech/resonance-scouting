@@ -1,0 +1,154 @@
+import { useState } from "react";
+import { Card, Field, PageHeading, PrimaryButton, SecondaryButton, SectionHeading, StatusPill } from "../components/ui";
+import { getDbInfo } from "../lib/couch";
+import type { DashboardSettings } from "../lib/settings";
+import type { ReportFeed } from "../lib/useReports";
+import { feedPill } from "./feedPill";
+
+type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "fail"; text: string };
+
+export function Settings({
+  settings,
+  feed,
+  onSave,
+}: {
+  settings: DashboardSettings;
+  feed: ReportFeed;
+  onSave: (s: DashboardSettings) => void;
+}) {
+  const [draft, setDraft] = useState(settings);
+  const [test, setTest] = useState<TestState>({ kind: "idle" });
+  const [saved, setSaved] = useState(false);
+  const set = (patch: Partial<DashboardSettings>) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setSaved(false);
+    setTest({ kind: "idle" });
+  };
+  const ready = draft.url.trim() !== "" && draft.db.trim() !== "";
+  const pill = feedPill(feed.status);
+  const origin = typeof window === "undefined" ? "" : window.location.origin;
+
+  async function runTest() {
+    setTest({ kind: "testing" });
+    try {
+      const info = await getDbInfo(draft);
+      setTest({ kind: "ok", text: `Connected to "${info.db_name}" · ${info.doc_count} documents.` });
+    } catch (err) {
+      setTest({ kind: "fail", text: (err as Error).message });
+    }
+  }
+
+  function save() {
+    onSave({ ...draft, source: "couch", url: draft.url.trim(), db: draft.db.trim() });
+    setSaved(true);
+  }
+
+  return (
+    <div className="page narrow">
+      <PageHeading title="Settings" subtitle="Where the dashboard reads tablet reports from." />
+
+      <Card>
+        <SectionHeading
+          title="Stands database"
+          subtitle="The CouchDB server the tablets sync into."
+          action={<StatusPill text={pill.text} color={pill.color} />}
+        />
+        <form
+          style={{ marginTop: 14, display: "flex", flexDirection: "column", gap: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready) save();
+          }}
+        >
+          <Field
+            label="CouchDB URL"
+            value={draft.url}
+            onChange={(url) => set({ url })}
+            placeholder="http://stands-mini-server:5984"
+          />
+          <div className="field-row">
+            <Field label="Database" value={draft.db} onChange={(db) => set({ db })} placeholder="scouting" />
+            <Field
+              label="Username"
+              value={draft.username}
+              onChange={(username) => set({ username })}
+              placeholder="Optional"
+              autoComplete="username"
+            />
+            <Field
+              label="Password"
+              type="password"
+              value={draft.password}
+              onChange={(password) => set({ password })}
+              placeholder="Optional"
+              autoComplete="current-password"
+            />
+          </div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <div
+              className={`t-body-sm ${
+                test.kind === "ok" || saved ? "c-success" : test.kind === "fail" ? "c-warning" : "c-muted"
+              }`}
+              style={{ flex: "1 1 240px" }}
+            >
+              {test.kind === "testing"
+                ? "Testing connection…"
+                : test.kind === "ok" || test.kind === "fail"
+                  ? test.text
+                  : saved
+                    ? "Saved. The dashboard is reconnecting."
+                    : "The password is kept for this browser session only."}
+            </div>
+            <SecondaryButton onClick={runTest} disabled={!ready || test.kind === "testing"}>
+              Test
+            </SecondaryButton>
+            <PrimaryButton type="submit" disabled={!ready}>
+              Save &amp; connect
+            </PrimaryButton>
+          </div>
+        </form>
+        {feed.error && feed.status !== "demo" && (
+          <div className="t-body-sm c-warning" style={{ marginTop: 10 }}>
+            Live feed: {feed.error}
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <SectionHeading
+          title="Demo data"
+          subtitle="Try the dashboard with sample reports when no server is around."
+          action={
+            settings.source === "demo" ? (
+              <SecondaryButton onClick={() => onSave({ ...settings, source: "couch" })}>Use database</SecondaryButton>
+            ) : (
+              <SecondaryButton onClick={() => onSave({ ...settings, source: "demo" })}>Load demo</SecondaryButton>
+            )
+          }
+        />
+      </Card>
+
+      <Card>
+        <SectionHeading
+          title="Server setup"
+          subtitle="CouchDB must allow this page's origin (CORS) before the browser can read from it."
+        />
+        <div className="code-box" style={{ marginTop: 12 }}>
+          <pre>{`# local.ini on the stands server
+[chttpd]
+enable_cors = true
+
+[cors]
+origins = ${origin || "http://localhost:5173"}
+credentials = true
+methods = GET, HEAD, OPTIONS
+headers = accept, authorization, content-type`}</pre>
+        </div>
+        <div className="t-body-sm c-muted" style={{ marginTop: 10 }}>
+          Serve this dashboard over plain http on the stands network. Browsers block an https page from calling an http
+          CouchDB server.
+        </div>
+      </Card>
+    </div>
+  );
+}
