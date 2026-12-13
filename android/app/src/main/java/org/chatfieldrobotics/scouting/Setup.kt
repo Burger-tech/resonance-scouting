@@ -66,7 +66,7 @@ import org.chatfieldrobotics.scouting.data.SelfHosted
 import org.chatfieldrobotics.scouting.data.ServerMode
 import org.chatfieldrobotics.scouting.data.SessionResult
 import org.chatfieldrobotics.scouting.data.SyncEngine
-import org.chatfieldrobotics.scouting.ui.BrandBadge
+import org.chatfieldrobotics.scouting.ui.BrandLockup
 import org.chatfieldrobotics.scouting.ui.BrandCard
 import org.chatfieldrobotics.scouting.ui.BrandTextField
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
@@ -149,14 +149,7 @@ fun SetupFlow(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 28.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BrandBadge(size = 52.dp)
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text("RESONANCE", color = ResonanceText, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = 1.sp)
-                    Text("SCOUTING", color = ResonanceAccent, fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 2.sp)
-                }
-            }
+            BrandLockup(badge = 44.dp, fontSize = 24.sp)
             Spacer(Modifier.height(28.dp))
             when (val s = step) {
                 Step.Choose -> ChooseStep(
@@ -250,10 +243,10 @@ private fun OptionCard(title: String, detail: String, badge: String, onClick: ()
                 Spacer(Modifier.width(10.dp))
                 Text(
                     badge,
-                    color = ResonanceAccent,
+                    color = ResonanceSilver,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier
-                        .border(1.dp, ResonanceAccent.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                        .border(1.dp, ResonanceLine, RoundedCornerShape(4.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -307,6 +300,7 @@ private fun SelfHostedStep(onConnected: (Connection) -> Unit) {
         placeholder = "192.168.1.20:8080",
         keyboardType = KeyboardType.Uri,
         isError = error != null,
+        supportingText = if (error == null) "For example 192.168.1.20:8080" else null,
     )
     ErrorText(error)
     Spacer(Modifier.height(16.dp))

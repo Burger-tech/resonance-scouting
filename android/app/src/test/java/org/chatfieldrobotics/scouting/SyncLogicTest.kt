@@ -76,4 +76,19 @@ class SyncLogicTest {
         assertEquals("13", nextMatchNumber("12"))
         assertEquals("SF1", nextMatchNumber("SF1"))
     }
+
+    @Test fun suggestsTheScoutsNextMatch() {
+        fun report(match: String, scout: String) = MatchData(match, scout, "9068", "254", "3", "3", "None / Normal Operation", "")
+        val schedule = mapOf("3" to MatchSchedule("3", listOf("1", "2", "3"), listOf("4", "5", "6")), "4" to MatchSchedule("4", emptyList(), emptyList()))
+        val reports = listOf(report("7", "Ava"), report("12", "Sam"), report("9", "ava"), report("SF1", "Ava"))
+        assertEquals("10", suggestNextMatch(reports, "Ava", schedule))
+        assertEquals("3", suggestNextMatch(reports, "Riley", schedule))
+        assertEquals("1", suggestNextMatch(emptyList(), "", emptyMap()))
+    }
+
+    @Test fun pluralizesMatches() {
+        assertEquals("1 match", pluralize(1, "match"))
+        assertEquals("9 matches", pluralize(9, "match"))
+        assertEquals("2 teams", pluralize(2, "team"))
+    }
 }

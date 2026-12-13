@@ -52,7 +52,6 @@ import org.chatfieldrobotics.scouting.ui.ScoutingBackdrop
 import org.chatfieldrobotics.scouting.ui.ScoutingSearchField
 import org.chatfieldrobotics.scouting.ui.ScoutingRoutes
 import org.chatfieldrobotics.scouting.ui.SectionHeading
-import org.chatfieldrobotics.scouting.ui.StatusPill
 import org.chatfieldrobotics.scouting.ui.TextAction
 import org.chatfieldrobotics.scouting.ui.theme.RedAlliance
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
@@ -227,7 +226,7 @@ private fun Leaderboard(
                     onValueChange = onQueryChange,
                     placeholder = "Search teams, matches, notes",
                     trailingText = if (query.isBlank()) {
-                        "${pluralize(totalReports, "local report")}"
+                        pluralize(totalReports, "report")
                     } else {
                         "${pluralize(visibleReports, "matching report")}"
                     },
@@ -236,20 +235,10 @@ private fun Leaderboard(
                 PageHeading(
                     title = "Team board",
                     subtitle = when {
-                        !loaded -> "Reading local reports."
-                        allStats.isEmpty() -> "Local match reports from this tablet."
+                        !loaded -> "Reading reports."
+                        allStats.isEmpty() -> "Rankings appear after the first match reports."
                         query.isNotBlank() -> "${pluralize(visibleReports, "report")} matching this search across ${pluralize(stats.size, "team")}."
-                        else -> "$totalReports reports · ${allStats.size} teams · leader ${topTeam?.robotNumber ?: "—"} at ${topTeam?.let { formatScore(it.totalPerformance) } ?: "—"}"
-                    },
-                    trailing = {
-                        StatusPill(
-                            text = if (loaded) {
-                                if (query.isBlank()) pluralize(allStats.size, "team") else pluralize(stats.size, "match")
-                            } else {
-                                "Reading"
-                            },
-                            color = if (loaded) ResonanceAccent else ResonanceWarning,
-                        )
+                        else -> "${pluralize(totalReports, "report")} · ${pluralize(allStats.size, "team")} · leader ${topTeam?.robotNumber ?: "—"} at ${topTeam?.let { formatScore(it.totalPerformance) } ?: "—"}"
                     },
                 )
             }
@@ -264,7 +253,7 @@ private fun Leaderboard(
                         else -> "No match reports yet"
                     },
                     body = when {
-                        !loaded -> "Reading local JSON reports from tablet storage."
+                        !loaded -> "Reading match reports."
                         allStats.isNotEmpty() -> "Clear the search to return to the full team board."
                         else -> "Submit a match report and the team rankings will populate automatically."
                     },
@@ -439,7 +428,7 @@ private fun RobotDetail(
         item {
             PageHeading(
                 title = "Team ${stats.robotNumber}",
-                subtitle = "${stats.matches.size} local ${if (stats.matches.size == 1) "report" else "reports"} · composite ${formatScore(stats.totalPerformance)}",
+                subtitle = "${pluralize(stats.matches.size, "report")} · composite ${formatScore(stats.totalPerformance)}",
                 trailing = {
                     TextAction(text = "← Rankings", onClick = onBack)
                 },
@@ -460,7 +449,7 @@ private fun RobotDetail(
         item {
             SectionHeading(
                 title = "Match history",
-                subtitle = "Every local report for this robot.",
+                subtitle = "Every report for this robot.",
             )
         }
         item {
@@ -640,8 +629,11 @@ private fun MatchHistoryRow(match: MatchData) {
     }
 }
 
-internal fun pluralize(count: Int, singular: String): String =
-    if (count == 1) "$count $singular" else "$count ${singular}s"
+internal fun pluralize(count: Int, singular: String): String = when {
+    count == 1 -> "$count $singular"
+    singular.endsWith("ch") || singular.endsWith("sh") || singular.endsWith("s") || singular.endsWith("x") -> "$count ${singular}es"
+    else -> "$count ${singular}s"
+}
 
 internal fun formatScore(value: Float): String = String.format(Locale.US, "%.2f", value)
 

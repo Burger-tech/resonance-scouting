@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.chatfieldrobotics.scouting.R
@@ -87,6 +88,13 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSuccess
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.contentDescription
 
 object ScoutingRoutes {
     const val HOME = "home"
@@ -152,38 +160,25 @@ fun ScoutingTopBar(
                 )
             },
     ) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Narrow phones keep the name whole and show sync as a dot.
+        val roomForLabel = maxWidth >= 400.dp
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BrandBadge()
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = "RESONANCE",
-                    color = ResonanceText,
-                    fontFamily = DisplayFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 22.sp,
-                    lineHeight = 22.sp,
-                    letterSpacing = 0.8.sp,
-                )
-                Text(
-                    text = if (teamNumber.isNotBlank()) "SCOUTING · FRC $teamNumber" else "SCOUTING",
-                    color = ResonanceAccent,
-                    fontFamily = DisplayFont,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    lineHeight = 15.sp,
-                    letterSpacing = 1.2.sp,
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            SyncChip(sync = sync, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
+            BrandLockup(modifier = Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
+            // Wide screens have room to say which team this tablet scouts for.
+            if (showTabs && teamNumber.isNotBlank()) {
+                TeamTag(teamNumber)
+                Spacer(Modifier.width(4.dp))
+            }
+            SyncChip(sync = sync, compact = !roomForLabel, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
             SettingsLink(attention = updateAvailable, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
+        }
         }
         if (showTabs) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
@@ -341,24 +336,68 @@ fun syncLabel(sync: SyncStatus): Pair<String, Color> = when (sync.state) {
     SyncStatus.State.SYNCED -> "Synced" to ResonanceSuccess
     SyncStatus.State.ERROR -> (if (sync.pending > 0) "${sync.pending} waiting" else "Sync issue") to ResonanceError
     SyncStatus.State.NEEDS_TEAM -> "Waiting for team" to ResonanceWarning
-    SyncStatus.State.IDLE -> (if (sync.pending > 0) "${sync.pending} waiting" else "Starting…") to ResonanceMuted
+    SyncStatus.State.IDLE -> (if (sync.pending > 0) "${sync.pending} waiting" else "Connecting…") to ResonanceMuted
+}
+
+/** The logo tile plus "RESONANCE SCOUTING" on one line. */
+@Composable
+fun BrandLockup(modifier: Modifier = Modifier, badge: Dp = 36.dp, fontSize: TextUnit = 21.sp) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        BrandBadge(size = badge)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = buildAnnotatedString {
+                append("RESONANCE ")
+                withStyle(SpanStyle(color = ResonanceMuted)) { append("SCOUTING") }
+            },
+            color = ResonanceText,
+            fontFamily = DisplayFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = fontSize,
+            lineHeight = fontSize * 1.15f,
+            letterSpacing = 0.6.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable
-private fun SyncChip(sync: SyncStatus, onClick: () -> Unit) {
+private fun TeamTag(teamNumber: String) {
+    Text(
+        text = "FRC $teamNumber",
+        color = ResonanceSilver,
+        style = MaterialTheme.typography.labelMedium,
+        maxLines = 1,
+        modifier = Modifier
+            .border(1.dp, ResonanceLine, RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    )
+}
+
+/** Sync state; on phones only the dot (plus a count when reports are waiting) to leave room for the name. */
+@Composable
+private fun SyncChip(sync: SyncStatus, compact: Boolean, onClick: () -> Unit) {
     val (label, color) = syncLabel(sync)
+    val shown = when {
+        !compact -> label
+        sync.pending > 0 -> "${sync.pending}"
+        else -> null
+    }
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(ResonanceCard)
-            .border(1.dp, ResonanceLine, RoundedCornerShape(14.dp))
+            .heightIn(min = 40.dp)
+            .clip(RoundedCornerShape(20.dp))
             .clickable(role = Role.Button, onClickLabel = "Sync settings", onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .semantics { contentDescription = "Sync: $label" }
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(7.dp).background(color, CircleShape))
-        Spacer(Modifier.width(6.dp))
-        Text(text = label, color = ResonanceSilver, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Box(Modifier.size(8.dp).background(color, CircleShape))
+        if (shown != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(text = shown, color = ResonanceSilver, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
     }
 }
 
@@ -622,9 +661,10 @@ fun TextAction(
 fun BrandTextField(
     value: String,
     onValueChange: (String) -> Unit,
-    label: String,
+    label: String?,
     modifier: Modifier = Modifier,
     placeholder: String? = null,
+    textStyle: TextStyle = MaterialTheme.typography.bodyLarge,
     singleLine: Boolean = true,
     minLines: Int = 1,
     readOnly: Boolean = false,
@@ -638,8 +678,8 @@ fun BrandTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
-        placeholder = placeholder?.let { { Text(it, color = ResonanceMuted) } },
+        label = label?.let { { Text(it) } },
+        placeholder = placeholder?.let { { Text(it, color = ResonanceMuted, style = textStyle, modifier = Modifier.fillMaxWidth()) } },
         singleLine = singleLine,
         minLines = minLines,
         readOnly = readOnly,
@@ -675,7 +715,7 @@ fun BrandTextField(
             focusedLeadingIconColor = ResonanceMuted,
             unfocusedLeadingIconColor = ResonanceMuted,
         ),
-        textStyle = MaterialTheme.typography.bodyLarge,
+        textStyle = textStyle,
     )
 }
 

@@ -65,6 +65,20 @@ android {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
     }
+    testOptions {
+        unitTests {
+            // Robolectric (screenshot tests) needs the merged resources.
+            isIncludeAndroidResources = true
+            all { test ->
+                // ./gradlew testDebugUnitTest --tests '*Screenshots*' -Pscreenshots=/some/dir
+                // renders every screen to PNGs there; without it those tests are skipped.
+                val shots = project.findProperty("screenshots")
+                if (shots == null) test.exclude("**/ScreenshotsTest*")
+                test.systemProperty("screenshots", shots ?: "")
+                test.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            }
+        }
+    }
     buildFeatures {
         compose = true
         buildConfig = false
@@ -94,12 +108,15 @@ dependencies {
     testImplementation(libs.junit)
     // Real org.json for unit tests (android.jar only has stubs).
     testImplementation("org.json:json:20250517")
+    // Screenshot tests render Compose on the JVM (Robolectric native graphics).
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4:1.10.5")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.tooling)
-    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    debugImplementation("androidx.compose.ui:ui-test-manifest:1.10.5")
     implementation("androidx.navigation:navigation-compose:2.9.7")
     implementation("androidx.datastore:datastore-preferences:1.2.1")
     // Custom Tabs for Google/GitHub sign-in.

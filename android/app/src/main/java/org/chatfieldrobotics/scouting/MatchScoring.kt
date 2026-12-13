@@ -82,6 +82,10 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.ui.text.style.TextAlign
 
 @Immutable
 data class MatchData(
@@ -172,6 +176,20 @@ fun robotAt(schedule: MatchSchedule?, station: String?): String? {
 /** "12" -> "13"; anything non-numeric stays as it is. */
 fun nextMatchNumber(matchNumber: String): String = matchNumber.trim().toIntOrNull()?.plus(1)?.toString() ?: matchNumber
 
+/**
+ * The match a scout should do next: one past the highest match they've reported,
+ * else the first match on the schedule, else match 1.
+ */
+fun suggestNextMatch(matches: List<MatchData>, scout: String, registry: Map<String, MatchSchedule>): String {
+    val name = scout.trim()
+    val last = matches.asSequence()
+        .filter { name.isNotEmpty() && it.scouterName.trim().equals(name, ignoreCase = true) }
+        .mapNotNull { it.matchNumber.trim().toIntOrNull() }
+        .maxOrNull()
+    if (last != null) return (last + 1).toString()
+    return registry.keys.mapNotNull { it.trim().toIntOrNull() }.minOrNull()?.toString() ?: "1"
+}
+
 private data class SavedReport(val match: MatchData)
 
 @Composable
@@ -205,6 +223,12 @@ fun MatchScoring(navController: NavController) {
         if (scoutName.isNotBlank()) AppState.scouterName = scoutName
         if (teamLabel.isNotBlank()) AppState.teamNumber = teamLabel
         if (cachedRegistry == null) matchRegistry = ScoutingRepository.loadRegistry(context)
+        // Start on this scout's next match, with the robot in their seat filled in.
+        if (matchNumber.isBlank()) {
+            val next = suggestNextMatch(ScoutingRepository.loadMatches(context), scoutName, matchRegistry)
+            matchNumber = next
+            robotAt(matchRegistry[next], station)?.let { robotNumber = it }
+        }
     }
 
     val schedule = matchRegistry[matchNumber.trim()]
@@ -284,11 +308,7 @@ fun MatchScoring(navController: NavController) {
         ScrollPage(maxWidth = 1160.dp) {
             PageHeading(
                 title = "Scout a match",
-                subtitle = "One robot per report. It saves on the tablet first, then uploads.",
-                trailing = {
-                    val (label, color) = org.chatfieldrobotics.scouting.ui.syncLabel(sync)
-                    StatusPill(text = label, color = color)
-                },
+                subtitle = "One robot per report. Saved on the tablet first, then uploaded.",
             )
             Spacer(Modifier.height(14.dp))
 
@@ -416,39 +436,57 @@ private fun MatchPanel(
             subtitle = if (schedule != null) "Pick the robot you're watching." else "Type the match and team numbers.",
         )
         Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f)) {
+        val bigNumber = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 28.sp)
+        val matchField = @Composable { fieldModifier: Modifier ->
+            Column(fieldModifier) {
                 Text("MATCH", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
                     StepButton("−", enabled = (matchNumber.toIntOrNull() ?: 0) > 1) {
                         onMatchNumberChange(((matchNumber.toIntOrNull() ?: 2) - 1).toString())
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                     BrandTextField(
                         value = matchNumber,
                         onValueChange = onMatchNumberChange,
-                        label = "Match",
-                        placeholder = "12",
+                        label = null,
+                        placeholder = "#",
+                        textStyle = bigNumber.copy(textAlign = TextAlign.Center),
                         keyboardType = KeyboardType.Number,
                         isError = showErrors && matchNumber.isBlank(),
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                     StepButton("+") { onMatchNumberChange(nextMatchNumber(matchNumber.ifBlank { "0" })) }
                 }
             }
-            Column(Modifier.weight(1f)) {
+        }
+        val teamField = @Composable { fieldModifier: Modifier ->
+            Column(fieldModifier) {
                 Text("TEAM", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.height(6.dp))
                 BrandTextField(
                     value = robotNumber,
                     onValueChange = onRobotNumberChange,
-                    label = "Team number",
-                    placeholder = "9068",
+                    label = null,
+                    placeholder = "Team #",
+                    textStyle = bigNumber,
                     keyboardType = KeyboardType.Number,
                     isError = showErrors && robotNumber.isBlank(),
                 )
+            }
+        }
+        BoxWithConstraints {
+            if (maxWidth < 520.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    matchField(Modifier.fillMaxWidth())
+                    teamField(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                    matchField(Modifier.weight(1f))
+                    teamField(Modifier.weight(1f))
+                }
             }
         }
 
@@ -480,7 +518,8 @@ private fun MatchPanel(
 private fun StepButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .width(56.dp)
+            .fillMaxHeight()
             .clip(RoundedCornerShape(8.dp))
             .background(ResonanceBlackSoft)
             .border(1.dp, ResonanceLine, RoundedCornerShape(8.dp))

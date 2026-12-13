@@ -57,6 +57,12 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSuccess
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.flow.first
+import org.chatfieldrobotics.scouting.ui.BrandTextField
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
 
 @Composable
 fun Settings(
@@ -79,36 +85,7 @@ fun Settings(
             ConnectionCard(connection, sync, onChangeServer)
             Spacer(Modifier.height(14.dp))
 
-            BrandCard {
-                SectionHeading(
-                    title = "This tablet",
-                    subtitle = "Every report is saved here first, so scouting never waits on the network.",
-                )
-                Spacer(Modifier.height(10.dp))
-                SettingRow("Scout", AppState.scouterName.takeUnless { it == "Unknown Scouter" } ?: "Not set")
-                Divider()
-                SettingRow("Scouting team", AppState.teamNumber.takeUnless { it == "Unknown Team" } ?: "Not set")
-                Divider()
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(ResonanceBlackSoft)
-                        .padding(12.dp),
-                ) {
-                    Column {
-                        Text("Reports folder", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
-                        Spacer(Modifier.height(2.dp))
-                        Text(documentsPath, color = ResonanceText, style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Change the scout name on Overview.",
-                    color = ResonanceMuted,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+            ScoutCard(documentsPath)
 
             Spacer(Modifier.height(14.dp))
             UpdateCard(onUpdateSeen)
@@ -126,6 +103,86 @@ fun Settings(
             TextAction(text = "← Back", onClick = onBack)
             Spacer(Modifier.height(12.dp))
         }
+    }
+}
+
+/** Who is scouting on this tablet, saved with every report. */
+@Composable
+private fun ScoutCard(documentsPath: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("") }
+    var team by remember { mutableStateOf("") }
+    var savedName by remember { mutableStateOf("") }
+    var savedTeam by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val prefs = context.dataStore.data.first()
+        savedName = prefs[SCOUTER_NAME].orEmpty(); name = savedName
+        savedTeam = prefs[TEAM_NUMBER].orEmpty(); team = savedTeam
+    }
+    val changed = name.trim() != savedName || team.trim() != savedTeam
+
+    BrandCard {
+        SectionHeading(
+            title = "This tablet",
+            subtitle = "Who's scouting. Every report is saved here first, so scouting never waits on the network.",
+        )
+        Spacer(Modifier.height(12.dp))
+        BoxWithConstraints {
+            val inline = maxWidth >= 480.dp
+            val nameField = @Composable { m: Modifier ->
+                BrandTextField(value = name, onValueChange = { name = it.take(40) }, label = "Scout name", placeholder = "Your name", modifier = m)
+            }
+            val teamField = @Composable { m: Modifier ->
+                BrandTextField(
+                    value = team,
+                    onValueChange = { team = it.filter(Char::isDigit).take(5) },
+                    label = "Scouting for team",
+                    placeholder = "9068",
+                    keyboardType = KeyboardType.Number,
+                    modifier = m,
+                )
+            }
+            if (inline) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    nameField(Modifier.weight(1f))
+                    teamField(Modifier.weight(0.7f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    nameField(Modifier)
+                    teamField(Modifier)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (changed) "Unsaved changes" else if (savedName.isBlank()) "Add your name so reports say who scouted them." else "Saved",
+                color = if (changed) ResonanceWarning else ResonanceMuted,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f),
+            )
+            PrimaryButton(
+                text = "Save",
+                enabled = changed && name.isNotBlank(),
+                onClick = {
+                    scope.launch {
+                        val n = name.trim(); val t = team.trim()
+                        context.dataStore.edit { it[SCOUTER_NAME] = n; it[TEAM_NUMBER] = t }
+                        AppState.scouterName = n
+                        AppState.teamNumber = t
+                        savedName = n; savedTeam = t
+                    }
+                },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Divider()
+        Spacer(Modifier.height(10.dp))
+        Text("Reports folder", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.height(2.dp))
+        Text(documentsPath, color = ResonanceSilver, style = MaterialTheme.typography.bodySmall)
     }
 }
 
