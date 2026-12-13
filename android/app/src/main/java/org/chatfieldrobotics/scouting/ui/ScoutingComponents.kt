@@ -102,6 +102,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.runtime.getValue
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 
 object ScoutingRoutes {
     const val HOME = "home"
@@ -458,15 +461,15 @@ private fun SettingsLink(attention: Boolean, onClick: () -> Unit) {
 fun ScrollPage(
     modifier: Modifier = Modifier,
     maxWidth: Dp = 1180.dp,
+    scrollState: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Box(modifier.fillMaxSize()) {
+    // The whole width scrolls, margins included, so a drag anywhere on a wide tablet moves the page.
+    Box(modifier.fillMaxSize().verticalScroll(scrollState), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
                 .widthIn(max = maxWidth)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 16.dp),
             content = content,
         )
@@ -804,6 +807,7 @@ fun RatingSelector(
     modifier: Modifier = Modifier,
     isError: Boolean = false,
 ) {
+    val haptics = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -830,7 +834,10 @@ fun RatingSelector(
                     .selectable(
                         selected = isSelected,
                         role = Role.RadioButton,
-                        onClick = { onValueChange(rating) },
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                            onValueChange(rating)
+                        },
                     )
                     .semantics { selected = isSelected },
                 contentAlignment = Alignment.Center,

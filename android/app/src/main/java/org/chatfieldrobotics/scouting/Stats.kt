@@ -54,7 +54,6 @@ import org.chatfieldrobotics.scouting.ui.ScoutingRoutes
 import org.chatfieldrobotics.scouting.ui.SectionHeading
 import org.chatfieldrobotics.scouting.ui.TextAction
 import org.chatfieldrobotics.scouting.ui.theme.RedAlliance
-import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
@@ -65,6 +64,11 @@ import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+import org.chatfieldrobotics.scouting.ui.theme.SeriesAuto
+import org.chatfieldrobotics.scouting.ui.theme.SeriesTeleop
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 
 @Immutable
 data class RobotStats(
@@ -150,8 +154,10 @@ fun Stats(navController: NavController) {
     var leaderboardStats by remember {
         mutableStateOf(cachedMatches?.let(::processRobotStats).orEmpty())
     }
-    var selectedRobot by remember { mutableStateOf<RobotStats?>(null) }
-    var query by remember { mutableStateOf("") }
+    // The team number, not its stats, so the detail stays current as reports sync in.
+    var selectedTeam by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val boardState = rememberLazyListState()
     var loaded by remember { mutableStateOf(cachedMatches != null) }
 
     val revision by SyncEngine.revision.collectAsState()
@@ -161,14 +167,14 @@ fun Stats(navController: NavController) {
         loaded = true
     }
 
-    BackHandler(enabled = selectedRobot != null) {
-        selectedRobot = null
+    BackHandler(enabled = selectedTeam != null) {
+        selectedTeam = null
     }
 
     ScoutingBackdrop {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val contentWidth = minOf(maxWidth - 52.dp, 1160.dp)
-            val robot = selectedRobot
+            val robot = selectedTeam?.let { team -> leaderboardStats.firstOrNull { it.robotNumber == team } }
             val visibleStats = remember(leaderboardStats, query) {
                 filterRobotStats(leaderboardStats, query)
             }
@@ -179,8 +185,9 @@ fun Stats(navController: NavController) {
                     query = query,
                     onQueryChange = { query = it },
                     loaded = loaded,
-                    onSelectRobot = { selectedRobot = it },
-                    onStartScouting = { navController.navigate(ScoutingRoutes.MATCH) },
+                    onSelectRobot = { selectedTeam = it.robotNumber },
+                    listState = boardState,
+                    onStartScouting = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .width(contentWidth)
@@ -189,7 +196,7 @@ fun Stats(navController: NavController) {
             } else {
                 RobotDetail(
                     stats = robot,
-                    onBack = { selectedRobot = null },
+                    onBack = { selectedTeam = null },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .width(contentWidth)
@@ -209,6 +216,7 @@ private fun Leaderboard(
     loaded: Boolean,
     onSelectRobot: (RobotStats) -> Unit,
     onStartScouting: () -> Unit,
+    listState: LazyListState,
     modifier: Modifier = Modifier,
 ) {
     val totalReports = allStats.sumOf { it.matches.size }
@@ -216,6 +224,7 @@ private fun Leaderboard(
     val topTeam = stats.firstOrNull()
 
     LazyColumn(
+        state = listState,
         modifier = modifier.padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -342,7 +351,7 @@ private fun LeaderboardRow(
     ) {
         Text(
             text = rank.toString().padStart(2, '0'),
-            color = if (rank == 1) ResonanceAccent else ResonanceMuted,
+            color = if (rank == 1) ResonanceText else ResonanceMuted,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.width(44.dp),
@@ -371,7 +380,7 @@ private fun LeaderboardRow(
             )
             Text(
                 text = formatAverage(stats.avgAuto),
-                color = ResonanceAccent,
+                color = ResonanceSilver,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.width(76.dp),
             )
@@ -430,7 +439,7 @@ private fun RobotDetail(
                 title = "Team ${stats.robotNumber}",
                 subtitle = "${pluralize(stats.matches.size, "report")} · composite ${formatScore(stats.totalPerformance)}",
                 trailing = {
-                    TextAction(text = "← Rankings", onClick = onBack)
+                    TextAction(text = "← All teams", onClick = onBack, color = ResonanceSilver)
                 },
             )
         }
@@ -440,7 +449,7 @@ private fun RobotDetail(
         item {
             SectionHeading(
                 title = "Performance",
-                subtitle = "Auto is blue. Teleop is silver.",
+                subtitle = "Auto and teleop ratings, match by match.",
             )
         }
         item {
@@ -462,7 +471,7 @@ private fun RobotDetail(
 private fun DetailSummary(stats: RobotStats) {
     BrandCard(contentPadding = 0.dp) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            DetailMetric("Composite", formatScore(stats.totalPerformance), ResonanceAccent, Modifier.weight(1f))
+            DetailMetric("Composite", formatScore(stats.totalPerformance), ResonanceText, Modifier.weight(1f))
             Box(Modifier.width(1.dp).height(58.dp).background(ResonanceLine))
             DetailMetric("Avg auto", formatAverage(stats.avgAuto), ResonanceText, Modifier.weight(1f))
             Box(Modifier.width(1.dp).height(58.dp).background(ResonanceLine))
@@ -499,8 +508,8 @@ private fun DetailMetric(
 private fun PerformanceChart(matches: List<MatchData>) {
     BrandCard {
         Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            LegendDot(label = "Auto", color = ResonanceAccent)
-            LegendDot(label = "Teleop", color = ResonanceSilver)
+            LegendDot(label = "Auto", color = SeriesAuto)
+            LegendDot(label = "Teleop", color = SeriesTeleop)
         }
         Spacer(Modifier.height(14.dp))
         Row(
@@ -517,11 +526,11 @@ private fun PerformanceChart(matches: List<MatchData>) {
                 ) {
                     Row(
                         modifier = Modifier.height(116.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.Bottom,
                     ) {
-                        ChartBar(value = auto, color = ResonanceAccent)
-                        ChartBar(value = teleop, color = ResonanceSilver)
+                        ChartBar(value = auto, color = SeriesAuto)
+                        ChartBar(value = teleop, color = SeriesTeleop)
                     }
                     Spacer(Modifier.height(7.dp))
                     Text(
@@ -539,9 +548,9 @@ private fun PerformanceChart(matches: List<MatchData>) {
 private fun ChartBar(value: Float, color: Color) {
     Box(
         modifier = Modifier
-            .width(12.dp)
-            .height((116f * value / 5f).dp.coerceAtLeast(3.dp))
-            .clip(RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp))
+            .width(14.dp)
+            .height((116f * value / 5f).dp.coerceAtLeast(4.dp))
+            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
             .background(color),
     )
 }
@@ -549,7 +558,7 @@ private fun ChartBar(value: Float, color: Color) {
 @Composable
 private fun LegendDot(label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(6.dp).background(color, RoundedCornerShape(1.dp)))
+        Box(Modifier.size(8.dp).background(color, RoundedCornerShape(2.dp)))
         Spacer(Modifier.width(7.dp))
         Text(
             text = label,
@@ -600,19 +609,19 @@ private fun MatchHistoryRow(match: MatchData) {
         )
         Text(
             text = match.autoPerformance,
-            color = ResonanceAccent,
+            color = ResonanceText,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.width(70.dp),
         )
         Text(
             text = match.pointScoring,
-            color = ResonanceSilver,
+            color = ResonanceText,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.width(70.dp),
         )
         Text(
-            text = match.special,
-            color = if (match.special == "None / Normal Operation") ResonanceMuted else ResonanceWarning,
+            text = if (match.special == specialOptions.first()) "Normal" else shortStatus(match.special),
+            color = if (match.special == specialOptions.first()) ResonanceMuted else ResonanceWarning,
             style = MaterialTheme.typography.bodySmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

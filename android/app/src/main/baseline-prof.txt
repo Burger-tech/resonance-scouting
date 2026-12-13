@@ -1,0 +1,5 @@
+# Baseline profile: ART compiles these ahead of time at install, so the first launch,
+# the first trip to Scout and the first scroll don't stutter while code warms up.
+# Compose and AndroidX ship their own profiles; this covers the app's code.
+HSPLorg/chatfieldrobotics/scouting/**->**(**)**
+Lorg/chatfieldrobotics/scouting/**;

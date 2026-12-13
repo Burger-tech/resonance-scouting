@@ -85,6 +85,19 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxSize
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlack
+import org.chatfieldrobotics.scouting.ui.TextAction
+import androidx.compose.runtime.saveable.rememberSaveable
 
 @Immutable
 data class MatchData(
@@ -199,28 +212,39 @@ fun MatchScoring(navController: NavController) {
     var matchRegistry by remember { mutableStateOf(cachedRegistry.orEmpty()) }
     val sync by SyncEngine.status.collectAsState()
 
-    var matchNumber by remember { mutableStateOf("") }
-    var robotNumber by remember { mutableStateOf("") }
-    var auto by remember { mutableStateOf<Int?>(null) }
-    var teleop by remember { mutableStateOf<Int?>(null) }
-    var special by remember { mutableStateOf(specialOptions.first()) }
-    var notes by remember { mutableStateOf("") }
-    var station by remember { mutableStateOf<String?>(null) }
+    // Saveable, so a report in progress survives a trip to another tab or a rotation.
+    var matchNumber by rememberSaveable { mutableStateOf("") }
+    var robotNumber by rememberSaveable { mutableStateOf("") }
+    var auto by rememberSaveable { mutableStateOf<Int?>(null) }
+    var teleop by rememberSaveable { mutableStateOf<Int?>(null) }
+    var special by rememberSaveable { mutableStateOf(specialOptions.first()) }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var station by rememberSaveable { mutableStateOf<String?>(null) }
 
-    var scoutName by remember { mutableStateOf("") }
-    var teamLabel by remember { mutableStateOf("") }
-    var showErrors by remember { mutableStateOf(false) }
+    // Start from what's already in memory so the first frame shows the right scout.
+    var scoutName by rememberSaveable { mutableStateOf(AppState.scouterName.takeUnless { it == "Unknown Scouter" }.orEmpty()) }
+    var teamLabel by remember { mutableStateOf(AppState.teamNumber.takeUnless { it == "Unknown Team" }.orEmpty()) }
+    var showErrors by rememberSaveable { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<SavedReport?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var editingScout by rememberSaveable { mutableStateOf(scoutName.isBlank()) }
+    val scroll = rememberScrollState()
+    val haptics = LocalHapticFeedback.current
+    val matchArea = remember { BringIntoViewRequester() }
+    val ratingArea = remember { BringIntoViewRequester() }
+    val reportArea = remember { BringIntoViewRequester() }
 
     LaunchedEffect(Unit) {
         val preferences = context.dataStore.data.first()
-        scoutName = preferences[SCOUTER_NAME].orEmpty()
+        // Pick up a name changed in Settings, unless the scout is typing one here.
+        val savedName = preferences[SCOUTER_NAME].orEmpty()
+        if (!editingScout || scoutName.isBlank()) scoutName = savedName
         teamLabel = preferences[TEAM_NUMBER].orEmpty()
         station = preferences[STATION]?.takeIf { it in stations }
-        if (scoutName.isNotBlank()) AppState.scouterName = scoutName
+        if (savedName.isNotBlank()) AppState.scouterName = savedName
         if (teamLabel.isNotBlank()) AppState.teamNumber = teamLabel
+        if (scoutName.isBlank()) editingScout = true
         if (cachedRegistry == null) matchRegistry = ScoutingRepository.loadRegistry(context)
         // Start on this scout's next match, with the robot in their seat filled in.
         if (matchNumber.isBlank()) {
@@ -257,7 +281,16 @@ fun MatchScoring(navController: NavController) {
         if (saving) return
         if (missing.isNotEmpty()) {
             showErrors = true
-            saveError = "Fill in the highlighted fields."
+            saveError = null
+            haptics.performHapticFeedback(HapticFeedbackType.Reject)
+            // Take the scout straight to the first thing that needs fixing.
+            scope.launch {
+                when {
+                    "match" in missing || "team" in missing -> matchArea.bringIntoView()
+                    "auto" in missing || "teleop" in missing -> ratingArea.bringIntoView()
+                    else -> { editingScout = true; reportArea.bringIntoView() }
+                }
+            }
             return
         }
         saving = true
@@ -283,7 +316,9 @@ fun MatchScoring(navController: NavController) {
                 val filename = withContext(Dispatchers.IO) { saveMatchLocally(context, match) }
                 if (filename != null) {
                     ScoutingRepository.onReportSaved(match)
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     saved = SavedReport(match)
+                    editingScout = false
                     saveError = null
                     showErrors = false
                     // Ready for the next match: same seat, next robot.
@@ -294,6 +329,8 @@ fun MatchScoring(navController: NavController) {
                     teleop = null
                     special = specialOptions.first()
                     notes = ""
+                    // Back to the top: the saved banner and the next robot are there.
+                    scroll.animateScrollTo(0)
                 } else {
                     saveError = "Couldn't write the report to tablet storage. Is the storage full?"
                 }
@@ -304,71 +341,137 @@ fun MatchScoring(navController: NavController) {
     }
 
     ScoutingBackdrop {
-        ScrollPage(maxWidth = 1160.dp) {
-            // No big page title while scouting; the nav already shows where you are.
+        Column(Modifier.fillMaxSize()) {
+            ScrollPage(modifier = Modifier.weight(1f), maxWidth = 1160.dp, scrollState = scroll) {
+                // No big page title while scouting; the nav already shows where you are.
 
-            saved?.let { SavedBanner(it.match, sync, onUndoAdvance = { matchNumber = it.match.matchNumber; robotNumber = it.match.robotNumber; saved = null }) }
+                saved?.let { SavedBanner(it.match, sync, onUndoAdvance = { matchNumber = it.match.matchNumber; robotNumber = it.match.robotNumber; saved = null }) }
 
-            BoxWithConstraints {
-                val wide = maxWidth >= 900.dp
-                val matchPanel = @Composable { modifier: Modifier ->
-                    MatchPanel(
-                        matchNumber = matchNumber,
-                        robotNumber = robotNumber,
-                        schedule = schedule,
-                        station = station,
-                        showErrors = showErrors,
-                        onMatchNumberChange = ::selectMatch,
-                        onRobotNumberChange = {
-                            robotNumber = it.filter(Char::isDigit).take(5)
-                            saved = null
-                        },
-                        onStationChange = ::chooseStation,
-                        modifier = modifier,
-                    )
-                }
-                val ratingPanel = @Composable { modifier: Modifier ->
-                    BrandCard(modifier = modifier) {
-                        SectionHeading(title = "Performance", subtitle = "Tap 1 to 5. 3 is a typical robot at this event.")
-                        Spacer(Modifier.height(16.dp))
-                        RatingBlock("Autonomous", auto, { auto = it }, showErrors && auto == null)
-                        Spacer(Modifier.height(18.dp))
-                        RatingBlock("Teleop scoring", teleop, { teleop = it }, showErrors && teleop == null)
+                BoxWithConstraints {
+                    val wide = maxWidth >= 900.dp
+                    val matchPanel = @Composable { modifier: Modifier ->
+                        MatchPanel(
+                            matchNumber = matchNumber,
+                            robotNumber = robotNumber,
+                            schedule = schedule,
+                            station = station,
+                            showErrors = showErrors,
+                            onMatchNumberChange = ::selectMatch,
+                            onRobotNumberChange = {
+                                robotNumber = it.filter(Char::isDigit).take(5)
+                                saved = null
+                            },
+                            onStationChange = ::chooseStation,
+                            modifier = modifier.bringIntoViewRequester(matchArea),
+                        )
                     }
-                }
-                val reportPanel = @Composable { modifier: Modifier ->
-                    ReportPanel(
-                        special = special,
-                        notes = notes,
-                        scoutName = scoutName,
-                        teamLabel = teamLabel,
-                        showErrors = showErrors,
-                        saveError = saveError,
-                        saving = saving,
-                        onSpecialChange = { special = it },
-                        onNotesChange = { notes = it },
-                        onScoutChange = { scoutName = it },
-                        onSubmit = ::submit,
-                        modifier = modifier,
-                    )
-                }
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
-                        Column(Modifier.weight(1.4f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    val ratingPanel = @Composable { modifier: Modifier ->
+                        BrandCard(modifier = modifier.bringIntoViewRequester(ratingArea)) {
+                            SectionHeading(title = "Performance", subtitle = "Tap 1 to 5. 3 is a typical robot at this event.")
+                            Spacer(Modifier.height(16.dp))
+                            RatingBlock("Autonomous", auto, { auto = it }, showErrors && auto == null)
+                            Spacer(Modifier.height(18.dp))
+                            RatingBlock("Teleop scoring", teleop, { teleop = it }, showErrors && teleop == null)
+                        }
+                    }
+                    val reportPanel = @Composable { modifier: Modifier ->
+                        ReportPanel(
+                            special = special,
+                            notes = notes,
+                            scoutName = scoutName,
+                            teamLabel = teamLabel,
+                            showErrors = showErrors,
+                            editingScout = editingScout,
+                            onSpecialChange = { special = it },
+                            onNotesChange = { notes = it },
+                            onScoutChange = { scoutName = it },
+                            onEditScout = { editingScout = true },
+                            modifier = modifier.bringIntoViewRequester(reportArea),
+                        )
+                    }
+                    if (wide) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top) {
+                            Column(Modifier.weight(1.4f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                matchPanel(Modifier.fillMaxWidth())
+                                ratingPanel(Modifier.fillMaxWidth())
+                            }
+                            reportPanel(Modifier.weight(0.9f))
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             matchPanel(Modifier.fillMaxWidth())
                             ratingPanel(Modifier.fillMaxWidth())
+                            reportPanel(Modifier.fillMaxWidth())
                         }
-                        reportPanel(Modifier.weight(0.9f))
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        matchPanel(Modifier.fillMaxWidth())
-                        ratingPanel(Modifier.fillMaxWidth())
-                        reportPanel(Modifier.fillMaxWidth())
                     }
                 }
+                Spacer(Modifier.height(20.dp))
             }
-            Spacer(Modifier.height(20.dp))
+            SaveBar(
+                matchNumber = matchNumber,
+                robotNumber = robotNumber,
+                missing = missing,
+                showErrors = showErrors,
+                saveError = saveError,
+                saving = saving,
+                onSave = ::submit,
+            )
+        }
+    }
+}
+
+/** Always in reach: what this report is, what's still missing, and Save. */
+@Composable
+private fun SaveBar(
+    matchNumber: String,
+    robotNumber: String,
+    missing: List<String>,
+    showErrors: Boolean,
+    saveError: String?,
+    saving: Boolean,
+    onSave: () -> Unit,
+) {
+    val (hint, hintColor) = when {
+        saveError != null -> saveError to ResonanceError
+        missing.isEmpty() -> "Ready to save" to ResonanceSuccess
+        else -> "Still needed: ${missing.joinToString(", ")}" to (if (showErrors) ResonanceError else ResonanceMuted)
+    }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .background(ResonanceBlack)
+            .drawBehind { drawLine(ResonanceLine, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .widthIn(max = 1160.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = buildString {
+                        append(if (matchNumber.isBlank()) "Match ?" else "Match $matchNumber")
+                        append(" · ")
+                        append(if (robotNumber.isBlank()) "Team ?" else "Team $robotNumber")
+                    },
+                    color = ResonanceText,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(hint, color = hintColor, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Spacer(Modifier.width(12.dp))
+            PrimaryButton(
+                text = if (saving) "Saving…" else "Save report",
+                onClick = onSave,
+                enabled = !saving,
+                modifier = Modifier.widthIn(min = 150.dp).height(52.dp),
+            )
         }
     }
 }
@@ -427,7 +530,7 @@ private fun MatchPanel(
 ) {
     BrandCard(modifier = modifier) {
         SectionHeading(
-            title = "Match",
+            title = "Robot",
             subtitle = if (schedule != null) "Pick the robot you're watching." else "Type the match and team numbers.",
         )
         Spacer(Modifier.height(14.dp))
@@ -553,14 +656,18 @@ private fun AllianceRow(label: String, teams: List<String>, color: Color, select
 
 @Composable
 private fun Chip(text: String, selected: Boolean, color: Color, onClick: () -> Unit) {
+    val haptics = LocalHapticFeedback.current
     Box(
         modifier = Modifier
-            .heightIn(min = 40.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(if (selected) color.copy(alpha = 0.18f) else Color.Transparent)
-            .border(1.dp, if (selected) color else ResonanceLine, RoundedCornerShape(20.dp))
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .border(1.dp, if (selected) color else ResonanceLine, RoundedCornerShape(22.dp))
+            .selectable(selected = selected, role = Role.RadioButton, onClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onClick()
+            })
+            .padding(horizontal = 16.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = if (selected) ResonanceText else ResonanceSilver, style = MaterialTheme.typography.labelLarge)
@@ -600,12 +707,11 @@ private fun ReportPanel(
     scoutName: String,
     teamLabel: String,
     showErrors: Boolean,
-    saveError: String?,
-    saving: Boolean,
+    editingScout: Boolean,
     onSpecialChange: (String) -> Unit,
     onNotesChange: (String) -> Unit,
     onScoutChange: (String) -> Unit,
-    onSubmit: () -> Unit,
+    onEditScout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BrandCard(modifier = modifier) {
@@ -634,24 +740,25 @@ private fun ReportPanel(
             modifier = Modifier.heightIn(min = 116.dp),
         )
         Spacer(Modifier.height(10.dp))
-        BrandTextField(
-            value = scoutName,
-            onValueChange = onScoutChange,
-            label = "Scout",
-            placeholder = "Your name",
-            isError = showErrors && scoutName.isBlank(),
-            supportingText = if (teamLabel.isNotBlank()) "Scouting for FRC $teamLabel" else null,
-        )
-        Spacer(Modifier.height(14.dp))
-        PrimaryButton(
-            text = if (saving) "Saving…" else "Save report",
-            onClick = onSubmit,
-            enabled = !saving,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        )
-        if (saveError != null) {
-            Spacer(Modifier.height(10.dp))
-            Text(saveError, color = ResonanceError, style = MaterialTheme.typography.bodySmall)
+        if (editingScout) {
+            BrandTextField(
+                value = scoutName,
+                onValueChange = onScoutChange,
+                label = "Scout",
+                placeholder = "Your name",
+                isError = showErrors && scoutName.isBlank(),
+                supportingText = if (teamLabel.isNotBlank()) "Scouting for FRC $teamLabel" else null,
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (teamLabel.isNotBlank()) "Scouting as $scoutName for FRC $teamLabel" else "Scouting as $scoutName",
+                    color = ResonanceMuted,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextAction(text = "Change", onClick = onEditScout, color = ResonanceSilver)
+            }
         }
     }
 }

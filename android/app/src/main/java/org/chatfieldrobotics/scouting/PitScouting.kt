@@ -79,7 +79,7 @@ fun PitScouting(navController: NavController) {
             Spacer(Modifier.height(14.dp))
             TextAction(
                 text = "Back to home",
-                onClick = { navController.navigate(ScoutingRoutes.HOME) },
+                onClick = { navController.navigateTopLevel(ScoutingRoutes.HOME) },
             )
             Spacer(Modifier.height(12.dp))
         }

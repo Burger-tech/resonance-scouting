@@ -57,7 +57,6 @@ import org.chatfieldrobotics.scouting.ui.StatItem
 import org.chatfieldrobotics.scouting.ui.StatStrip
 import org.chatfieldrobotics.scouting.ui.StatusPill
 import org.chatfieldrobotics.scouting.ui.TextAction
-import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
@@ -104,7 +103,8 @@ fun Homepage(navController: NavController) {
     // Paint from the in-memory cache immediately, then re-read whenever a sync
     // brings in the rest of the team's reports.
     LaunchedEffect(revision) {
-        matches = ScoutingRepository.loadMatches(context, forceRefresh = true)
+        // Cached in memory; SyncEngine clears the cache when the team's data changes.
+        matches = ScoutingRepository.loadMatches(context)
         loaded = true
     }
 
@@ -157,7 +157,7 @@ fun Homepage(navController: NavController) {
                         hasSchedule = registry.isNotEmpty(),
                         scoutName = scoutName,
                         teamNumber = teamNumber,
-                        onScout = { navController.navigate(ScoutingRoutes.MATCH) },
+                        onScout = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
                         onChangeScout = { navController.navigate(ScoutingRoutes.SETTINGS) },
                         modifier = modifier,
                     )
@@ -207,7 +207,7 @@ fun Homepage(navController: NavController) {
                             stats = filteredStats,
                             query = query,
                             loaded = loaded,
-                            onOpenTeamBoard = { navController.navigate(ScoutingRoutes.STATS) },
+                            onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
                             modifier = Modifier.weight(1.42f),
                         )
                         RecentReportsPanel(
@@ -223,7 +223,7 @@ fun Homepage(navController: NavController) {
                             stats = filteredStats,
                             query = query,
                             loaded = loaded,
-                            onOpenTeamBoard = { navController.navigate(ScoutingRoutes.STATS) },
+                            onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
                         )
                         RecentReportsPanel(
                             matches = filteredMatches,
@@ -424,7 +424,7 @@ private fun TeamBoardRow(
     ) {
         Text(
             text = rank.toString().padStart(2, '0'),
-            color = if (rank == 1) ResonanceAccent else ResonanceMuted,
+            color = if (rank == 1) ResonanceText else ResonanceMuted,
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier.width(38.dp),
         )

@@ -44,6 +44,7 @@ class ScreenshotsTest {
 
     private val phone = "w411dp-h891dp-xhdpi"
     private val tablet = "w800dp-h1280dp-mdpi"
+    private val landscape = "w1280dp-h800dp-mdpi"
 
     @Before
     fun seed() {
@@ -120,8 +121,12 @@ class ScreenshotsTest {
         shoot("$tag-home")
         tap("Scout")
         shoot("$tag-scout")
+        tap("Save report")
+        shoot("$tag-scout-missing")
         tap("Teams")
         shoot("$tag-teams")
+        tap("1619")
+        shoot("$tag-team-detail")
         tap("Pit")
         shoot("$tag-pit")
     }
@@ -130,6 +135,7 @@ class ScreenshotsTest {
     @Test fun setupTablet() = setup(tablet, "tablet")
     @Test fun appPhone() = app(phone, "phone")
     @Test fun appTablet() = app(tablet, "tablet")
+    @Test fun appLandscape() = app(landscape, "landscape")
 
     @Test fun settingsPhone() {
         RuntimeEnvironment.setQualifiers(phone)

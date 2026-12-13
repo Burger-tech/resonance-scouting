@@ -47,6 +47,12 @@ import org.chatfieldrobotics.scouting.ui.ScoutingTopBar
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlack
 import org.chatfieldrobotics.scouting.ui.theme.ScoutingTheme
 import java.io.File
+import androidx.navigation.NavController
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,6 +120,16 @@ fun Root() {
     }
 }
 
+/** Switch tabs the way the nav bar does: one copy of each screen, and each keeps its state. */
+fun NavController.navigateTopLevel(route: String) {
+    navigate(route) {
+        popUpTo(ScoutingRoutes.HOME) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Shell(connection: Connection) {
     val context = LocalContext.current
@@ -129,18 +145,15 @@ fun Shell(connection: Connection) {
         updateAvailable = AppUpdater.backgroundCheck(context) != null
     }
 
-    fun navigateTopLevel(route: String) {
-        navController.navigate(route) {
-            popUpTo(ScoutingRoutes.HOME) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
-        }
-    }
+    fun navigateTopLevel(route: String) = navController.navigateTopLevel(route)
 
     if (changingServer) {
         SetupFlow(onDone = { changingServer = false }, onCancel = { changingServer = false })
         return
     }
+
+    // The app draws edge to edge, so make room for the keyboard ourselves.
+    val keyboardOpen = WindowInsets.isImeVisible
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxWidth < COMPACT_WIDTH_DP.dp
@@ -158,7 +171,8 @@ fun Shell(connection: Connection) {
                 )
             },
             bottomBar = {
-                if (compact && currentRoute != ScoutingRoutes.SETTINGS) {
+                // Hidden while typing, so the field and the Save bar get the room.
+                if (compact && currentRoute != ScoutingRoutes.SETTINGS && !keyboardOpen) {
                     ScoutingBottomBar(currentRoute = currentRoute, onNavigate = ::navigateTopLevel)
                 }
             },
@@ -166,7 +180,10 @@ fun Shell(connection: Connection) {
             NavHost(
                 navController = navController,
                 startDestination = ScoutingRoutes.HOME,
-                modifier = Modifier.padding(paddingValues),
+                modifier = Modifier
+                    .padding(paddingValues)
+                    .consumeWindowInsets(paddingValues)
+                    .imePadding(),
                 enterTransition = { EnterTransition.None },
                 exitTransition = { ExitTransition.None },
                 popEnterTransition = { EnterTransition.None },

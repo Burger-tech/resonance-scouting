@@ -25,3 +25,7 @@ val ResonanceSuccess = Color(0xFF6EE7B7)
 val ResonanceError = Color(0xFFFF7B7B)
 val RedAlliance = Color(0xFFFF6B6B)
 val BlueAlliance = Color(0xFF6CA0DC)
+
+// Chart series, same as the web dashboard (--series-auto / --series-teleop). Checked for colorblind separation.
+val SeriesAuto = Color(0xFF4C9FD6)
+val SeriesTeleop = Color(0xFFE07B5A)
