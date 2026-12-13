@@ -10,7 +10,7 @@ Parallax's API and writes one small summary per team, which the dashboard and
 tablets show next to people's reports.
 
 Nothing here touches Parallax's code or data: it only reads Parallax's local
-HTTP API. Standard library only, Python 3.9+.
+HTTP API. Standard library only, Python 3.10+.
 
 Hosted (scout.chatfieldrobotics.org), with a key from Settings → Parallax:
     python3 resonance_agent.py --key rsa_...

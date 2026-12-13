@@ -93,7 +93,7 @@ function AgentCommands({ env, args }: { env: string[]; args: string[] }) {
   const run = [...env, "python3 resonance_agent.py", ...args].join(" ");
   return (
     <div className="stack" style={{ gap: 10 }}>
-      <div className="t-body-sm c-muted">On the GPU machine, next to Parallax (Python 3.9+, nothing to install):</div>
+      <div className="t-body-sm c-muted">On the GPU machine, next to Parallax (Python 3.10+, nothing to install):</div>
       <CopyBox label="Download and start the agent" text={`curl -fsSL ${script} -o resonance_agent.py\n${run} --name "Vast 5090" --cost-per-hour 0.77`} />
       <div className="t-body-sm c-muted">
         Or from a laptop through <code>rp tunnel</code>, reading the pod's GPU over SSH:

@@ -18,7 +18,7 @@ it writes to your team's scouting database:
 
 It only reads Parallax's local HTTP API. It doesn't change Parallax's code or
 files, and it includes none of Parallax's code. It is one file, needs only the
-Python 3.9+ standard library, and you can download it from the dashboard:
+Python 3.10+ standard library, and you can download it from the dashboard:
 `https://scout.chatfieldrobotics.org/resonance-agent.py`.
 
 ## Event-day guide
