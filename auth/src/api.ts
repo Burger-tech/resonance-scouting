@@ -7,6 +7,12 @@ import { randomToken } from "./jwt";
 
 export const ACCESS_TTL_S = 15 * 60;
 const OAUTH_COOKIE = "resonance_oauth";
+/**
+ * Where Google/GitHub sign-ins started by the Android app return to: the app's
+ * own URL scheme. Anyone could register that scheme, so app sign-ins also
+ * need PKCE: the one-time code is useless without the verifier the app kept.
+ */
+export const APP_RETURN = "org.chatfieldrobotics.scouting://auth";
 
 export interface Ctx {
   req: Request;
@@ -199,9 +205,18 @@ function returnUrl(raw: string | null, env: Env): URL {
 
 export const oauthStart: Handler = async (ctx) => {
   const p = provider(ctx.params.provider, ctx.env);
-  const back = returnUrl(ctx.url.searchParams.get("return"), ctx.env);
+  const raw = ctx.url.searchParams.get("return");
+  let back: string;
+  let challenge: string | undefined;
+  if (raw === APP_RETURN) {
+    challenge = ctx.url.searchParams.get("challenge") ?? "";
+    if (!/^[A-Za-z0-9_-]{43}$/.test(challenge)) throw new HttpError(400, "App sign-in needs a PKCE challenge.", "bad_request");
+    back = APP_RETURN;
+  } else {
+    back = returnUrl(raw, ctx.env).toString();
+  }
   const nonce = randomToken(16);
-  const state = await signState(ctx.secret, { p, r: back.toString(), n: nonce, e: Date.now() + 10 * 60_000 });
+  const state = await signState(ctx.secret, { p, r: back, n: nonce, e: Date.now() + 10 * 60_000, ...(challenge ? { c: challenge } : {}) });
   const redirectUri = `${ctx.url.origin}/oauth/${p}/callback`;
   return new Response(null, {
     status: 302,
@@ -212,6 +227,31 @@ export const oauthStart: Handler = async (ctx) => {
     },
   });
 };
+
+/**
+ * Hands the result back to the app. A page rather than a bare redirect: Chrome
+ * may refuse to open an app from a redirect nobody tapped (GitHub skips its
+ * consent screen for returning users), so there's a button as a fallback.
+ */
+function appReturnPage(target: string, setCookie: string): Response {
+  const attr = target.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Back to Resonance Scouting</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e10;color:#f3f4f5;font:16px/1.5 system-ui,sans-serif;text-align:center}
+main{padding:24px}a{display:inline-block;margin-top:16px;padding:14px 22px;border-radius:8px;background:#b5121b;color:#fff;font-weight:600;text-decoration:none}</style>
+</head><body><main><p>Returning to the Resonance Scouting app…</p><a href="${attr}">Open the app</a></main>
+<script>location.replace(${JSON.stringify(target).replace(/</g, "\\u003c")});</script></body></html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Set-Cookie": setCookie,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
 
 function cookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("Cookie") ?? "").split(";")) {
@@ -229,15 +269,18 @@ export const oauthCallback: Handler = async (ctx) => {
       headers: { "Content-Type": "text/plain; charset=utf-8" },
     });
   }
+  const clearCookie = `${OAUTH_COOKIE}=; Path=/oauth; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
   const back = (params: Record<string, string>) =>
-    new Response(null, {
-      status: 302,
-      headers: {
-        Location: `${state.r}#/auth/callback?${new URLSearchParams(params)}`,
-        "Set-Cookie": `${OAUTH_COOKIE}=; Path=/oauth; Max-Age=0; HttpOnly; Secure; SameSite=Lax`,
-        "Cache-Control": "no-store",
-      },
-    });
+    state.r === APP_RETURN
+      ? appReturnPage(`${APP_RETURN}?${new URLSearchParams(params)}`, clearCookie)
+      : new Response(null, {
+          status: 302,
+          headers: {
+            Location: `${state.r}#/auth/callback?${new URLSearchParams(params)}`,
+            "Set-Cookie": clearCookie,
+            "Cache-Control": "no-store",
+          },
+        });
 
   if (ctx.url.searchParams.get("error")) return back({ error: "Sign-in was cancelled." });
   if (cookie(ctx.req, OAUTH_COOKIE) !== state.n) {
@@ -255,7 +298,7 @@ export const oauthCallback: Handler = async (ctx) => {
       uid = user?.uid ?? (await ctx.store.findLogin(p, profile.id));
     }
     if (!uid) return back({ error: "Couldn't create your account. Try again." });
-    return back({ code: await ctx.store.createCode(uid) });
+    return back({ code: await ctx.store.createCode(uid, state.c) });
   } catch (e) {
     console.error("oauth callback", e);
     return back({ error: e instanceof HttpError ? e.message : "Sign-in failed. Try again." });
@@ -263,8 +306,9 @@ export const oauthCallback: Handler = async (ctx) => {
 };
 
 export const oauthExchange: Handler = async (ctx) => {
-  const b = await body<{ code?: unknown }>(ctx.req);
-  const uid = typeof b.code === "string" ? await ctx.store.redeemCode(b.code) : null;
+  const b = await body<{ code?: unknown; verifier?: unknown }>(ctx.req);
+  const verifier = typeof b.verifier === "string" ? b.verifier : undefined;
+  const uid = typeof b.code === "string" ? await ctx.store.redeemCode(b.code, verifier) : null;
   const user = uid ? await ctx.store.getUser(uid) : null;
   if (!user) throw new HttpError(401, "That sign-in link was already used or expired. Try again.", "bad_code");
   return sessionResponse(ctx, user);

@@ -115,8 +115,10 @@ export async function fetchProfile(p: Provider, env: Env, code: string, redirect
 export interface State {
   /** provider */
   p: Provider;
-  /** dashboard URL to come back to */
+  /** dashboard URL to come back to, or APP_RETURN for the Android app */
   r: string;
+  /** PKCE challenge (base64url SHA-256 of the app's verifier); app sign-ins only */
+  c?: string;
   /** nonce, also stored in a cookie on this domain */
   n: string;
   /** expiry, ms since epoch */

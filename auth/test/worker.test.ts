@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/env";
 import { secretBytes, signJwt, verifyJwt } from "../src/jwt";
+import { pkceChallenge } from "../src/store";
 import { FakeCouch } from "./fake-couch";
 
 const SECRET = btoa("0123456789abcdef0123456789abcdef");
@@ -281,6 +282,59 @@ describe("oauth", () => {
     const noCookie = await worker.fetch(new Request(`${AUTH}/oauth/google/callback?code=good-code&state=${encodeURIComponent(state)}`), env);
     expect(new URLSearchParams(noCookie.headers.get("Location")!.split("?")[1]).get("error")).toMatch(/different browser/);
     expect(providerCalls).toEqual([]);
+  });
+
+  it("signs the Android app in through its URL scheme, with PKCE", async () => {
+    const verifier = "v".repeat(20) + "-app-verifier-0123456789abcdef";
+    const challenge = await pkceChallenge(verifier);
+    const app = "org.chatfieldrobotics.scouting://auth";
+    expect((await start("google", app)).status).toBe(400); // no challenge
+    const s = await worker.fetch(new Request(`${AUTH}/oauth/google/start?return=${encodeURIComponent(app)}&challenge=${challenge}`), env);
+    expect(s.status).toBe(302);
+    const state = new URL(s.headers.get("Location")!).searchParams.get("state")!;
+    const cb = await worker.fetch(
+      new Request(`${AUTH}/oauth/google/callback?code=good-code&state=${encodeURIComponent(state)}`, {
+        headers: { Cookie: s.headers.get("Set-Cookie")!.split(";")[0]! },
+      }),
+      env,
+    );
+    expect(cb.status).toBe(200);
+    const page = await cb.text();
+    const target = page.match(/href="([^"]+)"/)![1]!.replaceAll("&amp;", "&");
+    expect(target.startsWith(`${app}?code=`)).toBe(true);
+    const code = new URL(target).searchParams.get("code")!;
+    expect(page).toContain("location.replace(");
+
+    // The code alone (or with the wrong verifier) is useless...
+    expect((await call("POST", "/oauth/exchange", { body: { code } })).status).toBe(401);
+    // ...and a failed attempt burns it, so start over for the real exchange.
+    const s2 = await worker.fetch(new Request(`${AUTH}/oauth/google/start?return=${encodeURIComponent(app)}&challenge=${challenge}`), env);
+    const cb2 = await worker.fetch(
+      new Request(`${AUTH}/oauth/google/callback?code=good-code&state=${encodeURIComponent(new URL(s2.headers.get("Location")!).searchParams.get("state")!)}`, {
+        headers: { Cookie: s2.headers.get("Set-Cookie")!.split(";")[0]! },
+      }),
+      env,
+    );
+    const code2 = new URL((await cb2.text()).match(/href="([^"]+)"/)![1]!.replaceAll("&amp;", "&")).searchParams.get("code")!;
+    expect((await call("POST", "/oauth/exchange", { body: { code: code2, verifier: "wrong" } })).status).toBe(401);
+  });
+
+  it("app sign-in succeeds with the right verifier", async () => {
+    const verifier = "the-right-verifier-with-enough-entropy-0123456789";
+    const challenge = await pkceChallenge(verifier);
+    const app = "org.chatfieldrobotics.scouting://auth";
+    const s = await worker.fetch(new Request(`${AUTH}/oauth/github/start?return=${encodeURIComponent(app)}&challenge=${challenge}`), env);
+    const cb = await worker.fetch(
+      new Request(`${AUTH}/oauth/github/callback?code=good-code&state=${encodeURIComponent(new URL(s.headers.get("Location")!).searchParams.get("state")!)}`, {
+        headers: { Cookie: s.headers.get("Set-Cookie")!.split(";")[0]! },
+      }),
+      env,
+    );
+    const code = new URL((await cb.text()).match(/href="([^"]+)"/)![1]!.replaceAll("&amp;", "&")).searchParams.get("code")!;
+    const ex = await call("POST", "/oauth/exchange", { body: { code, verifier } });
+    expect(ex.status).toBe(200);
+    expect(ex.data.refreshToken).toBeTruthy();
+    expect(ex.data.me.user.logins).toEqual(["github"]);
   });
 
   it("only offers configured providers", async () => {

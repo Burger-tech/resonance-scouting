@@ -90,6 +90,12 @@ check(bobNow.data?.me?.team?.number === team, "approved member's refresh picks u
 if (realCouch) {
   const read = await couch("GET", `/team-${team}/_changes?include_docs=true`, { token: bobNow.data.accessToken });
   check(read.status === 200, "approved member reads the team database", read);
+  // The dashboard's Scout page writes with the member's own token.
+  const web = await couch("PUT", `/team-${team}/m-e2e-web-1`, {
+    token: bobNow.data.accessToken,
+    body: { type: "match", source: "web", matchNumber: "1", robotNumber: "1619", autoPerformance: "3", pointScoring: "4", timestamp: Date.now() },
+  });
+  check(web.status === 201, "approved member scouts a match from the dashboard", web);
 }
 
 const sync = await auth("POST", `/teams/${team}/sync`, { token: adaToken });

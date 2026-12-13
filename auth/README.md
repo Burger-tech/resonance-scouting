@@ -32,6 +32,14 @@ teams, join requests and sessions all live in CouchDB.
   valid 2 minutes), which the dashboard trades for a session at
   `POST /oauth/exchange`. Accounts are matched by provider id, never by email,
   so one person signing in with Google and GitHub gets two separate accounts.
+- **Tablet app sign-in:** the Android app opens
+  `/oauth/<provider>/start?return=org.chatfieldrobotics.scouting://auth&challenge=…`
+  in a Custom Tab. That return address is the only non-dashboard one allowed,
+  and it requires a PKCE challenge (S256 of a random verifier the app keeps).
+  The callback shows a small page that opens the app with the one-time code,
+  and `POST /oauth/exchange` only accepts that code together with the matching
+  `verifier`, so another app that catches the redirect can't use it. A wrong
+  verifier burns the code.
 
 ## API
 
@@ -42,8 +50,8 @@ teams, join requests and sessions all live in CouchDB.
 | `POST /login` `{email, password}` | → session |
 | `POST /token` `{refreshToken}` | New access token + profile |
 | `POST /logout` `{refreshToken}` | Ends the session |
-| `GET /oauth/:provider/start?return=<dashboard URL>` | Starts Google/GitHub sign-in |
-| `POST /oauth/exchange` `{code}` | One-time code → session |
+| `GET /oauth/:provider/start?return=<dashboard URL>` | Starts Google/GitHub sign-in (the app adds `&challenge=<PKCE S256>`) |
+| `POST /oauth/exchange` `{code, verifier?}` | One-time code → session (`verifier` required for app sign-ins) |
 | `GET /me`, `PATCH /me` `{name}`, `POST /me/password` | Profile |
 | `GET /teams/:n` | Public: is this team registered, and its name |
 | `POST /teams` `{number, name}` | Register a team, become its admin |

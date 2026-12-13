@@ -1,6 +1,6 @@
 import { Couch } from "./couch";
 import { appDb, type Env } from "./env";
-import { randomToken, sha256 } from "./jwt";
+import { b64url, randomToken, sha256 } from "./jwt";
 
 export type Role = "admin" | "member";
 export type LoginKind = "email" | "google" | "github";
@@ -208,21 +208,34 @@ export class Store {
     await this.couch.remove(this.db, `session:${await sha256(token)}`);
   }
 
-  async createCode(uid: string): Promise<string> {
+  /** A one-time sign-in code. `challenge` (PKCE, app sign-ins) must be matched by the verifier at redemption. */
+  async createCode(uid: string, challenge?: string): Promise<string> {
     const code = randomToken(24);
-    await this.couch.put(this.db, { _id: `code:${await sha256(code)}`, type: "code", uid, expiresAt: Date.now() + CODE_TTL_MS });
+    await this.couch.put(this.db, {
+      _id: `code:${await sha256(code)}`,
+      type: "code",
+      uid,
+      expiresAt: Date.now() + CODE_TTL_MS,
+      ...(challenge ? { challenge } : {}),
+    });
     return code;
   }
 
   /** Redeems a one-time sign-in code. A code works once, within two minutes. */
-  async redeemCode(code: string): Promise<string | null> {
+  async redeemCode(code: string, verifier?: string): Promise<string | null> {
     const id = `code:${await sha256(code)}`;
-    const doc = await this.couch.get<Expiring>(this.db, id);
+    const doc = await this.couch.get<Expiring & { challenge?: string }>(this.db, id);
     if (!doc || doc.type !== "code") return null;
     const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
     if (!del.ok) return null;
+    if (doc.challenge && (!verifier || (await pkceChallenge(verifier)) !== doc.challenge)) return null;
     return doc.expiresAt >= Date.now() ? doc.uid : null;
   }
+}
+
+/** PKCE S256: base64url(SHA-256(verifier)). */
+export async function pkceChallenge(verifier: string): Promise<string> {
+  return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
 function randomHex(bytes: number): string {
