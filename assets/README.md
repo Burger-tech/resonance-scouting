@@ -3,10 +3,19 @@
 | File | What |
 | --- | --- |
 | `chatfield-logo.svg` | The team logo, as served at https://chatfieldrobotics.org/logo.svg. Source of every icon below. |
-| `icon.svg` | The scouting app mark: the logo in white on the team red, framed by camera-viewfinder corners. |
+| `icon.svg` | The scouting app mark: the logo in white on flat team red, framed by camera-viewfinder corners. |
 
 Team colors (from chatfieldrobotics.org): red `#B5121B`, dark red `#6E0B12`,
 silver `#BFC3C7`, black `#080808`.
+
+Style rules for both apps:
+
+- Flat colors only, no gradients (the mark, cards, tiles and loading states).
+- The name is set on one line: **RESONANCE** in white, **SCOUTING** in muted
+  grey, Barlow Condensed Bold, next to the mark. The team number goes elsewhere
+  (sidebar status, top bar tag), not under the name.
+- Red is for the primary action and the brand rule; numbers and data stay
+  neutral.
 
 `tools/make-icons.py` regenerates the mark everywhere it's used:
 

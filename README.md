@@ -36,6 +36,13 @@ cd android
 ./gradlew testDebugUnitTest assembleDebug
 ```
 
+To review the UI without a device, render every main screen (phone and tablet
+sizes) to PNGs with Robolectric:
+
+```sh
+./gradlew testDebugUnitTest --tests '*ScreenshotsTest*' -Pscreenshots=/tmp/shots
+```
+
 First launch asks where reports go:
 
 - **Cloud:** sign in with Google, GitHub or email (or the team's shared

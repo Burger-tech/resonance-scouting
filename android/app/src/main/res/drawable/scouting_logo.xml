@@ -1,16 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Generated from the chatfieldrobotics.org logo; see assets/README.md. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="48dp" android:height="48dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M23,0H85A23,23 0 0,1 108,23V85A23,23 0 0,1 85,108H23A23,23 0 0,1 0,85V23A23,23 0 0,1 23,0Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="54" android:startY="0" android:endX="54" android:endY="108">
-                <item android:offset="0" android:color="#CC1F29" />
-                <item android:offset="1" android:color="#8E0D15" />
-            </gradient>
-        </aapt:attr>
-    </path>
+    <path android:fillColor="#B5121B" android:pathData="M23,0H85A23,23 0 0,1 108,23V85A23,23 0 0,1 85,108H23A23,23 0 0,1 0,85V23A23,23 0 0,1 23,0Z" />
         <group android:translateX="23.9554" android:translateY="87.6500"
             android:scaleX="0.020030" android:scaleY="-0.020030">
             <path android:fillColor="#FFFFFF" android:pathData="M823 3176 c-7 -12 -200 -238 -550 -642 l-133 -154 0 -742 1 -743 317 -377 317 -377 730 0 730 0 82 92 c44 51 187 209 317 352 l236 260 0 223 c0 122 1 225 3 230 1 4 -90 8 -203 9 -160 1 -200 -1 -180 -10 14 -6 27 -12 29 -14 3 -2 -13 -21 -34 -43 l-39 -40 159 0 160 0 -2 -155 -2 -156 -219 -242 c-121 -133 -250 -277 -288 -319 l-69 -77 -680 0 -680 0 -287 342 -287 342 -1 704 0 703 78 92 c42 50 185 216 316 369 l239 277 632 0 631 0 287 -357 287 -357 0 -128 0 -128 -160 -2 -160 -3 37 -52 38 -52 178 0 177 -1 0 201 0 200 -248 307 c-136 169 -279 346 -317 395 l-69 87 -683 0 c-570 0 -683 -2 -690 -14z m1354 -39 c19 -11 100 -107 228 -271 22 -28 65 -82 97 -121 31 -38 108 -135 172 -214 l116 -144 -2 -171 -3 -171 -139 -3 c-101 -2 -142 1 -154 10 -13 11 6 14 107 18 162 7 161 5 161 174 0 146 12 123 -195 378 -77 94 -149 184 -160 199 -65 87 -228 280 -245 289 -12 6 -238 10 -648 10 -602 0 -630 -1 -653 -19 -27 -21 -115 -121 -346 -392 -87 -102 -186 -218 -221 -258 -35 -40 -67 -84 -73 -98 -12 -32 -12 -1394 0 -1425 5 -13 60 -84 123 -159 203 -243 263 -314 268 -319 3 -3 40 -46 83 -96 42 -51 90 -104 108 -118 l31 -26 671 0 c622 0 674 1 700 18 25 16 433 459 548 595 l49 58 0 156 c0 147 -1 158 -22 180 -20 21 -30 23 -125 23 -62 0 -103 4 -103 10 0 12 -7 11 140 14 63 1 121 0 128 -2 9 -3 12 -53 12 -203 l0 -199 -37 -42 c-142 -160 -539 -597 -559 -615 l-25 -23 -705 0 -705 0 -26 27 c-14 16 -70 82 -126 148 -167 199 -200 238 -237 281 -19 22 -42 49 -50 60 -8 10 -52 63 -98 117 l-82 97 0 721 c0 527 3 726 12 742 6 12 70 89 141 172 71 82 153 177 181 210 28 33 67 78 87 100 20 22 82 94 138 160 82 95 109 121 134 126 18 3 313 6 657 7 477 1 630 -1 647 -11z" />
