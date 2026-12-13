@@ -18,9 +18,10 @@ KEYS = {"RUNPOD_API": "rpa_TEAMKEY", "HF_TOKEN": "hf_team", "TBA_API_KEY": "tba_
 
 def make_checkout(root: Path) -> Path:
     main = root / "frc-vision-scorer"
-    for rel, text in {"web/app.py": "app", "models/w.bin": "weights", ".git/HEAD": "ref", "deploy/runpod/runpod_cli.py": "cli",
-                      "data/videos/m.mp4": "video", ".env": "MAIN=secret", "frc_scorer.db": "main db",
-                      "deploy/runpod/.swarm/old.json": "{}", "web/replays/r1/meta.json": "{}", ".venv/bin/python": "py"}.items():
+    for rel, text in {"web/app.py": "app", "runs/train/hub/weights/best.pt": "w" * (1 << 20), ".git/HEAD": "ref",
+                      "deploy/runpod/runpod_cli.py": "cli", "data/field/field.json": "{}", "data/videos/m.mp4": "video",
+                      ".env": "MAIN=secret", "frc_scorer.db": "main db", "deploy/runpod/.swarm/old.json": "{}",
+                      "web/replays/r1/meta.json": "{}", "web/__pycache__/app.pyc": "pyc", ".venv/bin/python": "py"}.items():
         (main / rel).parent.mkdir(parents=True, exist_ok=True)
         (main / rel).write_text(text)
     os.symlink("app.py", main / "web" / "link.py")
@@ -35,11 +36,14 @@ class Workspaces(unittest.TestCase):
         self.main = make_checkout(self.root)
         self.ws = self.root / "teams" / "team-9068" / "frc-vision-scorer"
 
-    def test_links_the_code_and_keeps_each_teams_data_apart(self):
+    def test_copies_the_code_links_the_weights_and_keeps_each_teams_data_apart(self):
         self.assertGreater(cr.sync_workspace(self.main, self.ws), 0)
-        for rel in ("web/app.py", "models/w.bin", ".git/HEAD", "deploy/runpod/runpod_cli.py"):
-            self.assertTrue(os.path.samefile(self.main / rel, self.ws / rel), rel)
-        for rel in (".env", "frc_scorer.db", "data", "deploy/runpod/.swarm", "web/replays"):
+        # Weights are shared; code and settings are the team's own copies.
+        self.assertTrue(os.path.samefile(self.main / "runs/train/hub/weights/best.pt", self.ws / "runs/train/hub/weights/best.pt"))
+        for rel in ("web/app.py", ".git/HEAD", "deploy/runpod/runpod_cli.py", "data/field/field.json"):
+            self.assertEqual((self.ws / rel).read_text(), (self.main / rel).read_text(), rel)
+            self.assertFalse(os.path.samefile(self.main / rel, self.ws / rel), rel)
+        for rel in (".env", "frc_scorer.db", "data/videos", "deploy/runpod/.swarm", "web/replays", "web/__pycache__"):
             self.assertFalse((self.ws / rel).exists(), rel)
         self.assertEqual(os.readlink(self.ws / ".venv"), str(self.main / ".venv"))
         self.assertEqual(os.readlink(self.ws / "web" / "link.py"), "app.py")
@@ -53,6 +57,13 @@ class Workspaces(unittest.TestCase):
         self.assertEqual((self.ws / "web" / "app.py").read_text(), "app v2")
         self.assertEqual((self.ws / "frc_scorer.db").read_text(), "team db")
         self.assertEqual((self.main / "frc_scorer.db").read_text(), "main db")
+
+        # Parallax writing a file in place changes only the team's copy, and the next run starts clean.
+        with open(self.ws / "data" / "field" / "field.json", "w") as f:
+            f.write('{"team": 9068}')
+        self.assertEqual((self.main / "data" / "field" / "field.json").read_text(), "{}")
+        self.assertEqual(cr.sync_workspace(self.main, self.ws), 1)
+        self.assertEqual((self.ws / "data" / "field" / "field.json").read_text(), "{}")
 
     def test_env_file_holds_the_pods_keys_but_never_runpods(self):
         self.ws.mkdir(parents=True)
@@ -196,7 +207,8 @@ class CloudService(unittest.TestCase):
         ws = w.ws(9068)
 
         # Its own workspace, keys in its .env, its own app, the event loaded, then the GPUs rented.
-        self.assertTrue(os.path.samefile(ws / "web" / "app.py", w.main / "web" / "app.py"))
+        self.assertEqual((ws / "web" / "app.py").read_text(), "app")
+        self.assertTrue(os.path.samefile(ws / "runs/train/hub/weights/best.pt", w.main / "runs/train/hub/weights/best.pt"))
         self.assertIn("HF_TOKEN=hf_team", (ws / ".env").read_text())
         app = w.procs[0]
         self.assertIn("uvicorn", app.argv)

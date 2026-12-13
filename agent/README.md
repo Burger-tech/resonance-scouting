@@ -228,8 +228,9 @@ and never shown again.
 It needs the three files here, a Parallax checkout with its `.venv` (as in the
 runner setup above, but with no `.env`: each team's keys come from the sign-in
 service), `ffmpeg` and `deno`, and an SSH key for the pods. Each team with a run
-gets its own workspace (hard links to the checkout, so no copies) with its own
-`.env`, database, videos and swarm state, and its own Parallax app on
+gets its own workspace (a copy of the checkout's code, about 140 MB, with the
+model weights hard-linked) with its own `.env`, database, videos and swarm
+state, and its own Parallax app on
 `127.0.0.1:8100` and up while the run lasts.
 
 ```sh

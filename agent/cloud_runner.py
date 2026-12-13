@@ -6,8 +6,8 @@ RunPod, Hugging Face and The Blue Alliance keys in Settings → Cloud GPUs and
 presses Start on the GPU page; the GPUs are rented on the team's own RunPod
 account. For each team with a run, this service keeps:
 
-- a Parallax workspace of its own (hard links to the main checkout, so no copy
-  of the code or weights; its own .env, database, videos and swarm state),
+- a Parallax workspace of its own (a copy of the main checkout's code, hard
+  links to its weights; its own .env, database, videos and swarm state),
 - a Parallax app on a local port while the run lasts, and
 - a parallax_runner.Runner that drives the swarm (rent, follow the event live,
   pull, terminate) and reports to the team's database as "Cloud GPUs".
@@ -31,6 +31,7 @@ import argparse
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -45,9 +46,15 @@ import resonance_agent as ra  # noqa: E402
 #: The runner's id on every team's GPU page (`gpu-cloud`, `gpu-cloud-<pod>`).
 SLUG = "cloud"
 NAME = "Cloud GPUs"
-#: Per-team things a workspace keeps; everything else is hard-linked from the main checkout.
-PRESERVE = {".env", ".venv", "data", "runs", "frc_scorer.db", "frc_scorer.db-wal", "frc_scorer.db-shm", "frc_scorer.db-journal",
-            "web/replays", "web/uploads", "deploy/runpod/.swarm", "deploy/runpod/.state.json", "deploy/runpod/.vast_state.json"}
+#: What Parallax makes for a team; never taken from the main checkout. (Anything else Parallax writes is a
+#: new file, so it lands in the team's workspace by itself.)
+PRESERVE = {".env", ".venv", "frc_scorer.db", "frc_scorer.db-wal", "frc_scorer.db-shm", "frc_scorer.db-journal",
+            "web/replays", "web/uploads", "web/logs", "data/videos", "deploy/runpod/.swarm", "deploy/runpod/.state.json",
+            "deploy/runpod/.vast_state.json"}
+SKIP_DIRS = {"__pycache__"}
+#: Files this big are hard links to the main checkout's (model weights and git packs, never written in place);
+#: smaller ones (code, settings) are copies, so anything Parallax writes in place stays the team's.
+LINK_MIN_BYTES = 1 << 20
 #: Keys that go in a workspace's .env (Parallax copies them to the team's GPUs). The RunPod key never does.
 ENV_FILE_KEYS = ("TBA_API_KEY", "HF_TOKEN", "JEV_TYPESAFE_API_TOKEN")
 APP_START_S = 180.0
@@ -57,8 +64,8 @@ IDLE_BEAT_S = 300.0
 
 
 def sync_workspace(main: Path, ws: Path) -> int:
-    """Makes `ws` a Parallax checkout of the team's own: every file a hard link to the
-    main checkout's, except what PRESERVE lists. Returns how many links changed."""
+    """Makes `ws` a Parallax checkout of the team's own, matching the main checkout except for what
+    PRESERVE lists: big files hard-linked, small ones copied. Returns how many files changed."""
     main, ws = Path(main), Path(ws)
     ws.mkdir(parents=True, exist_ok=True)
     changed = 0
@@ -67,7 +74,7 @@ def sync_workspace(main: Path, ws: Path) -> int:
         keep = []
         for d in dirs:
             r = (rel / d).as_posix()
-            if r in PRESERVE:
+            if r in PRESERVE or d in SKIP_DIRS:
                 continue
             src, dst = main / r, ws / r
             if src.is_symlink():
@@ -91,18 +98,33 @@ def sync_workspace(main: Path, ws: Path) -> int:
                 os.symlink(os.readlink(src), dst)
                 changed += 1
                 continue
-            try:
-                if dst.exists() and not dst.is_symlink() and os.path.samefile(src, dst):
-                    continue
-            except OSError:
-                pass
+            if _up_to_date(src, dst):
+                continue
             _remove(dst)
-            os.link(src, dst)
+            if src.stat().st_size >= LINK_MIN_BYTES:
+                os.link(src, dst)
+            else:
+                shutil.copy2(src, dst)
             changed += 1
     venv = ws / ".venv"
     if not venv.is_symlink() and not venv.exists():
         os.symlink(main / ".venv", venv)
     return changed
+
+
+def _up_to_date(src: Path, dst: Path) -> bool:
+    try:
+        d = os.lstat(dst)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(d.st_mode):
+        return False
+    s = src.stat()
+    linked = os.path.samefile(src, dst)
+    if s.st_size >= LINK_MIN_BYTES:
+        return linked
+    # A copy, unchanged since it was made (a link left from before is made a copy).
+    return not linked and d.st_size == s.st_size and d.st_mtime_ns == s.st_mtime_ns
 
 
 def _remove(p: Path) -> None:
@@ -289,7 +311,7 @@ class ServiceRunner(pr.Runner):
                 s.update(phase="error", next=None, endedAt=int(self.clock() * 1000))
                 self._note(f"Couldn't get ready: {e}. Nothing was rented.")
                 return True
-            self.log(f"workspace ready ({linked} files linked); starting Parallax on port {self.app.port}")
+            self.log(f"workspace ready ({linked} files updated); starting Parallax on port {self.app.port}")
             s["next"], s["appWaitSince"] = "wait-app", self.clock()
             return True
         if name == "wait-app":
