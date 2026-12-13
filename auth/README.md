@@ -78,7 +78,9 @@ The deploy job:
    `JWT_SECRET`, creates and locks `resonance_auth`, closes `_users` to
    anonymous sign-ups if it's open (turning on
    `users_db_security_editable` to do so), adds the dashboard origin to
-   CORS, and checks that CouchDB accepts a test token;
+   CORS, and checks that CouchDB accepts a test token. The first run restarts
+   CouchDB once (a few seconds), because it only loads authentication
+   handlers at startup;
 2. deploys the Worker with its secrets (`wrangler deploy --secrets-file`);
 3. checks that https://auth.chatfieldrobotics.org/config answers.
 

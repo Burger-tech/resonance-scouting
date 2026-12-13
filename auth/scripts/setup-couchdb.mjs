@@ -77,6 +77,32 @@ for (const node of nodes) {
 }
 console.log(`✓ JWT authentication and CORS configured on ${nodes.length} node(s)`);
 
+// CouchDB reads [chttpd] authentication_handlers at startup, so the JWT
+// handler only becomes active after a restart. Restart once, only if needed.
+const handlers = async () => (await couch("GET", "/_session")).data?.info?.authentication_handlers ?? [];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+if (!(await handlers()).includes("jwt")) {
+  console.log("… restarting CouchDB to turn on JWT authentication");
+  for (const node of nodes) {
+    await couch("POST", `/_node/${encodeURIComponent(node)}/_restart`).catch(() => {});
+  }
+  await sleep(3000);
+  let active = false;
+  for (let i = 0; i < 60 && !active; i++) {
+    try {
+      active = (await handlers()).includes("jwt");
+    } catch {
+      /* still restarting */
+    }
+    if (!active) await sleep(1000);
+  }
+  if (!active) {
+    console.error("✗ JWT authentication still isn't active. Restart CouchDB yourself, then run this again.");
+    process.exit(1);
+  }
+  console.log("✓ CouchDB restarted with JWT authentication on");
+}
+
 for (const db of ["_users", "_replicator", appDb]) {
   const r = await couch("PUT", `/${db}`);
   if (r.status !== 412) must(r, `create ${db}`);
