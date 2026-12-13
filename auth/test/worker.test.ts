@@ -16,6 +16,8 @@ let providerCalls: string[];
 /** RunPod pods the fake API knows, and the ones deleted. */
 let runpodPods: { id: string; name: string }[];
 let runpodDeleted: string[];
+/** What the fake Resend was asked to send. */
+let emails: { headers: Headers; body: { from: string; to: string[]; subject: string; html: string; text: string } }[];
 
 beforeEach(() => {
   couch = new FakeCouch();
@@ -35,12 +37,20 @@ beforeEach(() => {
   providerCalls = [];
   runpodPods = [];
   runpodDeleted = [];
+  emails = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (couch.handles(url)) return couch.fetch(url, init);
     providerCalls.push(url);
     const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
     const header = (name: string) => new Headers(init?.headers).get(name) ?? "";
+    if (url === "https://api.resend.com/emails") {
+      if (header("Authorization") !== "Bearer re_test_key") return new Response(JSON.stringify({ message: "API key is invalid" }), { status: 401 });
+      const sent = JSON.parse(String(init?.body));
+      if (sent.to[0].startsWith("full@")) return new Response(JSON.stringify({ name: "daily_quota_exceeded", message: "quota" }), { status: 429 });
+      emails.push({ headers: new Headers(init?.headers), body: sent });
+      return ok({ id: `email-${emails.length}` });
+    }
     if (url.startsWith("https://rest.runpod.io/v1/pods")) {
       if (header("Authorization") !== "Bearer rpa_GOODKEY123") return new Response("{}", { status: 401 });
       if (init?.method === "DELETE") {
@@ -560,6 +570,114 @@ describe("cloud GPUs", () => {
     expect((await call("PATCH", "/teams/3006/gpu-keys", { token: t, body: GOOD })).status).toBe(503);
     expect((await heartbeat()).status).toBe(503);
     expect(await sweepCloudRuns(env)).toBe(0);
+  });
+});
+
+describe("invites", () => {
+  async function adminOf(team: number, email = `ada-${team}@example.com`) {
+    const ada = await signUp("Ada Lovelace", email);
+    return (await call("POST", "/teams", { token: ada.accessToken, body: { number: team, name: "Invites R Us" } })).data.accessToken as string;
+  }
+  const tokenOf = (link: string) => decodeURIComponent(link.split("#/invite/")[1]!);
+
+  it("makes a one-time link without email, and the person who opens it joins right away", async () => {
+    const t = await adminOf(3101);
+    const made = await call("POST", "/teams/3101/invites", { token: t, body: { email: " Bob@Example.com " } });
+    expect(made.status).toBe(201);
+    expect(made.data).toMatchObject({ emailed: false, emailError: null, invite: { email: "bob@example.com", invitedBy: "Ada Lovelace", sends: 1 } });
+    expect(made.data.link).toMatch(/^https:\/\/scout\.example\.org\/#\/invite\/rsi_[0-9a-f]{16}_[A-Za-z0-9_-]+$/);
+    expect(emails).toEqual([]);
+    const listed = await call("GET", "/teams/3101/invites", { token: t });
+    expect(listed.data).toMatchObject({ email: false, days: 7, invites: [{ email: "bob@example.com" }] });
+    // Only a hash of the secret is kept.
+    expect(JSON.stringify(couch.dbs.get("resonance_auth")!.docs.get(`invite:${made.data.invite.id}`))).not.toContain(tokenOf(made.data.link).split("_")[2]);
+
+    // Anyone with the link can see what it's for; signing in and accepting joins the team.
+    const token = tokenOf(made.data.link);
+    expect((await call("GET", `/invites/${token}`)).data).toMatchObject({ team: 3101, teamName: "Invites R Us", invitedBy: "Ada Lovelace", email: "bob@example.com" });
+    const bob = await signUp("Bob", "bob@example.com");
+    const joined = await call("POST", `/invites/${token}/accept`, { token: bob.accessToken });
+    expect(joined.status).toBe(200);
+    expect(joined.data.me.team).toMatchObject({ number: 3101, role: "member" });
+    expect(await roles(joined.data.accessToken)).toEqual(["team-3101"]);
+    // It works once.
+    expect((await call("GET", `/invites/${token}`)).data.error).toBe("invite_gone");
+    const carol = await signUp("Carol", "carol@example.com");
+    expect((await call("POST", `/invites/${token}/accept`, { token: carol.accessToken })).data.error).toBe("invite_gone");
+    expect((await call("GET", "/teams/3101/invites", { token: t })).data.invites).toEqual([]);
+    expect((await call("POST", "/teams/3101/invites", { token: t, body: { email: "bob@example.com" } })).data.error).toBe("already_member");
+    expect((await call("POST", "/teams/3101/invites", { token: t, body: { email: "not an email" } })).status).toBe(400);
+    // Members can't invite; nobody can accept without signing in.
+    expect((await call("POST", "/teams/3101/invites", { token: joined.data.accessToken, body: { email: "dan@example.com" } })).status).toBe(403);
+    const again = await call("POST", "/teams/3101/invites", { token: t, body: { email: "dan@example.com" } });
+    expect((await call("POST", `/invites/${tokenOf(again.data.link)}/accept`)).status).toBe(401);
+  });
+
+  it("emails the invite through Resend, sends it again with a new link, and can be revoked", async () => {
+    env.RESEND_API_KEY = "re_test_key";
+    env.INVITE_FROM = "invite@scout.example.org";
+    const t = await adminOf(3102);
+    const made = await call("POST", "/teams/3102/invites", { token: t, body: { email: "bob@example.com" } });
+    expect(made.data).toMatchObject({ emailed: true, emailError: null });
+    expect(emails).toHaveLength(1);
+    const sent = emails[0]!.body;
+    expect(sent.from).toBe("FRC 3102 via Resonance Scouting <invite@scout.example.org>");
+    expect(sent.to).toEqual(["bob@example.com"]);
+    expect(sent.subject).toBe("Ada Lovelace invited you to join FRC 3102 on Resonance Scouting");
+    expect(sent.html).toContain(made.data.link.replaceAll("&", "&amp;"));
+    expect(sent.text).toContain(made.data.link);
+    expect(emails[0]!.headers.get("Idempotency-Key")).toBe(`invite-${made.data.invite.id}-1`);
+    expect((await call("GET", "/teams/3102/invites", { token: t })).data.email).toBe(true);
+
+    // Again right away: too soon. A minute later: a new link, and the old one stops working.
+    expect((await call("POST", `/teams/3102/invites/${made.data.invite.id}/resend`, { token: t })).data.error).toBe("too_soon");
+    const doc = couch.dbs.get("resonance_auth")!.docs.get(`invite:${made.data.invite.id}`) as Record<string, unknown>;
+    couch.dbs.get("resonance_auth")!.docs.set(`invite:${made.data.invite.id}`, { ...doc, lastSentAt: Date.now() - 120_000 } as never);
+    const resent = await call("POST", `/teams/3102/invites/${made.data.invite.id}/resend`, { token: t });
+    expect(resent.data).toMatchObject({ emailed: true, invite: { sends: 2 } });
+    expect(resent.data.link).not.toBe(made.data.link);
+    expect((await call("GET", `/invites/${tokenOf(made.data.link)}`)).status).toBe(404);
+    expect((await call("GET", `/invites/${tokenOf(resent.data.link)}`)).status).toBe(200);
+
+    // Revoked: the link is dead.
+    expect((await call("DELETE", `/teams/3102/invites/${made.data.invite.id}`, { token: t })).status).toBe(200);
+    expect((await call("GET", `/invites/${tokenOf(resent.data.link)}`)).status).toBe(404);
+
+    // When the email can't go, the admin still gets the link to send themselves.
+    const full = await call("POST", "/teams/3102/invites", { token: t, body: { email: "full@example.com" } });
+    expect(full.status).toBe(201);
+    expect(full.data).toMatchObject({ emailed: false, emailError: "The site has sent all the email it can for today." });
+    expect(full.data.link).toContain("#/invite/rsi_");
+  });
+
+  it("limits a team's invite emails per day, expires links, and keeps people on one team", async () => {
+    env.RESEND_API_KEY = "re_test_key";
+    const t = await adminOf(3103);
+    for (let i = 0; i < 20; i++) expect((await call("POST", "/teams/3103/invites", { token: t, body: { email: `p${i}@example.com` } })).data.emailed).toBe(true);
+    const over = await call("POST", "/teams/3103/invites", { token: t, body: { email: "p20@example.com" } });
+    expect(over.data).toMatchObject({ emailed: false });
+    expect(over.data.emailError).toContain("20 invite emails today");
+    expect(emails).toHaveLength(20);
+
+    // Expired.
+    const id = over.data.invite.id as string;
+    const doc = couch.dbs.get("resonance_auth")!.docs.get(`invite:${id}`) as Record<string, unknown>;
+    couch.dbs.get("resonance_auth")!.docs.set(`invite:${id}`, { ...doc, expiresAt: Date.now() - 1 } as never);
+    expect((await call("GET", `/invites/${tokenOf(over.data.link)}`)).data.error).toBe("invite_gone");
+    expect((await call("GET", "/teams/3103/invites", { token: t })).data.invites).toHaveLength(20);
+
+    // Someone on another team has to leave it first.
+    const other = await adminOf(3104, "zed@example.com");
+    const fresh = await call("POST", "/teams/3103/invites", { token: t, body: { email: "zed@example.com" } });
+    const busy = await call("POST", `/invites/${tokenOf(fresh.data.link)}/accept`, { token: other });
+    expect(busy.status).toBe(409);
+    expect(busy.data.message).toContain("Leave it in Settings first");
+
+    // Deleting the team deletes its invites.
+    for (const inv of (await call("GET", "/teams/3103/invites", { token: t })).data.invites) await call("DELETE", `/teams/3103/invites/${inv.id}`, { token: t });
+    await call("POST", "/teams/3103/invites", { token: t, body: { email: "last@example.com" } });
+    expect((await call("DELETE", "/teams/3103", { token: t })).status).toBe(200);
+    expect([...couch.dbs.get("resonance_auth")!.docs.keys()].filter((k) => k.startsWith("invite"))).toEqual([]);
   });
 });
 

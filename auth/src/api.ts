@@ -91,7 +91,7 @@ async function me(ctx: Ctx, user: User) {
   };
 }
 
-async function tokenResponse(ctx: Ctx, user: User) {
+export async function tokenResponse(ctx: Ctx, user: User) {
   return { ...(await accessToken(ctx, user)), me: await me(ctx, user) };
 }
 

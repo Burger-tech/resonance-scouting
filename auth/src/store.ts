@@ -71,10 +71,10 @@ const nowIso = () => new Date().toISOString();
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
-/** Everything the auth service keeps in CouchDB, behind one small API. */
 /** A cloud run in one of these states may have GPUs billing on the team's RunPod account. */
 export const CLOUD_ACTIVE = ["starting", "running", "stopping", "finishing"];
 
+/** Everything the auth service keeps in CouchDB, behind one small API. */
 export class Store {
   readonly couch: Couch;
   readonly db: string;
@@ -200,6 +200,9 @@ export class Store {
     // Cloud GPUs: the team's sealed keys and its run (cloud.ts).
     await this.couch.remove(this.db, `gpukeys:${n}`);
     await this.couch.remove(this.db, `cloudrun:${n}`);
+    // Invites (invites.ts) and their daily email count.
+    for (const d of await this.couch.find<{ _id: string }>(this.db, { type: "invite", team: n })) await this.couch.remove(this.db, d._id);
+    await this.couch.remove(this.db, `invitequota:${n}`);
     for (const u of await this.requests(n)) {
       await this.updateUser(u.uid, (doc) => (doc.request?.team === n ? { ...doc, request: null } : null));
     }
@@ -341,6 +344,6 @@ export async function pkceChallenge(verifier: string): Promise<string> {
   return b64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
 }
 
-function randomHex(bytes: number): string {
+export function randomHex(bytes: number): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
 }

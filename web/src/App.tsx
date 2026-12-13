@@ -5,9 +5,9 @@ import { AuthShell, Shell } from "./components/Shell";
 import { Card, PageHeading, PrimaryButton, SecondaryButton, Skeleton } from "./components/ui";
 import type { AppConfig } from "./lib/config";
 import { CouchError, putDoc, upsertDoc, type Connection } from "./lib/couch";
-import { navigate, useRoute } from "./lib/router";
+import { dashboardUrl, navigate, useRoute } from "./lib/router";
 import { loadSettings, saveSettings, type DashboardSettings } from "./lib/settings";
-import { api, type Session, type SessionResponse } from "./lib/session";
+import { api, pendingInvite, type Session, type SessionResponse } from "./lib/session";
 import { pluralize, summarizeMatches, teamRows } from "./lib/stats";
 import { useHostedAuth } from "./lib/useAuth";
 import { useCloud } from "./lib/useCloud";
@@ -20,6 +20,7 @@ import type { MatchScoutingMode, RunnerCommand } from "./lib/types";
 import { Account } from "./pages/Account";
 import { AuthCallback, Login, SignUp } from "./pages/Auth";
 import { Gpu, type RunnerControl } from "./pages/Gpu";
+import { InvitePage } from "./pages/Invite";
 import { Matches } from "./pages/Matches";
 import { Onboarding } from "./pages/Onboarding";
 import { Overview } from "./pages/Overview";
@@ -174,7 +175,9 @@ export function App({ config }: { config: AppConfig }) {
   const onSignedIn = (r: SessionResponse) => {
     auth.signIn(r);
     if (demo) updateSettings({ ...settings, source: "couch" });
-    navigate({ name: "overview" }, { replace: true });
+    // Back to an invite link they opened before signing in.
+    const invite = pendingInvite();
+    navigate(invite ? { name: "invite", token: invite } : { name: "overview" }, { replace: true });
   };
   const signOut = () => {
     auth.signOut();
@@ -187,6 +190,32 @@ export function App({ config }: { config: AppConfig }) {
       return (
         <AuthShell>
           <AuthCallback client={auth.client} code={route.code} error={route.error} onSignedIn={onSignedIn} />
+        </AuthShell>
+      );
+    }
+    if (route.name === "invite") {
+      const toAuth = (name: "login" | "signup") => () => {
+        if (demo) setDemo(false);
+        navigate({ name });
+      };
+      return (
+        <AuthShell>
+          {auth.phase === "loading" ? (
+            <div className="auth-page" aria-busy="true">
+              <Skeleton height={36} width="50%" />
+              <Skeleton height={180} />
+            </div>
+          ) : (
+            <InvitePage
+              client={auth.client}
+              token={route.token ?? ""}
+              session={signedIn ? session : null}
+              me={signedIn ? me : null}
+              onSignIn={toAuth("login")}
+              onSignUp={toAuth("signup")}
+              onSignOut={signOut}
+            />
+          )}
         </AuthShell>
       );
     }
@@ -235,7 +264,7 @@ export function App({ config }: { config: AppConfig }) {
             me={{ ...me, team: me.team }}
             feed={feed}
             step={route.step}
-            siteUrl={siteUrl()}
+            siteUrl={dashboardUrl()}
             cloud={cloud}
             onSaveMode={saveMode}
             onDone={markSetupDone}
@@ -293,7 +322,7 @@ export function App({ config }: { config: AppConfig }) {
         </div>
       )}
       <main>
-        {(route.name === "overview" || route.name === "login" || route.name === "signup" || route.name === "callback" || route.name === "setup") && (
+        {(route.name === "overview" || route.name === "login" || route.name === "signup" || route.name === "callback" || route.name === "setup" || route.name === "invite") && (
           <Overview feed={feed} teams={teams} fresh={fresh} now={now} hosted={hosted} mode={mode} />
         )}
         {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} mode={mode} />}
@@ -485,11 +514,6 @@ function bannerFor(o: {
     };
   }
   return null;
-}
-
-/** The dashboard's own address (no #/route), for links people open elsewhere. */
-function siteUrl(): string {
-  return new URL("./", window.location.href.split("#")[0]).toString();
 }
 
 const REQUEST_POLL_MS = 60_000;

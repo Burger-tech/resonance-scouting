@@ -159,12 +159,13 @@ jobs:
           GITHUB_CLIENT_SECRET: ${{ secrets.OAUTH_GITHUB_CLIENT_SECRET }}
           GPU_KEYS_SECRET: ${{ secrets.GPU_KEYS_SECRET }}
           RUNNER_SERVICE_TOKEN: ${{ secrets.RUNNER_SERVICE_TOKEN }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
         run: |
           secrets="$RUNNER_TEMP/worker-secrets.json"
           node -e '
             const keys = ["COUCHDB_ADMIN_USER", "COUCHDB_ADMIN_PASSWORD", "JWT_SECRET",
               "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET",
-              "GPU_KEYS_SECRET", "RUNNER_SERVICE_TOKEN"];
+              "GPU_KEYS_SECRET", "RUNNER_SERVICE_TOKEN", "RESEND_API_KEY"];
             const out = {};
             for (const k of keys) if (process.env[k]) out[k] = process.env[k];
             process.stdout.write(JSON.stringify(out));

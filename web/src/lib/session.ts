@@ -100,6 +100,41 @@ export class AuthError extends Error {
 
 export const providerLabel: Record<LoginKind, string> = { google: "Google", github: "GitHub", email: "Email" };
 
+/** An email invite waiting to be used (admins see these). */
+export interface Invite {
+  id: string;
+  email: string;
+  invitedBy: string;
+  createdAt: number;
+  expiresAt: number;
+  lastSentAt: number | null;
+  sends: number;
+}
+
+export interface InviteList {
+  /** Whether this server sends invite emails (otherwise admins copy the link). */
+  email: boolean;
+  days: number;
+  invites: Invite[];
+}
+
+/** A new or re-sent invite. `link` is the only copy of it; it isn't shown again. */
+export interface InviteResult {
+  invite: Invite;
+  link: string;
+  emailed: boolean;
+  emailError: string | null;
+}
+
+/** What an invite link is for, shown before sign-in. */
+export interface InvitePreview {
+  team: number;
+  teamName: string;
+  invitedBy: string;
+  email: string;
+  expiresAt: number;
+}
+
 /** Thin client for the auth service's JSON API. */
 export class AuthClient {
   readonly base: string;
@@ -135,6 +170,7 @@ export class AuthClient {
   refresh = (refreshToken: string) => this.call<TokenResponse>("POST", "/token", { body: { refreshToken } });
   logOut = (refreshToken: string) => this.call<{ ok: true }>("POST", "/logout", { body: { refreshToken } });
   team = (n: number) => this.call<{ number: number; name: string }>("GET", `/teams/${n}`);
+  invite = (token: string) => this.call<InvitePreview>("GET", `/invites/${encodeURIComponent(token)}`);
 
   /** Where the browser goes to start Google/GitHub sign-in; it comes back to `returnTo`. */
   oauthUrl(p: Provider, returnTo: string): string {
@@ -232,6 +268,13 @@ export const api = {
   createAgent: (s: Session, n: number, name: string) => s.api<{ agent: AgentKeyInfo; key: string }>("POST", `/teams/${n}/agents`, { name }),
   deleteAgent: (s: Session, n: number, id: string) => s.api<{ ok: true }>("DELETE", `/teams/${n}/agents/${encodeURIComponent(id)}`),
   resetSyncLogin: (s: Session, n: number) => s.api<SyncLogin>("POST", `/teams/${n}/sync`),
+  invites: (s: Session, n: number) => s.api<InviteList>("GET", `/teams/${n}/invites`),
+  /** Invites an email address (or sends its waiting invite again). */
+  invite: (s: Session, n: number, email: string) => s.api<InviteResult>("POST", `/teams/${n}/invites`, { email }),
+  resendInvite: (s: Session, n: number, id: string) => s.api<InviteResult>("POST", `/teams/${n}/invites/${encodeURIComponent(id)}/resend`),
+  revokeInvite: (s: Session, n: number, id: string) => s.api<{ ok: true }>("DELETE", `/teams/${n}/invites/${encodeURIComponent(id)}`),
+  /** Joins the team an invite link is for. */
+  acceptInvite: (s: Session, token: string) => s.api<TokenResponse>("POST", `/invites/${encodeURIComponent(token)}/accept`).then((r) => s.accept(r)),
   gpuKeys: (s: Session, n: number) => s.api<GpuKeys>("GET", `/teams/${n}/gpu-keys`),
   /** A string saves a key (the server checks it first), null removes it, absent leaves it. */
   saveGpuKeys: (s: Session, n: number, patch: Partial<Record<GpuKeyName, string | null>>) => s.api<GpuKeys>("PATCH", `/teams/${n}/gpu-keys`, patch),
@@ -263,6 +306,26 @@ export function saveRefreshToken(token: string | null): void {
     else localStorage.removeItem(KEY);
   } catch {
     /* storage blocked: the session lasts until reload */
+  }
+}
+
+const INVITE_KEY = "resonance.invite";
+
+/** An invite link someone opened before signing in, so it survives the trip through sign-in (and Google/GitHub). */
+export function pendingInvite(): string | null {
+  try {
+    return localStorage.getItem(INVITE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setPendingInvite(token: string | null): void {
+  try {
+    if (token) localStorage.setItem(INVITE_KEY, token);
+    else localStorage.removeItem(INVITE_KEY);
+  } catch {
+    /* storage blocked: they open the link again after signing in */
   }
 }
 

@@ -56,6 +56,15 @@ teams, join requests and sessions all live in CouchDB.
   quiet for 30 minutes during a run, or a run is 3 hours past its limit, the
   Worker terminates the team's pods itself with the team's RunPod key. Stop
   while the runner is offline does the same.
+- **Invites:** a team admin invites someone by email address. The invite is a
+  one-time link (`#/invite/rsi_<id>_<secret>`; only a hash of the secret is
+  kept) that expires after 7 days; whoever opens it and signs in joins as a
+  member with no join request, since an admin asked them. Sending it again
+  makes a new link and the old one stops working. With `RESEND_API_KEY` set the
+  Worker emails it through [Resend](https://resend.com) from `INVITE_FROM`
+  (`invite@scout.chatfieldrobotics.org`), at most 20 emails per team per day;
+  without it, or when an email can't go, the admin gets the link to send
+  themselves.
 - **OAuth:** `/oauth/<provider>/start` redirects to Google/GitHub with a
   signed, expiring `state` tied to a cookie. The callback sends the browser
   back to the dashboard with a one-time code (`#/auth/callback?code=…`,
@@ -94,6 +103,10 @@ teams, join requests and sessions all live in CouchDB.
 | `GET /teams/:n/members` | Roster (+ pending requests for admins) |
 | `POST /teams/:n/requests/:id/approve`, `DELETE /teams/:n/requests/:id` | Approve / deny (admin) |
 | `PATCH /teams/:n/members/:id` `{role}`, `DELETE /teams/:n/members/:id` | Change role / remove (admin) or leave (self) |
+| `GET`/`POST /teams/:n/invites` `{email}` | Waiting invites, and whether email is on / invite someone (or send their invite again): returns the link and whether it was emailed (admin) |
+| `POST /teams/:n/invites/:id/resend`, `DELETE /teams/:n/invites/:id` | Send again with a new link / revoke (admin) |
+| `GET /invites/:token` | Public: the team and who sent an invite link |
+| `POST /invites/:token/accept` | Join the invite's team (signed in, not on a team) → new session |
 | `GET`/`POST /teams/:n/sync` | Tablet login details / create or reset its password (admin) |
 | `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
 | `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
@@ -120,6 +133,7 @@ warning):
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Google Cloud → APIs & Services → Credentials → OAuth client (Web). Redirect URI `https://auth.chatfieldrobotics.org/oauth/google/callback` |
 | `OAUTH_GITHUB_CLIENT_ID`, `OAUTH_GITHUB_CLIENT_SECRET` | Optional. GitHub → Settings → Developer settings → OAuth Apps. Callback URL `https://auth.chatfieldrobotics.org/oauth/github/callback`. (GitHub doesn't allow secret names starting with `GITHUB_`.) |
 | `GPU_KEYS_SECRET` | Optional, for cloud GPUs. 32 random bytes, base64. Encrypts teams' GPU keys; changing it makes every team enter them again |
+| `RESEND_API_KEY` | Optional, for invite emails. A [Resend](https://resend.com) API key with sending access, for a domain verified in Resend that holds `INVITE_FROM` (set in `wrangler.toml`). Without it, invites are links admins copy |
 | `RUNNER_SERVICE_TOKEN` | Optional, for cloud GPUs. A long random string, also given to the [cloud runner](../agent/README.md#running-the-cloud-runner-site-operators) |
 
 The deploy job:

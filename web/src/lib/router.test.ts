@@ -18,6 +18,7 @@ describe("router", () => {
       { name: "settings" },
       { name: "setup" },
       { name: "setup", step: "tablets" },
+      { name: "invite", token: "rsi_0123456789abcdef_secret-part" },
     ];
     for (const r of routes) expect(parseHash(href(r))).toMatchObject(r);
     expect(parseHash("#/teams")).toEqual({ name: "teams", team: undefined });

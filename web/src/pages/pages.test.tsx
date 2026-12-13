@@ -21,6 +21,7 @@ import { Scout } from "./Scout";
 import type { Outbox } from "../lib/useOutbox";
 import { Settings } from "./Settings";
 import { needsSetup, Setup, setupSteps } from "./Setup";
+import { InvitePage } from "./Invite";
 import { Teams } from "./Teams";
 
 // Strip the <!-- --> markers React puts between adjacent text nodes.
@@ -305,7 +306,7 @@ describe("pages render", () => {
     const html = render(
       <Account session={session} me={me} feed={live} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} />,
     );
-    for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches", "Parallax", "Create agent key"]) {
+    for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Invite teammates", "Send invite", "#/signup", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches", "Parallax", "Create agent key"]) {
       expect(html).toContain(s);
     }
     expect(html).toContain("Not set yet, so it&#x27;s People and AI.");
@@ -314,6 +315,8 @@ describe("pages render", () => {
     );
     expect(member).not.toContain("Rename team");
     expect(member).not.toContain("Setup guide");
+    expect(member).not.toContain("Send invite");
+    expect(member).toContain("Send people the sign-up link");
     expect(member).not.toContain("team-9068-sync");
     expect(member).not.toContain("Create agent key");
     expect(member).toContain("A team admin can change this.");
@@ -370,7 +373,7 @@ describe("pages render", () => {
     for (const s of ["Step 2 of 5", "Get the tablets ready", "scout.example/app", "Use a tablet login", "team-9068-sync", "Create tablet login", "Back"]) expect(tablets).toContain(s);
 
     const people = at("people");
-    for (const s of ["Bring in your team", "https://scout.example/#/signup", "team number <strong class=\"c-silver\">9068</strong>", "Join requests show up here"]) expect(people).toContain(s);
+    for (const s of ["Bring in your team", "Invite teammates", "Email address", "Send invite", "https://scout.example/#/signup", "Join requests show up here"]) expect(people).toContain(s);
 
     const gpus = at("gpus");
     for (const s of ["AI scouting on cloud GPUs", "What you&#x27;ll need", "facebook/sam3", "RunPod API key", "Check and save", "Skip for now"]) expect(gpus).toContain(s);
@@ -390,6 +393,25 @@ describe("pages render", () => {
     expect(needsSetup({ ...fresh, settings: { ...peopleOnly.settings!, setupAt: NOW } })).toBe(false);
     expect(needsSetup(live)).toBe(false);
     expect(needsSetup(loading)).toBe(false);
+  });
+
+  it("invite link: before sign-in, ready to join, already on a team", () => {
+    const client = new AuthClient("https://auth.example");
+    const session = new Session(client, "rt", { onMe() {}, onExpired() {} });
+    const preview = { team: 9068, teamName: "Resonance", invitedBy: "Ada Lovelace", email: "bob@example.com", expiresAt: NOW + 7 * 86_400_000 };
+    const noop = () => {};
+    const page = (me: Me | null) =>
+      render(<InvitePage client={client} token="rsi_x" session={me ? session : null} me={me} preview={preview} onSignIn={noop} onSignUp={noop} onSignOut={noop} />);
+    const bob: Me = { user: { id: "u_2", name: "Bob", email: "bob@example.com", logins: ["google"] }, team: null, request: null };
+
+    const out = page(null);
+    for (const s of ["Join FRC 9068", "Ada Lovelace invited you", "FRC 9068 · Resonance", "bob@example.com", "Create account", "Sign in"]) expect(out).toContain(s);
+    expect(out).not.toContain("Signed in as");
+    const ready = page({ ...bob, request: { team: 254, name: "Cheesy", at: new Date(NOW).toISOString() } });
+    for (const s of ["Join FRC 9068</button>", "You&#x27;ll join as a member.", "Your request to join FRC 254 is cancelled.", "Signed in as bob@example.com"]) expect(ready).toContain(s);
+    expect(page({ ...bob, team: { number: 9068, name: "Resonance", role: "member", db: "team-9068" } })).toContain("You&#x27;re already on FRC 9068.");
+    expect(page({ ...bob, team: { number: 254, name: "Cheesy", role: "admin", db: "team-254" } })).toContain("leave FRC 254 in Settings first");
+    expect(render(<InvitePage client={client} token="rsi_x" session={null} me={null} onSignIn={noop} onSignUp={noop} onSignOut={noop} />)).toContain('aria-busy="true"');
   });
 
   it("shell, chart and command palette", () => {

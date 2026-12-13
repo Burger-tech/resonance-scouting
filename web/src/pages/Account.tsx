@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { AgentKeys, CloudGpuKeys, ModeCard } from "../components/parallax";
-import { Avatar, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
+import { Avatar, InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
 import { serverUrl } from "../lib/couch";
+import { dashboardUrl } from "../lib/router";
 import { api, type Me, type Session } from "../lib/session";
 import { pluralize } from "../lib/stats";
 import type { Cloud } from "../lib/useCloud";
@@ -52,6 +53,7 @@ export function Account({
         <Requests session={session} team={me.team.number} requests={roster.data.requests} onChange={roster.reload} />
       )}
       <Members session={session} me={me} roster={roster} />
+      <InviteTeammates session={session} team={me.team.number} admin={admin} signupUrl={`${dashboardUrl()}#/signup`} onChange={() => void roster.reload()} />
       <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
       <Tablets session={session} me={me} couchUrl={couchUrl} />
       {cloud?.info && (

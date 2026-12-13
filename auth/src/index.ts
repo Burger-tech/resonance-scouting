@@ -1,5 +1,6 @@
 import * as api from "./api";
 import * as cloud from "./cloud";
+import * as invites from "./invites";
 import type { Env } from "./env";
 import { corsHeaders, HttpError, json } from "./http";
 
@@ -29,6 +30,12 @@ const routes: Route[] = [
   ["GET", "/teams/:team/members", api.members],
   ["PATCH", "/teams/:team/members/:uid", api.setRole],
   ["DELETE", "/teams/:team/members/:uid", api.removeMember],
+  ["GET", "/teams/:team/invites", invites.list],
+  ["POST", "/teams/:team/invites", invites.create],
+  ["POST", "/teams/:team/invites/:id/resend", invites.resend],
+  ["DELETE", "/teams/:team/invites/:id", invites.revoke],
+  ["GET", "/invites/:token", invites.preview],
+  ["POST", "/invites/:token/accept", invites.accept],
   ["GET", "/teams/:team/sync", api.getSync],
   ["POST", "/teams/:team/sync", api.resetSync],
   ["GET", "/teams/:team/agents", api.listAgents],

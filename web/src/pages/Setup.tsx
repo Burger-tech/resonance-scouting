@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../components/icons";
 import { CloudGpuKeys } from "../components/parallax";
-import { Requests, TabletLoginFields, useRoster, useSyncLogin, type Roster, type SyncLoginState } from "../components/team";
+import { InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, type Roster, type SyncLoginState } from "../components/team";
 import { Card, CopyBox, PageHeading, PrimaryButton, SecondaryButton, TextAction } from "../components/ui";
 import { href, navigate } from "../lib/router";
 import type { Me, Session } from "../lib/session";
@@ -308,20 +308,14 @@ function PeopleStep({
   const requests = roster.data?.requests ?? [];
   return (
     <>
-      <PageHeading title="Bring in your team" subtitle="Scouts, drive team and mentors each get an account, so every report shows who scouted it." />
-      <Card>
-        <div className="stack" style={{ gap: 12 }}>
-          <div className="t-body-sm c-muted">
-            Send them this link. They create an account, enter team number <strong className="c-silver">{team}</strong> and ask to join.
-          </div>
-          <CopyBox label="Sign-up link" text={signupUrl} />
-          <div className="kv">
-            <span className="kv-label">On the team</span>
-            <span className="kv-value">{members === undefined ? "…" : members === 1 ? "Just you so far" : pluralize(members, "member")}</span>
-          </div>
-          {roster.error && !roster.data && <div className="t-body-sm c-warning">{roster.error}</div>}
-        </div>
-      </Card>
+      <PageHeading
+        title="Bring in your team"
+        subtitle={`Scouts, drive team and mentors each get an account, so every report shows who scouted it. On the team so far: ${
+          members === undefined ? "…" : members === 1 ? "just you" : pluralize(members, "member")
+        }.`}
+      />
+      <InviteTeammates session={session} team={team} admin signupUrl={signupUrl} onChange={() => void roster.reload()} />
+      {roster.error && !roster.data && <div className="t-body-sm c-warning">{roster.error}</div>}
       {requests.length ? (
         <Requests session={session} team={team} requests={requests} onChange={roster.reload} title="Waiting for you" />
       ) : (

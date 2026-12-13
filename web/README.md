@@ -106,6 +106,12 @@ Sign-in goes through the auth service in [`../auth`](../auth) at
 - After signing up, people find their team by number. The **first person from a
   team registers it** (number + name) and becomes its admin. Everyone after
   that **asks to join**, and an admin approves them in Settings → Members.
+- **Inviting people:** Settings → Invite teammates has the sign-up link for
+  anyone to share and, for admins, invites by email. An invite link
+  (`#/invite/<token>`) works once for 7 days: the person signs in or signs up
+  (the link is remembered through Google/GitHub sign-in) and joins with one
+  click, no approval needed. When the site can't email, the admin copies the
+  link instead.
 - Registering a team opens the **setup guide** (`#/setup`): how the team
   scouts matches, getting the tablets connected (the app's download link and
   the tablet login), inviting teammates and approving them as they ask, and,

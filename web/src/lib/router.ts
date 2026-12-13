@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
  * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/gpu, #/settings, #/setup, #/setup/tablets (the new-team
- * setup guide), #/login, #/signup, #/auth/callback?code=… (where the
+ * setup guide), #/invite/<token> (an email invite), #/login, #/signup, #/auth/callback?code=… (where the
  * auth service sends people back after Google/GitHub sign-in). Hash routing
  * keeps the build servable from any static host with no rewrite rules.
  */
@@ -16,6 +16,7 @@ export type Route =
   | { name: "gpu" }
   | { name: "settings" }
   | { name: "setup"; step?: string }
+  | { name: "invite"; token?: string }
   | { name: "login" }
   | { name: "signup" }
   | { name: "callback"; code?: string; error?: string };
@@ -40,6 +41,8 @@ export function parseHash(hash: string): Route {
       return { name: "pit", team: param || undefined };
     case "setup":
       return { name: "setup", step: param || undefined };
+    case "invite":
+      return { name: "invite", token: param || undefined };
     case "gpu":
     case "settings":
     case "login":
@@ -67,6 +70,8 @@ export function href(route: Route): string {
       return route.team ? `#/pit/${encodeURIComponent(route.team)}` : "#/pit";
     case "setup":
       return route.step ? `#/setup/${encodeURIComponent(route.step)}` : "#/setup";
+    case "invite":
+      return route.token ? `#/invite/${encodeURIComponent(route.token)}` : "#/invite";
     case "callback":
       return "#/auth/callback";
     default:
@@ -95,4 +100,10 @@ export function useRoute(): Route {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
   return route;
+}
+
+/** The dashboard's own address without the #/route (ends in "/"), for links people open elsewhere. */
+export function dashboardUrl(): string {
+  if (typeof window === "undefined") return "https://scout.chatfieldrobotics.org/";
+  return new URL("./", window.location.href.split("#")[0]).toString();
 }

@@ -22,8 +22,12 @@ export interface Env {
    * with CouchDB, so the database alone can't read them.
    */
   GPU_KEYS_SECRET?: string;
-  /** Bearer token of the cloud runner service (agent/parallax_runner.py --service). */
+  /** Bearer token of the cloud runner service (agent/cloud_runner.py). */
   RUNNER_SERVICE_TOKEN?: string;
+  /** Resend API key (sending access) for invite emails. Without it, invites are links an admin copies. */
+  RESEND_API_KEY?: string;
+  /** The invite emails' sending address, on the domain verified in Resend. */
+  INVITE_FROM?: string;
 }
 
 export const appDb = (env: Env) => env.APP_DB || "resonance_auth";
