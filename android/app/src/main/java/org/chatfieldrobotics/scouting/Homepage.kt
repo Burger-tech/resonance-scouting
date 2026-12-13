@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +46,9 @@ import org.chatfieldrobotics.scouting.ui.BrandTextField
 import org.chatfieldrobotics.scouting.ui.PageHeading
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import org.chatfieldrobotics.scouting.ui.ScoutingBackdrop
+import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.ui.ScoutingRoutes
+import org.chatfieldrobotics.scouting.ui.syncLabel
 import org.chatfieldrobotics.scouting.ui.ScrollPage
 import org.chatfieldrobotics.scouting.ui.SecondaryButton
 import org.chatfieldrobotics.scouting.ui.SectionHeading
@@ -89,14 +92,20 @@ fun Homepage(navController: NavController) {
     var loaded by remember { mutableStateOf(cachedMatches != null) }
     var saveNotice by remember { mutableStateOf<String?>(null) }
 
+    val sync by SyncEngine.status.collectAsState()
+    val revision by SyncEngine.revision.collectAsState()
+
     LaunchedEffect(Unit) {
         val preferences = context.dataStore.data.first()
         teamInput = preferences[TEAM_NUMBER] ?: ""
         scoutInput = preferences[SCOUTER_NAME] ?: ""
         if (teamInput.isNotEmpty()) AppState.teamNumber = teamInput
         if (scoutInput.isNotEmpty()) AppState.scouterName = scoutInput
-        // Paint from the in-memory cache immediately, then confirm against
-        // flash so reports pulled or removed by the stands server are reflected.
+    }
+
+    // Paint from the in-memory cache immediately, then re-read whenever a sync
+    // brings in the rest of the team's reports.
+    LaunchedEffect(revision) {
         matches = ScoutingRepository.loadMatches(context, forceRefresh = true)
         loaded = true
     }
@@ -154,16 +163,14 @@ fun Homepage(navController: NavController) {
             PageHeading(
                 title = "Overview",
                 subtitle = when {
-                    !loaded -> "Reading local match reports."
-                    matches.isEmpty() -> "No local reports yet. Start with the Match tab."
+                    !loaded -> "Reading match reports."
+                    matches.isEmpty() -> "No reports yet. Tap Scout to file the first one."
                     query.isNotBlank() -> "${pluralize(filteredMatches.size, "report")} matching \"${query.trim()}\"."
-                    else -> "${pluralize(matchCount, "match")} covered · ${pluralize(allStats.size, "team")} tracked · written locally on this tablet."
+                    else -> "${pluralize(matchCount, "match")} covered · ${pluralize(allStats.size, "team")} tracked · ${pluralize(matches.size, "report")} from the whole team."
                 },
                 trailing = {
-                    StatusPill(
-                        text = if (loaded) "Local storage" else "Reading files",
-                        color = if (loaded) ResonanceSuccess else ResonanceWarning,
-                    )
+                    val (label, color) = syncLabel(sync)
+                    StatusPill(text = label, color = color)
                 },
             )
 

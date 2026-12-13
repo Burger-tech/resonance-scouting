@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +61,8 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
+import org.chatfieldrobotics.scouting.data.Reports
+import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -81,17 +84,23 @@ fun loadAllMatchesLocally(context: Context): List<MatchData> {
         files?.forEach { file ->
             try {
                 val jsonObject = JSONObject(file.readText())
+                val matchNumber = jsonObject.optString("matchNumber", "N/A")
+                val robotNumber = jsonObject.optString("robotNumber", "Unknown")
+                val timestamp = jsonObject.optLong("timestamp", 0L)
                 matches.add(
                     MatchData(
-                        matchNumber = jsonObject.optString("matchNumber", "N/A"),
+                        matchNumber = matchNumber,
                         scouterName = jsonObject.optString("scouterName", "Unknown"),
                         scoutingTeam = jsonObject.optString("scoutingTeam", "Unknown"),
-                        robotNumber = jsonObject.optString("robotNumber", "Unknown"),
+                        robotNumber = robotNumber,
                         autoPerformance = jsonObject.optString("autoPerformance", "0"),
                         pointScoring = jsonObject.optString("pointScoring", "0"),
                         special = jsonObject.optString("special", "None"),
                         text = jsonObject.optString("text", ""),
-                        timestamp = jsonObject.optLong("timestamp", 0L),
+                        timestamp = timestamp,
+                        id = jsonObject.optString("id").ifEmpty {
+                            Reports.legacyId(matchNumber, robotNumber, timestamp, file.name)
+                        },
                     ),
                 )
             } catch (e: Exception) {
@@ -146,12 +155,11 @@ fun Stats(navController: NavController) {
     var query by remember { mutableStateOf("") }
     var loaded by remember { mutableStateOf(cachedMatches != null) }
 
-    LaunchedEffect(Unit) {
-        if (!loaded) {
-            val rawMatches = ScoutingRepository.loadMatches(context)
-            leaderboardStats = withContext(Dispatchers.Default) { processRobotStats(rawMatches) }
-            loaded = true
-        }
+    val revision by SyncEngine.revision.collectAsState()
+    LaunchedEffect(revision) {
+        val rawMatches = ScoutingRepository.loadMatches(context)
+        leaderboardStats = withContext(Dispatchers.Default) { processRobotStats(rawMatches) }
+        loaded = true
     }
 
     BackHandler(enabled = selectedRobot != null) {

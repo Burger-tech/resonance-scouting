@@ -7,12 +7,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.chatfieldrobotics.scouting.data.Reports
+import org.chatfieldrobotics.scouting.data.SyncEngine
 import java.io.File
 
 /**
  * Process-wide cache for data that is otherwise re-read from flash on every
- * screen visit. The tablet remains the source of truth; this only avoids
- * repeated JSON parsing while the app is alive.
+ * screen visit: this tablet's reports merged with the team's reports pulled by
+ * SyncEngine. The tablet's own files remain the source of truth.
  */
 object ScoutingRepository {
     private val registryLock = Mutex()
@@ -45,15 +47,15 @@ object ScoutingRepository {
         return matchesLock.withLock {
             if (!forceRefresh) matches?.let { return@withLock it }
             withContext(Dispatchers.IO) {
-                loadAllMatchesLocally(context).also { matches = it }
+                Reports.merge(loadAllMatchesLocally(context), SyncEngine.remoteReports(context)).also { matches = it }
             }
         }
     }
 
     @Synchronized
     fun onReportSaved(match: MatchData) {
-        val current = matches ?: return
-        matches = (current + match).sortedBy { it.matchNumber.toIntOrNull() ?: 0 }
+        matches?.let { current -> matches = Reports.merge(listOf(match), current) }
+        SyncEngine.requestSync()
     }
 
     @Synchronized

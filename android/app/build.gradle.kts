@@ -92,6 +92,8 @@ dependencies {
     implementation(libs.androidx.material3)
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     testImplementation(libs.junit)
+    // Real org.json for unit tests (android.jar only has stubs).
+    testImplementation("org.json:json:20250517")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
@@ -100,5 +102,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     implementation("androidx.navigation:navigation-compose:2.9.7")
     implementation("androidx.datastore:datastore-preferences:1.2.1")
+    // Custom Tabs for Google/GitHub sign-in.
+    implementation("androidx.browser:browser:1.8.0")
 
 }

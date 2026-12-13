@@ -130,6 +130,46 @@ object AppUpdater {
         }
     }
 
+    private const val PREFS = "updater"
+    private const val CHECK_EVERY_MS = 12 * 60 * 60 * 1000L
+
+    /**
+     * A quiet check, at most twice a day, for the "update available" dot.
+     * Returns the newer version, or null (also when offline).
+     */
+    suspend fun backgroundCheck(context: Context, now: Long = System.currentTimeMillis()): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val installed = installedVersion(context)
+        if (now - prefs.getLong("checkedAt", 0L) >= CHECK_EVERY_MS) {
+            val latest = runCatching { checkForUpdate(installed)?.version ?: installed }.getOrNull()
+            if (latest != null) prefs.edit().putLong("checkedAt", now).putString("latest", latest).apply()
+        }
+        return prefs.getString("latest", null)?.takeIf { compareVersions(it, installed) > 0 }
+    }
+
+    /**
+     * Whether the downloaded APK is signed by the same key as the installed app.
+     * Android refuses an update signed by a different key (for example over a
+     * debug build), so say so up front instead of letting the installer fail.
+     * Null when it can't tell.
+     */
+    @Suppress("DEPRECATION")
+    fun sameSigner(context: Context, apk: File): Boolean? = runCatching {
+        val pm = context.packageManager
+        fun digests(sigs: Array<android.content.pm.Signature>?) =
+            sigs?.map { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).toList() }?.toSet()
+        val (installed, archive) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val flag = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            digests(pm.getPackageInfo(context.packageName, flag).signingInfo?.apkContentsSigners) to
+                digests(pm.getPackageArchiveInfo(apk.absolutePath, flag)?.signingInfo?.apkContentsSigners)
+        } else {
+            val flag = android.content.pm.PackageManager.GET_SIGNATURES
+            digests(pm.getPackageInfo(context.packageName, flag).signatures) to
+                digests(pm.getPackageArchiveInfo(apk.absolutePath, flag)?.signatures)
+        }
+        if (installed == null || archive == null) null else installed == archive
+    }.getOrNull()
+
     /** True when Android will let this app open the installer (O+ needs a per-app grant). */
     fun canInstall(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||

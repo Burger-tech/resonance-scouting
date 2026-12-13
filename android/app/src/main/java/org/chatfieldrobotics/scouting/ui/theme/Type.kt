@@ -2,47 +2,56 @@ package org.chatfieldrobotics.scouting.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import org.chatfieldrobotics.scouting.R
 
 private val AppFont = FontFamily.SansSerif
 
+/** Barlow Condensed, the team site's heading face. Body text stays on the system font. */
+val DisplayFont = FontFamily(
+    Font(R.font.barlow_condensed_semibold, FontWeight.SemiBold),
+    Font(R.font.barlow_condensed_bold, FontWeight.Bold),
+    Font(R.font.barlow_condensed_extrabold, FontWeight.ExtraBold),
+)
+
 val Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = AppFont,
+        fontFamily = DisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 34.sp,
-        lineHeight = 38.sp,
-        letterSpacing = 0.1.sp,
+        fontSize = 40.sp,
+        lineHeight = 42.sp,
+        letterSpacing = 0.4.sp,
     ),
     displayMedium = TextStyle(
-        fontFamily = AppFont,
+        fontFamily = DisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 32.sp,
-        letterSpacing = 0.1.sp,
+        fontSize = 34.sp,
+        lineHeight = 36.sp,
+        letterSpacing = 0.4.sp,
     ),
     headlineLarge = TextStyle(
-        fontFamily = AppFont,
+        fontFamily = DisplayFont,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.1.sp,
+        fontSize = 30.sp,
+        lineHeight = 32.sp,
+        letterSpacing = 0.4.sp,
     ),
     headlineMedium = TextStyle(
-        fontFamily = AppFont,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 25.sp,
-        letterSpacing = 0.05.sp,
+        fontFamily = DisplayFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 26.sp,
+        letterSpacing = 0.4.sp,
     ),
     titleLarge = TextStyle(
-        fontFamily = AppFont,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 23.sp,
-        letterSpacing = 0.05.sp,
+        fontFamily = DisplayFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 21.sp,
+        lineHeight = 24.sp,
+        letterSpacing = 0.4.sp,
     ),
     titleMedium = TextStyle(
         fontFamily = AppFont,

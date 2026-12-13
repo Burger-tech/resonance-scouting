@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,6 +34,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Search
@@ -63,13 +65,21 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.chatfieldrobotics.scouting.R
+import org.chatfieldrobotics.scouting.data.SyncStatus
+import org.chatfieldrobotics.scouting.ui.theme.DisplayFont
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccentDark
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlack
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceBrand
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceCardHover
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceError
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlackSoft
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceCard
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
@@ -101,10 +111,13 @@ data class StatItem(
 
 val primaryDestinations = listOf(
     NavDestination(ScoutingRoutes.HOME, "Overview"),
-    NavDestination(ScoutingRoutes.MATCH, "Match"),
+    NavDestination(ScoutingRoutes.MATCH, "Scout"),
     NavDestination(ScoutingRoutes.STATS, "Teams"),
     NavDestination(ScoutingRoutes.PIT, "Pit"),
 )
+
+/** Phones get a bottom tab bar; tablets keep the tabs under the header. */
+const val COMPACT_WIDTH_DP = 600
 
 @Composable
 fun ScoutingBackdrop(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
@@ -120,6 +133,10 @@ fun ScoutingBackdrop(modifier: Modifier = Modifier, content: @Composable BoxScop
 fun ScoutingTopBar(
     currentRoute: String,
     onNavigate: (String) -> Unit,
+    sync: SyncStatus,
+    teamNumber: String,
+    updateAvailable: Boolean,
+    showTabs: Boolean,
 ) {
     Column(
         modifier = Modifier
@@ -147,42 +164,103 @@ fun ScoutingTopBar(
                 Text(
                     text = "RESONANCE",
                     color = ResonanceText,
-                    style = MaterialTheme.typography.titleLarge,
+                    fontFamily = DisplayFont,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.7.sp,
+                    fontSize = 22.sp,
+                    lineHeight = 22.sp,
+                    letterSpacing = 0.8.sp,
                 )
                 Text(
-                    text = "FRC 9068",
-                    color = ResonanceMuted,
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 0.25.sp,
+                    text = if (teamNumber.isNotBlank()) "SCOUTING · FRC $teamNumber" else "SCOUTING",
+                    color = ResonanceAccent,
+                    fontFamily = DisplayFont,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    lineHeight = 15.sp,
+                    letterSpacing = 1.2.sp,
                 )
             }
             Spacer(Modifier.weight(1f))
-            LocalStatus()
-            Spacer(Modifier.width(14.dp))
-            SettingsLink(onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
+            SyncChip(sync = sync, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
+            Spacer(Modifier.width(8.dp))
+            SettingsLink(attention = updateAvailable, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
-        NavigationTabs(currentRoute = currentRoute, onNavigate = onNavigate)
+        if (showTabs) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
+            NavigationTabs(currentRoute = currentRoute, onNavigate = onNavigate)
+        }
     }
 }
 
 @Composable
-private fun BrandBadge() {
-    Box(
+fun BrandBadge(size: Dp = 40.dp) {
+    Image(
+        painter = painterResource(R.drawable.scouting_logo),
+        contentDescription = null,
+        modifier = Modifier.size(size),
+    )
+}
+
+/** Phone navigation: Scout sits in the middle, under the thumb. */
+@Composable
+fun ScoutingBottomBar(currentRoute: String, onNavigate: (String) -> Unit) {
+    val order = listOf(ScoutingRoutes.HOME, ScoutingRoutes.STATS, ScoutingRoutes.MATCH, ScoutingRoutes.PIT)
+    Row(
         modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(ResonanceAccentDark)
-            .border(1.dp, ResonanceAccent.copy(alpha = 0.55f), RoundedCornerShape(8.dp)),
-        contentAlignment = Alignment.Center,
+            .fillMaxWidth()
+            .background(ResonanceBlack)
+            .drawBehind {
+                drawLine(ResonanceLine, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx())
+            }
+            .navigationBarsPadding()
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .selectableGroup(),
     ) {
-        Image(
-            painter = painterResource(R.drawable.resonance_mark),
-            contentDescription = null,
-            modifier = Modifier.size(34.dp),
-        )
+        order.forEach { route ->
+            val destination = primaryDestinations.first { it.route == route }
+            val selected = currentRoute == route
+            val isScout = route == ScoutingRoutes.MATCH
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .selectable(selected = selected, role = Role.Tab, onClick = { onNavigate(route) })
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(52.dp)
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(
+                            when {
+                                isScout -> ResonanceBrand
+                                selected -> ResonanceAccentDark
+                                else -> Color.Transparent
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = navIcon(route),
+                        contentDescription = null,
+                        tint = when {
+                            isScout -> Color.White
+                            selected -> ResonanceAccent
+                            else -> ResonanceMuted
+                        },
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = destination.label,
+                    color = if (selected) ResonanceText else ResonanceMuted,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
     }
 }
 
@@ -212,9 +290,9 @@ private fun NavigationTabs(
 
 private fun navIcon(route: String): ImageVector = when (route) {
     ScoutingRoutes.HOME -> Icons.Outlined.Home
-    ScoutingRoutes.MATCH -> Icons.AutoMirrored.Outlined.List
+    ScoutingRoutes.MATCH -> Icons.Outlined.Edit
     ScoutingRoutes.STATS -> Icons.Outlined.Star
-    else -> Icons.Outlined.Info
+    else -> Icons.AutoMirrored.Outlined.List
 }
 
 @Composable
@@ -251,49 +329,64 @@ private fun NavTab(
             modifier = Modifier
                 .width(if (selected) 26.dp else 0.dp)
                 .height(2.dp)
-                .background(ResonanceAccent, RoundedCornerShape(1.dp)),
+                .background(ResonanceBrand, RoundedCornerShape(1.dp)),
         )
     }
 }
 
-@Composable
-private fun LocalStatus() {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(6.dp)
-                .background(ResonanceSuccess, CircleShape),
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = "Local",
-            color = ResonanceMuted,
-            style = MaterialTheme.typography.labelMedium,
-        )
-    }
+/** Sync state in a few words: where reports stand right now. */
+fun syncLabel(sync: SyncStatus): Pair<String, Color> = when (sync.state) {
+    SyncStatus.State.OFFLINE -> (if (sync.pending > 0) "On tablet · ${sync.pending}" else "On tablet") to ResonanceMuted
+    SyncStatus.State.SYNCING -> "Syncing…" to ResonanceWarning
+    SyncStatus.State.SYNCED -> "Synced" to ResonanceSuccess
+    SyncStatus.State.ERROR -> (if (sync.pending > 0) "${sync.pending} waiting" else "Sync issue") to ResonanceError
+    SyncStatus.State.NEEDS_TEAM -> "Waiting for team" to ResonanceWarning
+    SyncStatus.State.IDLE -> (if (sync.pending > 0) "${sync.pending} waiting" else "Starting…") to ResonanceMuted
 }
 
 @Composable
-private fun SettingsLink(onClick: () -> Unit) {
+private fun SyncChip(sync: SyncStatus, onClick: () -> Unit) {
+    val (label, color) = syncLabel(sync)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(ResonanceCard)
+            .border(1.dp, ResonanceLine, RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClickLabel = "Sync settings", onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(7.dp).background(color, CircleShape))
+        Spacer(Modifier.width(6.dp))
+        Text(text = label, color = ResonanceSilver, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SettingsLink(attention: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = Icons.Outlined.Settings,
-            contentDescription = "Settings",
-            tint = ResonanceMuted,
-            modifier = Modifier.size(16.dp),
+            contentDescription = if (attention) "Settings, update available" else "Settings",
+            tint = ResonanceSilver,
+            modifier = Modifier.size(22.dp),
         )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text = "Settings",
-            color = ResonanceMuted,
-            style = MaterialTheme.typography.labelMedium,
-        )
+        if (attention) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+                    .size(9.dp)
+                    .background(ResonanceWarning, CircleShape)
+                    .border(2.dp, ResonanceBlack, CircleShape),
+            )
+        }
     }
 }
 
@@ -349,14 +442,13 @@ fun PageHeading(
                     color = ResonanceText,
                     style = if (compact) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayMedium,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.25.sp,
                 )
                 Spacer(Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
                         .width(46.dp)
-                        .height(2.dp)
-                        .background(ResonanceSilver, RoundedCornerShape(1.dp)),
+                        .height(3.dp)
+                        .background(ResonanceBrand, RoundedCornerShape(2.dp)),
                 )
                 if (subtitle != null) {
                     Spacer(Modifier.height(8.dp))
@@ -389,10 +481,13 @@ fun SectionHeading(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title,
+                text = title.uppercase(),
                 color = ResonanceText,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontFamily = DisplayFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                lineHeight = 21.sp,
+                letterSpacing = 0.6.sp,
             )
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
@@ -416,7 +511,7 @@ fun AccentRule(width: Dp = 46.dp, height: Dp = 2.dp) {
         modifier = Modifier
             .width(width)
             .height(height)
-            .background(ResonanceSilver, RoundedCornerShape(1.dp)),
+            .background(ResonanceBrand, RoundedCornerShape(1.dp)),
     )
 }
 
@@ -452,12 +547,12 @@ fun PrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(40.dp),
-        shape = RoundedCornerShape(6.dp),
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = ResonanceAccent,
+            containerColor = ResonanceBrand,
             contentColor = Color.White,
-            disabledContainerColor = ResonanceAccentDark.copy(alpha = 0.5f),
+            disabledContainerColor = ResonanceCardHover,
             disabledContentColor = ResonanceMuted,
         ),
         contentPadding = ButtonDefaults.ContentPadding,
@@ -484,8 +579,8 @@ fun SecondaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(40.dp),
-        shape = RoundedCornerShape(6.dp),
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, if (enabled) ResonanceLine else ResonanceLine.copy(alpha = 0.5f)),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
@@ -535,6 +630,7 @@ fun BrandTextField(
     readOnly: Boolean = false,
     isError: Boolean = false,
     keyboardType: KeyboardType = KeyboardType.Text,
+    password: Boolean = false,
     supportingText: String? = null,
     trailingContent: (@Composable () -> Unit)? = null,
     leadingContent: (@Composable () -> Unit)? = null,
@@ -549,6 +645,7 @@ fun BrandTextField(
         readOnly = readOnly,
         isError = isError,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         leadingIcon = leadingContent,
         trailingIcon = trailingContent,
         supportingText = supportingText?.let { { Text(it) } },
@@ -564,15 +661,15 @@ fun BrandTextField(
             cursorColor = ResonanceAccent,
             focusedBorderColor = ResonanceAccent,
             unfocusedBorderColor = ResonanceLine,
-            errorBorderColor = ResonanceMuted,
+            errorBorderColor = ResonanceError,
             focusedLabelColor = ResonanceAccent,
             unfocusedLabelColor = ResonanceMuted,
-            errorLabelColor = ResonanceMuted,
+            errorLabelColor = ResonanceError,
             focusedPlaceholderColor = ResonanceMuted,
             unfocusedPlaceholderColor = ResonanceMuted,
             focusedSupportingTextColor = ResonanceMuted,
             unfocusedSupportingTextColor = ResonanceMuted,
-            errorSupportingTextColor = ResonanceMuted,
+            errorSupportingTextColor = ResonanceError,
             focusedTrailingIconColor = ResonanceMuted,
             unfocusedTrailingIconColor = ResonanceMuted,
             focusedLeadingIconColor = ResonanceMuted,
@@ -637,9 +734,10 @@ fun ScoutingSearchField(
 
 @Composable
 fun RatingSelector(
-    value: Int,
+    value: Int?,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    isError: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -652,13 +750,17 @@ fun RatingSelector(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(40.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (isSelected) ResonanceAccent else ResonanceBlackSoft)
+                    .height(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSelected) ResonanceBrand else ResonanceBlackSoft)
                     .border(
                         width = 1.dp,
-                        color = if (isSelected) ResonanceAccent else ResonanceLine,
-                        shape = RoundedCornerShape(6.dp),
+                        color = when {
+                            isSelected -> ResonanceBrand
+                            isError -> ResonanceError.copy(alpha = 0.6f)
+                            else -> ResonanceLine
+                        },
+                        shape = RoundedCornerShape(8.dp),
                     )
                     .selectable(
                         selected = isSelected,
@@ -671,8 +773,9 @@ fun RatingSelector(
                 Text(
                     text = rating.toString(),
                     color = if (isSelected) Color.White else ResonanceSilver,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = DisplayFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 26.sp,
                 )
             }
         }
@@ -754,8 +857,7 @@ private fun StatValue(item: StatItem, modifier: Modifier = Modifier) {
         Text(
             text = item.value,
             color = item.accent,
-            style = MaterialTheme.typography.headlineLarge,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.displayMedium,
             maxLines = 1,
         )
     }

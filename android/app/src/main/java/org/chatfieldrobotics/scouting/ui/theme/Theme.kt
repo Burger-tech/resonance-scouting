@@ -9,8 +9,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 private val ResonanceColorScheme = darkColorScheme(
-    primary = ResonanceAccent,
-    onPrimary = ResonanceText,
+    primary = ResonanceBrand,
+    onPrimary = Color.White,
     primaryContainer = ResonanceAccentDark,
     onPrimaryContainer = ResonanceText,
     secondary = ResonanceSilver,
@@ -27,7 +27,7 @@ private val ResonanceColorScheme = darkColorScheme(
     onSurfaceVariant = ResonanceSilver,
     outline = ResonanceLine,
     outlineVariant = ResonanceAccentDark,
-    error = RedAlliance,
+    error = ResonanceError,
     onError = Color.White,
 )
 

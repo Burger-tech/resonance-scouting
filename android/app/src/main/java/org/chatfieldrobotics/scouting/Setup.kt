@@ -1,0 +1,710 @@
+package org.chatfieldrobotics.scouting
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.datastore.preferences.core.edit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.chatfieldrobotics.scouting.data.Cloud
+import org.chatfieldrobotics.scouting.data.CloudAuth
+import org.chatfieldrobotics.scouting.data.Connection
+import org.chatfieldrobotics.scouting.data.ConnectionStore
+import org.chatfieldrobotics.scouting.data.CouchAuth
+import org.chatfieldrobotics.scouting.data.Http
+import org.chatfieldrobotics.scouting.data.HttpException
+import org.chatfieldrobotics.scouting.data.Me
+import org.chatfieldrobotics.scouting.data.Pkce
+import org.chatfieldrobotics.scouting.data.SelfHosted
+import org.chatfieldrobotics.scouting.data.ServerMode
+import org.chatfieldrobotics.scouting.data.SessionResult
+import org.chatfieldrobotics.scouting.data.SyncEngine
+import org.chatfieldrobotics.scouting.ui.BrandBadge
+import org.chatfieldrobotics.scouting.ui.BrandCard
+import org.chatfieldrobotics.scouting.ui.BrandTextField
+import org.chatfieldrobotics.scouting.ui.PrimaryButton
+import org.chatfieldrobotics.scouting.ui.SecondaryButton
+import org.chatfieldrobotics.scouting.ui.TextAction
+import org.chatfieldrobotics.scouting.ui.theme.DisplayFont
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlack
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlackSoft
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceBrand
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceCard
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceError
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceSuccess
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
+
+/**
+ * Google/GitHub sign-in happens in a browser tab, which hands a one-time code
+ * back through org.chatfieldrobotics.scouting://auth (MainActivity forwards it
+ * here). The PKCE verifier is kept on disk in case Android stops the app while
+ * the browser is open.
+ */
+object OAuthReturn {
+    val pending = MutableStateFlow<Uri?>(null)
+    private const val PREFS = "oauth"
+
+    fun saveVerifier(context: Context, verifier: String) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("verifier", verifier).apply()
+
+    fun takeVerifier(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        return prefs.getString("verifier", null).also { prefs.edit().remove("verifier").apply() }
+    }
+
+    fun isAuthReturn(uri: Uri?) = uri != null && uri.toString().startsWith(Cloud.APP_RETURN)
+}
+
+private sealed interface Step {
+    data object Choose : Step
+    data object SelfHostedAddress : Step
+    data object CloudSignIn : Step
+    data object TabletLogin : Step
+    data class Team(val session: CloudSession) : Step
+    data class Identity(val connection: Connection) : Step
+}
+
+/** A signed-in account during setup. */
+private data class CloudSession(val authUrl: String, val couchUrl: String, val refreshToken: String, val accessToken: String, val me: Me)
+
+/**
+ * First run (and "Change server" in Settings): pick where reports go.
+ * Self-hosted needs only the server's address; the cloud needs a sign-in.
+ */
+@Composable
+fun SetupFlow(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
+    var step by remember { mutableStateOf<Step>(Step.Choose) }
+    val back: (() -> Unit)? = when (step) {
+        Step.Choose -> onCancel
+        Step.TabletLogin -> ({ step = Step.CloudSignIn })
+        is Step.Identity -> null
+        else -> ({ step = Step.Choose })
+    }
+    BackHandler(enabled = back != null) { back?.invoke() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ResonanceBlack)
+            .safeDrawingPadding()
+            .imePadding(),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BrandBadge(size = 52.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text("RESONANCE", color = ResonanceText, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = 1.sp)
+                    Text("SCOUTING", color = ResonanceAccent, fontFamily = DisplayFont, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = 2.sp)
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+            when (val s = step) {
+                Step.Choose -> ChooseStep(
+                    onCloud = { step = Step.CloudSignIn },
+                    onSelfHosted = { step = Step.SelfHostedAddress },
+                    onOffline = { step = Step.Identity(Connection(ServerMode.OFFLINE)) },
+                )
+                Step.SelfHostedAddress -> SelfHostedStep(onConnected = { step = Step.Identity(it) })
+                Step.CloudSignIn -> CloudSignInStep(
+                    onSignedIn = { session ->
+                        step = if (session.me.team != null) Step.Identity(session.toConnection()) else Step.Team(session)
+                    },
+                    onTabletLogin = { step = Step.TabletLogin },
+                )
+                Step.TabletLogin -> TabletLoginStep(onConnected = { step = Step.Identity(it) })
+                is Step.Team -> TeamStep(
+                    session = s.session,
+                    onReady = { step = Step.Identity(it) },
+                )
+                is Step.Identity -> IdentityStep(connection = s.connection, onDone = onDone)
+            }
+            if (back != null) {
+                Spacer(Modifier.height(18.dp))
+                TextAction(text = "← Back", onClick = back, color = ResonanceMuted)
+            }
+        }
+    }
+}
+
+private fun CloudSession.toConnection() = Connection(
+    mode = ServerMode.CLOUD,
+    couchUrl = couchUrl,
+    db = me.team?.db.orEmpty(),
+    auth = CouchAuth.Account(authUrl, refreshToken),
+    teamNumber = me.team?.number?.toString().orEmpty(),
+    teamName = me.team?.name.orEmpty(),
+    accountName = me.name,
+    accountEmail = me.email,
+)
+
+@Composable
+private fun StepTitle(title: String, body: String) {
+    Text(title.uppercase(), color = ResonanceText, style = MaterialTheme.typography.headlineLarge)
+    Spacer(Modifier.height(6.dp))
+    Text(body, color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium)
+    Spacer(Modifier.height(20.dp))
+}
+
+@Composable
+private fun ErrorText(message: String?) {
+    if (message == null) return
+    Spacer(Modifier.height(10.dp))
+    Text(message, color = ResonanceError, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun ChooseStep(onCloud: () -> Unit, onSelfHosted: () -> Unit, onOffline: () -> Unit) {
+    StepTitle("Where do reports go?", "Reports always save on this tablet first, then sync when the server is reachable. You can change this later in Settings.")
+    OptionCard(
+        title = "Cloud",
+        detail = "scout.chatfieldrobotics.org. Sign in with your team account; the whole team sees reports live from anywhere.",
+        badge = "Sign in",
+        onClick = onCloud,
+    )
+    Spacer(Modifier.height(12.dp))
+    OptionCard(
+        title = "Self-hosted",
+        detail = "Your team's own server on the event network. No sign-in, just the server's address.",
+        badge = "No account",
+        onClick = onSelfHosted,
+    )
+    Spacer(Modifier.height(16.dp))
+    TextAction(text = "Set up later: keep reports on this tablet", onClick = onOffline, color = ResonanceSilver)
+}
+
+@Composable
+private fun OptionCard(title: String, detail: String, badge: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ResonanceCard)
+            .border(1.dp, ResonanceLine, RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title.uppercase(), color = ResonanceText, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = 0.6.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    badge,
+                    color = ResonanceAccent,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .border(1.dp, ResonanceAccent.copy(alpha = 0.4f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(detail, color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text("→", color = ResonanceSilver, fontSize = 22.sp)
+    }
+}
+
+@Composable
+private fun SelfHostedStep(onConnected: (Connection) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var address by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun connect() {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val found = SelfHosted.discover(address)
+                onConnected(
+                    Connection(
+                        mode = ServerMode.SELF_HOSTED,
+                        couchUrl = found.couchUrl,
+                        db = found.db,
+                        teamNumber = found.teamNumber,
+                        address = found.address,
+                    ),
+                )
+            } catch (e: HttpException) {
+                error = e.message
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    StepTitle("Your server", "Enter the address the installer printed on your team's computer. Both the dashboard (port 8080) and CouchDB (port 5984) work.")
+    BrandTextField(
+        value = address,
+        onValueChange = {
+            address = it.trim()
+            error = null
+        },
+        label = "Server address",
+        placeholder = "192.168.1.20:8080",
+        keyboardType = KeyboardType.Uri,
+        isError = error != null,
+    )
+    ErrorText(error)
+    Spacer(Modifier.height(16.dp))
+    PrimaryButton(
+        text = if (busy) "Connecting…" else "Connect",
+        onClick = ::connect,
+        enabled = !busy && address.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(10.dp))
+    Text(
+        "The tablet needs to be on the same Wi-Fi as the server. Nothing leaves your network.",
+        color = ResonanceMuted,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+@Composable
+private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var endpoints by remember { mutableStateOf<Cloud.Endpoints?>(null) }
+    var providers by remember { mutableStateOf<List<String>>(emptyList()) }
+    var creating by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val e = Cloud.endpoints()
+        endpoints = e
+        providers = CloudAuth(e.authUrl).providers()
+    }
+
+    suspend fun finish(result: SessionResult, e: Cloud.Endpoints) {
+        onSignedIn(CloudSession(e.authUrl, e.couchUrl, result.refreshToken, result.access.token, result.me))
+    }
+
+    // Back from the browser with a one-time code.
+    val returned by OAuthReturn.pending.collectAsState()
+    LaunchedEffect(returned, endpoints) {
+        val uri = returned ?: return@LaunchedEffect
+        val e = endpoints ?: return@LaunchedEffect
+        OAuthReturn.pending.value = null
+        val code = uri.getQueryParameter("code")
+        val verifier = OAuthReturn.takeVerifier(context)
+        if (code == null || verifier == null) {
+            error = uri.getQueryParameter("error") ?: "Sign-in didn't finish. Try again."
+            return@LaunchedEffect
+        }
+        busy = true
+        try {
+            finish(CloudAuth(e.authUrl).exchange(code, verifier), e)
+        } catch (ex: HttpException) {
+            error = ex.message
+        } finally {
+            busy = false
+        }
+    }
+
+    fun browserSignIn(provider: String) {
+        val e = endpoints ?: return
+        val verifier = Pkce.verifier()
+        OAuthReturn.saveVerifier(context, verifier)
+        val url = CloudAuth(e.authUrl).oauthStartUrl(provider, Pkce.challenge(verifier))
+        openInBrowser(context, url)
+    }
+
+    fun submit() {
+        val e = endpoints ?: return
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val auth = CloudAuth(e.authUrl)
+                finish(if (creating) auth.signup(name.trim(), email.trim(), password) else auth.login(email.trim(), password), e)
+            } catch (ex: HttpException) {
+                error = ex.message
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    StepTitle(
+        if (creating) "Create your account" else "Sign in",
+        "Use the same account as the dashboard at scout.chatfieldrobotics.org.",
+    )
+    if (endpoints == null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(color = ResonanceAccent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Contacting the server…", color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
+    providers.forEach { p ->
+        ProviderButton(
+            label = "Continue with ${if (p == "github") "GitHub" else "Google"}",
+            onClick = { browserSignIn(p) },
+            enabled = !busy,
+        )
+        Spacer(Modifier.height(10.dp))
+    }
+    if (providers.isNotEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
+            Box(Modifier.weight(1f).height(1.dp).background(ResonanceLine))
+            Text("  or with email  ", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
+            Box(Modifier.weight(1f).height(1.dp).background(ResonanceLine))
+        }
+    }
+    if (creating) {
+        BrandTextField(value = name, onValueChange = { name = it }, label = "Your name")
+        Spacer(Modifier.height(10.dp))
+    }
+    BrandTextField(value = email, onValueChange = { email = it }, label = "Email", keyboardType = KeyboardType.Email)
+    Spacer(Modifier.height(10.dp))
+    BrandTextField(
+        value = password,
+        onValueChange = { password = it },
+        label = "Password",
+        keyboardType = KeyboardType.Password,
+        password = true,
+        supportingText = if (creating) "At least 8 characters" else null,
+    )
+    ErrorText(error)
+    Spacer(Modifier.height(14.dp))
+    PrimaryButton(
+        text = when {
+            busy -> "Please wait…"
+            creating -> "Create account"
+            else -> "Sign in"
+        },
+        onClick = ::submit,
+        enabled = !busy && email.isNotBlank() && password.isNotBlank() && (!creating || name.isNotBlank()),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextAction(text = if (creating) "I have an account" else "Create an account", onClick = {
+            creating = !creating
+            error = null
+        })
+        Spacer(Modifier.weight(1f))
+        TextAction(text = "Use a tablet login", onClick = onTabletLogin, color = ResonanceSilver)
+    }
+}
+
+@Composable
+private fun ProviderButton(label: String, onClick: () -> Unit, enabled: Boolean) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().height(48.dp),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, ResonanceLine),
+        colors = ButtonDefaults.buttonColors(containerColor = ResonanceBlackSoft, contentColor = ResonanceText),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+/** Team admins can hand out the team's shared tablet login (Settings → Tablets on the dashboard). */
+@Composable
+private fun TabletLoginStep(onConnected: (Connection) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    fun connect() {
+        val team = Regex("^team-(\\d+)-sync$").find(username.trim())?.groupValues?.get(1)
+        if (team == null) {
+            error = "Tablet logins look like team-9068-sync."
+            return
+        }
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val e = Cloud.endpoints()
+                val db = "team-$team"
+                val res = Http.request("GET", "${e.couchUrl}/$db", mapOf("Authorization" to Http.basic(username.trim(), password)))
+                if (!res.ok) {
+                    throw if (res.status == 401) HttpException("That username or password isn't right.", 401) else Http.errorOf(res, "The server said HTTP ${res.status}.")
+                }
+                onConnected(
+                    Connection(
+                        mode = ServerMode.CLOUD,
+                        couchUrl = e.couchUrl,
+                        db = db,
+                        auth = CouchAuth.Basic(username.trim(), password),
+                        teamNumber = team,
+                    ),
+                )
+            } catch (ex: HttpException) {
+                error = ex.message
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    StepTitle("Tablet login", "For shared team tablets: a team admin finds this on the dashboard under Settings → Tablets. No personal account needed.")
+    BrandTextField(value = username, onValueChange = { username = it }, label = "Username", placeholder = "team-9068-sync")
+    Spacer(Modifier.height(10.dp))
+    BrandTextField(value = password, onValueChange = { password = it }, label = "Password", keyboardType = KeyboardType.Password, password = true)
+    ErrorText(error)
+    Spacer(Modifier.height(14.dp))
+    PrimaryButton(
+        text = if (busy) "Checking…" else "Connect",
+        onClick = ::connect,
+        enabled = !busy && username.isNotBlank() && password.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** Signed in, but not on a team yet: join an existing team (admins approve) or create it. */
+@Composable
+private fun TeamStep(session: CloudSession, onReady: (Connection) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var current by remember { mutableStateOf(session) }
+    var number by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<Pair<Int, String?>?>(null) }
+    var teamName by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val auth = remember(session.authUrl) { CloudAuth(session.authUrl) }
+
+    fun act(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                block()
+            } catch (e: HttpException) {
+                error = e.message
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun updated(me: Me) {
+        current = current.copy(me = me)
+        if (me.team != null) onReady(current.toConnection())
+    }
+
+    val request = current.me.request
+    if (request != null) {
+        StepTitle("Waiting for approval", "You asked to join FRC ${request.team}${if (request.name.isNotBlank()) " · ${request.name}" else ""}. A team admin approves you on the dashboard.")
+        BrandCard {
+            Text("Scouting works now: reports save on this tablet and upload as soon as you're approved.", color = ResonanceSilver, style = MaterialTheme.typography.bodyMedium)
+        }
+        ErrorText(error)
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton(
+            text = if (busy) "Checking…" else "Check again",
+            onClick = { act { val (access, me) = auth.refresh(current.refreshToken); current = current.copy(accessToken = access.token); updated(me) } },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
+        SecondaryButton(text = "Continue and scout while I wait", onClick = { onReady(current.toConnection()) }, modifier = Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        TextAction(text = "Cancel request", onClick = { act { updated(auth.cancelRequest(current.accessToken)) } }, color = ResonanceMuted)
+        return
+    }
+
+    StepTitle("Your team", "Hi ${current.me.name.substringBefore(' ')}. Enter your FRC team number to join it, or to set it up if you're first.")
+    BrandTextField(
+        value = number,
+        onValueChange = {
+            number = it.filter(Char::isDigit).take(5)
+            found = null
+            error = null
+        },
+        label = "FRC team number",
+        placeholder = "9068",
+        keyboardType = KeyboardType.Number,
+    )
+    val lookup = found
+    when {
+        lookup == null -> {
+            ErrorText(error)
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton(
+                text = if (busy) "Looking…" else "Continue",
+                onClick = { act { val n = number.toInt(); found = n to auth.teamInfo(n) } },
+                enabled = !busy && number.isNotEmpty(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        lookup.second != null -> {
+            Spacer(Modifier.height(12.dp))
+            Text("FRC ${lookup.first} · ${lookup.second} is already here. Ask to join; a team admin approves you.", color = ResonanceSilver, style = MaterialTheme.typography.bodyMedium)
+            ErrorText(error)
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton(
+                text = if (busy) "Sending…" else "Ask to join FRC ${lookup.first}",
+                onClick = { act { updated(auth.requestJoin(current.accessToken, lookup.first)) } },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        else -> {
+            Spacer(Modifier.height(12.dp))
+            Text("FRC ${lookup.first} isn't set up yet. You'll be its first admin.", color = ResonanceSilver, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(10.dp))
+            BrandTextField(value = teamName, onValueChange = { teamName = it }, label = "Team name", placeholder = "Resonance")
+            ErrorText(error)
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton(
+                text = if (busy) "Creating…" else "Create FRC ${lookup.first}",
+                onClick = { act { updated(auth.createTeam(current.accessToken, lookup.first, teamName.trim())) } },
+                enabled = !busy && teamName.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/** Last step: who is scouting on this tablet. Saves the connection and starts syncing. */
+@Composable
+private fun IdentityStep(connection: Connection, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var scout by remember { mutableStateOf("") }
+    var team by remember { mutableStateOf(connection.teamNumber) }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        val prefs = context.dataStore.data.first()
+        scout = prefs[SCOUTER_NAME].orEmpty().ifBlank { connection.accountName }
+        if (team.isBlank()) team = prefs[TEAM_NUMBER].orEmpty()
+    }
+
+    val where = when (connection.mode) {
+        ServerMode.CLOUD -> if (connection.db.isNotBlank()) "Connected to FRC ${connection.teamNumber}'s cloud database." else "Signed in. Sync starts once you're on a team."
+        ServerMode.SELF_HOSTED -> "Connected to ${connection.address.removePrefix("http://")} (database \"${connection.db}\")."
+        ServerMode.OFFLINE -> "Reports stay on this tablet. Connect a server any time in Settings."
+    }
+
+    StepTitle("Who's scouting?", where)
+    BrandTextField(value = scout, onValueChange = { scout = it }, label = "Scout name", placeholder = "First name")
+    Spacer(Modifier.height(10.dp))
+    BrandTextField(
+        value = team,
+        onValueChange = { team = it.filter(Char::isDigit).take(5) },
+        label = "Your FRC team",
+        placeholder = "9068",
+        keyboardType = KeyboardType.Number,
+        readOnly = connection.mode == ServerMode.CLOUD && connection.teamNumber.isNotBlank(),
+        supportingText = "Saved with each report so the dashboard knows who scouted it.",
+    )
+    Spacer(Modifier.height(16.dp))
+    PrimaryButton(
+        text = if (busy) "Saving…" else "Start scouting",
+        onClick = {
+            busy = true
+            scope.launch {
+                context.dataStore.edit {
+                    it[SCOUTER_NAME] = scout.trim()
+                    it[TEAM_NUMBER] = team.trim()
+                }
+                AppState.scouterName = scout.trim()
+                AppState.teamNumber = team.trim()
+                ConnectionStore.save(context, connection.copy(teamNumber = connection.teamNumber.ifBlank { team.trim() }))
+                SyncEngine.requestSync()
+                busy = false
+                onDone()
+            }
+        },
+        enabled = !busy && scout.isNotBlank() && team.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(10.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(7.dp).background(if (connection.mode == ServerMode.OFFLINE) ResonanceWarning else ResonanceSuccess, RoundedCornerShape(4.dp)))
+        Spacer(Modifier.width(8.dp))
+        Text(connection.summary, color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Opens a sign-in page in a Custom Tab (falls back to the browser). */
+fun openInBrowser(context: Context, url: String) {
+    val uri = Uri.parse(url)
+    try {
+        CustomTabsIntent.Builder()
+            .setShowTitle(true)
+            .build()
+            .launchUrl(context, uri)
+    } catch (e: Exception) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+}
