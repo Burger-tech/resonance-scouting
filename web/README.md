@@ -7,6 +7,21 @@ Overview, Matches, Teams (rankings + per-team detail), Pit (planned), Settings.
 The list updates live: after the first load it follows CouchDB's `_changes`
 feed with long-polling, so a tablet sync shows up within a second or two.
 
+## Using it
+
+- **Overview**: totals, top teams by composite, a live feed of incoming
+  reports, flagged issues, and reports per scout. New reports pop a toast and
+  highlight briefly.
+- **Teams**: sortable rankings (rank, auto, teleop, composite, consistency,
+  flags) with filters. A team page has a ratings-by-match chart (hover or
+  arrow keys), match history, scout notes and issue counts; `[` / `]` step
+  through the rankings.
+- **Matches**: every scouted match; click a row to expand its reports.
+- **Search**: `Ctrl K` / `⌘K` or `/` jumps to any team, match or page.
+
+The look follows the tablet app (palette, type, cards); the layout is built for
+a laptop or projector in the stands and collapses to a top bar on phones.
+
 ## Run it
 
 ```sh

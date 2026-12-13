@@ -85,3 +85,38 @@ describe("formatReportTime", () => {
     expect(formatReportTime(now - 3 * 3_600_000, now)).toBe("3h ago");
   });
 });
+
+import { issueBreakdown, MAX_COMPOSITE, reportComposite, sortTeamRows, summarizeScouts, teamRows } from "./stats";
+
+describe("dashboard views", () => {
+  const reports = [
+    report({ robotNumber: "1", autoPerformance: "5", pointScoring: "5", scouterName: "A" }),
+    report({ robotNumber: "1", autoPerformance: "1", pointScoring: "1", scouterName: "A", special: "Tipped Over", matchNumber: "3" }),
+    report({ robotNumber: "2", autoPerformance: "3", pointScoring: "3", scouterName: "B", matchNumber: "2" }),
+  ];
+
+  it("computes per-report composite on the team scale", () => {
+    expect(reportComposite(reports[0]!)).toBe(MAX_COMPOSITE);
+    expect(reportComposite(report({ autoPerformance: "x", pointScoring: "y" }))).toBeNull();
+  });
+
+  it("builds ranked team rows with spread, flags and last match", () => {
+    const rows = teamRows(reports);
+    expect(rows.map((r) => [r.robotNumber, r.rank])).toEqual([["1", 1], ["2", 2]]);
+    expect(rows[0]!.flagged).toBe(1);
+    expect(rows[0]!.lastMatch).toBe("3");
+    expect(rows[0]!.spread).toBeGreaterThan(0);
+    expect(rows[1]!.spread).toBe(0);
+  });
+
+  it("sorts rows by any column, falling back to rank", () => {
+    const rows = teamRows(reports);
+    expect(sortTeamRows(rows, "spread", "asc").map((r) => r.robotNumber)).toEqual(["2", "1"]);
+    expect(sortTeamRows(rows, "team", "desc").map((r) => r.robotNumber)).toEqual(["2", "1"]);
+  });
+
+  it("summarizes scouts and issues", () => {
+    expect(summarizeScouts(reports)).toMatchObject([{ name: "A", reports: 2 }, { name: "B", reports: 1 }]);
+    expect(issueBreakdown(reports)).toEqual([{ label: "Tipped Over", count: 1 }]);
+  });
+});

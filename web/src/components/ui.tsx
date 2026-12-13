@@ -1,45 +1,42 @@
 import type { CSSProperties, ReactNode } from "react";
 import { Icon } from "./icons";
 
-/** Web counterparts of android/.../ui/ScoutingComponents.kt. */
+/** Shared building blocks, styled after the tablet app's ScoutingComponents.kt. */
 
 export function PageHeading({
   title,
   subtitle,
   trailing,
+  crumbs,
 }: {
   title: string;
   subtitle?: ReactNode;
   trailing?: ReactNode;
+  crumbs?: ReactNode;
 }) {
   return (
-    <div className="page-heading">
-      <div className="page-heading-main">
-        <h1 className="page-title t-display">{title}</h1>
-        <div className="accent-rule" />
-        {subtitle != null && <div className="page-subtitle t-body-sm">{subtitle}</div>}
+    <div>
+      {crumbs && <div className="crumbs t-label">{crumbs}</div>}
+      <div className="page-heading">
+        <div className="page-heading-main">
+          <h1 className="page-title t-display">{title}</h1>
+          <div className="accent-rule" />
+          {subtitle != null && <div className="page-subtitle t-body-sm">{subtitle}</div>}
+        </div>
+        {trailing != null && <div className="page-heading-trailing">{trailing}</div>}
       </div>
-      {trailing != null && <div className="page-heading-trailing">{trailing}</div>}
     </div>
   );
 }
 
-export function SectionHeading({
-  title,
-  subtitle,
-  action,
-}: {
-  title: string;
-  subtitle?: ReactNode;
-  action?: ReactNode;
-}) {
+export function SectionHeading({ title, subtitle, action }: { title: string; subtitle?: ReactNode; action?: ReactNode }) {
   return (
     <div className="section-heading">
       <div className="section-heading-main">
         <h2 className="t-title">{title}</h2>
         {subtitle != null && <div className="section-subtitle t-body-sm">{subtitle}</div>}
       </div>
-      {action != null && <div style={{ display: "flex", alignItems: "center" }}>{action}</div>}
+      {action != null && <div style={{ display: "flex", alignItems: "center", gap: 8 }}>{action}</div>}
     </div>
   );
 }
@@ -49,12 +46,29 @@ export function Card({
   flush,
   className = "",
   style,
+  title,
+  subtitle,
+  action,
 }: {
   children: ReactNode;
   flush?: boolean;
   className?: string;
   style?: CSSProperties;
+  /** When set, renders a header row and makes the card flush. */
+  title?: string;
+  subtitle?: ReactNode;
+  action?: ReactNode;
 }) {
+  if (title) {
+    return (
+      <section className={`card flush ${className}`} style={style}>
+        <div className="card-head">
+          <SectionHeading title={title} subtitle={subtitle} action={action} />
+        </div>
+        {children}
+      </section>
+    );
+  }
   return (
     <section className={`card ${flush ? "flush" : ""} ${className}`} style={style}>
       {children}
@@ -64,9 +78,10 @@ export function Card({
 
 export const Divider = () => <div className="divider" />;
 
-export function StatusPill({ text, color = "var(--silver)" }: { text: string; color?: string }) {
+export function StatusPill({ text, color = "var(--silver)", icon }: { text: string; color?: string; icon?: ReactNode }) {
   return (
     <span className="pill" style={{ "--pill": color } as CSSProperties}>
+      {icon}
       {text}
     </span>
   );
@@ -78,20 +93,22 @@ type ButtonProps = {
   href?: string;
   disabled?: boolean;
   block?: boolean;
+  small?: boolean;
   type?: "button" | "submit";
+  title?: string;
 };
 
-function ButtonBase({ variant, children, onClick, href, disabled, block, type = "button" }: ButtonProps & { variant: string }) {
-  const cls = `btn ${variant} ${block ? "btn-block" : ""}`;
+function ButtonBase({ variant, children, onClick, href, disabled, block, small, type = "button", title }: ButtonProps & { variant: string }) {
+  const cls = `btn ${variant} ${block ? "btn-block" : ""} ${small ? "btn-sm" : ""}`;
   if (href && !disabled) {
     return (
-      <a className={cls} href={href}>
+      <a className={cls} href={href} title={title}>
         {children}
       </a>
     );
   }
   return (
-    <button className={cls} onClick={onClick} disabled={disabled} type={type}>
+    <button className={cls} onClick={onClick} disabled={disabled} type={type} title={title}>
       {children}
     </button>
   );
@@ -112,63 +129,91 @@ export function TextAction({ children, href, onClick }: { children: ReactNode; h
   );
 }
 
-export function SearchField({
+/** Inline filter input for a table or list. */
+export function Filter({
   value,
   onChange,
-  placeholder = "Search teams, matches, notes",
-  trailing,
+  placeholder,
+  label,
 }: {
   value: string;
   onChange: (v: string) => void;
-  placeholder?: string;
-  trailing?: string;
+  placeholder: string;
+  label?: string;
 }) {
   return (
-    <label className="search">
-      <Icon name="search" size={17} />
+    <label className="filter">
+      <Icon name="search" size={16} />
       <input
         type="search"
         value={value}
         placeholder={placeholder}
+        aria-label={label ?? placeholder}
         onChange={(e) => onChange(e.target.value)}
-        aria-label={placeholder}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onChange("");
+        }}
       />
-      {trailing && <span className="t-label-sm">{trailing}</span>}
     </label>
   );
 }
 
-export interface StatItem {
-  label: string;
-  value: string;
-  accent?: string;
+export function Chip({ pressed, onClick, children }: { pressed: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className="chip" aria-pressed={pressed} onClick={onClick}>
+      {children}
+    </button>
+  );
 }
 
-export function StatStrip({ items }: { items: StatItem[] }) {
+export interface TileItem {
+  label: string;
+  value: string;
+  note?: ReactNode;
+  accent?: boolean;
+}
+
+/** Row of stat tiles: label, value, optional note. */
+export function Tiles({ items }: { items: TileItem[] }) {
   return (
-    <div className="stat-strip" style={{ "--cols": items.length } as CSSProperties}>
+    <div className="tiles">
       {items.map((it) => (
-        <div className="stat" key={it.label}>
-          <div className="stat-label">{it.label}</div>
-          <div className="stat-value ellipsis tabular" style={{ color: it.accent ?? "var(--text)" }}>
-            {it.value}
-          </div>
+        <div className={`tile ${it.accent ? "accent" : ""}`} key={it.label}>
+          <div className="tile-label">{it.label}</div>
+          <div className="tile-value ellipsis">{it.value}</div>
+          {it.note != null && <div className="tile-note ellipsis">{it.note}</div>}
         </div>
       ))}
     </div>
   );
 }
 
+/** Composite score as a number plus a thin meter against the maximum. */
+export function Meter({ value, max, label }: { value: number; max: number; label: string }) {
+  return (
+    <div className="meter" title={label}>
+      <div className="meter-track" aria-hidden="true">
+        <div className="meter-fill" style={{ width: `${Math.max(0, Math.min(1, value / max)) * 100}%` }} />
+      </div>
+      <span className="meter-value">{label}</span>
+    </div>
+  );
+}
+
 export function EmptyStateCard({ title, body, children }: { title: string; body: ReactNode; children?: ReactNode }) {
   return (
-    <Card style={{ padding: 20 }}>
+    <Card style={{ padding: 24 }}>
       <div className="t-title-lg">{title}</div>
       <div className="t-body c-muted" style={{ marginTop: 4 }}>
         {body}
       </div>
-      {children && <div style={{ marginTop: 14 }}>{children}</div>}
+      {children && <div style={{ marginTop: 14, display: "flex", gap: 8, flexWrap: "wrap" }}>{children}</div>}
     </Card>
   );
+}
+
+export function Skeleton({ height = 16, width = "100%" }: { height?: number; width?: number | string }) {
+  return <div className="skeleton" style={{ height, width }} aria-hidden="true" />;
 }
 
 export function Field({
@@ -193,7 +238,6 @@ export function Field({
       <label>
         {label}
         <input
-          style={{ marginTop: 5 }}
           type={type}
           value={value}
           placeholder={placeholder}

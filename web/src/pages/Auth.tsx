@@ -43,7 +43,7 @@ export function Login({ server, onSignedIn, onDemo }: AuthProps) {
   }
 
   return (
-    <div className="page auth-page">
+    <div className="auth-page">
       <PageHeading title="Sign in" subtitle="Your team's scouting reports, live from the stands." />
       <Card>
         <SectionHeading title="Team account" subtitle="Every scout and tablet on your team uses the same login." />
@@ -104,7 +104,7 @@ export function SignUp({ server, onSignedIn, onDemo }: AuthProps) {
   }
 
   return (
-    <div className="page auth-page">
+    <div className="auth-page">
       <PageHeading
         title="Create team account"
         subtitle="One account per FRC team. Your reports are stored in a private database only your team can read."

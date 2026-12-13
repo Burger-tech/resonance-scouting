@@ -87,3 +87,101 @@ export function formatReportTime(timestamp: number, now = Date.now()): string {
   if (age < 86_400_000) return `${Math.floor(age / 3_600_000)}h ago`;
   return new Date(timestamp).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
+
+// ---------- Derived views used by the web dashboard ----------
+
+const num = (v: string) => {
+  const n = Number.parseFloat(v);
+  return Number.isNaN(n) ? null : n;
+};
+
+/** Composite for a single report, same weighting as the team composite. */
+export function reportComposite(r: MatchReport): number | null {
+  const a = num(r.autoPerformance);
+  const t = num(r.pointScoring);
+  if (a === null && t === null) return null;
+  return ((a ?? 0) * 0.75 + (t ?? 0)) / 2;
+}
+
+/** Highest composite a team can reach (5 auto, 5 teleop). */
+export const MAX_COMPOSITE = (5 * 0.75 + 5) / 2;
+
+export interface TeamRow extends RobotStats {
+  /** 1 = best composite. */
+  rank: number;
+  flagged: number;
+  /** Standard deviation of per-report composites; lower = more consistent. */
+  spread: number;
+  lastMatch: string;
+  lastSeen: number;
+}
+
+export function teamRows(reports: MatchReport[]): TeamRow[] {
+  return processRobotStats(reports).map((s, i) => {
+    const comps = s.matches.map(reportComposite).filter((c): c is number => c !== null);
+    const mean = comps.reduce((a, b) => a + b, 0) / (comps.length || 1);
+    const spread = comps.length > 1 ? Math.sqrt(comps.reduce((a, c) => a + (c - mean) ** 2, 0) / (comps.length - 1)) : 0;
+    const last = s.matches[s.matches.length - 1];
+    return {
+      ...s,
+      rank: i + 1,
+      flagged: s.matches.filter(isFlagged).length,
+      spread,
+      lastMatch: last?.matchNumber ?? "",
+      lastSeen: Math.max(0, ...s.matches.map((m) => m.timestamp)),
+    };
+  });
+}
+
+export type TeamSortKey = "rank" | "team" | "reports" | "auto" | "teleop" | "spread" | "flagged";
+
+export function sortTeamRows(rows: TeamRow[], key: TeamSortKey, dir: "asc" | "desc"): TeamRow[] {
+  const val = (r: TeamRow): number | string => {
+    switch (key) {
+      case "rank":
+        return r.rank;
+      case "team":
+        return Number.parseInt(r.robotNumber, 10) || 0;
+      case "reports":
+        return r.matches.length;
+      case "auto":
+        return r.avgAuto;
+      case "teleop":
+        return r.avgTeleop;
+      case "spread":
+        return r.spread;
+      case "flagged":
+        return r.flagged;
+    }
+  };
+  const sign = dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const va = val(a);
+    const vb = val(b);
+    return (va < vb ? -1 : va > vb ? 1 : 0) * sign || a.rank - b.rank;
+  });
+}
+
+export interface ScoutSummary {
+  name: string;
+  reports: number;
+  latest: number;
+}
+
+export function summarizeScouts(reports: MatchReport[]): ScoutSummary[] {
+  const by = new Map<string, ScoutSummary>();
+  for (const r of reports) {
+    const s = by.get(r.scouterName) ?? { name: r.scouterName, reports: 0, latest: 0 };
+    s.reports += 1;
+    s.latest = Math.max(s.latest, r.timestamp);
+    by.set(r.scouterName, s);
+  }
+  return [...by.values()].sort((a, b) => b.reports - a.reports || a.name.localeCompare(b.name));
+}
+
+/** Count of each non-normal status across reports, most common first. */
+export function issueBreakdown(reports: MatchReport[]): { label: string; count: number }[] {
+  const by = new Map<string, number>();
+  for (const r of reports) if (isFlagged(r)) by.set(r.special, (by.get(r.special) ?? 0) + 1);
+  return [...by.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
+}

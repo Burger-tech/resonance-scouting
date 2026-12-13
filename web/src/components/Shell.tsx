@@ -1,0 +1,148 @@
+import type { ReactNode } from "react";
+import { href, type Route } from "../lib/router";
+import { formatReportTime } from "../lib/stats";
+import type { FeedStatus } from "../lib/useReports";
+import { Icon, ResonanceMark, type IconName } from "./icons";
+
+const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
+  { name: "overview", label: "Overview", icon: "home" },
+  { name: "teams", label: "Teams", icon: "star" },
+  { name: "matches", label: "Matches", icon: "list" },
+  { name: "pit", label: "Pit", icon: "info" },
+];
+
+export const statusLook: Record<FeedStatus, { text: string; color: string; pulse?: boolean }> = {
+  live: { text: "Live", color: "var(--success)", pulse: true },
+  connecting: { text: "Connecting…", color: "var(--warning)" },
+  reconnecting: { text: "Reconnecting…", color: "var(--warning)" },
+  error: { text: "Offline", color: "var(--red)" },
+  unconfigured: { text: "Not connected", color: "var(--warning)" },
+  demo: { text: "Demo data", color: "var(--accent)" },
+};
+
+function Brand({ team }: { team?: string }) {
+  return (
+    <a className="brand" href="#/overview" aria-label="Resonance Scouting home">
+      <span className="brand-badge">
+        <ResonanceMark />
+      </span>
+      <span style={{ minWidth: 0 }}>
+        <span className="brand-name" style={{ display: "block" }}>
+          RESONANCE
+        </span>
+        <span className="brand-sub ellipsis" style={{ display: "block" }}>
+          {team ? `FRC ${team} · SCOUTING` : "SCOUTING DASHBOARD"}
+        </span>
+      </span>
+    </a>
+  );
+}
+
+function NavLinks({ route, counts }: { route: Route; counts?: Partial<Record<Route["name"], number>> }) {
+  return (
+    <>
+      {navItems.map((n) => {
+        const active = route.name === n.name;
+        const count = counts?.[n.name];
+        return (
+          <a key={n.name} className={`nav-item ${active ? "active" : ""}`} href={href({ name: n.name } as Route)} aria-current={active ? "page" : undefined}>
+            <Icon name={n.icon} />
+            <span>{n.label}</span>
+            {count !== undefined && <span className="nav-count">{count}</span>}
+          </a>
+        );
+      })}
+    </>
+  );
+}
+
+export function Shell({
+  route,
+  status,
+  lastSync,
+  now,
+  team,
+  counts,
+  account,
+  onSearch,
+  children,
+}: {
+  route: Route;
+  status: FeedStatus;
+  lastSync: number | null;
+  now: number;
+  team?: string;
+  counts?: Partial<Record<Route["name"], number>>;
+  /** Signed-in team on the public site. */
+  account?: { label: string; onSignOut: () => void };
+  onSearch: () => void;
+  children: ReactNode;
+}) {
+  const look = statusLook[status];
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+  return (
+    <div className="app">
+      <aside className="sidebar" aria-label="Main">
+        <Brand team={team} />
+        <button type="button" className="search-trigger" onClick={onSearch}>
+          <Icon name="search" />
+          <span>Search teams, matches</span>
+          <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
+        </button>
+        <nav className="nav">
+          <NavLinks route={route} counts={counts} />
+        </nav>
+        <div className="sidebar-foot">
+          <a className="status-chip" href="#/settings" title="Database connection">
+            <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} />
+            <div>
+              <div className="t-label">{look.text}</div>
+              <div className="t-body-sm c-muted ellipsis">
+                {lastSync ? `Updated ${formatReportTime(lastSync, now)}` : "No data yet"}
+              </div>
+            </div>
+          </a>
+          <a className={`nav-item ${route.name === "settings" ? "active" : ""}`} href="#/settings">
+            <Icon name="settings" />
+            <span>Settings</span>
+          </a>
+          {account && (
+            <button type="button" className="nav-item" style={{ background: "none", border: "none", cursor: "pointer", textAlign: "left" }} onClick={account.onSignOut}>
+              <Icon name="logout" />
+              <span className="ellipsis">Sign out · {account.label}</span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      <div className="app-main">
+        <header className="mobilebar">
+          <div className="mobilebar-row">
+            <Brand team={team} />
+            <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} title={look.text} />
+            <button type="button" className="icon-btn" onClick={onSearch} aria-label="Search">
+              <Icon name="search" />
+            </button>
+            <a className="icon-btn" href="#/settings" aria-label="Settings">
+              <Icon name="settings" />
+            </a>
+          </div>
+          <nav className="mobile-tabs" aria-label="Main">
+            <NavLinks route={route} />
+          </nav>
+        </header>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Minimal frame for the sign-in screens. */
+export function AuthShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="auth-shell">
+      <Brand />
+      {children}
+    </div>
+  );
+}
