@@ -38,3 +38,4 @@ jobs:
         run: |
           python resonance_agent.py --help > /dev/null
           python parallax_runner.py --help > /dev/null
+          python cloud_runner.py --help > /dev/null

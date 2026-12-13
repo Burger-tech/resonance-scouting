@@ -72,6 +72,9 @@ const nowIso = () => new Date().toISOString();
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 /** Everything the auth service keeps in CouchDB, behind one small API. */
+/** A cloud run in one of these states may have GPUs billing on the team's RunPod account. */
+export const CLOUD_ACTIVE = ["starting", "running", "stopping", "finishing"];
+
 export class Store {
   readonly couch: Couch;
   readonly db: string;
@@ -184,10 +187,19 @@ export class Store {
     });
   }
 
+  /** Whether the team's cloud GPUs are running (cloud.ts): its keys and run record must stay until they're given back. */
+  async cloudRunActive(n: number): Promise<boolean> {
+    const run = await this.couch.get<{ status?: { state?: string } | null }>(this.db, `cloudrun:${n}`);
+    return CLOUD_ACTIVE.includes(run?.status?.state ?? "");
+  }
+
   async deleteTeam(n: number): Promise<void> {
     await this.couch.deleteDb(teamDb(n));
     await this.couch.remove("_users", couchUserId(syncUsername(n)));
     for (const a of await this.agents(n)) await this.couch.remove(this.db, a._id);
+    // Cloud GPUs: the team's sealed keys and its run (cloud.ts).
+    await this.couch.remove(this.db, `gpukeys:${n}`);
+    await this.couch.remove(this.db, `cloudrun:${n}`);
     for (const u of await this.requests(n)) {
       await this.updateUser(u.uid, (doc) => (doc.request?.team === n ? { ...doc, request: null } : null));
     }

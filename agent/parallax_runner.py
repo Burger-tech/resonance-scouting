@@ -183,15 +183,18 @@ class Step:
 class Runner:
     """Starts and stops a Parallax swarm on command, and reports it."""
 
+    #: The first step of a run (the service adds its own setup before it).
+    first_step = "load"
+
     def __init__(self, db: ra.Database, name: str, parallax_dir: Path, *, gpus: List[str], max_pods: int,
                  max_hours: float, cloud: Optional[str] = None, app_url: str = "http://127.0.0.1:8004",
                  ssh_key: Optional[Path] = None, state_dir: Path, interval: float = 15.0,
                  log: Callable[[str], None] = print, clock: Callable[[], float] = time.time,
                  popen: Callable[..., Any] = subprocess.Popen, killpg: Callable[[int, int], None] = os.killpg,
                  request: Callable[..., Tuple[int, Any]] = ra.http,
-                 ssh_run: Optional[Callable[[List[str]], Tuple[int, str, str]]] = None):
+                 ssh_run: Optional[Callable[[List[str]], Tuple[int, str, str]]] = None, slug: Optional[str] = None):
         self.db, self.name, self.dir = db, name, Path(parallax_dir)
-        self.slug = ra.slug(name)
+        self.slug = slug or ra.slug(name)
         self.control_id = f"runner-{self.slug}"
         self.gpus, self.max_pods, self.max_hours, self.cloud = list(gpus) or [DEFAULT_GPU], max_pods, max_hours, cloud
         self.app_url = app_url.rstrip("/")
@@ -239,9 +242,16 @@ class Runner:
         self._check_command()
         self._advance()
 
+    def read_control(self) -> Optional[Dict[str, Any]]:
+        """The control document (`runner-<name>`): the dashboard's last Start or Stop."""
+        return self.db.get(self.control_id)
+
+    def swarm_for(self, event: str) -> str:
+        return swarm_name(event)
+
     def _check_command(self) -> None:
         try:
-            doc = self.db.get(self.control_id)
+            doc = self.read_control()
         except ra.HttpError as e:
             self.log(f"couldn't read {self.control_id}: {e}")
             return
@@ -268,6 +278,10 @@ class Runner:
         if self.state.get("phase") in ACTIVE:
             self._note(f"Already working on {self.state.get('event')}. Stop it before starting another event.")
             return
+        busy = self.busy()
+        if busy:
+            self._note(busy)
+            return
         event = str(cmd.get("event") or "").strip().lower()
         if not EVENT_RE.match(event):
             self._note(f"{event or 'That'} isn't an event key. It looks like 2026cocc.")
@@ -291,10 +305,18 @@ class Runner:
         self.tail.clear()
         self.state.update({
             "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
-            "swarm": swarm_name(event), "startedAt": int(self.clock() * 1000), "endedAt": None,
-            "next": "load", "current": None, "failed": None, "message": f"Started by {by}.",
+            "swarm": self.swarm_for(event), "startedAt": int(self.clock() * 1000), "endedAt": None,
+            "next": self.first_step, "current": None, "failed": None, "message": f"Started by {by}.",
         })
         self.log(f"start {event}: {count} x {gpu} GPU for up to {hours:g} h ({by})")
+
+    def up_flags(self) -> List[str]:
+        """Robots are named by Jev (JEV_TYPESAFE_API_TOKEN in Parallax's .env), so skip the GPU-side judge."""
+        return ["--no-judge"]
+
+    def busy(self) -> Optional[str]:
+        """Why a Start can't happen now (the service's limit on runs at once), or None."""
+        return None
 
     def stop(self, why: str) -> None:
         phase = self.state.get("phase")
@@ -355,6 +377,8 @@ class Runner:
             if not nxt or self.step:
                 break
             self._begin(nxt)
+            if self.state.get("next") == nxt and not self.step:
+                break  # waiting on something; try again next tick
         self._save()
 
     def _watchdog(self) -> None:
@@ -377,7 +401,7 @@ class Runner:
             return
         if name == "up":
             args = ["swarm", "up", "--name", swarm, "--count", str(s.get("count") or 1),
-                    "--yes", "--secrets-from-env", "--no-judge"]
+                    "--yes", "--secrets-from-env", *self.up_flags()]
             if s.get("gpu"):
                 args += ["--gpu", s["gpu"]]
             if self.cloud:
@@ -396,9 +420,13 @@ class Runner:
                 return
             args = ["swarm", "terminate", "--name", swarm] + (["--force"] if name == "terminate-force" else [])
             self._spawn(name, self._rp(*args), stdin_text=f"terminate swarm {swarm}\n")
-        else:
+        elif not self._begin_extra(name):
             self._note(f"Unknown step {name}.")
             s["next"] = None
+
+    def _begin_extra(self, name: str) -> bool:
+        """Steps a subclass adds (the service's setup). True if it handled `name`."""
+        return False
 
     def _finished(self, name: str, code: int) -> None:
         s = self.state

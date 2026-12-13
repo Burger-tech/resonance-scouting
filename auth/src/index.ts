@@ -1,11 +1,12 @@
 import * as api from "./api";
+import * as cloud from "./cloud";
 import type { Env } from "./env";
 import { corsHeaders, HttpError, json } from "./http";
 
 type Route = [method: string, pattern: string, handler: api.Handler];
 
 const routes: Route[] = [
-  ["GET", "/config", api.config],
+  ["GET", "/config", cloud.config],
   ["POST", "/signup", api.signup],
   ["POST", "/login", api.login],
   ["POST", "/token", api.token],
@@ -33,8 +34,16 @@ const routes: Route[] = [
   ["GET", "/teams/:team/agents", api.listAgents],
   ["POST", "/teams/:team/agents", api.createAgent],
   ["DELETE", "/teams/:team/agents/:id", api.deleteAgent],
+  ["GET", "/teams/:team/gpu-keys", cloud.getGpuKeys],
+  ["PATCH", "/teams/:team/gpu-keys", cloud.putGpuKeys],
+  // Before the general runner route: "cloud" is the hosted runner.
+  ["POST", "/teams/:team/runners/cloud/command", cloud.cloudCommand],
   ["POST", "/teams/:team/runners/:runner/command", api.runnerCommand],
   ["POST", "/agent/token", api.agentToken],
+  ["POST", "/service/heartbeat", cloud.serviceHeartbeat],
+  ["GET", "/service/teams/:team/keys", cloud.serviceKeys],
+  ["POST", "/service/teams/:team/token", cloud.serviceToken],
+  ["POST", "/service/teams/:team/run", cloud.serviceRun],
 ];
 
 function match(pattern: string, path: string): Record<string, string> | null {
@@ -82,5 +91,13 @@ export default {
     const out = new Response(res.body, res);
     for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
     return out;
+  },
+
+  /** Every 10 minutes (wrangler.toml): the cloud GPU failsafe. */
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(cloud.sweepCloudRuns(env).then(
+      () => {},
+      (e) => console.error("cloud sweep failed", e),
+    ));
   },
 } satisfies ExportedHandler<Env>;

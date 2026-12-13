@@ -1,0 +1,17 @@
+# Cloud GPUs for every team on the hosted site (cloud_runner.py).
+# RESONANCE_RUNNER_SERVICE_TOKEN goes in ~/.config/resonance-cloud/env (chmod 600).
+[Unit]
+Description=Resonance cloud runner (Parallax on teams' RunPod GPUs)
+After=network-online.target
+
+[Service]
+EnvironmentFile=%h/.config/resonance-cloud/env
+ExecStart=/usr/bin/python3 %h/parallax/runner/cloud_runner.py --parallax-dir %h/parallax/frc-vision-scorer --workspaces %h/parallax/teams --ssh-key %h/.ssh/resonance_runpod --max-runs 2
+# SIGTERM reaches the service first, so it can stop Parallax's commands cleanly; a restart picks runs up again.
+KillMode=mixed
+TimeoutStopSec=120
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

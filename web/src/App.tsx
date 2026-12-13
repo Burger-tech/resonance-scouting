@@ -10,6 +10,7 @@ import { loadSettings, saveSettings, type DashboardSettings } from "./lib/settin
 import { api, type Session, type SessionResponse } from "./lib/session";
 import { pluralize, summarizeMatches, teamRows } from "./lib/stats";
 import { useHostedAuth } from "./lib/useAuth";
+import { useCloud } from "./lib/useCloud";
 import { useFresh } from "./lib/useFresh";
 import { useNow } from "./lib/useNow";
 import { useOutbox, type WriteTarget } from "./lib/useOutbox";
@@ -114,6 +115,20 @@ export function App({ config }: { config: AppConfig }) {
       },
     };
   }, [demo, hosted, signedIn, session, me, writeTarget]);
+  const cloud = useCloud(hosted, config.authUrl, session, signedIn ? (me.team?.number ?? null) : null, signedIn && me.team?.role === "admin");
+  const cloudGpu = useMemo(() => {
+    if (!hosted || demo || !cloud.info) return undefined;
+    const no = (blocked: string): RunnerControl => ({ blocked, send: () => Promise.reject(new Error(blocked)) });
+    let control: RunnerControl;
+    if (!signedIn || !session || !me.team) control = no("Sign in to start cloud GPUs.");
+    else if (me.team.role !== "admin") control = no("Only team admins can start or stop cloud GPUs, since they're billed to the team's RunPod account.");
+    else if (cloud.keys && !cloud.keys.ready) control = no("Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings, under Cloud GPUs, first.");
+    else {
+      const n = me.team.number;
+      control = { blocked: null, send: async (runner, command) => (await api.runnerCommand(session, n, runner, command)).command.id };
+    }
+    return { info: cloud.info, control };
+  }, [hosted, demo, cloud.info, cloud.keys, signedIn, session, me]);
   const requests = useJoinRequestCount(session, signedIn && me.team?.role === "admin" ? me.team.number : null);
   const sourceKey = source.kind === "couch" ? `${source.url}|${source.db}|${source.username}` : source.kind;
   const { fresh, unseen, clearUnseen } = useFresh(feed.reports, sourceKey, feed.loaded && feed.status !== "connecting");
@@ -299,7 +314,7 @@ export function App({ config }: { config: AppConfig }) {
             now={now}
           />
         )}
-        {route.name === "gpu" && <Gpu feed={feed} hosted={hosted} control={runnerControl} />}
+        {route.name === "gpu" && <Gpu feed={feed} hosted={hosted} control={runnerControl} cloud={cloudGpu} />}
         {route.name === "settings" &&
           (hosted ? (
             signedIn && me.team ? (
@@ -311,6 +326,7 @@ export function App({ config }: { config: AppConfig }) {
                 authUrl={config.authUrl}
                 onSignOut={signOut}
                 onSaveMode={saveMode}
+                cloud={cloud}
               />
             ) : (
               <div className="page narrow">

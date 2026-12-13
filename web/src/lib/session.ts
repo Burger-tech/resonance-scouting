@@ -59,6 +59,27 @@ export interface SyncLogin {
 }
 
 /** A Parallax agent key (the secret itself is shown once, at creation). */
+/** Cloud GPUs on the hosted site: whether the shared runner is up, and what it rents. */
+export interface CloudInfo {
+  online: boolean;
+  gpus: string[];
+  maxPods: number;
+  maxHours: number;
+}
+
+export type GpuKeyName = "runpod" | "hf" | "tba" | "jev";
+export type GpuKeyStatus = { set: false } | { set: true; last4: string; checkedAt: number; detail: string | null };
+
+/** A team's keys for cloud GPUs: never the keys themselves, only whether they're saved. */
+export interface GpuKeys {
+  configured: boolean;
+  /** RunPod, Hugging Face and The Blue Alliance are all saved. */
+  ready: boolean;
+  keys: Record<GpuKeyName, GpuKeyStatus>;
+  updatedAt: number | null;
+  updatedBy: string | null;
+}
+
 export interface AgentKeyInfo {
   id: string;
   name: string;
@@ -107,6 +128,7 @@ export class AuthClient {
   }
 
   providers = () => this.call<{ providers: Provider[] }>("GET", "/config").then((r) => r.providers);
+  cloud = () => this.call<{ cloud?: CloudInfo | null }>("GET", "/config").then((r) => r.cloud ?? null);
   signUp = (input: { name: string; email: string; password: string }) => this.call<SessionResponse>("POST", "/signup", { body: input });
   logIn = (email: string, password: string) => this.call<SessionResponse>("POST", "/login", { body: { email, password } });
   exchange = (code: string) => this.call<SessionResponse>("POST", "/oauth/exchange", { body: { code } });
@@ -210,6 +232,9 @@ export const api = {
   createAgent: (s: Session, n: number, name: string) => s.api<{ agent: AgentKeyInfo; key: string }>("POST", `/teams/${n}/agents`, { name }),
   deleteAgent: (s: Session, n: number, id: string) => s.api<{ ok: true }>("DELETE", `/teams/${n}/agents/${encodeURIComponent(id)}`),
   resetSyncLogin: (s: Session, n: number) => s.api<SyncLogin>("POST", `/teams/${n}/sync`),
+  gpuKeys: (s: Session, n: number) => s.api<GpuKeys>("GET", `/teams/${n}/gpu-keys`),
+  /** A string saves a key (the server checks it first), null removes it, absent leaves it. */
+  saveGpuKeys: (s: Session, n: number, patch: Partial<Record<GpuKeyName, string | null>>) => s.api<GpuKeys>("PATCH", `/teams/${n}/gpu-keys`, patch),
   /** Start or Stop for a Parallax runner (admins). */
   runnerCommand: (s: Session, n: number, runner: string, command: RunnerCommand) =>
     s.api<{ ok: true; command: { id: string } }>("POST", `/teams/${n}/runners/${encodeURIComponent(runner)}/command`, command),

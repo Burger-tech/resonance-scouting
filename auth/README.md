@@ -43,6 +43,19 @@ teams, join requests and sessions all live in CouchDB.
   writes from everyone but the server admin. Version 2 of the guard adds that
   rule; a team's guard is brought up to date when a key is made, when an agent
   signs in, and before each command.
+- **Cloud GPUs:** on the hosted site a team admin saves the team's RunPod,
+  Hugging Face, The Blue Alliance and (optionally) Jev keys
+  (`PATCH /teams/:n/gpu-keys`). Each is checked with its service first, then
+  sealed with AES-GCM under `GPU_KEYS_SECRET` (bound to the team and key name)
+  and never returned; the dashboard only sees which ones are set. Start and
+  Stop (`POST /teams/:n/runners/cloud/command`) go to the cloud runner
+  (`agent/cloud_runner.py`), which signs in with `RUNNER_SERVICE_TOKEN` and
+  polls `/service/heartbeat`. It gets a team's keys, and a 15-minute
+  database token for AI results and GPU status, only while that team has a
+  run. A cron job every 10 minutes is the failsafe: if the runner has been
+  quiet for 30 minutes during a run, or a run is 3 hours past its limit, the
+  Worker terminates the team's pods itself with the team's RunPod key. Stop
+  while the runner is offline does the same.
 - **OAuth:** `/oauth/<provider>/start` redirects to Google/GitHub with a
   signed, expiring `state` tied to a cookie. The callback sends the browser
   back to the dashboard with a one-time code (`#/auth/callback?code=…`,
@@ -65,7 +78,7 @@ teams, join requests and sessions all live in CouchDB.
 
 | | |
 | --- | --- |
-| `GET /config` | Which providers are configured |
+| `GET /config` | Which providers are configured, and whether the cloud runner is online and its limits |
 | `POST /signup` `{name, email, password}` | Email account → session |
 | `POST /login` `{email, password}` | → session |
 | `POST /token` `{refreshToken}` | New access token + profile |
@@ -85,6 +98,9 @@ teams, join requests and sessions all live in CouchDB.
 | `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
 | `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
 | `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin) |
+| `GET /teams/:n/gpu-keys`, `PATCH /teams/:n/gpu-keys` `{runpod?, hf?, tba?, jev?}` | Which cloud GPU keys are set / check and save them (a string sets, `null` removes) (admin) |
+| `POST /teams/:n/runners/cloud/command` | Start or stop the team's cloud GPUs, same body as above (admin) |
+| `POST /service/heartbeat`, `GET /service/teams/:n/keys`, `POST /service/teams/:n/token`, `POST /service/teams/:n/run` | The cloud runner only (`Authorization: Bearer <RUNNER_SERVICE_TOKEN>`) |
 
 Authenticated calls use `Authorization: Bearer <access token>`. Errors are
 `{ "error": "<code>", "message": "<for people>" }`.
@@ -103,6 +119,8 @@ warning):
 | `JWT_SECRET` | 32 random bytes, base64 (`openssl rand -base64 32`). Shared by the Worker and CouchDB |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Google Cloud → APIs & Services → Credentials → OAuth client (Web). Redirect URI `https://auth.chatfieldrobotics.org/oauth/google/callback` |
 | `OAUTH_GITHUB_CLIENT_ID`, `OAUTH_GITHUB_CLIENT_SECRET` | Optional. GitHub → Settings → Developer settings → OAuth Apps. Callback URL `https://auth.chatfieldrobotics.org/oauth/github/callback`. (GitHub doesn't allow secret names starting with `GITHUB_`.) |
+| `GPU_KEYS_SECRET` | Optional, for cloud GPUs. 32 random bytes, base64. Encrypts teams' GPU keys; changing it makes every team enter them again |
+| `RUNNER_SERVICE_TOKEN` | Optional, for cloud GPUs. A long random string, also given to the [cloud runner](../agent/README.md#running-the-cloud-runner-site-operators) |
 
 The deploy job:
 
@@ -117,6 +135,8 @@ The deploy job:
 3. checks that https://auth.chatfieldrobotics.org/config answers.
 
 A sign-in button appears only for providers whose id and secret are both set.
+Cloud GPUs show up in the dashboard once `GPU_KEYS_SECRET` and
+`RUNNER_SERVICE_TOKEN` are both set.
 
 ## Development
 

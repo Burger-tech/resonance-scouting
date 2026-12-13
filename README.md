@@ -26,10 +26,14 @@ network.
 **Matches by people, AI or both.** Teams choose in the dashboard
 (Account → Match scouting). With AI, Parallax scouts the matches from video on a
 rented GPU and people do pit scouting: the tablets and the dashboard put the pit
-checklist first and rank the team board by Parallax's numbers. See the
+checklist first and rank the team board by Parallax's numbers. On the hosted
+site a team admin saves the team's RunPod, Hugging Face and The Blue Alliance
+keys in Settings and starts
+[cloud GPUs](agent/README.md#cloud-gpus-hosted-site) from the GPU page; they
+run on the team's own RunPod account. Self-hosted, see the
 [event-day guide](agent/README.md), or leave the
 [runner](agent/README.md#runner-runpod-gpus-from-the-gpu-page) on an always-on
-computer and start the GPUs from the GPU page.
+computer.
 
 Both apps share Chatfield Robotics' colors and the Resonance mark (the team
 logo in a scouting viewfinder, see [`assets/`](assets)), the same report format,

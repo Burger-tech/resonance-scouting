@@ -205,6 +205,54 @@ app listens on `127.0.0.1` only. It has no login, so don't expose it.
 - Logs: `journalctl --user -u resonance-runner`, plus Parallax's full output
   in `~/.local/state/resonance-runner/logs/`.
 
+## Cloud GPUs (hosted site)
+
+On the hosted site a team doesn't need a computer of its own. A team admin saves
+the team's keys in **Settings → Cloud GPUs**:
+
+- a RunPod API key (read and write), which pays for the GPUs,
+- a Hugging Face token whose account has been let into
+  [facebook/sam3](https://huggingface.co/facebook/sam3),
+- a The Blue Alliance read key,
+- optionally a Jev token (without it, Parallax reads robot numbers with its own
+  model on the GPU).
+
+Then **Start** on the GPU page rents the GPUs on the team's own RunPod account,
+and they're given back when the event's done or on **Stop**. Each key is
+checked with its service when saved, stored encrypted by the sign-in service,
+and never shown again.
+
+### Running the cloud runner (site operators)
+
+`cloud_runner.py` does this for every team from one always-on Linux machine.
+It needs the three files here, a Parallax checkout with its `.venv` (as in the
+runner setup above, but with no `.env`: each team's keys come from the sign-in
+service), `ffmpeg` and `deno`, and an SSH key for the pods. Each team with a run
+gets its own workspace (hard links to the checkout, so no copies) with its own
+`.env`, database, videos and swarm state, and its own Parallax app on
+`127.0.0.1:8100` and up while the run lasts.
+
+```sh
+mkdir -p ~/.config/resonance-cloud
+printf 'RESONANCE_RUNNER_SERVICE_TOKEN=%s\n' '…' > ~/.config/resonance-cloud/env   # = the Worker's RUNNER_SERVICE_TOKEN
+chmod 600 ~/.config/resonance-cloud/env
+cp systemd/resonance-cloud.service ~/.config/systemd/user/
+systemctl --user enable --now resonance-cloud
+```
+
+| Option | What |
+| --- | --- |
+| `--max-runs` | Teams' runs at once (default 2). Each takes about 0.5 GB of memory here, plus the video downloads and uploads for its event |
+| `--max-pods`, `--max-hours`, `--gpu` | What a team may rent, as for the runner |
+| `--workspaces`, `--port-base` | Where teams' workspaces go (`~/parallax/teams`), and their apps' first port (8100) |
+
+The sign-in service hands a team's keys and a database token (AI results and
+GPU status only) to the runner only while that team has a run. After a run the
+workspace's `.env` and videos are deleted. If the runner goes quiet for 30
+minutes during a run, or a run goes 3 hours past its limit, the sign-in
+service terminates the team's GPUs itself with the team's RunPod key. A Stop
+while the runner is offline does the same.
+
 ## Self-hosted server
 
 Talk to CouchDB directly instead of using a key. The GPU machine must be able
@@ -269,7 +317,7 @@ change, the agent skips metrics it doesn't recognise instead of guessing.
 ## Development
 
 ```sh
-python3 -m unittest -v      # from agent/: the agent and the runner
+python3 -m unittest -v      # from agent/: the agent, the runner and the cloud runner
 ```
 
 CI runs the tests on every change to `agent/` (`.github/workflows/agent-ci.yml`).

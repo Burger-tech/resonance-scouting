@@ -16,6 +16,7 @@ import {
   type TileItem,
 } from "../components/ui";
 import { gpuOnline, matchName, sessionCost } from "../lib/teamdocs";
+import type { CloudInfo } from "../lib/session";
 import type { GpuStatus, ParallaxStatus, RunnerCommand, RunnerState, RunnerStatus } from "../lib/types";
 import { useNow } from "../lib/useNow";
 import type { ReportFeed } from "../lib/useReports";
@@ -66,29 +67,60 @@ const RUNNER_PILL: Record<RunnerState, { text: string; color: string }> = {
   error: { text: "Needs a look", color: "var(--warning)" },
 };
 
+/** The hosted site's shared runner: one card per team, under the id "cloud". */
+const CLOUD = "cloud";
+
+/** Before a team's first cloud run there's no status document yet: an idle runner with the service's limits. */
+function cloudPlaceholder(info: CloudInfo): RunnerStatus {
+  return {
+    id: CLOUD,
+    controlId: `runner-${CLOUD}`,
+    state: "idle",
+    step: null,
+    event: null,
+    gpu: null,
+    count: null,
+    hours: null,
+    startedAt: null,
+    endedAt: null,
+    handled: null,
+    message: null,
+    log: [],
+    limits: { gpus: info.gpus.length ? info.gpus : ["default"], maxPods: info.maxPods, maxHours: info.maxHours },
+    pods: [],
+    cost: null,
+  };
+}
+
 /** GPU machines running Parallax, as reported by the Resonance agent every ~15 s. */
 export function Gpu({
   feed,
   hosted,
   control,
+  cloud,
   now: fixedNow,
 }: {
   feed: ReportFeed;
   hosted: boolean;
   control?: RunnerControl;
+  /** Cloud GPUs (hosted site): the shared runner's status, and Start/Stop for this team. */
+  cloud?: { info: CloudInfo; control: RunnerControl };
   /** For tests: a fixed clock. */
   now?: number;
 }) {
   const ticking = useNow(5_000);
   const now = fixedNow ?? ticking;
-  // Runners first: that's where an event is started and stopped.
+  // Runners first: that's where an event is started and stopped. The cloud one has its own card.
+  const cloudDoc = cloud ? (feed.gpus.find((g) => g.runner?.id === CLOUD) ?? null) : null;
   const machines = useMemo(
     () =>
-      [...feed.gpus].sort(
-        (a, b) =>
-          Number(!!b.runner) - Number(!!a.runner) || Number(gpuOnline(b, now)) - Number(gpuOnline(a, now)) || b.updatedAt - a.updatedAt,
-      ),
-    [feed.gpus, now],
+      feed.gpus
+        .filter((g) => g !== cloudDoc)
+        .sort(
+          (a, b) =>
+            Number(!!b.runner) - Number(!!a.runner) || Number(gpuOnline(b, now)) - Number(gpuOnline(a, now)) || b.updatedAt - a.updatedAt,
+        ),
+    [feed.gpus, cloudDoc, now],
   );
   const online = machines.filter((g) => gpuOnline(g, now) && !g.runner).length;
 
@@ -108,6 +140,31 @@ export function Gpu({
         {heading}
         <Skeleton height={96} />
         <Skeleton height={320} />
+      </div>
+    );
+  }
+
+  const cloudSection = cloud && (
+    <RunnerSection
+      title="Cloud GPUs"
+      subtitle={cloud.info.online ? "Rented on your team's RunPod account" : "Rented on your team's RunPod account · the cloud runner is offline"}
+      live={cloud.info.online}
+      liveText={cloud.info.online ? "Runner online" : "Runner offline"}
+      r={{ ...(cloudDoc?.runner ?? cloudPlaceholder(cloud.info)), limits: cloudPlaceholder(cloud.info).limits }}
+      parallax={cloudDoc?.parallax ?? null}
+      now={now}
+      control={cloud.control}
+    />
+  );
+
+  if (machines.length === 0 && cloudSection) {
+    return (
+      <div className="page">
+        {heading}
+        {cloudSection}
+        <div className="t-body-sm c-muted">
+          Or run Parallax on a GPU of your own with the Resonance agent: make an agent key in Settings, under Parallax.
+        </div>
       </div>
     );
   }
@@ -135,8 +192,23 @@ export function Gpu({
   return (
     <div className="page">
       {heading}
+      {cloudSection}
       {machines.map((g) =>
-        g.runner ? <RunnerSection key={g.id} g={g} r={g.runner} now={now} control={control} /> : <Machine key={g.id} g={g} now={now} />,
+        g.runner ? (
+          <RunnerSection
+            key={g.id}
+            title={g.name}
+            subtitle={["Runner · rents GPUs on RunPod", g.host, g.agentVersion ? `agent ${g.agentVersion}` : null].filter(Boolean).join(" · ")}
+            live={gpuOnline(g, now)}
+            liveText={gpuOnline(g, now) ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
+            r={g.runner}
+            parallax={g.parallax}
+            now={now}
+            control={control}
+          />
+        ) : (
+          <Machine key={g.id} g={g} now={now} />
+        ),
       )}
     </div>
   );
@@ -374,24 +446,31 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
   );
 }
 
-function RunnerSection({ g, r, now, control }: { g: GpuStatus; r: RunnerStatus; now: number; control?: RunnerControl }) {
-  const live = gpuOnline(g, now);
-  const where = ["Runner · rents GPUs on RunPod", g.host, g.agentVersion ? `agent ${g.agentVersion}` : null].filter(Boolean).join(" · ");
+function RunnerSection({
+  title,
+  subtitle,
+  live,
+  liveText,
+  r,
+  parallax,
+  now,
+  control,
+}: {
+  title: string;
+  subtitle: string;
+  live: boolean;
+  liveText: string;
+  r: RunnerStatus;
+  parallax: ParallaxStatus | null;
+  now: number;
+  control?: RunnerControl;
+}) {
   return (
-    <section className="stack" style={{ gap: 16 }} aria-label={g.name}>
-      <SectionHeading
-        title={g.name}
-        subtitle={where}
-        action={
-          <StatusPill
-            text={live ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
-            color={live ? "var(--success)" : "var(--muted)"}
-          />
-        }
-      />
+    <section className="stack" style={{ gap: 16 }} aria-label={title}>
+      <SectionHeading title={title} subtitle={subtitle} action={<StatusPill text={liveText} color={live ? "var(--success)" : "var(--muted)"} />} />
       <div className="grid-2">
-        <RunnerCard r={r} live={live} now={now} control={control} suggestedEvent={g.parallax?.event ?? null} />
-        <ParallaxCard p={g.parallax} now={now} title="Results on this machine" collector />
+        <RunnerCard r={r} live={live} now={now} control={control} suggestedEvent={parallax?.event ?? null} />
+        <ParallaxCard p={parallax} now={now} title={r.id === CLOUD ? "Results" : "Results on this machine"} collector />
       </div>
     </section>
   );
@@ -631,6 +710,13 @@ function ParallaxCard({
   /** A runner's own Parallax: it collects results from the rented GPUs rather than analysing. */
   collector?: boolean;
 }) {
+  if (!p && collector) {
+    return (
+      <Card title={title}>
+        <div className="card-body t-body c-muted">Parallax's numbers show up here while a run is going, and reach the team board as matches finish.</div>
+      </Card>
+    );
+  }
   if (!p) {
     return (
       <Card title={title}>

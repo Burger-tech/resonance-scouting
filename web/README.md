@@ -41,7 +41,11 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   gets a card at the top with **Start** (event key, GPU type, how many, how
   long) and **Stop**, the GPUs it rented with their cost, and Parallax's
   output; each rented GPU then shows up as its own machine until it's given
-  back. On the hosted site only team admins can press Start or Stop.
+  back. On the hosted site only team admins can press Start or Stop. The
+  hosted site also has **Cloud GPUs** at the top: once an admin has saved the
+  team's keys in Settings → Cloud GPUs, Start rents GPUs on the team's own
+  RunPod account with no computer of the team's needed (see
+  [Cloud GPUs](../agent/README.md#cloud-gpus-hosted-site)).
 - **AI results**: when Parallax results arrive, the team board gets a
   *People* / *AI* toggle (AI first when the team's match scouting is set to
   AI), and team pages add AI match stats, auto routine paths and match-by-match
@@ -49,7 +53,8 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   the AI leaders.
 - **Match scouting**: Account (hosted) or Settings (self-hosted) sets whether
   people, AI or both scout matches. The tablets follow it. Account also holds
-  the Parallax agent keys.
+  the Parallax agent keys and, for admins, the team's cloud GPU keys (checked
+  when saved, never shown again).
 - **Search**: `Ctrl K` / `⌘K` or `/` jumps to any team, match or page.
 
 The layout is built for a laptop or projector in the stands; on phones it

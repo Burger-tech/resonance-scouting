@@ -222,6 +222,50 @@ describe("pages render", () => {
     for (const s of ["Needs a look", "No GPU came up.", "Ran for", "Event key"]) expect(failed).toContain(s);
   });
 
+  it("gpu: cloud GPUs for a team, before and during a run", () => {
+    const info = { online: true, gpus: ["default", "NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10 };
+    const admin = { blocked: null, send: async () => "c1" };
+    const first = render(<Gpu feed={empty} hosted now={NOW} cloud={{ info, control: admin }} />);
+    for (const s of ["Cloud GPUs", "Rented on your team&#x27;s RunPod account", "Runner online", "Event run", "Start", "48 GB card (Parallax picks)", "RTX 5090", "2 GPUs", "Or run Parallax on a GPU of your own"])
+      expect(first).toContain(s);
+    expect(first).not.toContain("No GPU machine connected");
+
+    const noKeys = render(
+      <Gpu feed={empty} hosted now={NOW} cloud={{ info, control: { blocked: "Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings, under Cloud GPUs, first.", send: admin.send } }} />,
+    );
+    expect(noKeys).toContain("under Cloud GPUs, first.");
+    expect(noKeys).not.toContain("Event key");
+    const offline = render(<Gpu feed={empty} hosted now={NOW} cloud={{ info: { ...info, online: false }, control: admin }} />);
+    expect(offline).toContain("Runner offline");
+    expect(offline).toContain("The runner is offline");
+
+    const doc = toGpuStatus({
+      _id: "gpu-cloud",
+      type: "gpu",
+      name: "Cloud GPUs",
+      role: "coordinator",
+      updatedAt: NOW - 5_000,
+      intervalS: 15,
+      gpus: [],
+      parallax: { url: "http://127.0.0.1:8100", reachable: true, event: "2026cocc", analysed: 4, teams: [] },
+      runner: {
+        id: "cloud",
+        state: "running",
+        event: "2026cocc",
+        count: 1,
+        hours: 6,
+        startedAt: NOW - 600_000,
+        cost: 0.1,
+        limits: { gpus: ["default"], maxPods: 2, maxHours: 10 },
+        pods: [{ id: "pod-a", status: "ready", gpu: "NVIDIA A40", costPerHour: 0.59, cost: 0.1, match: "2026cocc_qm3" }],
+      },
+    })!;
+    const running = render(<Gpu feed={{ ...live, gpus: [doc, ...live.gpus] }} hosted now={NOW} cloud={{ info, control: admin }} />);
+    for (const s of ["Cloud GPUs", "Running", "1 of 1 × A40", "Stop and give the GPUs back", "Results", "4", "Vast RTX 5090"]) expect(running).toContain(s);
+    expect(running.indexOf("Cloud GPUs")).toBeLessThan(running.indexOf("Vast RTX 5090"));
+    expect(running.match(/Event run/g)).toHaveLength(1);
+  });
+
   it("local settings: database, mode and the agent command", () => {
     expect(render(<Settings settings={defaultSettings()} feed={empty} onSave={() => {}} />)).toContain("enable_cors");
     const connected = { ...defaultSettings(), source: "couch" as const, url: "http://10.0.0.5:5984", db: "scouting" };
@@ -271,6 +315,34 @@ describe("pages render", () => {
     expect(member).not.toContain("team-9068-sync");
     expect(member).not.toContain("Create agent key");
     expect(member).toContain("A team admin can change this.");
+
+    // Cloud GPUs, when the site offers them.
+    const info = { online: true, gpus: ["default"], maxPods: 2, maxHours: 10 };
+    const keys = {
+      configured: true,
+      ready: false,
+      keys: {
+        runpod: { set: true as const, last4: "Y123", checkedAt: NOW, detail: null },
+        hf: { set: true as const, last4: "sam3", checkedAt: NOW, detail: "Account ada-hf" },
+        tba: { set: false as const },
+        jev: { set: false as const },
+      },
+      updatedAt: NOW,
+      updatedBy: "Ada",
+    };
+    const cloud = { info, keys, reloadKeys: () => {}, setKeys: () => {} };
+    const withCloud = render(
+      <Account session={session} me={me} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} cloud={cloud} />,
+    );
+    for (const s of ["Cloud GPUs", "Needs keys", "RunPod API key · saved, ends in Y123", "Account ada-hf", "The Blue Alliance key", "Jev token (optional)", "Check and save", "Remove all"])
+      expect(withCloud).toContain(s);
+    expect(withCloud).not.toContain("rpa_");
+    const memberCloud = render(
+      <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} cloud={{ ...cloud, keys: null }} />,
+    );
+    expect(memberCloud).toContain("A team admin can set up cloud GPUs here.");
+    expect(memberCloud).not.toContain("Check and save");
+    expect(render(<Account session={session} me={me} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} />)).not.toContain("Cloud GPUs");
   });
 
   it("shell, chart and command palette", () => {

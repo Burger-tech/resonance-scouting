@@ -100,6 +100,15 @@ export class FakeCouch {
       if (method === "PUT") db.security = body;
       return res(200, method === "PUT" ? { ok: true } : db.security);
     }
+    if (id === "_all_docs" && method === "GET") {
+      const start = JSON.parse(url.searchParams.get("startkey") ?? '""') as string;
+      const end = JSON.parse(url.searchParams.get("endkey") ?? '"\ufff0"') as string;
+      const rows = [...db.docs.values()]
+        .filter((d) => d._id >= start && d._id <= end)
+        .sort((a, b) => a._id.localeCompare(b._id))
+        .map((d) => ({ id: d._id, key: d._id, value: { rev: d._rev }, doc: d }));
+      return res(200, { rows });
+    }
     if (id === "_find" && method === "POST") {
       const selector = (body?.selector ?? {}) as Record<string, unknown>;
       const docs = [...db.docs.values()].filter((d) =>

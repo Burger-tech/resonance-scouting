@@ -1,0 +1,459 @@
+/**
+ * Cloud GPUs: Parallax on RunPod for any team, paid by the team.
+ *
+ * A team admin stores the team's RunPod, Hugging Face and The Blue Alliance
+ * keys here (each is checked with its service, then sealed with AES-GCM under
+ * GPU_KEYS_SECRET; the dashboard never sees them again). Start/Stop on the GPU
+ * page lands in `cloudrun:<team>`. The cloud runner (agent/cloud_runner.py,
+ * authenticated with RUNNER_SERVICE_TOKEN) picks runs up, gets the
+ * team's keys and a database token for that team only while it has a run, and
+ * reports back. A cron sweep terminates a run's GPUs itself if the runner goes
+ * quiet or a run overstays, so a dead runner can't leave a team paying.
+ */
+import {
+  ACCESS_TTL_S,
+  AGENT_ROLE,
+  ensureAgentGuard,
+  parseRunnerCommand,
+  parseTeam,
+  requireAdmin,
+  requireUser,
+  type Ctx,
+  type Handler,
+  type RunnerCommandBody,
+} from "./api";
+import { appDb, type Env } from "./env";
+import { body, HttpError, json } from "./http";
+import { configuredProviders } from "./oauth";
+import { b64url, b64urlDecode, randomToken, secretBytes, sha256, signJwt } from "./jwt";
+import { CLOUD_ACTIVE as ACTIVE, Store, teamCouchRole, teamDb } from "./store";
+
+export const GPU_KEYS = ["runpod", "hf", "tba", "jev"] as const;
+export type KeyName = (typeof GPU_KEYS)[number];
+/** Jev is optional: without it Parallax names robots with its own judge on the GPU. */
+const REQUIRED: KeyName[] = ["runpod", "hf", "tba"];
+const ENV_NAME: Record<KeyName, string> = { runpod: "RUNPOD_API", hf: "HF_TOKEN", tba: "TBA_API_KEY", jev: "JEV_TYPESAFE_API_TOKEN" };
+const LABEL: Record<KeyName, string> = { runpod: "RunPod API key", hf: "Hugging Face token", tba: "The Blue Alliance key", jev: "Jev token" };
+
+export const RUNPOD_REST = "https://rest.runpod.io/v1";
+/** The runner checks in every few seconds; this long without it, it's offline. */
+const ONLINE_MS = 90_000;
+/** The sweep acts when the runner has been silent this long during a run... */
+const QUIET_MS = 30 * 60_000;
+/** ...or a run is this far past its hours (the runner itself stops at +2 h). */
+const OVERDUE_MS = 3 * 3_600_000;
+
+interface Sealed {
+  iv: string;
+  ct: string;
+}
+interface KeyInfo {
+  last4: string;
+  checkedAt: number;
+  detail: string | null;
+}
+interface GpuKeysDoc {
+  _id: string;
+  _rev?: string;
+  type: "gpukeys";
+  team: number;
+  sealed: Partial<Record<KeyName, Sealed>>;
+  info: Partial<Record<KeyName, KeyInfo>>;
+  updatedAt: number;
+  updatedBy: string;
+}
+export interface RunStatus {
+  state: string;
+  step?: string | null;
+  event?: string | null;
+  swarm?: string | null;
+  pods?: string[];
+  startedAt?: number | null;
+  hours?: number | null;
+  message?: string | null;
+  cost?: number | null;
+  at: number;
+}
+interface CloudRunDoc {
+  _id: string;
+  _rev?: string;
+  type: "cloudrun";
+  team: number;
+  command: Record<string, unknown> | null;
+  status: RunStatus | null;
+  failsafe?: { at: number; reason: string; terminated: string[] } | null;
+  updatedAt: number;
+}
+interface ServiceDoc {
+  _id: string;
+  _rev?: string;
+  type: "service";
+  seenAt: number;
+  limits: { gpus: string[]; maxPods: number; maxHours: number; maxRuns: number };
+  active: number;
+  version: string | null;
+}
+
+const keysId = (n: number) => `gpukeys:${n}`;
+const runId = (n: number) => `cloudrun:${n}`;
+const SERVICE_ID = "service:runner";
+const enc = new TextEncoder();
+
+export const cloudConfigured = (env: Env) => !!env.GPU_KEYS_SECRET && !!env.RUNNER_SERVICE_TOKEN;
+
+function requireConfigured(env: Env): void {
+  if (!cloudConfigured(env)) throw new HttpError(503, "Cloud GPUs aren't set up on this server.", "not_configured");
+}
+
+// Sealing ---------------------------------------------------------------------
+
+async function aesKey(env: Env): Promise<CryptoKey> {
+  const raw = secretBytes(env.GPU_KEYS_SECRET ?? "");
+  if (raw.length !== 32) throw new HttpError(500, "GPU_KEYS_SECRET must be 32 bytes, base64.", "misconfigured");
+  return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+/** The team and key name are bound in, so a sealed key can't be moved to another team or slot. */
+async function seal(env: Env, team: number, name: KeyName, value: string): Promise<Sealed> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(`gpukeys:${team}:${name}`) }, await aesKey(env), enc.encode(value));
+  return { iv: b64url(iv), ct: b64url(new Uint8Array(ct)) };
+}
+
+async function unseal(env: Env, team: number, name: KeyName, s: Sealed): Promise<string> {
+  const pt = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: b64urlDecode(s.iv), additionalData: enc.encode(`gpukeys:${team}:${name}`) },
+    await aesKey(env),
+    b64urlDecode(s.ct),
+  );
+  return new TextDecoder().decode(pt);
+}
+
+// Checking keys with their services -------------------------------------------
+
+async function reach(url: string, init: RequestInit, service: string): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, headers: { "User-Agent": "resonance-scouting-auth", ...(init.headers ?? {}) } });
+  } catch {
+    throw new HttpError(502, `Couldn't reach ${service} to check the key. Try again in a minute.`, "upstream");
+  }
+}
+
+/** Throws a 400 naming the problem, or returns a short note for the dashboard. */
+async function checkKey(name: KeyName, key: string): Promise<string | null> {
+  if (name === "runpod") {
+    const res = await reach(`${RUNPOD_REST}/pods`, { headers: { Authorization: `Bearer ${key}` } }, "RunPod");
+    if (res.status === 401 || res.status === 403) throw new HttpError(400, "RunPod didn't accept that API key.", "bad_key");
+    if (!res.ok) throw new HttpError(502, `RunPod answered ${res.status} when checking the key. Try again in a minute.`, "upstream");
+    return null;
+  }
+  if (name === "hf") {
+    const who = await reach("https://huggingface.co/api/whoami-v2", { headers: { Authorization: `Bearer ${key}` } }, "Hugging Face");
+    if (who.status === 401 || who.status === 403) throw new HttpError(400, "Hugging Face didn't accept that token.", "bad_key");
+    if (!who.ok) throw new HttpError(502, `Hugging Face answered ${who.status} when checking the token. Try again in a minute.`, "upstream");
+    const account = String(((await who.json().catch(() => ({}))) as { name?: unknown }).name ?? "that account");
+    // SAM 3 is gated: the token's account must have been let in.
+    const gate = await reach(
+      "https://huggingface.co/facebook/sam3/resolve/main/sam3.pt",
+      { method: "HEAD", redirect: "manual", headers: { Authorization: `Bearer ${key}` } },
+      "Hugging Face",
+    );
+    if (gate.status === 401 || gate.status === 403) {
+      throw new HttpError(400, `${account} doesn't have access to facebook/sam3 yet. Request it at https://huggingface.co/facebook/sam3, then save again.`, "no_access");
+    }
+    return `Account ${account}`;
+  }
+  if (name === "tba") {
+    const res = await reach("https://www.thebluealliance.com/api/v3/status", { headers: { "X-TBA-Auth-Key": key } }, "The Blue Alliance");
+    if (res.status === 401 || res.status === 403) throw new HttpError(400, "The Blue Alliance didn't accept that key.", "bad_key");
+    if (!res.ok) throw new HttpError(502, `The Blue Alliance answered ${res.status} when checking the key. Try again in a minute.`, "upstream");
+    return null;
+  }
+  return null;
+}
+
+// Team keys (admins) ------------------------------------------------------------
+
+function publicKeys(env: Env, doc: GpuKeysDoc | null) {
+  const keys = Object.fromEntries(
+    GPU_KEYS.map((k) => {
+      const info = doc?.sealed[k] ? doc.info[k] : undefined;
+      return [k, info ? { set: true, last4: info.last4, checkedAt: info.checkedAt, detail: info.detail } : { set: false }];
+    }),
+  );
+  return {
+    configured: cloudConfigured(env),
+    ready: REQUIRED.every((k) => !!doc?.sealed[k]),
+    keys,
+    updatedAt: doc?.updatedAt ?? null,
+    updatedBy: doc?.updatedBy ?? null,
+  };
+}
+
+export const getGpuKeys: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  return json(publicKeys(ctx.env, await ctx.store.couch.get<GpuKeysDoc>(ctx.store.db, keysId(n))));
+};
+
+/** `{runpod?, hf?, tba?, jev?}`: a string sets (after checking it), null removes, absent keeps. */
+export const putGpuKeys: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  requireConfigured(ctx.env);
+  const b = await body<Partial<Record<KeyName, unknown>>>(ctx.req);
+  const couch = ctx.store.couch;
+  const current = await couch.get<GpuKeysDoc>(ctx.store.db, keysId(n));
+  const next: GpuKeysDoc = current ?? { _id: keysId(n), type: "gpukeys", team: n, sealed: {}, info: {}, updatedAt: 0, updatedBy: "" };
+  const removing = GPU_KEYS.filter((k) => b[k] === null || b[k] === "");
+  if (removing.some((k) => REQUIRED.includes(k)) && (await ctx.store.cloudRunActive(n))) {
+    // The runner needs them to finish, and the failsafe needs the RunPod key to give the GPUs back.
+    throw new HttpError(409, "Stop the team's cloud GPUs before removing their keys.", "busy");
+  }
+  for (const k of GPU_KEYS) {
+    const v = b[k];
+    if (v === undefined) continue;
+    if (v === null || v === "") {
+      delete next.sealed[k];
+      delete next.info[k];
+      continue;
+    }
+    const key = typeof v === "string" ? v.trim() : "";
+    if (key.length < 8 || key.length > 400 || /\s/.test(key)) throw new HttpError(400, `That ${LABEL[k]} doesn't look right.`, "bad_key");
+    const detail = await checkKey(k, key);
+    next.sealed[k] = await seal(ctx.env, n, k, key);
+    next.info[k] = { last4: key.slice(-4), checkedAt: Date.now(), detail };
+  }
+  next.updatedAt = Date.now();
+  next.updatedBy = user.name;
+  await couch.put(ctx.store.db, next);
+  return json(publicKeys(ctx.env, next));
+};
+
+// Start / Stop (admins) ---------------------------------------------------------
+
+async function serviceDoc(store: Store): Promise<ServiceDoc | null> {
+  return store.couch.get<ServiceDoc>(store.db, SERVICE_ID);
+}
+
+const online = (s: ServiceDoc | null, now = Date.now()) => !!s && now - s.seenAt < ONLINE_MS;
+
+async function upsertRun(store: Store, n: number, fn: (doc: CloudRunDoc) => CloudRunDoc): Promise<CloudRunDoc> {
+  for (let attempt = 0; ; attempt++) {
+    const current = await store.couch.get<CloudRunDoc>(store.db, runId(n));
+    const next = fn(current ?? { _id: runId(n), type: "cloudrun", team: n, command: null, status: null, updatedAt: 0 });
+    try {
+      await store.couch.put(store.db, { ...next, _id: runId(n), ...(current ? { _rev: current._rev } : {}) });
+      return next;
+    } catch (e) {
+      if (attempt >= 2 || !(e instanceof HttpError) || e.status !== 409) throw e;
+    }
+  }
+}
+
+export const cloudCommand: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  requireConfigured(ctx.env);
+  const command = parseRunnerCommand(await body<RunnerCommandBody>(ctx.req), user);
+  const service = await serviceDoc(ctx.store);
+  const run = await ctx.store.couch.get<CloudRunDoc>(ctx.store.db, runId(n));
+
+  if (command.action === "start") {
+    const keys = await ctx.store.couch.get<GpuKeysDoc>(ctx.store.db, keysId(n));
+    const missing = REQUIRED.filter((k) => !keys?.sealed[k]);
+    if (missing.length) {
+      throw new HttpError(409, `Add the team's ${missing.map((k) => LABEL[k]).join(", ")} in Settings → Cloud GPUs first.`, "keys_missing");
+    }
+    if (!online(service)) throw new HttpError(503, "The cloud runner is offline right now, so nothing was started.", "runner_offline");
+    const l = service!.limits;
+    if (Number(command.count) > l.maxPods) throw new HttpError(400, `The cloud runner rents up to ${l.maxPods} GPUs per team.`, "bad_request");
+    if (Number(command.hours) > l.maxHours) throw new HttpError(400, `The cloud runner runs up to ${l.maxHours} hours at a time.`, "bad_request");
+    if (command.gpu !== null && !l.gpus.includes(String(command.gpu))) throw new HttpError(400, "The cloud runner doesn't rent that GPU.", "bad_request");
+    if (run?.status && ACTIVE.includes(run.status.state)) throw new HttpError(409, `Already running ${run.status.event ?? "an event"}. Stop it first.`, "busy");
+  } else if (!online(service) && run?.status && (ACTIVE.includes(run.status.state) || run.status.pods?.length)) {
+    // The runner can't hear a Stop while it's down; give the GPUs back from here.
+    await terminateRun(ctx.env, ctx.store, run, `Stopped by ${user.name} while the cloud runner was offline`);
+  }
+  const saved = await upsertRun(ctx.store, n, (doc) => ({ ...doc, command, updatedAt: Date.now() }));
+  return json({ ok: true, command: saved.command }, 202);
+};
+
+// The runner service ------------------------------------------------------------
+
+async function requireService(ctx: Ctx): Promise<void> {
+  requireConfigured(ctx.env);
+  const header = ctx.req.headers.get("Authorization") ?? "";
+  const got = header.startsWith("Bearer ") ? header.slice(7) : "";
+  // Compare hashes, so the comparison takes the same time whatever matches.
+  if (!got || (await sha256(got)) !== (await sha256(ctx.env.RUNNER_SERVICE_TOKEN!))) {
+    throw new HttpError(401, "That isn't the cloud runner's token.", "unauthorized");
+  }
+}
+
+async function requireRun(ctx: Ctx, n: number): Promise<CloudRunDoc> {
+  const run = await ctx.store.couch.get<CloudRunDoc>(ctx.store.db, runId(n));
+  if (!run?.command) throw new HttpError(404, `Team ${n} has no cloud run.`, "not_found");
+  return run;
+}
+
+const num = (v: unknown, min: number, max: number, fallback: number) => {
+  const x = Number(v);
+  return Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : fallback;
+};
+
+/** Every few seconds: the runner says it's alive (and its limits) and gets the teams' runs. */
+export const serviceHeartbeat: Handler = async (ctx) => {
+  await requireService(ctx);
+  const b = await body<{ limits?: Record<string, unknown>; active?: unknown; version?: unknown }>(ctx.req);
+  const l = b.limits ?? {};
+  const limits = {
+    gpus: (Array.isArray(l.gpus) ? l.gpus : []).filter((g): g is string => typeof g === "string" && g.length <= 80).slice(0, 10),
+    maxPods: Math.floor(num(l.maxPods, 1, 8, 1)),
+    maxHours: num(l.maxHours, 0.5, 24, 10),
+    maxRuns: Math.floor(num(l.maxRuns, 1, 20, 1)),
+  };
+  const now = Date.now();
+  const store = ctx.store;
+  const current = await serviceDoc(store);
+  const same = current && JSON.stringify(current.limits) === JSON.stringify(limits) && current.active === Number(b.active);
+  // Writes at most every 30 s unless something changed.
+  if (!current || !same || now - current.seenAt > 30_000) {
+    const doc: ServiceDoc = {
+      _id: SERVICE_ID,
+      type: "service",
+      seenAt: now,
+      limits,
+      active: Math.floor(num(b.active, 0, 100, 0)),
+      version: typeof b.version === "string" ? b.version.slice(0, 20) : null,
+    };
+    await store.couch.put(store.db, current ? { ...doc, _rev: current._rev } : doc).catch((e) => {
+      if (!(e instanceof HttpError && e.status === 409)) throw e;
+    });
+  }
+  const runs = await store.couch.byPrefix<CloudRunDoc>(store.db, "cloudrun:");
+  return json({
+    runs: runs.filter((r) => r.command).map((r) => ({ team: r.team, command: r.command, status: r.status, failsafe: r.failsafe ?? null })),
+  });
+};
+
+/** The team's keys, decrypted, while it has a run. */
+export const serviceKeys: Handler = async (ctx) => {
+  await requireService(ctx);
+  const n = parseTeam(ctx.params.team);
+  await requireRun(ctx, n);
+  const doc = await ctx.store.couch.get<GpuKeysDoc>(ctx.store.db, keysId(n));
+  const out: Record<string, string> = {};
+  for (const k of GPU_KEYS) {
+    const s = doc?.sealed[k];
+    if (s) out[ENV_NAME[k]] = await unseal(ctx.env, n, k, s);
+  }
+  if (!REQUIRED.every((k) => out[ENV_NAME[k]])) throw new HttpError(409, "The team's GPU keys are incomplete.", "keys_missing");
+  return json({ env: out });
+};
+
+/** A 15-minute database token for one team (agent role: AI results and GPU status only). */
+export const serviceToken: Handler = async (ctx) => {
+  await requireService(ctx);
+  const n = parseTeam(ctx.params.team);
+  await requireRun(ctx, n);
+  if (!(await ctx.store.getTeam(n))) throw new HttpError(404, `Team ${n} isn't registered.`, "not_found");
+  await ensureAgentGuard(ctx, n);
+  const now = Math.floor(Date.now() / 1000);
+  const exp = now + ACCESS_TTL_S;
+  const accessToken = await signJwt(ctx.secret, { sub: "service:cloud-runner", "_couchdb.roles": [teamCouchRole(n), AGENT_ROLE], team: n, iat: now, exp });
+  return json({ accessToken, expiresAt: exp * 1000, couchUrl: ctx.env.COUCHDB_URL, db: teamDb(n), team: n });
+};
+
+/** The runner reports a team's run: what the failsafe needs to clean up after it. */
+export const serviceRun: Handler = async (ctx) => {
+  await requireService(ctx);
+  const n = parseTeam(ctx.params.team);
+  await requireRun(ctx, n);
+  const b = await body<Record<string, unknown>>(ctx.req);
+  const s = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : null);
+  const status: RunStatus = {
+    state: s(b.state, 20) ?? "idle",
+    step: s(b.step, 20),
+    event: s(b.event, 30),
+    swarm: s(b.swarm, 60),
+    pods: (Array.isArray(b.pods) ? b.pods : []).filter((p): p is string => typeof p === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(p)).slice(0, 16),
+    startedAt: typeof b.startedAt === "number" ? b.startedAt : null,
+    hours: typeof b.hours === "number" ? b.hours : null,
+    message: s(b.message, 300),
+    cost: typeof b.cost === "number" ? b.cost : null,
+    at: Date.now(),
+  };
+  await upsertRun(ctx.store, n, (doc) => ({ ...doc, status, updatedAt: Date.now() }));
+  return json({ ok: true });
+};
+
+/** Sign-in options, and whether the dashboard should offer cloud GPUs. */
+export const config: Handler = async (ctx) =>
+  json({ providers: configuredProviders(ctx.env), email: true, cloud: await cloudInfo(ctx.env, ctx.store) });
+
+/** Whether the dashboard should offer cloud GPUs, and the runner's limits. */
+export async function cloudInfo(env: Env, store: Store) {
+  if (!cloudConfigured(env)) return null;
+  const s = await serviceDoc(store).catch(() => null);
+  if (!s) return { online: false, gpus: [], maxPods: 1, maxHours: 10 };
+  return { online: online(s), gpus: s.limits.gpus, maxPods: s.limits.maxPods, maxHours: s.limits.maxHours };
+}
+
+// The failsafe ------------------------------------------------------------------
+
+/** Terminates a run's GPUs with the team's own RunPod key, and tells the runner to stop. */
+async function terminateRun(env: Env, store: Store, run: CloudRunDoc, reason: string): Promise<string[]> {
+  const keys = await store.couch.get<GpuKeysDoc>(store.db, keysId(run.team));
+  const sealed = keys?.sealed.runpod;
+  if (!sealed) return [];
+  const key = await unseal(env, run.team, "runpod", sealed);
+  const auth = { Authorization: `Bearer ${key}`, "User-Agent": "resonance-scouting-auth" };
+  const ids = new Set(run.status?.pods ?? []);
+  // Pods created just before the runner went quiet may not have been reported: match the swarm's names too.
+  const swarm = run.status?.swarm;
+  if (swarm) {
+    const res = await fetch(`${RUNPOD_REST}/pods`, { headers: auth }).catch(() => null);
+    const pods = res?.ok ? ((await res.json().catch(() => [])) as { id?: string; name?: string }[]) : [];
+    for (const p of Array.isArray(pods) ? pods : []) if (p.id && p.name?.startsWith(`${swarm}-`)) ids.add(p.id);
+  }
+  const terminated: string[] = [];
+  for (const id of ids) {
+    const res = await fetch(`${RUNPOD_REST}/pods/${encodeURIComponent(id)}`, { method: "DELETE", headers: auth }).catch(() => null);
+    if (res && (res.ok || res.status === 404)) terminated.push(id);
+  }
+  const now = Date.now();
+  await upsertRun(store, run.team, (doc) => ({
+    ...doc,
+    command: { id: randomToken(8), action: "stop", requestedBy: "the failsafe", requestedAt: now },
+    status: doc.status
+      ? { ...doc.status, state: "error", pods: [], message: `${reason}, so its GPUs were terminated to stop the billing.`, at: now }
+      : null,
+    failsafe: { at: now, reason, terminated },
+    updatedAt: now,
+  }));
+  console.log(`cloud failsafe: team ${run.team}: ${reason}; terminated ${terminated.length} pod(s)`);
+  return terminated;
+}
+
+/** Cron: runs whose runner went quiet, or that went far past their hours, lose their GPUs. */
+export async function sweepCloudRuns(env: Env, now = Date.now()): Promise<number> {
+  if (!cloudConfigured(env)) return 0;
+  const store = new Store(env);
+  const service = await serviceDoc(store);
+  const quiet = !service || now - service.seenAt > QUIET_MS;
+  let swept = 0;
+  for (const run of await store.couch.byPrefix<CloudRunDoc>(appDb(env), "cloudrun:")) {
+    const st = run.status;
+    if (!st || !ACTIVE.includes(st.state)) continue;
+    const overdue = !!st.startedAt && !!st.hours && now > st.startedAt + st.hours * 3_600_000 + OVERDUE_MS;
+    const silent = quiet || now - st.at > QUIET_MS;
+    if (!overdue && !silent) continue;
+    await terminateRun(env, store, run, overdue ? "The run went 3 hours past its time limit" : "The cloud runner stopped reporting");
+    swept++;
+  }
+  return swept;
+}

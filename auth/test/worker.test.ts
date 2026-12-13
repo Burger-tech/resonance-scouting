@@ -3,6 +3,7 @@ import worker from "../src/index";
 import type { Env } from "../src/env";
 import { secretBytes, signJwt, verifyJwt } from "../src/jwt";
 import { pkceChallenge } from "../src/store";
+import { sweepCloudRuns } from "../src/cloud";
 import { FakeCouch } from "./fake-couch";
 
 const SECRET = btoa("0123456789abcdef0123456789abcdef");
@@ -12,6 +13,9 @@ const AUTH = "https://auth.example.org";
 let couch: FakeCouch;
 let env: Env;
 let providerCalls: string[];
+/** RunPod pods the fake API knows, and the ones deleted. */
+let runpodPods: { id: string; name: string }[];
+let runpodDeleted: string[];
 
 beforeEach(() => {
   couch = new FakeCouch();
@@ -29,11 +33,31 @@ beforeEach(() => {
     GITHUB_CLIENT_SECRET: "github-secret",
   };
   providerCalls = [];
+  runpodPods = [];
+  runpodDeleted = [];
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (couch.handles(url)) return couch.fetch(url, init);
     providerCalls.push(url);
     const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    const header = (name: string) => new Headers(init?.headers).get(name) ?? "";
+    if (url.startsWith("https://rest.runpod.io/v1/pods")) {
+      if (header("Authorization") !== "Bearer rpa_GOODKEY123") return new Response("{}", { status: 401 });
+      if (init?.method === "DELETE") {
+        runpodDeleted.push(decodeURIComponent(url.split("/").pop()!));
+        return ok({});
+      }
+      return ok(runpodPods);
+    }
+    if (url === "https://huggingface.co/api/whoami-v2") {
+      return header("Authorization").startsWith("Bearer hf_") ? ok({ name: "ada-hf" }) : new Response("{}", { status: 401 });
+    }
+    if (url === "https://huggingface.co/facebook/sam3/resolve/main/sam3.pt") {
+      return new Response(null, { status: header("Authorization") === "Bearer hf_withsam3" ? 302 : 403 });
+    }
+    if (url === "https://www.thebluealliance.com/api/v3/status") {
+      return header("X-TBA-Auth-Key") === "tba_goodkey" ? ok({ current_season: 2026 }) : new Response("{}", { status: 401 });
+    }
     if (url === "https://oauth2.googleapis.com/token") {
       const form = new URLSearchParams(String(init?.body));
       return form.get("code") === "good-code" ? ok({ access_token: "g-token" }) : new Response("{}", { status: 400 });
@@ -367,6 +391,175 @@ describe("agent keys", () => {
     expect(made.data.error).toBe("guard_failed");
     expect(couch.doc("team-2106", "_design/agent-guard")).toBeUndefined();
     expect((await call("GET", "/teams/2106/agents", { token: t })).data.agents).toEqual([]);
+  });
+});
+
+describe("cloud GPUs", () => {
+  const SERVICE = "svc-token-0123456789";
+  const GOOD = { runpod: "rpa_GOODKEY123", hf: "hf_withsam3", tba: "tba_goodkey" };
+  beforeEach(() => {
+    env.GPU_KEYS_SECRET = btoa("k".repeat(32));
+    env.RUNNER_SERVICE_TOKEN = SERVICE;
+  });
+  const service = (method: string, path: string, body?: unknown, token = SERVICE) =>
+    call(method, path, { body, headers: { Authorization: `Bearer ${token}` } });
+  const heartbeat = (limits = { gpus: ["default", "NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10, maxRuns: 2 }) =>
+    service("POST", "/service/heartbeat", { limits, active: 0, version: "1.1.0" });
+  async function adminOf(team: number) {
+    const ada = await signUp("Ada", `ada-cloud-${team}@example.com`);
+    return (await call("POST", "/teams", { token: ada.accessToken, body: { number: team, name: "Cloud" } })).data.accessToken as string;
+  }
+
+  it("checks, seals and reports a team's keys without giving them back", async () => {
+    const t = await adminOf(3001);
+    expect((await call("GET", "/config")).data.cloud).toEqual({ online: false, gpus: [], maxPods: 1, maxHours: 10 });
+    const empty = await call("GET", "/teams/3001/gpu-keys", { token: t });
+    expect(empty.data).toMatchObject({ configured: true, ready: false, keys: { runpod: { set: false } } });
+
+    const bad = await call("PATCH", "/teams/3001/gpu-keys", { token: t, body: { ...GOOD, runpod: "rpa_WRONGKEY99" } });
+    expect(bad.status).toBe(400);
+    expect(bad.data.message).toContain("RunPod didn't accept");
+    expect(couch.doc("resonance_auth", "gpukeys:3001")).toBeUndefined();
+    const noSam = await call("PATCH", "/teams/3001/gpu-keys", { token: t, body: { hf: "hf_nosam3access" } });
+    expect(noSam.status).toBe(400);
+    expect(noSam.data).toMatchObject({ error: "no_access" });
+    expect(noSam.data.message).toContain("ada-hf");
+    expect((await call("PATCH", "/teams/3001/gpu-keys", { token: t, body: { tba: "has spaces in it" } })).status).toBe(400);
+
+    const saved = await call("PATCH", "/teams/3001/gpu-keys", { token: t, body: GOOD });
+    expect(saved.status).toBe(200);
+    expect(saved.data).toMatchObject({
+      ready: true,
+      keys: { runpod: { set: true, last4: "Y123" }, hf: { set: true, last4: "sam3", detail: "Account ada-hf" }, tba: { set: true }, jev: { set: false } },
+      updatedBy: "Ada",
+    });
+    const stored = JSON.stringify(couch.doc("resonance_auth", "gpukeys:3001"));
+    for (const k of Object.values(GOOD)) expect(stored).not.toContain(k);
+    expect(JSON.stringify((await call("GET", "/teams/3001/gpu-keys", { token: t })).data)).not.toContain("GOODKEY");
+
+    // Jev is optional and not checked; null removes a key.
+    expect((await call("PATCH", "/teams/3001/gpu-keys", { token: t, body: { jev: "jev-token-abcdef" } })).data.keys.jev).toMatchObject({ set: true });
+    expect((await call("PATCH", "/teams/3001/gpu-keys", { token: t, body: { jev: null } })).data.keys.jev).toEqual({ set: false });
+
+    const bob = await signUp("Bob", "bob-cloud@example.com");
+    expect((await call("GET", "/teams/3001/gpu-keys", { token: bob.accessToken })).status).toBe(403);
+    expect((await call("PATCH", "/teams/3001/gpu-keys", { token: bob.accessToken, body: GOOD })).status).toBe(403);
+
+    // Deleting the team deletes its keys.
+    expect((await call("DELETE", "/teams/3001", { token: t })).status).toBe(200);
+    expect(couch.doc("resonance_auth", "gpukeys:3001")).toBeUndefined();
+  });
+
+  it("starts a run for the runner, which gets the keys and a token for that team only", async () => {
+    const t = await adminOf(3002);
+    const start = { action: "start", event: "2026cocc", count: 2, hours: 8, gpu: null };
+    const cmd = (body: unknown) => call("POST", "/teams/3002/runners/cloud/command", { token: t, body });
+    expect((await cmd(start)).data.error).toBe("keys_missing");
+    await call("PATCH", "/teams/3002/gpu-keys", { token: t, body: GOOD });
+    expect((await cmd(start)).data.error).toBe("runner_offline");
+
+    expect((await heartbeat()).status).toBe(200);
+    expect((await call("GET", "/config")).data.cloud).toEqual({ online: true, gpus: ["default", "NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10 });
+    expect((await cmd({ ...start, count: 3 })).status).toBe(400);
+    expect((await cmd({ ...start, hours: 12 })).status).toBe(400);
+    expect((await cmd({ ...start, gpu: "NVIDIA H100 80GB HBM3" })).status).toBe(400);
+    const ok = await cmd(start);
+    expect(ok.status).toBe(202);
+    expect(ok.data.command).toMatchObject({ action: "start", event: "2026cocc", count: 2, hours: 8, requestedBy: "Ada" });
+
+    // The runner's view.
+    expect((await service("POST", "/service/heartbeat", {}, "wrong")).status).toBe(401);
+    expect((await call("POST", "/service/heartbeat", { body: {} })).status).toBe(401);
+    const runs = (await heartbeat()).data.runs;
+    expect(runs).toEqual([{ team: 3002, command: ok.data.command, status: null, failsafe: null }]);
+    const keys = await service("GET", "/service/teams/3002/keys");
+    expect(keys.data.env).toEqual({ RUNPOD_API: GOOD.runpod, HF_TOKEN: GOOD.hf, TBA_API_KEY: GOOD.tba });
+    expect((await service("GET", "/service/teams/3003/keys")).status).toBe(404);
+    expect((await call("GET", "/service/teams/3002/keys", { token: t })).status).toBe(401);
+    const tok = await service("POST", "/service/teams/3002/token");
+    expect(tok.data).toMatchObject({ db: "team-3002", team: 3002 });
+    expect(await roles(tok.data.accessToken)).toEqual(["team-3002", "resonance-agent"]);
+    // Its token can write status, not people's reports or the controls.
+    const put = (id: string) =>
+      fetch(`${couch.url}/team-3002/${id}`, { method: "PUT", headers: { Authorization: `Bearer ${tok.data.accessToken}` }, body: JSON.stringify({ type: "gpu" }) });
+    expect((await put("gpu-cloud")).status).toBe(201);
+    expect((await put("m-1-254-1-abcdef")).status).toBe(403);
+
+    const report = { state: "running", step: "live", event: "2026cocc", swarm: "rs-3002-2026cocc", pods: ["pod1", "bad id!"], startedAt: Date.now(), hours: 8, cost: 1.5 };
+    expect((await service("POST", "/service/teams/3002/run", report)).status).toBe(200);
+    expect(couch.doc<{ status: Record<string, unknown> }>("resonance_auth", "cloudrun:3002")?.status).toMatchObject({ state: "running", pods: ["pod1"] });
+    // One run per team at a time.
+    expect((await cmd(start)).data.error).toBe("busy");
+    // While its GPUs run, the keys they need and the team itself stay.
+    expect((await call("PATCH", "/teams/3002/gpu-keys", { token: t, body: { runpod: null } })).data.error).toBe("busy");
+    expect((await call("PATCH", "/teams/3002/gpu-keys", { token: t, body: { jev: null } })).status).toBe(200);
+    expect((await call("DELETE", "/teams/3002", { token: t })).data.error).toBe("busy");
+    expect((await cmd({ action: "stop" })).status).toBe(202);
+
+    // Members can't start.
+    const bob = await signUp("Bob", "bob-cloud2@example.com");
+    expect((await call("POST", "/teams/3002/runners/cloud/command", { token: bob.accessToken, body: start })).status).toBe(403);
+  });
+
+  it("terminates a run's GPUs itself when the runner goes quiet or a run overstays", async () => {
+    const t = await adminOf(3004);
+    await call("PATCH", "/teams/3004/gpu-keys", { token: t, body: GOOD });
+    await heartbeat();
+    await call("POST", "/teams/3004/runners/cloud/command", { token: t, body: { action: "start", event: "2026cocc", count: 1, hours: 4 } });
+    const startedAt = Date.now();
+    await service("POST", "/service/teams/3004/run", { state: "running", swarm: "rs-3004-2026cocc", pods: ["pod-a"], startedAt, hours: 4 });
+    runpodPods = [
+      { id: "pod-b", name: "rs-3004-2026cocc-1" },
+      { id: "mine", name: "my-own-training-pod" },
+    ];
+
+    expect(await sweepCloudRuns(env, Date.now() + 60_000)).toBe(0);
+    expect(runpodDeleted).toEqual([]);
+    // Half an hour of silence: the GPUs go, but not the team's other pods.
+    expect(await sweepCloudRuns(env, Date.now() + 31 * 60_000)).toBe(1);
+    expect(runpodDeleted.sort()).toEqual(["pod-a", "pod-b"]);
+    const run = couch.doc<{ status: { state: string; message: string }; command: { action: string }; failsafe: { terminated: string[] } }>(
+      "resonance_auth",
+      "cloudrun:3004",
+    )!;
+    expect(run.status.state).toBe("error");
+    expect(run.status.message).toContain("stopped reporting");
+    expect(run.command.action).toBe("stop");
+    expect(run.failsafe.terminated.sort()).toEqual(["pod-a", "pod-b"]);
+    // Done once: the run isn't active any more.
+    expect(await sweepCloudRuns(env, Date.now() + 40 * 60_000)).toBe(0);
+
+    // Overdue, with the runner still reporting.
+    runpodDeleted = [];
+    await service("POST", "/service/teams/3004/run", { state: "running", swarm: "rs-3004-2026cocc", pods: ["pod-c"], startedAt: startedAt - 8 * 3_600_000, hours: 4 });
+    await heartbeat();
+    expect(await sweepCloudRuns(env)).toBe(1);
+    expect(runpodDeleted).toContain("pod-c");
+  });
+
+  it("gives the GPUs back on Stop even while the runner is offline", async () => {
+    const t = await adminOf(3005);
+    await call("PATCH", "/teams/3005/gpu-keys", { token: t, body: GOOD });
+    await heartbeat();
+    await call("POST", "/teams/3005/runners/cloud/command", { token: t, body: { action: "start", event: "2026cocc", count: 1, hours: 4 } });
+    // Still starting: the runner went down before it could report the pod it was renting.
+    await service("POST", "/service/teams/3005/run", { state: "starting", swarm: "rs-2026cocc", pods: [], startedAt: Date.now(), hours: 4 });
+    runpodPods = [{ id: "pod-z", name: "rs-2026cocc-0" }];
+    const svc = couch.doc<Record<string, unknown>>("resonance_auth", "service:runner")!;
+    couch.dbs.get("resonance_auth")!.docs.set("service:runner", { ...svc, seenAt: Date.now() - 10 * 60_000 } as never);
+    expect((await call("POST", "/teams/3005/runners/cloud/command", { token: t, body: { action: "stop" } })).status).toBe(202);
+    expect(runpodDeleted).toEqual(["pod-z"]);
+    // Given back, so the team can go.
+    expect((await call("DELETE", "/teams/3005", { token: t })).status).toBe(200);
+  });
+
+  it("is off without its secrets", async () => {
+    delete env.GPU_KEYS_SECRET;
+    const t = await adminOf(3006);
+    expect((await call("GET", "/config")).data.cloud).toBeNull();
+    expect((await call("PATCH", "/teams/3006/gpu-keys", { token: t, body: GOOD })).status).toBe(503);
+    expect((await heartbeat()).status).toBe(503);
+    expect(await sweepCloudRuns(env)).toBe(0);
   });
 });
 

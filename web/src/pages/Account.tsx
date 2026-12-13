@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { AgentKeys, ModeCard } from "../components/parallax";
+import { AgentKeys, CloudGpuKeys, ModeCard } from "../components/parallax";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
 import { serverUrl } from "../lib/couch";
 import {
@@ -12,6 +12,7 @@ import {
   type SyncLogin,
 } from "../lib/session";
 import { formatReportTime, pluralize } from "../lib/stats";
+import type { Cloud } from "../lib/useCloud";
 import { useNow } from "../lib/useNow";
 import type { MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
@@ -49,6 +50,7 @@ export function Account({
   authUrl,
   onSignOut,
   onSaveMode,
+  cloud,
 }: {
   session: Session;
   me: TeamMe;
@@ -58,6 +60,8 @@ export function Account({
   onSignOut: () => void;
   /** Saves who scouts matches into the team settings document. */
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
+  /** Cloud GPUs, when the site offers them. */
+  cloud?: Cloud;
 }) {
   const admin = me.team.role === "admin";
   const now = useNow();
@@ -78,6 +82,9 @@ export function Account({
       <Members session={session} me={me} roster={roster} />
       <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
       <Tablets session={session} me={me} couchUrl={couchUrl} />
+      {cloud?.info && (
+        <CloudGpuKeys session={session} team={me.team.number} admin={admin} info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
+      )}
       <AgentKeys session={session} team={me.team.number} admin={admin} authUrl={authUrl} now={now} />
       <Profile session={session} me={me} />
       {admin && alone && <DeleteTeam session={session} team={me.team.number} />}

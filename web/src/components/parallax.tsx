@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type AgentKeyInfo, type Session } from "../lib/session";
+import { api, type AgentKeyInfo, type CloudInfo, type GpuKeyName, type GpuKeys, type Session } from "../lib/session";
 import { formatReportTime } from "../lib/stats";
 import { MODES } from "../lib/teamdocs";
 import type { MatchScoutingMode, TeamSettings } from "../lib/types";
-import { Card, DangerButton, Field, PrimaryButton, SecondaryButton, TextAction } from "./ui";
+import { Card, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
 
 /** Where the dashboard serves the agent script (built in from agent/resonance_agent.py). */
 export function agentScriptUrl(): string {
@@ -213,6 +213,154 @@ export function AgentKeys({ session, team, admin, authUrl, now }: { session: Ses
           {keys && keys.length === 0 && !created && <div className="t-body-sm c-muted">No agent keys yet.</div>}
           {error && <div className="t-body-sm c-warning">{error}</div>}
         </div>
+      )}
+    </Card>
+  );
+}
+
+const GPU_KEY_FIELDS: { name: GpuKeyName; label: string; hint: string; optional?: boolean }[] = [
+  { name: "runpod", label: "RunPod API key", hint: "runpod.io → Settings → API Keys. Give it read and write access. RunPod bills this account for the GPUs." },
+  {
+    name: "hf",
+    label: "Hugging Face token",
+    hint: "huggingface.co → Settings → Access Tokens (read). Request access to facebook/sam3 with the same account first; Parallax's tracker needs it.",
+  },
+  { name: "tba", label: "The Blue Alliance key", hint: "thebluealliance.com/account → Read API Keys. Used to follow the event and find match videos." },
+  {
+    name: "jev",
+    label: "Jev token",
+    hint: "Optional. Without it, Parallax reads robot numbers with its own model on the GPU, which takes a few more minutes to set up.",
+    optional: true,
+  },
+];
+
+/**
+ * Cloud GPUs on the hosted site: an admin saves the team's own RunPod, Hugging
+ * Face and The Blue Alliance keys. The server checks each one, stores it
+ * encrypted and never shows it again; the shared runner uses them only while
+ * the team has a run going.
+ */
+export function CloudGpuKeys({
+  session,
+  team,
+  admin,
+  info,
+  keys,
+  onSaved,
+}: {
+  session: Session;
+  team: number;
+  admin: boolean;
+  info: CloudInfo;
+  keys: GpuKeys | null;
+  onSaved: (k: GpuKeys) => void;
+}) {
+  const [values, setValues] = useState<Record<GpuKeyName, string>>({ runpod: "", hf: "", tba: "", jev: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const entered = GPU_KEY_FIELDS.filter((f) => values[f.name].trim());
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !entered.length) return;
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const patch = Object.fromEntries(entered.map((f) => [f.name, values[f.name].trim()]));
+      onSaved(await api.saveGpuKeys(session, team, patch));
+      setValues({ runpod: "", hf: "", tba: "", jev: "" });
+      setSaved(true);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(name: GpuKeyName | "all") {
+    const what = name === "all" ? "all of the team's cloud GPU keys" : `the ${GPU_KEY_FIELDS.find((f) => f.name === name)!.label}`;
+    if (!window.confirm(`Remove ${what}? Cloud GPUs can't be started without the RunPod, Hugging Face and The Blue Alliance keys.`)) return;
+    setError(null);
+    try {
+      const names = name === "all" ? GPU_KEY_FIELDS.map((f) => f.name) : [name];
+      onSaved(await api.saveGpuKeys(session, team, Object.fromEntries(names.map((n) => [n, null]))));
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  const status = keys?.ready
+    ? { text: "Ready", color: "var(--success)" }
+    : keys
+      ? { text: "Needs keys", color: "var(--warning)" }
+      : { text: info.online ? "Runner online" : "Runner offline", color: info.online ? "var(--success)" : "var(--muted)" };
+
+  return (
+    <Card
+      title="Cloud GPUs"
+      subtitle={
+        <>
+          Start Parallax for an event from the GPU page. The GPUs are rented on your team's own RunPod account, so RunPod bills you directly, and they're
+          given back when the event's done, when someone presses Stop, or if anything goes quiet.
+        </>
+      }
+      action={<StatusPill text={status.text} color={status.color} />}
+    >
+      {!admin ? (
+        <div className="card-body t-body-sm c-muted">A team admin can set up cloud GPUs here.</div>
+      ) : (
+        <form className="card-body stack" style={{ gap: 14 }} onSubmit={save} aria-label="Cloud GPU keys">
+          {!info.online && <div className="t-body-sm c-muted">The cloud runner is offline right now. You can still save keys.</div>}
+          {GPU_KEY_FIELDS.map((f) => {
+            const k = keys?.keys[f.name];
+            return (
+              <div key={f.name} className="stack" style={{ gap: 4 }}>
+                <Field
+                  label={`${f.label}${f.optional ? " (optional)" : ""}${k?.set ? ` · saved, ends in ${k.last4}` : ""}`}
+                  type="password"
+                  autoComplete="off"
+                  value={values[f.name]}
+                  onChange={(v) => setValues((cur) => ({ ...cur, [f.name]: v }))}
+                  placeholder={k?.set ? "Paste a new one to replace it" : "Paste it here"}
+                  hint={f.hint}
+                />
+                {k?.set && (
+                  <div className="t-body-sm c-muted">
+                    {k.detail ? `${k.detail} · ` : ""}checked {new Date(k.checkedAt).toLocaleDateString()}{" "}
+                    <TextAction onClick={() => void remove(f.name)}>Remove</TextAction>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {error && (
+            <div className="t-body-sm c-warning" role="alert">
+              {error}
+            </div>
+          )}
+          {saved && !error && (
+            <div className="t-body-sm c-muted" role="status">
+              Saved. {keys?.ready ? "Start a run from the GPU page." : ""}
+            </div>
+          )}
+          <div className="toolbar">
+            <PrimaryButton type="submit" disabled={busy || !entered.length}>
+              {busy ? "Checking…" : "Check and save"}
+            </PrimaryButton>
+            {keys?.ready && <TextAction href="#/gpu">GPU page →</TextAction>}
+            {keys && Object.values(keys.keys).some((k) => k.set) && (
+              <DangerButton small onClick={() => void remove("all")}>
+                Remove all
+              </DangerButton>
+            )}
+          </div>
+          <div className="t-body-sm c-muted">
+            Keys are checked with each service, stored encrypted, and never shown again. The Hugging Face and The Blue Alliance keys are copied onto your
+            team's GPUs (which only your RunPod account can reach); the RunPod key never leaves Resonance's runner.
+          </div>
+        </form>
       )}
     </Card>
   );

@@ -16,6 +16,14 @@ export interface Env {
   GOOGLE_CLIENT_SECRET?: string;
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;
+  /**
+   * Cloud GPUs (cloud.ts). Base64, 32 bytes: the AES-GCM key teams' GPU keys
+   * (RunPod, Hugging Face, The Blue Alliance) are stored under. Not shared
+   * with CouchDB, so the database alone can't read them.
+   */
+  GPU_KEYS_SECRET?: string;
+  /** Bearer token of the cloud runner service (agent/parallax_runner.py --service). */
+  RUNNER_SERVICE_TOKEN?: string;
 }
 
 export const appDb = (env: Env) => env.APP_DB || "resonance_auth";

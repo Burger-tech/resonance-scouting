@@ -1,7 +1,7 @@
 import { origins, type Env } from "./env";
 import { body, HttpError, json, str } from "./http";
 import { secretBytes, signJwt, verifyJwt } from "./jwt";
-import { authorizeUrl, configuredProviders, fetchProfile, provider, signState, verifyState } from "./oauth";
+import { authorizeUrl, fetchProfile, provider, signState, verifyState } from "./oauth";
 import { normalizeEmail, Store, teamCouchRole, teamDb, type AgentKey, type Role, type User } from "./store";
 import { randomToken } from "./jwt";
 
@@ -46,7 +46,7 @@ function checkPassword(p: unknown): string {
   return p;
 }
 
-async function requireUser(ctx: Ctx): Promise<User> {
+export async function requireUser(ctx: Ctx): Promise<User> {
   const header = ctx.req.headers.get("Authorization") ?? "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   const claims = token ? await verifyJwt(ctx.secret, token) : null;
@@ -60,7 +60,7 @@ function requireMember(user: User, n: number): void {
   if (user.team !== n) throw new HttpError(403, `You're not on team ${n}.`, "forbidden");
 }
 
-function requireAdmin(user: User, n: number): void {
+export function requireAdmin(user: User, n: number): void {
   requireMember(user, n);
   if (user.teamRole !== "admin") throw new HttpError(403, "Only team admins can do that.", "forbidden");
 }
@@ -121,9 +121,6 @@ const publicMember = (u: User) => ({
 const nowIso = () => new Date().toISOString();
 
 // Accounts --------------------------------------------------------------------
-
-export const config: Handler = async (ctx) =>
-  json({ providers: configuredProviders(ctx.env), email: true });
 
 export const signup: Handler = async (ctx) => {
   const b = await body<{ email?: unknown; password?: unknown; name?: unknown }>(ctx.req);
@@ -379,6 +376,9 @@ export const deleteTeam: Handler = async (ctx) => {
   if (members.some((m) => m.uid !== user.uid)) {
     throw new HttpError(409, "Remove the other members before deleting the team.", "team_not_empty");
   }
+  if (await ctx.store.cloudRunActive(n)) {
+    throw new HttpError(409, "Stop the team's cloud GPUs on the GPU page before deleting the team.", "busy");
+  }
   await ctx.store.deleteTeam(n);
   const next = await ctx.store.updateUser(user.uid, (u) => ({ ...u, team: null, teamRole: null, joinedAt: null }));
   return json(await tokenResponse(ctx, next ?? user));
@@ -508,7 +508,7 @@ const publicAgent = (a: AgentKey) => ({ id: a.id, name: a.name, createdAt: a.cre
  * run would block every write, tablets included, so a member token test-writes
  * afterwards; if that fails the guard comes out again and keys aren't issued.
  */
-async function ensureAgentGuard(ctx: Ctx, n: number): Promise<void> {
+export async function ensureAgentGuard(ctx: Ctx, n: number): Promise<void> {
   const couch = ctx.store.couch;
   const db = teamDb(n);
   const current = await couch.get<{ version?: number }>(db, AGENT_GUARD_ID);
@@ -590,18 +590,10 @@ export const agentToken: Handler = async (ctx) => {
 const EVENT_KEY = /^20\d\d[a-z0-9]{2,16}$/;
 const RUNNER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-/**
- * Start or Stop for a Parallax runner (agent/parallax_runner.py), which rents
- * RunPod GPUs: team admins only. The runner watches `runner-<id>` and applies
- * its own limits (GPU types, how many, how long) on top of these checks.
- */
-export const runnerCommand: Handler = async (ctx) => {
-  const user = await requireUser(ctx);
-  const n = parseTeam(ctx.params.team);
-  requireAdmin(user, n);
-  const runner = String(ctx.params.runner ?? "");
-  if (!RUNNER_ID.test(runner)) throw new HttpError(400, "That isn't a runner name.", "bad_request");
-  const b = await body<{ action?: unknown; event?: unknown; gpu?: unknown; count?: unknown; hours?: unknown }>(ctx.req);
+export type RunnerCommandBody = { action?: unknown; event?: unknown; gpu?: unknown; count?: unknown; hours?: unknown };
+
+/** A Start or Stop from the dashboard, checked, with who sent it and when. */
+export function parseRunnerCommand(b: RunnerCommandBody, user: User): Record<string, unknown> {
   const command: Record<string, unknown> = { id: randomToken(8), requestedBy: user.name, requestedAt: Date.now() };
   if (b.action === "stop") {
     command.action = "stop";
@@ -617,6 +609,21 @@ export const runnerCommand: Handler = async (ctx) => {
   } else {
     throw new HttpError(400, "The action is start or stop.", "bad_request");
   }
+  return command;
+}
+
+/**
+ * Start or Stop for a Parallax runner (agent/parallax_runner.py), which rents
+ * RunPod GPUs: team admins only. The runner watches `runner-<id>` and applies
+ * its own limits (GPU types, how many, how long) on top of these checks.
+ */
+export const runnerCommand: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  const runner = String(ctx.params.runner ?? "");
+  if (!RUNNER_ID.test(runner)) throw new HttpError(400, "That isn't a runner name.", "bad_request");
+  const command = parseRunnerCommand(await body<RunnerCommandBody>(ctx.req), user);
   const couch = ctx.store.couch;
   const db = teamDb(n);
   const status = await couch.get<{ runner?: unknown }>(db, `gpu-${runner}`);
