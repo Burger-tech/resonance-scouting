@@ -172,9 +172,10 @@ jobs:
       - name: Smoke test
         if: steps.secrets.outputs.ready == 'true'
         run: |
-          for i in $(seq 1 30); do
+          # A brand-new custom domain can take several minutes to get its certificate.
+          for i in $(seq 1 60); do
             if curl -fsS https://auth.chatfieldrobotics.org/config; then echo; exit 0; fi
-            sleep 5
+            sleep 10
           done
           echo "::error::auth.chatfieldrobotics.org didn't answer after deploy"
           exit 1
