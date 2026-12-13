@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { RatingChart } from "../components/charts";
 import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
-import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, Skeleton, StatusPill, Tiles } from "../components/ui";
+import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, SecondaryButton, Skeleton, StatusPill, Tiles } from "../components/ui";
 import { href, navigate } from "../lib/router";
 import {
   formatAverage,
@@ -199,6 +199,9 @@ function TeamDetail({ feed, teams, team, now }: { feed: ReportFeed; teams: TeamR
         trailing={
           <>
             <StatusPill text={`Rank ${t.rank} of ${teams.length}`} color="var(--accent)" />
+            <SecondaryButton small href={href({ name: "scout", team: t.robotNumber })}>
+              <Icon name="scout" size={14} /> Scout
+            </SecondaryButton>
             <button
               type="button"
               className="icon-btn"

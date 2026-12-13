@@ -2,14 +2,18 @@ import type { ReactNode } from "react";
 import { href, type Route } from "../lib/router";
 import { formatReportTime } from "../lib/stats";
 import type { FeedStatus } from "../lib/useReports";
-import { Icon, ResonanceMark, type IconName } from "./icons";
+import { BrandLogo, Icon, type IconName } from "./icons";
 
 const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
   { name: "overview", label: "Overview", icon: "home" },
+  { name: "scout", label: "Scout", icon: "scout" },
   { name: "teams", label: "Teams", icon: "star" },
   { name: "matches", label: "Matches", icon: "list" },
   { name: "pit", label: "Pit", icon: "info" },
 ];
+
+/** Phone tab bar order: Scout sits in the middle, under the thumb. */
+const bottomItems = ["overview", "teams", "scout", "matches", "pit"].map((n) => navItems.find((i) => i.name === n)!);
 
 export const statusLook: Record<FeedStatus, { text: string; color: string; pulse?: boolean }> = {
   live: { text: "Live", color: "var(--success)", pulse: true },
@@ -23,15 +27,13 @@ export const statusLook: Record<FeedStatus, { text: string; color: string; pulse
 function Brand({ team }: { team?: string }) {
   return (
     <a className="brand" href="#/overview" aria-label="Resonance Scouting home">
-      <span className="brand-badge">
-        <ResonanceMark />
-      </span>
+      <BrandLogo />
       <span style={{ minWidth: 0 }}>
         <span className="brand-name" style={{ display: "block" }}>
           RESONANCE
         </span>
         <span className="brand-sub ellipsis" style={{ display: "block" }}>
-          {team ? `FRC ${team} · SCOUTING` : "SCOUTING DASHBOARD"}
+          {team ? `SCOUTING · FRC ${team}` : "SCOUTING"}
         </span>
       </span>
     </a>
@@ -89,7 +91,7 @@ export function Shell({
         <Brand team={team} />
         <button type="button" className="search-trigger" onClick={onSearch}>
           <Icon name="search" />
-          <span>Search teams, matches</span>
+          <span>Search</span>
           <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
         <nav className="nav">
@@ -136,11 +138,21 @@ export function Shell({
               {!!settingsBadge && <span className="badge-dot" />}
             </a>
           </div>
-          <nav className="mobile-tabs" aria-label="Main">
-            <NavLinks route={route} />
-          </nav>
         </header>
         {children}
+        <nav className="bottom-nav" aria-label="Main">
+          {bottomItems.map((n) => {
+            const active = route.name === n.name;
+            return (
+              <a key={n.name} className={`${active ? "active" : ""} ${n.name === "scout" ? "scout-tab" : ""}`} href={href({ name: n.name } as Route)} aria-current={active ? "page" : undefined}>
+                <span className="tab-icon">
+                  <Icon name={n.icon} size={20} />
+                </span>
+                <span>{n.label}</span>
+              </a>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

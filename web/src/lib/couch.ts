@@ -129,6 +129,15 @@ export function getChanges(
   });
 }
 
+/** Creates a document. CouchDB answers 409 when the id already exists. */
+export const putDoc = (conn: Connection, doc: { _id: string }) =>
+  couchFetch<{ ok: boolean; id: string; rev: string }>(`${dbUrl(conn)}/${encodeURIComponent(doc._id)}`, {
+    method: "PUT",
+    body: JSON.stringify(doc),
+    creds: conn,
+    notFound: missingDb(conn.db),
+  });
+
 const str = (v: unknown, fallback: string) =>
   v === undefined || v === null ? fallback : String(v).trim() || fallback;
 

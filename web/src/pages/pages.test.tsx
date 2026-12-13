@@ -15,6 +15,8 @@ import { Matches } from "./Matches";
 import { Onboarding } from "./Onboarding";
 import { Overview } from "./Overview";
 import { Pit } from "./Pit";
+import { Scout } from "./Scout";
+import type { Outbox } from "../lib/useOutbox";
 import { Settings } from "./Settings";
 import { Teams } from "./Teams";
 
@@ -54,6 +56,24 @@ describe("pages render", () => {
     expect(render(<Matches feed={live} fresh={none} now={NOW} />)).toContain("M14");
     expect(render(<Matches feed={live} match="3" fresh={none} now={NOW} />)).toContain("Match 3");
     expect(render(<Matches feed={live} match="999" fresh={none} now={NOW} />)).toContain("No reports for this match");
+  });
+
+  it("scout: form, match coverage, blocked and queued states", () => {
+    const idle: Outbox = { pending: [], sending: false, error: null, submit: async () => "saved", retry: () => {} };
+    const props = { feed: live, outbox: idle, destination: "team 9068's database", scoutingTeam: "9068", now: NOW };
+    const r = reports[0]!;
+    const html = render(<Scout {...props} canSave prefill={{ match: r.matchNumber, team: r.robotNumber }} />);
+    for (const s of ["Scout a match", "Autonomous", "Teleop scoring", "Robot status", "Save report", `Match ${r.matchNumber}`, "second opinion"]) {
+      expect(html).toContain(s);
+    }
+    expect(html).toContain("Ready");
+    const blocked = render(<Scout {...props} canSave={false} blocked={<span>Connect first</span>} prefill={{}} />);
+    expect(blocked).toContain("Connect first");
+    expect(blocked).toContain(`disabled="" type="submit"`);
+    const doc = { _id: "m-1-1-1-aa", type: "match" as const, source: "web" as const, matchNumber: "1", scouterName: "", scoutingTeam: "9068", robotNumber: "1", autoPerformance: "3", pointScoring: "3", special: "x", text: "", timestamp: NOW };
+    const queued = render(<Scout {...props} canSave outbox={{ ...idle, pending: [doc], error: "Can't reach the database right now." }} prefill={{}} />);
+    expect(queued).toContain("1 waiting to upload");
+    expect(queued).toContain("Retry now");
   });
 
   it("pit and local settings", () => {
@@ -101,7 +121,8 @@ describe("pages render", () => {
         <p>body</p>
       </Shell>,
     );
-    expect(shell).toContain("FRC 9068 · SCOUTING");
+    expect(shell).toContain("SCOUTING · FRC 9068");
+    expect(shell).toContain('href="#/scout"');
     expect(shell).toContain('aria-current="page"');
     const chart = render(<RatingChart title="t" points={[{ key: "a", label: "M1", auto: 3, teleop: 4 }, { key: "b", label: "M2", auto: null, teleop: 2 }]} />);
     expect(chart).toContain("<svg");

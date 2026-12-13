@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
- * #/pit, #/settings, #/login, #/signup, #/auth/callback?code=… (where the
+ * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/settings, #/login, #/signup, #/auth/callback?code=… (where the
  * auth service sends people back after Google/GitHub sign-in). Hash routing
  * keeps the build servable from any static host with no rewrite rules.
  */
@@ -10,6 +10,7 @@ export type Route =
   | { name: "overview" }
   | { name: "teams"; team?: string }
   | { name: "matches"; match?: string }
+  | { name: "scout"; match?: string; team?: string }
   | { name: "pit" }
   | { name: "settings" }
   | { name: "login" }
@@ -28,6 +29,10 @@ export function parseHash(hash: string): Route {
       return { name: "teams", team: param || undefined };
     case "matches":
       return { name: "matches", match: param || undefined };
+    case "scout": {
+      const q = new URLSearchParams(query);
+      return { name: "scout", match: q.get("match") || undefined, team: q.get("team") || undefined };
+    }
     case "pit":
     case "settings":
     case "login":
@@ -44,6 +49,13 @@ export function href(route: Route): string {
       return route.team ? `#/teams/${encodeURIComponent(route.team)}` : "#/teams";
     case "matches":
       return route.match ? `#/matches/${encodeURIComponent(route.match)}` : "#/matches";
+    case "scout": {
+      const q = new URLSearchParams();
+      if (route.match) q.set("match", route.match);
+      if (route.team) q.set("team", route.team);
+      const s = q.toString();
+      return s ? `#/scout?${s}` : "#/scout";
+    }
     case "callback":
       return "#/auth/callback";
     default:

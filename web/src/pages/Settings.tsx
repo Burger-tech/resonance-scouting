@@ -141,7 +141,7 @@ export function Settings({
       <Card>
         <SectionHeading
           title="Server setup"
-          subtitle="CouchDB must allow this page's origin (CORS) before the browser can read from it."
+          subtitle="CouchDB must allow this page's origin (CORS) before the browser can read reports or save new ones."
         />
         <div className="code-box" style={{ marginTop: 12 }}>
           <pre>{`# local.ini on the stands server
@@ -151,7 +151,7 @@ enable_cors = true
 [cors]
 origins = ${origin || "http://localhost:5173"}
 credentials = true
-methods = GET, HEAD, OPTIONS
+methods = GET, HEAD, OPTIONS, PUT
 headers = accept, authorization, content-type`}</pre>
         </div>
         <div className="t-body-sm c-muted" style={{ marginTop: 10 }}>

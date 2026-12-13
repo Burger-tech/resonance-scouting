@@ -1,8 +1,10 @@
 # Resonance Scouting — web dashboard
 
-A read-only dashboard for the stands. It pulls the match reports the tablets
-sync into CouchDB and shows them with the same look as the Android app:
-Overview, Matches, Teams (rankings + per-team detail), Pit (planned), Settings.
+The stands dashboard. It pulls the match reports the tablets sync into
+CouchDB and shows them in Chatfield Robotics' colors: Overview, Scout, Teams
+(rankings + per-team detail), Matches, Pit (planned), Settings. The Scout page
+lets anyone on the team report a match from a laptop or phone, into the same
+database as the tablets.
 
 The list updates live: after the first load it follows CouchDB's `_changes`
 feed with long-polling, so a tablet sync shows up within a second or two.
@@ -16,11 +18,18 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   flags) with filters. A team page has a ratings-by-match chart (hover or
   arrow keys), match history, scout notes and issue counts; `[` / `]` step
   through the rankings.
+- **Scout**: report a match from the browser. Big match/team fields (known
+  teams are suggested), 1–5 auto and teleop ratings, robot status, notes.
+  `Ctrl Enter` / `⌘ Enter` saves; the form keeps the match number for the next
+  robot. The side panel shows who has already scouted that match. Reports that
+  can't upload (offline, signed out) wait in this browser and retry every 20
+  seconds and when the connection returns. "Scout" buttons on team and match
+  pages open it prefilled.
 - **Matches**: every scouted match; click a row to expand its reports.
 - **Search**: `Ctrl K` / `⌘K` or `/` jumps to any team, match or page.
 
-The look follows the tablet app (palette, type, cards); the layout is built for
-a laptop or projector in the stands and collapses to a top bar on phones.
+The layout is built for a laptop or projector in the stands; on phones it
+switches to a bottom tab bar with Scout in the middle.
 
 ## Run it
 
@@ -98,7 +107,7 @@ enable_cors = true
 [cors]
 origins = http://<where-the-dashboard-is-served>
 credentials = true
-methods = GET, HEAD, OPTIONS
+methods = GET, HEAD, OPTIONS, PUT
 headers = accept, authorization, content-type
 ```
 
@@ -112,12 +121,15 @@ npm run seed       # creates "scouting" and adds sample reports
 ### Document format
 
 Each match report is one document with the same fields the tablet writes to its
-local JSON files (`MatchData` in `android/.../MatchScoring.kt`):
+local JSON files (`MatchData` in `android/.../MatchScoring.kt`). The tablet and
+the Scout page both write them with ids like
+`m-<match>-<team>-<timestamp>-<random>`, so reports never overwrite each other:
 
 ```json
 {
-  "_id": "12_2026-03-01_10-15_Avery",
+  "_id": "m-12-254-1740824100000-3fa9c1",
   "type": "match",
+  "source": "android",
   "matchNumber": "12",
   "scouterName": "Avery",
   "scoutingTeam": "9068",
@@ -130,7 +142,7 @@ local JSON files (`MatchData` in `android/.../MatchScoring.kt`):
 }
 ```
 
-`type` is optional. Documents with a different `type` (e.g. future `"pit"`
+`type` and `source` (`"android"` or `"web"`) are optional. Documents with a different `type` (e.g. future `"pit"`
 reports), design docs, and documents without `matchNumber`/`robotNumber` are
 ignored. Rankings use the tablet's composite: `(avg auto × 0.75 + avg teleop) ÷ 2`.
 

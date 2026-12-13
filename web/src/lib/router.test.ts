@@ -9,6 +9,8 @@ describe("router", () => {
       { name: "teams", team: "9068" },
       { name: "matches" },
       { name: "matches", match: "12" },
+      { name: "scout" },
+      { name: "scout", match: "12", team: "9068" },
       { name: "pit" },
       { name: "settings" },
     ];
@@ -23,6 +25,11 @@ describe("router", () => {
       code: undefined,
       error: "Sign-in was cancelled.",
     });
+  });
+
+  it("reads scout prefills", () => {
+    expect(parseHash("#/scout?team=254")).toEqual({ name: "scout", match: undefined, team: "254" });
+    expect(href({ name: "scout", match: "Q 3" })).toBe("#/scout?match=Q+3");
   });
 
   it("falls back to overview", () => {

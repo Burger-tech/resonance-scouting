@@ -13,6 +13,10 @@ const paths = {
   expand: "M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z",
   close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
   flag: "M12.36 6l.4 2H18v6h-3.36l-.4-2H7V6h5.36M14 4H5v17h2v-7h5.6l.4 2h7V6h-5.6L14 4z",
+  check: "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z",
+  cloudOff:
+    "M24 15c0-2.64-2.05-4.78-4.65-4.96C18.67 6.59 15.64 4 12 4c-1.33 0-2.57.36-3.65.97l1.49 1.49C10.51 6.17 11.23 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3 0 .99-.48 1.85-1.21 2.4l1.41 1.41c1.09-.92 1.8-2.27 1.8-3.81zM4.41 3.86L3 5.27l2.77 2.77h-.42C2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h11.73l2 2 1.41-1.41L4.41 3.86zM6 18c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73l8 8H6z",
+  scout: "M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13l.71-.71c.39-.39 1.02-.39 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71l-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z",
   logout:
     "M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z",
 } as const;
@@ -46,17 +50,7 @@ export function ProviderLogo({ provider, size = 18 }: { provider: "google" | "gi
   );
 }
 
-/** The Resonance "R" mark, converted from res/drawable/resonance_mark.xml. */
-export function ResonanceMark({ size = 34 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 108 108" aria-hidden="true">
-      <g transform="translate(-1.36 -3.68) scale(1.03)" fill="none" strokeLinecap="round">
-        <path d="M42 82V30" stroke="#C7D0DA" strokeWidth="13" />
-        <path d="M42 30H58A16 16 0 0 1 58 62H42" stroke="#C7D0DA" strokeWidth="13" strokeLinejoin="round" />
-        <path d="M54 62L77 82" stroke="#C7D0DA" strokeWidth="13" />
-        <path d="M35 42A28 28 0 0 1 35 66" stroke="#619EC0" strokeWidth="6.5" />
-        <path d="M26 34A39 39 0 0 1 26 74" stroke="#619EC0" strokeOpacity="0.7" strokeWidth="5" />
-      </g>
-    </svg>
-  );
+/** The scouting mark: the team logo on Chatfield red with viewfinder corners (public/favicon.svg). */
+export function BrandLogo({ size = 40 }: { size?: number }) {
+  return <img className="brand-logo" src="./favicon.svg" width={size} height={size} alt="" />;
 }

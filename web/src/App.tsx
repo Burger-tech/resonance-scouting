@@ -4,6 +4,7 @@ import { Icon } from "./components/icons";
 import { AuthShell, Shell } from "./components/Shell";
 import { Card, PageHeading, PrimaryButton, SecondaryButton, Skeleton } from "./components/ui";
 import type { AppConfig } from "./lib/config";
+import { CouchError, putDoc } from "./lib/couch";
 import { navigate, useRoute } from "./lib/router";
 import { loadSettings, saveSettings, type DashboardSettings } from "./lib/settings";
 import { api, type Session, type SessionResponse } from "./lib/session";
@@ -11,6 +12,7 @@ import { pluralize, summarizeMatches, teamRows } from "./lib/stats";
 import { useHostedAuth } from "./lib/useAuth";
 import { useFresh } from "./lib/useFresh";
 import { useNow } from "./lib/useNow";
+import { useOutbox, type WriteTarget } from "./lib/useOutbox";
 import { useReports, type FeedSource } from "./lib/useReports";
 import { Account } from "./pages/Account";
 import { AuthCallback, Login, SignUp } from "./pages/Auth";
@@ -18,6 +20,7 @@ import { Matches } from "./pages/Matches";
 import { Onboarding } from "./pages/Onboarding";
 import { Overview } from "./pages/Overview";
 import { Pit } from "./pages/Pit";
+import { Scout } from "./pages/Scout";
 import { Settings } from "./pages/Settings";
 import { Teams } from "./pages/Teams";
 
@@ -47,6 +50,36 @@ export function App({ config }: { config: AppConfig }) {
         : { kind: "none" }
       : { kind: "couch", url: settings.url, db: settings.db, username: settings.username, password: settings.password };
   const feed = useReports(source);
+
+  // Reports scouted on the dashboard go to the same database the feed reads.
+  const writeUrl = source.kind === "couch" ? source.url.trim() : "";
+  const writeDb = source.kind === "couch" ? source.db.trim() : "";
+  const writeUser = source.kind === "couch" ? source.username : "";
+  const writePass = source.kind === "couch" ? source.password : "";
+  const writeToken = source.kind === "couch" ? source.getToken : undefined;
+  const writeTarget = useMemo<WriteTarget | null>(() => {
+    if (!writeUrl || !writeDb) return null;
+    const conn = { url: writeUrl, db: writeDb, username: writeUser, password: writePass };
+    const attempt = async (doc: { _id: string }, force: boolean) =>
+      putDoc({ ...conn, token: writeToken ? await writeToken(force) : undefined }, doc);
+    return {
+      key: `${writeUrl}|${writeDb}`,
+      put: async (doc) => {
+        try {
+          try {
+            await attempt(doc, false);
+          } catch (err) {
+            // An expired access token: refresh once and retry.
+            if (writeToken && (err as CouchError).status === 401) await attempt(doc, true);
+            else throw err;
+          }
+        } catch (err) {
+          throw writeError(err as CouchError, hosted);
+        }
+      },
+    };
+  }, [writeUrl, writeDb, writeUser, writePass, writeToken, hosted]);
+  const outbox = useOutbox(demo ? null : writeTarget);
   const requests = useJoinRequestCount(session, signedIn && me.team?.role === "admin" ? me.team.number : null);
   const sourceKey = source.kind === "couch" ? `${source.url}|${source.db}|${source.username}` : source.kind;
   const { fresh, unseen, clearUnseen } = useFresh(feed.reports, sourceKey, feed.loaded && feed.status !== "connecting");
@@ -186,6 +219,33 @@ export function App({ config }: { config: AppConfig }) {
         )}
         {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} />}
         {route.name === "matches" && <Matches feed={feed} match={route.match} fresh={fresh} now={now} />}
+        {route.name === "scout" && (
+          <Scout
+            feed={feed}
+            outbox={outbox}
+            canSave={!demo && !!writeTarget}
+            blocked={
+              demo ? (
+                <>
+                  <div className="t-title">Demo data is on, so reports aren't saved</div>
+                  <div className="t-body-sm c-muted">
+                    {hosted ? "Sign in and join your team to save reports." : "Turn off demo data and connect the stands database in Settings."}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="t-title">Connect a database to save reports</div>
+                  <div className="t-body-sm c-muted">Set the stands database in Settings first.</div>
+                </>
+              )
+            }
+            destination={hosted && signedIn && me.team ? `team ${me.team.number}'s database` : `the "${writeDb}" database`}
+            scoutingTeam={team ?? ""}
+            accountName={signedIn ? me.user.name : undefined}
+            prefill={{ match: route.match, team: route.team }}
+            now={now}
+          />
+        )}
         {route.name === "pit" && <Pit />}
         {route.name === "settings" &&
           (hosted ? (
@@ -232,6 +292,18 @@ export function App({ config }: { config: AppConfig }) {
   );
 }
 
+/** Turns a failed report upload into something a scout can act on. Keeps the status (409 = already saved). */
+function writeError(err: CouchError, hosted: boolean): CouchError {
+  let message = err.message || "Upload failed.";
+  if (err.status === undefined) message = "Can't reach the database right now.";
+  else if (err.status === 401) message = hosted ? "Your sign-in expired. Sign out and back in." : "CouchDB rejected the username or password in Settings.";
+  else if (err.status === 403)
+    message = hosted
+      ? "Your account can't add reports to this team's database yet."
+      : "The server refused the report. On a self-hosted install, re-run the installer to update it (older versions were read-only).";
+  return new CouchError(message, err.status);
+}
+
 function bannerFor(o: {
   route: string;
   hosted: boolean;
@@ -247,6 +319,7 @@ function bannerFor(o: {
   signOut: () => void;
 }): { title: string; body: ReactNode; action: ReactNode } | null {
   if (o.route === "settings") return null;
+  if (o.route === "scout" && o.status !== "error" && o.status !== "unconfigured") return null;
   if (o.hosted && o.demo && !o.signedIn) {
     return {
       title: "You're exploring demo data",

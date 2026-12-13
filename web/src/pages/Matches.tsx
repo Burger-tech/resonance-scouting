@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
-import { Card, Chip, EmptyStateCard, Filter, PageHeading, Skeleton, TextAction, Tiles } from "../components/ui";
+import { Card, Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction, Tiles } from "../components/ui";
 import { href } from "../lib/router";
 import { formatAverage, formatReportTime, pluralize, summarizeMatches } from "../lib/stats";
 import type { MatchSummary } from "../lib/types";
@@ -157,10 +157,15 @@ function MatchDetail({
       <span>M{match}</span>
     </>
   );
+  const scoutButton = (
+    <PrimaryButton href={href({ name: "scout", match })}>
+      <Icon name="scout" size={16} /> Scout this match
+    </PrimaryButton>
+  );
   if (!summary) {
     return (
       <div className="page">
-        <PageHeading title={`Match ${match}`} crumbs={crumbs} />
+        <PageHeading title={`Match ${match}`} crumbs={crumbs} trailing={scoutButton} />
         {loaded ? (
           <EmptyStateCard title="No reports for this match" body="No tablet has synced a report for this match yet." />
         ) : (
@@ -175,6 +180,7 @@ function MatchDetail({
         title={`Match ${match}`}
         crumbs={crumbs}
         subtitle={`${pluralize(summary.reports.length, "report")} from ${summary.scouts.join(", ")} · updated ${formatReportTime(summary.latest, now)}`}
+        trailing={scoutButton}
       />
       <Tiles
         items={[
