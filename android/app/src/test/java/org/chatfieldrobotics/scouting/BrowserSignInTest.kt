@@ -68,6 +68,19 @@ class BrowserSignInTest {
         }
     }
 
+    @Test fun claimSaysWhyTheBrowserSignInFailed() = runBlocking {
+        // The browser may never hand back to the app, so a failed sign-in reaches it through the claim.
+        claim = 400 to """{"error":"sign_in_failed","message":"Sign-in was cancelled."}"""
+        try {
+            auth.claim("v".repeat(43))
+            fail("expected an error")
+        } catch (e: HttpException) {
+            assertEquals(400, e.status)
+            assertEquals("sign_in_failed", e.code)
+            assertEquals("Sign-in was cancelled.", e.message)
+        }
+    }
+
     @Test fun aSignInInProgressSurvivesARestart() {
         assertFalse(OAuthReturn.inProgress(context))
         OAuthReturn.saveVerifier(context, "the-verifier")

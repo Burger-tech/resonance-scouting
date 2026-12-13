@@ -79,9 +79,14 @@ teams, join requests and sessions all live in CouchDB.
   and `POST /oauth/exchange` only accepts that code together with the matching
   `verifier`, so another app that catches the redirect can't use it. A wrong
   verifier burns the code. Some browsers won't open the app from that page, so
-  the app can also collect the sign-in with `POST /oauth/claim {verifier}` when
-  the person switches back to it (within 10 minutes, once; it spends the link
-  code too).
+  the app also collects the sign-in with `POST /oauth/claim {verifier}`: every
+  few seconds while the browser is open, and when the person switches back
+  (within 10 minutes, once; it spends the link code too). If the browser part
+  fails (cancelled, provider error), the claim answers 400 `sign_in_failed`
+  with the reason instead of `pending`, so the app doesn't wait forever. App
+  sign-ins skip the state cookie check: the PKCE verifier, which never leaves
+  the app, already ties the result to the device that started it, and the
+  browser an app opens doesn't always keep the cookie.
 
 ## API
 
@@ -94,7 +99,7 @@ teams, join requests and sessions all live in CouchDB.
 | `POST /logout` `{refreshToken}` | Ends the session |
 | `GET /oauth/:provider/start?return=<dashboard URL>` | Starts Google/GitHub sign-in (the app adds `&challenge=<PKCE S256>`) |
 | `POST /oauth/exchange` `{code, verifier?}` | One-time code → session (`verifier` required for app sign-ins) |
-| `POST /oauth/claim` `{verifier}` | App sign-in → session without the link back (404 `pending` until the browser part is done) |
+| `POST /oauth/claim` `{verifier}` | App sign-in → session without the link back (404 `pending` until the browser part is done; 400 `sign_in_failed` with the reason if it failed) |
 | `GET /me`, `PATCH /me` `{name}`, `POST /me/password` | Profile |
 | `GET /teams/:n` | Public: is this team registered, and its name |
 | `POST /teams` `{number, name}` | Register a team, become its admin |

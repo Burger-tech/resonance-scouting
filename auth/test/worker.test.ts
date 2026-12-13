@@ -831,6 +831,45 @@ describe("oauth", () => {
     expect((await call("POST", "/oauth/claim", { body: { verifier: verifier2 } })).status).toBe(404);
   });
 
+  it("app sign-ins don't need the browser's cookie, and the app hears about failures", async () => {
+    const app = "org.chatfieldrobotics.scouting://auth";
+    const begin = async (verifier: string, provider = "google") => {
+      const s = await worker.fetch(new Request(`${AUTH}/oauth/${provider}/start?return=${encodeURIComponent(app)}&challenge=${await pkceChallenge(verifier)}`), env);
+      return encodeURIComponent(new URL(s.headers.get("Location")!).searchParams.get("state")!);
+    };
+
+    // The browser lost the cookie (or it isn't the one that started): PKCE still ties the result to the app.
+    const verifier = "cookieless-verifier-with-plenty-of-entropy-012345";
+    const cb = await worker.fetch(new Request(`${AUTH}/oauth/google/callback?code=good-code&state=${await begin(verifier)}`), env);
+    expect(await cb.text()).toContain("Signed in. Returning to the Resonance Scouting app");
+    const claimed = await call("POST", "/oauth/claim", { body: { verifier } });
+    expect(claimed.status).toBe(200);
+    expect(claimed.data.me.user.logins).toEqual(["google"]);
+
+    // Cancelled at Google: the page says so, and the app's claim says why instead of waiting.
+    const cancelled = "cancelled-verifier-with-plenty-of-entropy-0123456";
+    const page = await (await worker.fetch(new Request(`${AUTH}/oauth/google/callback?error=access_denied&state=${await begin(cancelled)}`), env)).text();
+    expect(page).toContain("Sign-in didn't work");
+    expect(page).toContain("Sign-in was cancelled.");
+    const why = await call("POST", "/oauth/claim", { body: { verifier: cancelled } });
+    expect(why.status).toBe(400);
+    expect(why.data).toMatchObject({ error: "sign_in_failed", message: "Sign-in was cancelled." });
+    expect((await call("POST", "/oauth/claim", { body: { verifier: cancelled } })).status).toBe(404); // once
+
+    // The provider refused the code.
+    const refused = "refused-verifier-with-plenty-of-entropy-01234567";
+    await worker.fetch(new Request(`${AUTH}/oauth/google/callback?code=bad-code&state=${await begin(refused)}`), env);
+    const failed = await call("POST", "/oauth/claim", { body: { verifier: refused } });
+    expect(failed.status).toBe(400);
+    expect(failed.data.message).toMatch(/Google sign-in failed/);
+
+    // Dashboard sign-ins still need the cookie.
+    const s = await start("google");
+    const state = new URL(s.headers.get("Location")!).searchParams.get("state")!;
+    const web = await worker.fetch(new Request(`${AUTH}/oauth/google/callback?code=good-code&state=${encodeURIComponent(state)}`), env);
+    expect(new URLSearchParams(web.headers.get("Location")!.split("?")[1]).get("error")).toMatch(/different browser/);
+  });
+
   it("only offers configured providers", async () => {
     delete env.GITHUB_CLIENT_SECRET;
     expect((await call("GET", "/config")).data.providers).toEqual(["google"]);

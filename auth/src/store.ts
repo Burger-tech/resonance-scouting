@@ -328,14 +328,24 @@ export class Store {
    * (which never left the app) collects the sign-in it started. Works once,
    * and spends the matching link code.
    */
-  async claimCode(verifier: string): Promise<string | null> {
+  async claimCode(verifier: string): Promise<{ uid: string } | { error: string } | null> {
     const id = `claim:${await pkceChallenge(verifier)}`;
-    const doc = await this.couch.get<Expiring & { code?: string }>(this.db, id);
+    const doc = await this.couch.get<Expiring & { code?: string; error?: string }>(this.db, id);
     if (!doc || doc.type !== "claim") return null;
     const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
     if (!del.ok) return null;
     if (doc.code) await this.couch.remove(this.db, doc.code).catch(() => {});
-    return doc.expiresAt >= Date.now() ? doc.uid : null;
+    if (doc.expiresAt < Date.now()) return null;
+    return doc.error ? { error: doc.error } : doc.uid ? { uid: doc.uid } : null;
+  }
+
+  /**
+   * A browser sign-in the app started went wrong. The app may never get the
+   * link back from the browser, so its claim says why instead of waiting.
+   */
+  async failClaim(challenge: string, error: string): Promise<void> {
+    const claim = { _id: `claim:${challenge}`, type: "claim" as const, uid: "", error, expiresAt: Date.now() + CLAIM_TTL_MS };
+    if (!(await this.couch.create(this.db, claim))) await this.couch.update(this.db, claim._id, () => claim);
   }
 }
 

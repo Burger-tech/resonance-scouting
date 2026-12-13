@@ -22,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,7 +141,8 @@ fun Shell(connection: Connection) {
     val sync by SyncEngine.status.collectAsState()
     val mode by SyncEngine.mode.collectAsState()
     var updateAvailable by remember { mutableStateOf(false) }
-    var changingServer by remember { mutableStateOf(false) }
+    // Reopens on sign-in when Android restarted the app while a browser sign-in from "Change server" was open.
+    var changingServer by rememberSaveable { mutableStateOf(OAuthReturn.inProgress(context)) }
 
     // A quiet daily look for a new release; Settings has the full updater.
     LaunchedEffect(Unit) {

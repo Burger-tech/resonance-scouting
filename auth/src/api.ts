@@ -230,15 +230,20 @@ export const oauthStart: Handler = async (ctx) => {
  * may refuse to open an app from a redirect nobody tapped (GitHub skips its
  * consent screen for returning users), so there's a button as a fallback.
  */
-function appReturnPage(target: string, setCookie: string): Response {
-  const attr = target.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+function appReturnPage(target: string, setCookie: string, error?: string): Response {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  const attr = esc(target);
+  const lead = error ? `Sign-in didn't work: ${esc(error)}` : "Signed in. Returning to the Resonance Scouting app…";
+  const hint = error
+    ? "Go back to the app and try again."
+    : "If the app doesn't open, close this page or switch back to the app yourself. It finishes signing in there.";
   const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Back to Resonance Scouting</title>
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d0e10;color:#f3f4f5;font:16px/1.5 system-ui,sans-serif;text-align:center}
 main{padding:24px}a{display:inline-block;margin-top:16px;padding:14px 22px;border-radius:8px;background:#b5121b;color:#fff;font-weight:600;text-decoration:none}</style>
-</head><body><main><p>Returning to the Resonance Scouting app…</p><a href="${attr}">Open the app</a>
-<p style="color:#9aa0a6;font-size:14px;margin-top:20px">If it doesn't open, switch back to the app yourself. It finishes signing in there.</p></main>
+</head><body><main><p>${lead}</p><a href="${attr}">Open the app</a>
+<p style="color:#9aa0a6;font-size:14px;margin-top:20px">${hint}</p></main>
 <script>location.replace(${JSON.stringify(target).replace(/</g, "\\u003c")});</script></body></html>`;
   return new Response(html, {
     status: 200,
@@ -268,9 +273,11 @@ export const oauthCallback: Handler = async (ctx) => {
     });
   }
   const clearCookie = `${OAUTH_COOKIE}=; Path=/oauth; Max-Age=0; HttpOnly; Secure; SameSite=Lax`;
+  // The Android app, with its PKCE challenge: only the app holding the verifier can use the result.
+  const app = state.r === APP_RETURN && !!state.c;
   const back = (params: Record<string, string>) =>
     state.r === APP_RETURN
-      ? appReturnPage(`${APP_RETURN}?${new URLSearchParams(params)}`, clearCookie)
+      ? appReturnPage(`${APP_RETURN}?${new URLSearchParams(params)}`, clearCookie, params.error)
       : new Response(null, {
           status: 302,
           headers: {
@@ -280,12 +287,20 @@ export const oauthCallback: Handler = async (ctx) => {
           },
         });
 
-  if (ctx.url.searchParams.get("error")) return back({ error: "Sign-in was cancelled." });
-  if (cookie(ctx.req, OAUTH_COOKIE) !== state.n) {
+  // The app may never get the link back from the browser, so its claim carries the error too.
+  const fail = async (error: string) => {
+    if (app) await ctx.store.failClaim(state.c!, error).catch((e) => console.error("oauth failClaim", e));
+    return back({ error });
+  };
+
+  if (ctx.url.searchParams.get("error")) return fail("Sign-in was cancelled.");
+  // The cookie ties a dashboard sign-in to the browser that started it. The app's PKCE verifier does
+  // that job for the app, and the browser an app opens doesn't always keep the cookie.
+  if (!app && cookie(ctx.req, OAUTH_COOKIE) !== state.n) {
     return back({ error: "Sign-in started in a different browser or took too long. Try again." });
   }
   const code = ctx.url.searchParams.get("code");
-  if (!code) return back({ error: "The sign-in provider didn't send a code." });
+  if (!code) return fail("The sign-in provider didn't send a code.");
 
   try {
     const p = provider(state.p, ctx.env);
@@ -295,11 +310,11 @@ export const oauthCallback: Handler = async (ctx) => {
       const user = await ctx.store.createAccount({ name: profile.name, email: profile.email, login: { kind: p, key: profile.id } });
       uid = user?.uid ?? (await ctx.store.findLogin(p, profile.id));
     }
-    if (!uid) return back({ error: "Couldn't create your account. Try again." });
+    if (!uid) return fail("Couldn't create your account. Try again.");
     return back({ code: await ctx.store.createCode(uid, state.c) });
   } catch (e) {
     console.error("oauth callback", e);
-    return back({ error: e instanceof HttpError ? e.message : "Sign-in failed. Try again." });
+    return fail(e instanceof HttpError ? e.message : "Sign-in failed. Try again.");
   }
 };
 
@@ -322,8 +337,9 @@ export const oauthClaim: Handler = async (ctx) => {
   if (typeof b.verifier !== "string" || !/^[A-Za-z0-9._~-]{43,128}$/.test(b.verifier)) {
     throw new HttpError(400, "That isn't a sign-in verifier.", "bad_request");
   }
-  const uid = await ctx.store.claimCode(b.verifier);
-  const user = uid ? await ctx.store.getUser(uid) : null;
+  const claim = await ctx.store.claimCode(b.verifier);
+  if (claim && "error" in claim) throw new HttpError(400, claim.error, "sign_in_failed");
+  const user = claim ? await ctx.store.getUser(claim.uid) : null;
   if (!user) throw new HttpError(404, "Sign-in hasn't finished in the browser yet.", "pending");
   return sessionResponse(ctx, user);
 };

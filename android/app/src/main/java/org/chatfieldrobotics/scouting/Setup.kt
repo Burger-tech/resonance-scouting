@@ -154,6 +154,12 @@ fun SetupFlow(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
     val back: (() -> Unit)? = when (step) {
         Step.Choose -> onCancel
         Step.TabletLogin -> ({ step = Step.CloudSignIn })
+        // Leaving the sign-in step abandons a browser sign-in, so a restart doesn't come back to it.
+        Step.CloudSignIn -> ({
+            OAuthReturn.clear(context)
+            OAuthReturn.pending.value = null
+            step = Step.Choose
+        })
         is Step.Identity -> null
         else -> ({ step = Step.Choose })
     }
@@ -381,7 +387,7 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
      * app, or without a link by collecting it with the verifier. Returns false
      * when the browser hasn't finished yet.
      */
-    suspend fun completeBrowserSignIn(e: Cloud.Endpoints, link: Uri?): Boolean = finishing.withLock {
+    suspend fun completeBrowserSignIn(e: Cloud.Endpoints, link: Uri?, quiet: Boolean = false): Boolean = finishing.withLock {
         val verifier = OAuthReturn.verifier(context) ?: return@withLock true
         val code = link?.getQueryParameter("code")
         if (link != null && code == null) {
@@ -390,16 +396,22 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
             error = link.getQueryParameter("error") ?: "Sign-in didn't finish. Try again."
             return@withLock true
         }
-        busy = true
-        collecting = true
-        error = null
+        // A background check stays quiet until there's something to show.
+        if (!quiet) {
+            busy = true
+            collecting = true
+            error = null
+        }
         try {
             val auth = CloudAuth(e.authUrl)
             val result = if (code != null) auth.exchange(code, verifier) else auth.claim(verifier) ?: return@withLock false
             OAuthReturn.clear(context)
             waiting = false
+            error = null
             finish(result, e)
         } catch (ex: HttpException) {
+            // Offline or a server hiccup during a background check: try again on the next one.
+            if (quiet && (ex.status == null || ex.status >= 500)) return@withLock false
             // Offline: keep the verifier so coming back later still works.
             if (ex.status != null) {
                 OAuthReturn.clear(context)
@@ -407,8 +419,10 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
             }
             error = ex.message
         } finally {
-            busy = false
-            collecting = false
+            if (!quiet) {
+                busy = false
+                collecting = false
+            }
         }
         true
     }
@@ -420,6 +434,19 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
         val e = endpoints ?: return@LaunchedEffect
         OAuthReturn.pending.value = null
         completeBrowserSignIn(e, uri)
+    }
+
+    // While the browser is open, keep checking: the sign-in completes as soon as it's done
+    // there, whether or not the browser hands back to the app, and however the person returns.
+    LaunchedEffect(waiting, endpoints) {
+        val e = endpoints ?: return@LaunchedEffect
+        if (!waiting) return@LaunchedEffect
+        while (OAuthReturn.verifier(context) != null) {
+            delay(2_500)
+            if (OAuthReturn.pending.value != null) continue
+            if (completeBrowserSignIn(e, null, quiet = true)) return@LaunchedEffect
+        }
+        waiting = false // the 10 minutes ran out
     }
 
     // Back by hand (the browser didn't open the app, or Android restarted it):
@@ -441,7 +468,8 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
         waiting = true
         error = null
         val url = CloudAuth(e.authUrl).oauthStartUrl(provider, Pkce.challenge(verifier))
-        openInBrowser(context, url)
+        // In its own task: switching back from recents or the app icon then lands on the app, not on the browser.
+        openInBrowser(context, url, ownTask = true)
     }
 
     fun submit() {
@@ -777,12 +805,13 @@ private fun IdentityStep(connection: Connection, onDone: () -> Unit) {
 }
 
 /** Opens a sign-in page in a Custom Tab (falls back to the browser). */
-fun openInBrowser(context: Context, url: String) {
+fun openInBrowser(context: Context, url: String, ownTask: Boolean = false) {
     val uri = Uri.parse(url)
     try {
         CustomTabsIntent.Builder()
             .setShowTitle(true)
             .build()
+            .apply { if (ownTask) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             .launchUrl(context, uri)
     } catch (e: Exception) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
