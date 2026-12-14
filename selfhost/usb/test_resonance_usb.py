@@ -252,6 +252,16 @@ class SyncTest(unittest.TestCase):
     def status(self) -> dict:
         return self.couch.docs[usb.STATUS_ID]
 
+    def test_dashboard_over_usb_for_browsers(self):
+        # A phone with only a browser (no app): it still gets the database and the dashboard over the cable.
+        sync = usb.UsbSync(self.adb, usb.Couch(self.couch.url, "scouting"), 5984, clock=self.clock, dashboard=(8080, 8080))
+        self.adb.plug("P1", app=False)
+        sync.tick()
+        self.assertEqual(self.adb.reversed, [("P1", 5984, 5984), ("P1", 8080, 8080)])
+        self.assertEqual(self.status()["dashboardPort"], 8080)
+        # Without the option, only the database.
+        self.assertIsNone(usb.UsbSync(self.adb, usb.Couch(self.couch.url, "scouting"), 5984).status(0)["dashboardPort"])
+
     def test_copies_new_reports_and_reports_status(self):
         pit = {"_id": "pit-254-1", "type": "pit", "source": "android", "team": "254"}
         self.adb.plug("S1", {"12_254_a.json": match_file("254", id="m-12-254-99-aa"), "13_1678_b.json": match_file("1678", "13"), "pit/pit-254-1.json": json.dumps(pit)})

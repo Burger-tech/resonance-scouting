@@ -309,6 +309,31 @@ export function saveRefreshToken(token: string | null): void {
   }
 }
 
+const ME_KEY = "resonance.me";
+
+/**
+ * The signed-in profile, kept so the dashboard can open offline (it knows the
+ * team's database without the auth service). Cleared on sign-out.
+ */
+export function loadSavedMe(): Me | null {
+  try {
+    const raw = localStorage.getItem(ME_KEY);
+    const me = raw ? (JSON.parse(raw) as Me) : null;
+    return me && typeof me.user?.id === "string" ? me : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMe(me: Me | null): void {
+  try {
+    if (me) localStorage.setItem(ME_KEY, JSON.stringify(me));
+    else localStorage.removeItem(ME_KEY);
+  } catch {
+    /* storage blocked: no offline start */
+  }
+}
+
 const INVITE_KEY = "resonance.invite";
 
 /** An invite link someone opened before signing in, so it survives the trip through sign-in (and Google/GitHub). */

@@ -65,6 +65,31 @@ On a [self-hosted](self-hosting.md) server, Settings instead holds the database
 connection, who scouts matches, the Parallax command, and **Tablets over USB**:
 the tablets plugged into the server computer and the reports copied off them.
 
+## Scouting offline
+
+Once you've signed in on a phone or laptop (or connected a self-hosted
+dashboard), the browser keeps a copy of the dashboard, so it opens and the
+**Scout** and **Pit** pages work with no signal:
+
+- Reports you save offline wait in that browser, under **waiting to upload**.
+  Closing the tab or the browser doesn't lose them.
+- They upload by themselves once the connection is back. Signed-in scouts sign
+  back in by themselves too.
+- While offline, the dashboard says so at the top. Team data (other scouts'
+  reports, the team board) comes back when the connection does.
+
+**Settings → Works offline** shows whether this device is ready. Open the
+dashboard once while online after signing in, so it can save its copy.
+
+> [!NOTE]
+> Browsers only keep a site for offline use over https or on `localhost`. The
+> hosted site is https, so it always works. A [self-hosted](self-hosting.md)
+> server is plain http on your network, so there it works through a USB cable:
+> see [Scouting in a browser](self-hosting.md#scouting-in-a-browser).
+
+Reports wait in the browser they were saved in. Use the same browser on the
+same device to upload them, and don't clear its site data before they've gone.
+
 ## Search
 
 Press **Ctrl K** (**⌘K** on a Mac) or **/** to jump to any team, match or page.

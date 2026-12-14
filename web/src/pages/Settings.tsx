@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ModeCard, SelfHostAgent } from "../components/parallax";
+import { OfflineCard } from "../components/offline";
 import { UsbSyncCard } from "../components/usb";
+import type { OfflineSupport } from "../lib/offline";
 import { Card, Field, PageHeading, PrimaryButton, SecondaryButton, SectionHeading, StatusPill } from "../components/ui";
 import { getDbInfo } from "../lib/couch";
 import { docsUrl } from "../lib/router";
@@ -17,6 +19,7 @@ export function Settings({
   onSave,
   onSaveMode,
   now = Date.now(),
+  offline,
 }: {
   settings: DashboardSettings;
   feed: ReportFeed;
@@ -24,6 +27,8 @@ export function Settings({
   /** Saves who scouts matches into the team settings document; missing when nothing can be written. */
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
   now?: number;
+  /** Whether this browser keeps the dashboard for offline scouting. */
+  offline?: OfflineSupport;
 }) {
   const [draft, setDraft] = useState(settings);
   const [test, setTest] = useState<TestState>({ kind: "idle" });
@@ -144,6 +149,7 @@ export function Settings({
       {settings.source !== "demo" && settings.url.trim() !== "" && (
         <>
           <UsbSyncCard usb={feed.usb} now={now} />
+          {offline && <OfflineCard state={offline} hosted={false} />}
           <ModeCard
             settings={feed.settings}
             canEdit={!!onSaveMode && feed.status === "live"}

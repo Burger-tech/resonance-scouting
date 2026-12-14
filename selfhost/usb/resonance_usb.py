@@ -429,10 +429,20 @@ def tablet_key(serial: str) -> str:
 
 
 class UsbSync:
-    def __init__(self, adb: Adb, couch: Couch, local_port: int = TABLET_PORT, clock: Callable[[], int] = now_ms):
+    def __init__(
+        self,
+        adb: Adb,
+        couch: Couch,
+        local_port: int = TABLET_PORT,
+        clock: Callable[[], int] = now_ms,
+        dashboard: Optional[Tuple[int, int]] = None,
+    ):
         self.adb = adb
         self.couch = couch
         self.local_port = local_port
+        # (port on the device, port here): the dashboard at http://localhost:<port> in the device's browser,
+        # where browsers allow keeping it for offline use (they don't over plain http on the LAN).
+        self.dashboard = dashboard
         self.clock = clock
         self.tablets: Dict[str, Tablet] = {}
         self.adb_error: Optional[str] = None
@@ -503,6 +513,12 @@ class UsbSync:
             if t.tunnel or t.last_pull is None:
                 log(f"{t.model} ({t.key}): no USB tunnel: {e}")
             t.tunnel = False
+        if self.dashboard and t.tunnel:
+            device_port, here = self.dashboard
+            try:
+                self.adb.reverse(serial, device_port, here)
+            except AdbError as e:
+                log(f"{t.model} ({t.key}): no dashboard over USB: {e}")
         self.pull(serial, t, now)
 
     def pull(self, serial: str, t: Tablet, now: int) -> None:
@@ -560,6 +576,7 @@ class UsbSync:
             "startedAt": self.started,
             "intervalS": int(HEARTBEAT_MS / 1000),
             "adbError": self.adb_error,
+            "dashboardPort": self.dashboard[0] if self.dashboard else None,
             "tablets": [t.public() for t in tablets],
         }
 
@@ -637,6 +654,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--adb", default=os.environ.get("ADB", "adb"), help="adb command (default %(default)s)")
     p.add_argument("--local-port", type=int, help="port on this computer the tablets' USB tunnel reaches (default: CouchDB's, or 5984)")
     p.add_argument("--tunnel-to", metavar="HOST:PORT", help="forward --local-port to CouchDB here (when CouchDB runs in another container or computer)")
+    p.add_argument(
+        "--dashboard-to",
+        metavar="HOST:PORT",
+        help="also tunnel the dashboard here, so a plugged-in phone or tablet opens it at http://localhost:<--dashboard-port>",
+    )
+    p.add_argument("--dashboard-port", type=int, default=8080, help="the dashboard's port on the device (default %(default)s)")
     p.add_argument("--once", action="store_true", help="check once and exit")
     args = p.parse_args(argv)
 
@@ -649,7 +672,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         adb.start()
     except AdbError:
         pass  # the first check says what's wrong
-    sync = UsbSync(adb, couch, local_port)
+    dashboard = None
+    if args.dashboard_to:
+        host, _, port = args.dashboard_to.rpartition(":")
+        host = host or "127.0.0.1"
+        if host in ("127.0.0.1", "localhost"):
+            dashboard = (args.dashboard_port, int(port))  # served on this computer: the tunnel ends there
+        else:
+            # In another container: forward a free port here to it.
+            dashboard = (args.dashboard_port, start_tunnel(0, (host, int(port))).getsockname()[1])
+    sync = UsbSync(adb, couch, local_port, dashboard=dashboard)
     sync.carry_over()
     log(f"Watching for tablets on USB; saving to {couch.base}/{args.db}")
     while True:

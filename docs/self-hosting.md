@@ -76,6 +76,23 @@ how many reports each has and how many were new.
 > [!TIP]
 > A powered USB hub lets you plug in several tablets at once.
 
+### Scouting in a browser
+
+Scouts without the app can use the dashboard's **Scout** page on an Android
+phone or tablet. Over the server's Wi-Fi it works while there's a connection,
+but a browser won't keep a plain-http site for offline use. Over USB it can:
+
+1. Turn on USB debugging on the phone, as for a tablet above, and plug it into
+   the server computer.
+2. In the phone's browser, open `http://localhost:8080` (your dashboard's port,
+   if you changed it). The cable carries it to the server.
+3. From then on that address opens on the phone even unplugged. Reports scouted
+   away from the server wait in the browser and upload the next time the phone
+   is plugged in.
+
+Keep using `http://localhost:8080` on that phone: reports saved there stay with
+that address.
+
 ### Which computers can do it
 
 On **Linux**, the installer sets USB sync up with the rest of the server, as
@@ -91,9 +108,12 @@ sync yourself beside the server:
    and add its folder to your `PATH`.
 2. Install [Python 3](https://www.python.org/downloads/).
 3. Run the USB sync and leave it running. On a Mac it's in the install folder:
-   `python3 ~/resonance-scouting/usb/resonance_usb.py`. On Windows, download
+   `python3 ~/resonance-scouting/usb/resonance_usb.py --dashboard-to 127.0.0.1:8080`.
+   On Windows, download
    [resonance_usb.py](https://scout.chatfieldrobotics.org/selfhost/usb/resonance_usb.py)
-   and run `python resonance_usb.py`.
+   and run `python resonance_usb.py --dashboard-to 127.0.0.1:8080`. The
+   `--dashboard-to` part lets phones open the dashboard over the cable; leave
+   it off if you don't need that.
 
 Only one copy of `adb` can use a computer's USB devices at a time. If Android
 Studio or another `adb` is running on the server computer, close it or run

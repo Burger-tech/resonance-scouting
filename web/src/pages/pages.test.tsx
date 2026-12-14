@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { renderToString as rts } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
+import { OfflineCard } from "../components/offline";
 import { RatingChart } from "../components/charts";
 import { AuthShell, Shell } from "../components/Shell";
 import { demoAi, demoGpus, demoPits, demoReports } from "../lib/demo";
@@ -294,6 +295,7 @@ describe("pages render", () => {
       updatedAt: NOW - 20_000,
       intervalS: 60,
       adbError: null,
+      dashboardPort: 8080 as number | null,
       tablets: [
         tablet,
         { ...tablet, key: "5e6f7a8b", model: "Lenovo Tab M10", state: "unauthorized", lastPull: null, reports: 0, added: 0, message: "Unlock the tablet and tap Allow (tick Always allow).", tunnel: false },
@@ -310,8 +312,12 @@ describe("pages render", () => {
       "Unlock the tablet and tap Allow",
       "Last plugged in 2h ago · 9 reports on it",
       "Unplugged",
+      "http://localhost:8080",
     ])
       expect(html).toContain(s);
+    expect(render(<Settings settings={connected} feed={{ ...live, status: "live", usb: { ...usb, dashboardPort: null } }} onSave={() => {}} now={NOW} />)).not.toContain(
+      "Scouting in a browser instead",
+    );
     expect(render(<Settings settings={connected} feed={{ ...live, status: "live", usb: { ...usb, tablets: [] } }} onSave={() => {}} now={NOW} />)).toContain("No tablets plugged in yet");
     const stale = render(<Settings settings={connected} feed={{ ...live, status: "live", usb }} onSave={() => {}} now={NOW + 3_600_000} />);
     for (const s of ["Stopped", "stopped reporting 1h ago"]) expect(stale).toContain(s);
@@ -474,5 +480,16 @@ describe("pages render", () => {
     expect(palette).toContain(`Team ${leader}`);
     expect(palette).toContain('href="docs/"');
     expect(render(<CommandPalette open={false} onClose={() => {}} teams={teams} matches={[]} />)).toBe("");
+  });
+});
+
+describe("offline card", () => {
+  it("says whether this device can scout offline, and how to get there", () => {
+    expect(rts(<OfflineCard state="ready" hosted />)).toContain("once you&#x27;re back online");
+    expect(rts(<OfflineCard state="ready" hosted={false} />)).toContain("by USB");
+    const insecure = rts(<OfflineCard state="insecure" hosted={false} />);
+    expect(insecure).toContain("Not at this address");
+    expect(insecure).toContain("http://localhost");
+    expect(rts(<OfflineCard state="unsupported" hosted />)).toContain("won&#x27;t open without a connection");
   });
 });

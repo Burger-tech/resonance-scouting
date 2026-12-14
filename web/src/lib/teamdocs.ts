@@ -275,6 +275,7 @@ export function toUsbSync(doc: Record<string, unknown> | undefined): UsbSync | n
     updatedAt,
     intervalS: num(doc.intervalS) ?? 60,
     adbError: strOrNull(doc.adbError),
+    dashboardPort: num(doc.dashboardPort),
     tablets: (Array.isArray(doc.tablets) ? doc.tablets : []).map(usbTablet).filter((t): t is UsbTablet => !!t),
   };
 }

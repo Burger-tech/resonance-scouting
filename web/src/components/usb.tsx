@@ -88,6 +88,12 @@ export function UsbSyncCard({ usb, now }: { usb: UsbSync | null; now: number }) 
             Plug it into this server's computer with a data cable, then tap <b>Allow</b> on the tablet (tick Always allow).
           </li>
         </ol>
+        {live?.dashboardPort && (
+          <p style={{ margin: "0 0 10px" }}>
+            Scouting in a browser instead? Phones and tablets plugged in here can open <b>http://localhost:{live.dashboardPort}</b>: the dashboard
+            then works offline on that device and uploads over the cable.
+          </p>
+        )}
         <a className="text-action" href={USB_DOCS} target="_blank" rel="noreferrer">
           USB sync in the docs
         </a>

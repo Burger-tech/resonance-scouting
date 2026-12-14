@@ -47,6 +47,10 @@ tap **Allow**. Within a few seconds:
 - It opens `adb reverse tcp:5984`, so the app reaches the database at
   `http://127.0.0.1:5984` over the cable and syncs both ways ("Synced over
   USB"), self-hosted and "set up later" tablets alike.
+- It also opens `adb reverse tcp:8080` to the dashboard, so a phone's browser
+  opens it at `http://localhost:8080`. Browsers only keep a site for offline
+  use over https or on localhost, so that's how browser scouts get a dashboard
+  that opens offline (`web/plugins/sw-template.js`) and uploads over the cable.
 - It keeps a status document, `usb-sync`, that the dashboard's Settings shows:
   the tablets plugged in, their state (for example "Tap Allow on the tablet")
   and how many reports were new.
@@ -56,8 +60,8 @@ privileged container with `/dev/bus/usb`; adb's key persists in the
 `usb-keys` volume so "Always allow" sticks). `USB_SYNC=auto` turns it on when
 the computer is Linux with USB. Docker Desktop on a Mac or Windows can't pass
 USB through, so there you install adb and run
-`python3 usb/resonance_usb.py --couch http://localhost:5984` yourself (standard
-library only). Only one adb server can own the USB devices: stop any other
+`python3 usb/resonance_usb.py --couch http://localhost:5984 --dashboard-to 127.0.0.1:8080`
+yourself (standard library only). Only one adb server can own the USB devices: stop any other
 (`adb kill-server`) on the server computer. Logs: `docker compose logs -f usb`.
 
 ## What's in here

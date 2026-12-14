@@ -262,5 +262,7 @@ export interface UsbSync {
   updatedAt: number;
   intervalS: number;
   adbError: string | null;
+  /** Port where plugged-in devices' browsers reach the dashboard (http://localhost:<port>); null when it isn't tunneled. */
+  dashboardPort: number | null;
   tablets: UsbTablet[];
 }

@@ -1,3 +1,5 @@
+import { OfflineCard } from "../components/offline";
+import type { OfflineSupport } from "../lib/offline";
 import { useState, type FormEvent } from "react";
 import { AgentKeys, CloudGpuKeys, ModeCard } from "../components/parallax";
 import { Avatar, InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
@@ -24,6 +26,7 @@ export function Account({
   onSignOut,
   onSaveMode,
   cloud,
+  offline,
 }: {
   session: Session;
   me: TeamMe;
@@ -35,6 +38,8 @@ export function Account({
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
   /** Cloud GPUs, when the site offers them. */
   cloud?: Cloud;
+  /** Whether this browser keeps the dashboard for offline scouting. */
+  offline?: OfflineSupport;
 }) {
   const admin = me.team.role === "admin";
   const now = useNow();
@@ -63,6 +68,7 @@ export function Account({
       <InviteTeammates session={session} team={me.team.number} admin={admin} signupUrl={`${dashboardUrl()}#/signup`} onChange={() => void roster.reload()} />
       <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
       <Tablets session={session} me={me} couchUrl={couchUrl} />
+      {offline && <OfflineCard state={offline} hosted />}
       {cloud?.info && (
         <CloudGpuKeys session={session} team={me.team.number} admin={admin} info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
       )}

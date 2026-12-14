@@ -7,6 +7,7 @@
 #              "scouting" to the LAN, and applies CouchDB settings
 #   usb        (Linux, profile "usb") copies reports off tablets plugged into this
 #              computer by USB, and gives the app a USB tunnel to the database
+#              (and browsers one to the dashboard, at http://localhost:8080)
 #
 # Normally set up by install.sh, which writes .env and downloads ./dashboard.
 name: resonance-scouting
@@ -57,7 +58,18 @@ services:
       - ${USB_DEVICES:-/dev/bus/usb}:/dev/bus/usb
       # adb's key: a tablet that tapped "Always allow" isn't asked again.
       - usb-keys:/root/.android
-    command: ["--couch", "http://couchdb:5984", "--db", "${DB_NAME:-scouting}", "--tunnel-to", "couchdb:5984"]
+    # The dashboard too, so a plugged-in phone's browser opens it at http://localhost:8080 (and can keep it for offline use).
+    command:
+      - "--couch"
+      - "http://couchdb:5984"
+      - "--db"
+      - "${DB_NAME:-scouting}"
+      - "--tunnel-to"
+      - "couchdb:5984"
+      - "--dashboard-to"
+      - "dashboard:80"
+      - "--dashboard-port"
+      - "${DASHBOARD_PORT:-8080}"
 
 volumes:
   couchdb-data:

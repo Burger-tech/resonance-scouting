@@ -13,6 +13,7 @@ import { useHostedAuth } from "./lib/useAuth";
 import { useCloud } from "./lib/useCloud";
 import { useFresh } from "./lib/useFresh";
 import { useNow } from "./lib/useNow";
+import { useOffline } from "./lib/offline";
 import { useOutbox, type WriteTarget } from "./lib/useOutbox";
 import { useReports, type FeedSource } from "./lib/useReports";
 import { scoutingMode, SETTINGS_ID } from "./lib/teamdocs";
@@ -38,7 +39,11 @@ export function App({ config }: { config: AppConfig }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const auth = useHostedAuth(hosted, config.authUrl);
   const { session, me } = auth;
-  const signedIn = auth.phase === "signed-in" && !!session && !!me;
+  // Offline with the profile saved last time: the dashboard opens and scouting works; it signs back in by itself.
+  const authOffline = hosted && auth.phase === "offline" && !!session && !!me?.team;
+  const signedIn = (auth.phase === "signed-in" || authOffline) && !!session && !!me;
+  // Things that only make sense with the auth service reachable (join requests, cloud GPUs).
+  const liveSession = authOffline ? null : session;
   const teamDb = signedIn ? me.team?.db : undefined;
 
   const getToken = useCallback((force: boolean) => {
@@ -87,6 +92,8 @@ export function App({ config }: { config: AppConfig }) {
     };
   }, [writeUrl, writeDb, writeUser, writePass, writeToken, hosted]);
   const outbox = useOutbox(demo ? null : writeTarget);
+  // Once signed in (or connected, self-hosted), keep the dashboard on this device so it opens offline.
+  const offline = useOffline(!demo && !!writeTarget);
   const saveMode = useMemo(() => {
     if (demo || !writeTarget) return undefined;
     const by = hosted && signedIn ? me.user.name : "Dashboard";
@@ -124,7 +131,7 @@ export function App({ config }: { config: AppConfig }) {
       },
     };
   }, [demo, hosted, signedIn, session, me, writeTarget]);
-  const cloud = useCloud(hosted, config.authUrl, session, signedIn ? (me.team?.number ?? null) : null, signedIn && me.team?.role === "admin");
+  const cloud = useCloud(hosted, config.authUrl, liveSession, signedIn ? (me.team?.number ?? null) : null, signedIn && me.team?.role === "admin");
   const cloudGpu = useMemo(() => {
     if (!hosted || demo || !cloud.info) return undefined;
     const no = (blocked: string): RunnerControl => ({ blocked, send: () => Promise.reject(new Error(blocked)) });
@@ -138,7 +145,7 @@ export function App({ config }: { config: AppConfig }) {
     }
     return { info: cloud.info, control };
   }, [hosted, demo, cloud.info, cloud.keys, signedIn, session, me]);
-  const requests = useJoinRequestCount(session, signedIn && me.team?.role === "admin" ? me.team.number : null);
+  const requests = useJoinRequestCount(liveSession, signedIn && me.team?.role === "admin" ? me.team.number : null);
   const sourceKey = source.kind === "couch" ? `${source.url}|${source.db}|${source.username}` : source.kind;
   const { fresh, unseen, clearUnseen } = useFresh(feed.reports, sourceKey, feed.loaded && feed.status !== "connecting");
 
@@ -229,7 +236,7 @@ export function App({ config }: { config: AppConfig }) {
         </AuthShell>
       );
     }
-    if (!demo && auth.phase === "offline") {
+    if (!demo && auth.phase === "offline" && !authOffline) {
       return (
         <AuthShell>
           <div className="auth-page">
@@ -279,6 +286,7 @@ export function App({ config }: { config: AppConfig }) {
     hosted,
     demo,
     signedIn,
+    offline: authOffline || ((feed.status === "error" || feed.status === "reconnecting") && feed.errorStatus === null && !navigatorOnline()),
     status: feed.status,
     errorStatus: feed.errorStatus,
     error: feed.error,
@@ -385,6 +393,7 @@ export function App({ config }: { config: AppConfig }) {
                 onSignOut={signOut}
                 onSaveMode={saveMode}
                 cloud={cloud}
+                offline={offline}
               />
             ) : (
               <div className="page narrow">
@@ -405,7 +414,7 @@ export function App({ config }: { config: AppConfig }) {
               </div>
             )
           ) : (
-            <Settings settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} now={now} />
+            <Settings settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} now={now} offline={offline} />
           ))}
       </main>
 
@@ -444,6 +453,8 @@ function bannerFor(o: {
   hosted: boolean;
   demo: boolean;
   signedIn: boolean;
+  /** No connection: scouting still works and uploads later. */
+  offline: boolean;
   status: string;
   errorStatus: number | null;
   error: string | null;
@@ -457,6 +468,13 @@ function bannerFor(o: {
   signOut: () => void;
 }): { title: string; body: ReactNode; action: ReactNode } | null {
   if (o.route === "settings") return null;
+  if (o.offline && !o.demo) {
+    return {
+      title: "You're offline",
+      body: "Scouting still works: reports are saved in this browser and upload by themselves once you're back online.",
+      action: null,
+    };
+  }
   if (o.route === "scout" && o.status !== "error" && o.status !== "unconfigured") return null;
   if (o.hosted && o.demo && !o.signedIn) {
     return {
@@ -543,4 +561,8 @@ function useJoinRequestCount(session: Session | null, adminOf: number | null): n
     };
   }, [session, adminOf]);
   return count;
+}
+
+function navigatorOnline(): boolean {
+  return typeof navigator === "undefined" || navigator.onLine !== false;
 }

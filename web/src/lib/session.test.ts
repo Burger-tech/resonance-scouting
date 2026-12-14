@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, AuthClient, AuthError, Session, type Me, type TokenResponse } from "./session";
+import { api, AuthClient, AuthError, loadSavedMe, saveMe, Session, type Me, type TokenResponse } from "./session";
 
 const me = (team: Me["team"] = null): Me => ({ user: { id: "u_1", name: "Ada", email: null, logins: ["github"] }, team, request: null });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -88,5 +88,28 @@ describe("Session", () => {
     expect(auths).toEqual([undefined, "Bearer old", undefined, "Bearer new"]);
     expect(seen.at(-1)?.team).toEqual(team);
     expect(await session.token()).toBe("after-create");
+  });
+});
+
+describe("saved profile (offline start)", () => {
+  const saved = me({ number: 9068, name: "Resonance", role: "member", db: "team-9068" });
+
+  it("keeps the profile for opening offline, and forgets it on sign-out", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    });
+    expect(loadSavedMe()).toBeNull();
+    saveMe(saved);
+    expect(loadSavedMe()).toEqual(saved);
+    store.set("resonance.me", "{not json");
+    expect(loadSavedMe()).toBeNull();
+    store.set("resonance.me", JSON.stringify({ hello: 1 }));
+    expect(loadSavedMe()).toBeNull();
+    saveMe(saved);
+    saveMe(null);
+    expect(loadSavedMe()).toBeNull();
   });
 });

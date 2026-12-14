@@ -254,6 +254,8 @@ describe("USB sync status", () => {
       ["Lenovo Tab M10", "ready", false],
     ]);
     expect(usb.tablets[0]).toMatchObject({ reports: 14, added: 3, tunnel: true, lastPull: NOW - 5_000 });
+    expect(toUsbSync(usbDoc({ dashboardPort: 8080 }))!.dashboardPort).toBe(8080);
+    expect(toUsbSync(usbDoc())!.dashboardPort).toBeNull();
     expect(toUsbSync(usbDoc({ adbError: "adb isn't installed" }))!.adbError).toBe("adb isn't installed");
     expect(toUsbSync(usbDoc({ type: "gpu" }))).toBeNull();
     expect(toUsbSync(usbDoc({ _id: "usb-other" }))).toBeNull();

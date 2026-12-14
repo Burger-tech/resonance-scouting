@@ -84,6 +84,9 @@ tablet.
   lists what you've saved.
 - If a report can't upload (no connection, or you were signed out), it waits in
   the browser and retries every 20 seconds and when the connection is back.
+- Once you've signed in, the dashboard opens even with no connection, so you
+  can keep scouting in the stands. See
+  [Scouting offline](dashboard.md#scouting-offline).
 
 The **Scout** buttons on a team's page and a match's page open the form with
 the team or match already filled in.

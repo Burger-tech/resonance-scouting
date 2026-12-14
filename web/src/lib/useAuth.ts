@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AuthClient, AuthError, loadRefreshToken, saveRefreshToken, Session, type Me, type SessionResponse } from "./session";
+import { AuthClient, AuthError, loadRefreshToken, loadSavedMe, saveMe, saveRefreshToken, Session, type Me, type SessionResponse } from "./session";
 
 export type AuthPhase =
   /** Local / self-hosted mode: no accounts. */
   | "off"
   | "loading"
   | "signed-out"
-  /** A stored session exists, but the sign-in server can't be reached. */
+  /**
+   * A stored session exists, but the sign-in server can't be reached. `me` is
+   * the profile saved last time (when there is one), so scouting keeps working;
+   * it signs back in by itself once the server answers.
+   */
   | "offline"
   | "signed-in";
 
@@ -21,6 +25,8 @@ export interface HostedAuth {
   retry: () => void;
 }
 
+const OFFLINE_RETRY_MS = 30_000;
+
 export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
   const client = useMemo(() => new AuthClient(authUrl), [authUrl]);
   const [phase, setPhase] = useState<AuthPhase>(enabled ? "loading" : "off");
@@ -32,6 +38,7 @@ export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
 
   const reset = useCallback(() => {
     saveRefreshToken(null);
+    saveMe(null);
     current.current = null;
     setSession(null);
     setMe(null);
@@ -42,7 +49,11 @@ export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
     (refreshToken: string) => {
       const s: Session = new Session(client, refreshToken, {
         onMe: (next) => {
-          if (current.current === s) setMe(next);
+          if (current.current !== s) return;
+          setMe(next);
+          saveMe(next);
+          // Any answer from the auth service (an upload's token, say) means it's reachable again.
+          setPhase((p) => (p === "offline" ? "signed-in" : p));
         },
         onExpired: () => {
           if (current.current !== s) return;
@@ -77,6 +88,7 @@ export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
         if (current.current !== s) return;
         if (err instanceof AuthError && err.status === 401) return; // onExpired already signed out
         setError((err as Error).message);
+        setMe(loadSavedMe());
         setPhase("offline");
       },
     );
@@ -100,6 +112,30 @@ export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
   }, [client, reset]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
+  // Offline: keep trying in the background (without leaving the dashboard) until the server answers.
+  useEffect(() => {
+    if (phase !== "offline") return;
+    const s = current.current;
+    if (!s) return;
+    let live = true;
+    const attempt = () =>
+      s.refresh().then(
+        () => {
+          if (!live || current.current !== s) return;
+          setError(null);
+          setPhase("signed-in");
+        },
+        () => {}, // still offline (a 401 signs out through onExpired)
+      );
+    const timer = setInterval(attempt, OFFLINE_RETRY_MS);
+    window.addEventListener("online", attempt);
+    return () => {
+      live = false;
+      clearInterval(timer);
+      window.removeEventListener("online", attempt);
+    };
+  }, [phase]);
 
   return { phase, client, session, me, error, signIn, signOut, retry };
 }
