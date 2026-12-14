@@ -41,6 +41,7 @@ class FakeGpu:
         self.calib = {}
         self.commands = []
         self.started = []
+        self.confirmed = []
         self.fail_download = False
 
     def remote(self, m, cmd, timeout=None):
@@ -61,6 +62,13 @@ class FakeGpu:
             return ""
         if cmd.startswith("python3 -c "):
             return json.dumps(self.calib) + "\n"
+        if "/api/calibration/auto/confirm" in cmd:
+            body = json.loads(shlex.split(cmd.split(" -d ")[1])[0])
+            self.confirmed.append(body["camera"])
+            if self.calib.get(body["camera"]) == "ready":
+                self.calib[body["camera"]] = "confirmed"
+                return '{"status":"ok"}'
+            return '{"error":"only a ready auto-calibration can be confirmed"}'
         if "/api/calibration/auto/run" in cmd:
             body = json.loads(shlex.split(cmd.split(" -d ")[1])[0])
             self.started.append(body["camera"])
@@ -172,13 +180,18 @@ class Calibration(unittest.TestCase):
         self.assertEqual(step({}, {}), ("start", "main"))
         self.assertEqual(step({}, {"main": 2}), ("done", None))
         self.assertEqual(step({"main": "running", "corner_left": "failed"}, {}), ("wait", None))
-        self.assertEqual(step({"main": "failed", "corner_left": "ready"}, {}), ("redo", "main"))
+        self.assertEqual(step({"main": "failed", "corner_left": "ready"}, {}), ("confirm", "corner_left"))
+        self.assertEqual(step({"main": "failed", "corner_left": "ready"}, {"confirm:corner_left": 1}), ("redo", "main"))
         self.assertEqual(step({"main": "failed"}, {"main": 2}), ("done", None))
         # A calibration run locks Parallax's database: no match while any camera calibrates.
         self.assertEqual(step({"main": "ready", "corner_left": "running"}, {}), ("wait", None))
-        self.assertEqual(step({"main": "ready", "corner_left": "failed", "corner_right": "ready"}, {}), ("redo", "corner_left"))
+        self.assertEqual(step({"main": "ready", "corner_left": "failed", "corner_right": "ready"}, {}), ("confirm", "main"))
+        done = {"confirm:main": 1, "confirm:corner_right": 1}
+        self.assertEqual(step({"main": "ready", "corner_left": "failed", "corner_right": "ready"}, done), ("redo", "corner_left"))
+        # A confirm that didn't take isn't tried again.
+        self.assertEqual(step({"main": "ready"}, {"confirm:main": 1}), ("done", None))
         self.assertEqual(step({"main": "confirmed", "corner_left": "failed"}, {"corner_left": 2}), ("done", None))
-        self.assertEqual(step({"corner_left": "ready"}, {}), ("done", None))
+        self.assertEqual(step({"corner_left": "confirmed"}, {}), ("done", None))
 
     def harness(self, calib, results=None):
         h = Harness(self)
@@ -198,6 +211,9 @@ class Calibration(unittest.TestCase):
         self.assertEqual(h.gpu.started, ["main", "corner_left", "corner_right"])
         self.assertIn(("pod1", "2026code"), h.pods.calibrated)
         self.assertIn("every camera ready", h.log[-1])
+        # Ready calibrations are confirmed: nobody is at the GPU's /calibrate page to do it.
+        self.assertEqual(sorted(h.gpu.confirmed), ["corner_left", "corner_right", "main"])
+        self.assertEqual(set(h.gpu.calib.values()), {"confirmed"})
         n = len(h.gpu.commands)
         h.pods.calibrate(POD, "2026code", h.log.append)
         self.assertEqual(len(h.gpu.commands), n)

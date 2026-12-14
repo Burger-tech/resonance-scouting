@@ -59,7 +59,8 @@ straight to the GPU.
 
 Before its first match, Parallax works out where the event's cameras are from
 the first few qualification matches (camera calibration). That takes a few
-minutes once those videos are out. If it can't work out the main camera, the
+minutes once those videos are out, and the GPU accepts the result itself, since
+nobody is at the GPU to check it. If it can't work out the main camera, the
 matches fail with "No calibration found"; see
 [Troubleshooting](troubleshooting.md#matches-fail-with-no-calibration-found).
 

@@ -119,13 +119,19 @@ def calibration_step(statuses: Dict[str, str], tries: Dict[str, int]) -> Tuple[s
     camera; the others only add views. A calibration run locks Parallax's database, so a match
     never starts while one is going.
 
+    A "ready" calibration waits for someone to confirm it on Parallax's /calibrate page, and
+    jobs ignore it until then. Nobody is at a rented GPU's app, so it's confirmed here.
+
     ("start", "main") when nothing ever ran; ("wait", None) while a camera calibrates;
-    ("redo", cam) to retry a camera that failed; ("done", None) when there's nothing left worth
-    trying."""
+    ("confirm", cam) for a ready one; ("redo", cam) to retry a camera that failed; ("done", None)
+    when there's nothing left worth trying."""
     if not statuses:
         return ("start", "main") if tries.get("main", 0) < CALIB_TRIES else ("done", None)
     if any(s == "running" for s in statuses.values()):
         return ("wait", None)
+    for cam in sorted(statuses, key=lambda c: (c != "main", c)):
+        if statuses[cam] == "ready" and not tries.get("confirm:" + cam):
+            return ("confirm", cam)
     # A layout without a main camera has nothing to wait for.
     if statuses.get("main", SETTLED[0]) not in SETTLED:
         return ("redo", "main") if tries.get("main", 0) < CALIB_TRIES else ("done", None)
@@ -210,6 +216,11 @@ class PodVideos:
         self.remote(m, f"curl -s -m 30 -X POST {POD_APP}/api/calibration/auto/run -H 'Content-Type: application/json' "
                        f"-d {shlex.quote(json.dumps(body))}", timeout=60)
 
+    def confirm_calibration(self, m: dict, event: str, camera: str) -> str:
+        body = {"event": event, "camera": camera}
+        return self.remote(m, f"curl -s -m 60 -X POST {POD_APP}/api/calibration/auto/confirm -H 'Content-Type: application/json' "
+                              f"-d {shlex.quote(json.dumps(body))}", timeout=90)
+
     def calibrate(self, m: dict, event: str, out: Callable[[str], None]) -> None:
         """Before a match on GPU `m`: the event's reference footage there, and its main camera
         calibrated (or tried as often as it's worth). Never raises for calibration trouble."""
@@ -239,6 +250,14 @@ class PodVideos:
                     self.start_calibration(m, event, cam)
                 except self.RemoteError as e:
                     out(f"calibration start: {e}")
+            elif what == "confirm":
+                tries["confirm:" + cam] = 1
+                try:
+                    said_back = self.confirm_calibration(m, event, cam).strip()
+                    out(f"confirmed {event} {cam} camera calibration on the GPU: {said_back[:160]}")
+                except self.RemoteError as e:
+                    out(f"calibration confirm: {e}")
+                continue
             elif what == "done":
                 bad = sorted(c for c, s in st.items() if s not in SETTLED)
                 out(f"calibration for {event}: " + (f"{', '.join(bad)} didn't calibrate; matches run without "
