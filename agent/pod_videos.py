@@ -47,6 +47,8 @@ CALIB_TRIES = 2
 #: Longest wait for calibration before a match runs anyway.
 CALIB_WAIT_S = 45 * 60
 CALIB_POLL_S = 20.0
+#: What we've tried for calibration, kept on the GPU so a runner restart doesn't redo it.
+CALIB_STATE = "/workspace/batch/resonance-calibration.json"
 SETTLED = ("ready", "verified", "confirmed")
 MATCH_RE = re.compile(r"^(20\d\d[a-z0-9]{2,16})_(qm|ef|qf|sf|f)(\d+)(m\d+)?$")
 #: Downloads with Parallax's own recipe (yt-dlp with its JS runtime, <=1080p H.264 mp4).
@@ -221,13 +223,29 @@ class PodVideos:
         return self.remote(m, f"curl -s -m 60 -X POST {POD_APP}/api/calibration/auto/confirm -H 'Content-Type: application/json' "
                               f"-d {shlex.quote(json.dumps(body))}", timeout=90)
 
+    def _load_tries(self, m: dict, event: str) -> Dict[str, int]:
+        try:
+            saved = json.loads(self.remote(m, f"cat {CALIB_STATE} 2>/dev/null || true", timeout=60).strip() or "{}")
+        except (self.RemoteError, ValueError):
+            return {}
+        tries = saved.get(event) if isinstance(saved, dict) else None
+        return {k: v for k, v in tries.items() if isinstance(v, int)} if isinstance(tries, dict) else {}
+
+    def _save_tries(self, m: dict, event: str, tries: Dict[str, int]) -> None:
+        try:
+            self.remote(m, f"printf '%s' {shlex.quote(json.dumps({event: tries}))} > {CALIB_STATE}", timeout=60)
+        except self.RemoteError:
+            pass
+
     def calibrate(self, m: dict, event: str, out: Callable[[str], None]) -> None:
         """Before a match on GPU `m`: the event's reference footage there, and its main camera
         calibrated (or tried as often as it's worth). Never raises for calibration trouble."""
         done = (m["pod_id"], event)
         if done in self.calibrated:
             return
-        tries = self.tries.setdefault(done, {})
+        if done not in self.tries:
+            self.tries[done] = self._load_tries(m, event)
+        tries = self.tries[done]
         if not tries:
             for mk, key in reference_matches(self.stub_dir, event):
                 try:
@@ -245,6 +263,7 @@ class PodVideos:
                 what, cam, st = "wait", None, {}
             if what in ("start", "redo"):
                 tries[cam] = tries.get(cam, 0) + 1
+                self._save_tries(m, event, tries)
                 out(f"calibrating {event} {cam} camera on the GPU (try {tries[cam]})")
                 try:
                     self.start_calibration(m, event, cam)
@@ -252,6 +271,7 @@ class PodVideos:
                     out(f"calibration start: {e}")
             elif what == "confirm":
                 tries["confirm:" + cam] = 1
+                self._save_tries(m, event, tries)
                 try:
                     said_back = self.confirm_calibration(m, event, cam).strip()
                     out(f"confirmed {event} {cam} camera calibration on the GPU: {said_back[:160]}")

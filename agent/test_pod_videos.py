@@ -42,6 +42,7 @@ class FakeGpu:
         self.commands = []
         self.started = []
         self.confirmed = []
+        self.state = ""
         self.fail_download = False
 
     def remote(self, m, cmd, timeout=None):
@@ -62,6 +63,11 @@ class FakeGpu:
             return ""
         if cmd.startswith("python3 -c "):
             return json.dumps(self.calib) + "\n"
+        if cmd.startswith("cat /workspace/batch/resonance-calibration.json"):
+            return self.state + "\n"
+        if cmd.startswith("printf '%s' "):
+            self.state = shlex.split(cmd)[2]
+            return ""
         if "/api/calibration/auto/confirm" in cmd:
             body = json.loads(shlex.split(cmd.split(" -d ")[1])[0])
             self.confirmed.append(body["camera"])
@@ -217,6 +223,19 @@ class Calibration(unittest.TestCase):
         n = len(h.gpu.commands)
         h.pods.calibrate(POD, "2026code", h.log.append)
         self.assertEqual(len(h.gpu.commands), n)
+
+    def test_a_runner_restart_doesnt_redo_what_was_tried(self):
+        h = self.harness({"main": "failed", "corner_left": "failed"}, results={"corner_left": "failed"})
+        h.pods.calibrate(POD, "2026code", h.log.append)
+        self.assertEqual(h.gpu.started, ["main", "corner_left", "corner_left"])
+        # The runner restarts: a new wrapper, the same GPU.
+        again = pv.PodVideos(remote=h.gpu.remote, ssh_base=lambda m: list(BASE), stub_dir=h.dir,
+                             transport_error=Transport, remote_error=RemoteError)
+        again.sleep = h.sleep
+        again.calibrate(POD, "2026code", h.log.append)
+        self.assertEqual(h.gpu.started, ["main", "corner_left", "corner_left"])
+        self.assertIn(("pod1", "2026code"), again.calibrated)
+        self.assertIn("corner_left didn't calibrate", h.log[-1])
 
     def test_gives_up_on_a_camera_after_two_tries(self):
         h = self.harness({"main": "failed"}, results={"main": "failed"})
