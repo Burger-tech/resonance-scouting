@@ -253,6 +253,26 @@ class Install(unittest.TestCase):
         swarm.upload_video(POD, real, "/workspace/batch/videos/2026code_qm8.mp4", lambda _: None)
         self.assertEqual(sent, [real])
 
+    def test_a_resumed_run_whose_local_videos_are_gone_downloads_them_on_the_gpu(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        swarm, cli, _ = self.fake_parallax(tmp.name)
+        seen = []
+        swarm._process_item = lambda ctx, m, key: seen.append(dict(ctx.run["items"][key])) or (True, {})
+        pv.install(swarm, cli)
+        gone = Path(tmp.name) / "videos" / "2026code_qm19.mp4"
+        kept = Path(tmp.name) / "2026code_qm20.mp4"
+        kept.write_bytes(b"x")
+        run = {"items": {"a": {"video": str(gone), "video_key": "UMOfz9XR7xY"},
+                         "b": {"video": str(kept), "video_key": "UMOfz9XR7xY"},
+                         "c": {"video": str(gone)}}}
+        ctx = types.SimpleNamespace(run=run)
+        for key in "abc":
+            swarm._process_item(ctx, POD, key)
+        self.assertEqual(pv.read_stub(seen[0]["video"]), "UMOfz9XR7xY")
+        self.assertEqual(seen[1]["video"], str(kept))
+        self.assertEqual(seen[2]["video"], str(gone))  # no YouTube key: left for Parallax to report
+
 
 if __name__ == "__main__":
     unittest.main()

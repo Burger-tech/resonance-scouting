@@ -282,8 +282,25 @@ def install(swarm: Any, cli: Any, stub_dir: Optional[Path] = None) -> PodVideos:
             pods.calibrate(m, found.group(1), out)
         return pods.fetch(m, key, mk, remote_path, out)
 
+    def restub(item: dict) -> None:
+        # A resumed run's matches may point at local videos that are gone (deleted to
+        # free the disk, or never kept): download those on the GPU too.
+        video, video_key = item.get("video"), item.get("video_key")
+        if video and isinstance(video_key, str) and not Path(video).is_file():
+            item["video"] = str(write_stub(video_key, Path(video)))
+
+    process_item = getattr(swarm, "_process_item", None)
+
+    def process(ctx: Any, m: dict, key: str) -> Any:
+        item = ((getattr(ctx, "run", None) or {}).get("items") or {}).get(key)
+        if isinstance(item, dict):
+            restub(item)
+        return process_item(ctx, m, key)
+
     swarm.default_downloader = downloader
     swarm.upload_video = upload_video
+    if process_item is not None:
+        swarm._process_item = process
     return pods
 
 
