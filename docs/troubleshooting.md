@@ -43,6 +43,29 @@ check the dashboard's **Settings → Tablets over USB**:
 - **App not installed** or **No reports yet:** the tablet is fine; there's
   nothing to copy.
 
+### A report scouted in a browser isn't on the dashboard
+
+Look at the **Scout** page in the browser it was scouted in. **Waiting to
+upload** means it's saved there but hasn't reached the database yet:
+
+- It uploads by itself once that browser is back online (on a self-hosted
+  server: on the server's Wi-Fi, or plugged in by USB if you scouted at
+  `http://localhost:8080`). Tap **Retry now** to try straight away.
+- Reports stay with the browser and the address they were saved at. Open the
+  same one to upload them, and don't clear the browser's site data or use a
+  private window until they've gone.
+
+### The dashboard won't open without a connection
+
+Open **Settings → Works offline** on that device while it's online:
+
+- **Saving…** or nothing yet: stay on the dashboard for a moment after signing
+  in, so it can save its copy.
+- **Not at this address:** it's a self-hosted server on plain http. Use
+  [Scouting in a browser](self-hosting.md#scouting-in-a-browser) over USB.
+- **Not available:** this browser can't keep sites for offline use (a private
+  window, for example). Use a normal window in Chrome, Safari, Edge or Firefox.
+
 ### I saved a report with the wrong team or match number
 
 Saved reports can't be changed yet. Let your lead scout know so they can
@@ -58,6 +81,18 @@ discount it, and double-check the numbers before saving next time.
 - If Android says the app wasn't installed when you update, an older copy
   signed differently is in the way. Make sure every report has synced first,
   then uninstall the old app and install the new one.
+
+### Google or GitHub sign-in doesn't finish
+
+After signing in in the browser, switch back to the app if it didn't open by
+itself. It finishes within a few seconds.
+
+- **It keeps saying to finish signing in in the browser:** update the app
+  (version 1.3.2 fixed this), then tap the sign-in button again.
+- **"Sign-in didn't work: …"** in the browser or the app: tap the button to
+  start again. Starting over is always safe.
+- **"That account no longer exists"**: sign in again. You get a fresh account,
+  so ask an admin to approve you on the team again.
 
 ### Settings shows a dot
 

@@ -51,4 +51,7 @@ can reopen it any time from **Settings → Setup guide**.
 
 > [!TIP]
 > Scouts without a tablet can scout from any browser. The dashboard's **Scout**
-> page saves to the same database as the tablets.
+> page saves to the same database as the tablets. Have them sign in on their
+> phone before the event, while they have a connection: from then on the
+> dashboard opens and scouting works even with no signal in the stands. See
+> [Scouting offline](dashboard.md#scouting-offline).

@@ -17,7 +17,8 @@ After signing up, enter your team number.
 - The **first person** from a team registers it and becomes its admin. See
   [Getting started](getting-started.md).
 - **Everyone after** asks to join. An admin approves the request under
-  **Settings**, where a count shows how many people are waiting.
+  **Settings**, where a count shows how many people are waiting. A tablet that
+  was waiting starts uploading within a minute of the approval.
 - **With an invite link** you join in one click, no approval needed.
 
 ## Inviting teammates

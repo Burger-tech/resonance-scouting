@@ -93,6 +93,11 @@ but a browser won't keep a plain-http site for offline use. Over USB it can:
 Keep using `http://localhost:8080` on that phone: reports saved there stay with
 that address.
 
+This needs an Android phone or tablet: iPhones and iPads can't connect to the
+server this way, so on a self-hosted server they scout only while on its Wi-Fi.
+A server installed before December 2026 gets this after you
+[run the installer again](#day-to-day).
+
 ### Which computers can do it
 
 On **Linux**, the installer sets USB sync up with the rest of the server, as
@@ -122,7 +127,8 @@ Studio or another `adb` is running on the server computer, close it or run
 ## Day to day
 
 - **Update:** run the installer again. Reports and the admin password are
-  kept.
+  kept. Updating also brings new server features, such as opening the
+  dashboard over USB.
 - **Stop:** `cd ~/resonance-scouting && docker compose down`
 - **Start again:** run the installer again, or `docker compose up -d` in the
   same folder.

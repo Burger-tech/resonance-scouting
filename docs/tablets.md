@@ -30,11 +30,18 @@ There are two ways in, depending on whose device it is.
 
 - **A scout's own phone or tablet:** sign in with their own account (Google,
   GitHub or email), then enter the team number and ask to join. Scouting works
-  right away while they wait: reports stay on the device and upload once an
-  admin approves them.
+  right away while they wait: reports stay on the device and upload within a
+  minute of an admin approving them.
 - **A shared team tablet:** tap **Use a tablet login** and enter the team's
   tablet login. The username is `team-<your number>-sync`, for example
   `team-9068-sync`.
+
+**Google and GitHub** sign-in opens a browser page. Once you've signed in there,
+the browser hands you back to the app. If it doesn't, switch back to the app
+yourself (from recent apps or the app icon): it finishes signing in on its own
+within a few seconds. You have 10 minutes from tapping the button. If the
+sign-in fails in the browser (for example you cancelled it), the app says why;
+tap the button to try again.
 
 An admin makes the tablet login on the dashboard under **Settings → Tablets**.
 The password is shown once, so copy it onto each shared tablet then. If you
