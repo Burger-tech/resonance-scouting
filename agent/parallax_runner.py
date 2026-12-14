@@ -88,6 +88,22 @@ def short_gpu(name: Optional[str]) -> str:
     return re.sub(r"^NVIDIA (GeForce )?", "", name)
 
 
+def up_failure(members: List[Dict[str, Any]], last: str) -> str:
+    """Why no GPU came up, in words for the GPU page (not Parallax's command-line hints)."""
+    for m in members:
+        err = str(m.get("error") or "")
+        if not err:
+            continue
+        card = short_gpu(m.get("gpu") or (m.get("gpu_priority") or [None])[0])
+        if "ssh not ready" in err:
+            return (f"No GPU came up. The {card} RunPod rented out never came online (no network "
+                    "address after 15 minutes), so it was given back. That's on RunPod's side: "
+                    "press Start again, or pick another card.")
+        return f"No GPU came up. Setting up the {card} failed: {err.removeprefix('SystemExit: ')}"
+    last = re.sub(r"\s*(\d+/\d+ member\(s\) ready\.)?\s*Next: .*$", "", last)
+    return f"No GPU came up. {last}".strip()
+
+
 def parse_memory(text: Optional[str]) -> Optional[Tuple[int, int]]:
     """"32-48" -> (32, 48); "" or "none" -> None (only the --gpu cards)."""
     if not text or text.strip().lower() in ("none", "off"):
@@ -587,7 +603,7 @@ class Runner:
                     self._note(f"Only {len(ready)} of {s.get('count')} GPUs came up; carrying on with {len(ready)}.")
             else:
                 s["phase"] = "stopping"
-                s["failed"] = f"No GPU came up. {last}".strip()
+                s["failed"] = up_failure(self._members(), last)
                 s["next"] = "terminate"
                 self._note(s["failed"])
         elif name == "live":

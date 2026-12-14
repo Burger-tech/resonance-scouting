@@ -261,6 +261,26 @@ class StartAndStop(unittest.TestCase):
         self.assertIn("No GPU came up", h.runner.state["message"])
         self.assertIn("no RTX 5090 available", h.runner.state["message"])
 
+    def test_a_pod_that_never_comes_online_is_explained(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        err = "SystemExit: ssh not ready in time — see README troubleshooting (`status`, RunPod console logs)"
+        h.swarm([h.pod("pod-a", status="setup_failed", gpu="NVIDIA GeForce RTX 5090", error=err)])
+        h.runner.tail.append("0/1 member(s) ready. Next: `swarm plan --name rs-2026cocc --event <event> --download` "
+                             "then `swarm run --name rs-2026cocc`")
+        h.finish(1)
+        msg = h.runner.state["message"]
+        self.assertIn("The RTX 5090 RunPod rented out never came online", msg)
+        self.assertNotIn("swarm plan", msg)
+
+    def test_parallax_hints_are_dropped_from_the_failure(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([h.pod("pod-a", status="setup_failed")])
+        h.runner.tail.append("0/1 member(s) ready. Next: `swarm plan --name x` then `swarm run --name x`")
+        h.finish(1)
+        self.assertEqual(h.runner.state["failed"], "No GPU came up.")
+
     def test_nothing_rented_means_nothing_to_terminate(self):
         h = Harness(self)
         h.command("start", event="2026cocc", count=1, hours=4)

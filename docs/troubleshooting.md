@@ -128,8 +128,16 @@ that they entered your team number, not another one.
 
 ### A run says "No GPU came up"
 
-Nothing was rented, so nothing was charged. The message after it says why:
+The message after it says why. Most of these fail before anything is rented,
+so nothing is charged. The first one is the exception:
 
+- **"… RunPod rented out never came online"** means RunPod gave the run a
+  card, but the card never got a network address, so the runner couldn't
+  reach it. A good card comes online in about 3 minutes. The runner waits 15
+  minutes and then gives the card back, so you pay for those 15 minutes
+  (about $0.35 for an RTX 5090). This is a problem on RunPod's side, and it
+  sometimes keeps happening for one kind of card. Press **Start** again, or
+  pick another card.
 - **"required weight missing … yolo26n.pt"** means the runner's copy of
   Parallax is missing a small person detector. Runners now download it
   themselves when they start. On the hosted site, press **Start** again. On a
