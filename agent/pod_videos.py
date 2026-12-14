@@ -87,14 +87,18 @@ def match_order(mk: str) -> Tuple[int, int, int]:
     return ({"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}[m.group(2)], int(m.group(3)), int((m.group(4) or "m0")[1:]))
 
 
-def reference_matches(stub_dir: Path, event: str, n: int = CALIB_REFERENCE) -> List[Tuple[str, str]]:
-    """[(match_key, youtube key)]: the event's first `n` qualification videos noted locally."""
-    found = []
+def reference_matches(stub_dir: Path, event: str, n: int = CALIB_REFERENCE,
+                      known: Optional[Dict[str, str]] = None) -> List[Tuple[str, str]]:
+    """[(match_key, youtube key)]: the event's first `n` qualification videos, from the notes kept
+    locally and the run's own list (`known`: match key -> youtube key). The run's list matters when
+    the notes are gone: one match's footage alone can't calibrate a camera that moves in it."""
+    found = {mk: key for mk, key in (known or {}).items()
+             if isinstance(key, str) and key and mk.startswith(f"{event}_qm") and MATCH_RE.match(mk)}
     for p in Path(stub_dir).glob(f"{event}_qm*{STUB_SUFFIX}"):
         key = read_stub(p)
         if key and MATCH_RE.match(p.stem):
-            found.append((p.stem, key))
-    return sorted(found, key=lambda x: match_order(x[0]))[:n]
+            found[p.stem] = key
+    return sorted(found.items(), key=lambda x: match_order(x[0]))[:n]
 
 
 def tunnel_argv(ssh_base: List[str], port: int) -> List[str]:
@@ -158,6 +162,8 @@ class PodVideos:
         self.tunnels: Dict[str, Tuple[Any, int]] = {}
         self.calibrated: set = set()
         self.tries: Dict[Tuple[str, str], Dict[str, int]] = {}
+        #: match key -> youtube key, for every match the run knows about.
+        self.known: Dict[str, str] = {}
         self.lock = threading.Lock()
 
     # tunnels
@@ -233,7 +239,9 @@ class PodVideos:
 
     def _save_tries(self, m: dict, event: str, tries: Dict[str, int]) -> None:
         try:
-            self.remote(m, f"printf '%s' {shlex.quote(json.dumps({event: tries}))} > {CALIB_STATE}", timeout=60)
+            # Parallax makes the folder when the first match starts, which is after calibration.
+            self.remote(m, f"mkdir -p {shlex.quote(CALIB_STATE.rsplit('/', 1)[0])} && "
+                           f"printf '%s' {shlex.quote(json.dumps({event: tries}))} > {CALIB_STATE}", timeout=60)
         except self.RemoteError:
             pass
 
@@ -247,7 +255,7 @@ class PodVideos:
             self.tries[done] = self._load_tries(m, event)
         tries = self.tries[done]
         if not tries:
-            for mk, key in reference_matches(self.stub_dir, event):
+            for mk, key in reference_matches(self.stub_dir, event, known=self.known):
                 try:
                     self.fetch(m, key, mk, f"{POD_FOOTAGE}/{mk}.mp4", out)
                 except self.RemoteError as e:
@@ -280,8 +288,12 @@ class PodVideos:
                 continue
             elif what == "done":
                 bad = sorted(c for c, s in st.items() if s not in SETTLED)
-                out(f"calibration for {event}: " + (f"{', '.join(bad)} didn't calibrate; matches run without "
-                                                     f"{'it' if len(bad) == 1 else 'them'}" if bad else "every camera ready"))
+                if "main" in bad:
+                    out(f"calibration for {event}: the main camera didn't calibrate, so Parallax can't run "
+                        f"this event's matches on this GPU")
+                else:
+                    out(f"calibration for {event}: " + (f"{', '.join(bad)} didn't calibrate; matches run without "
+                                                         f"{'it' if len(bad) == 1 else 'them'}" if bad else "every camera ready"))
                 self.calibrated.add(done)
                 return
             elif said != json.dumps(st):
@@ -324,7 +336,11 @@ def install(swarm: Any, cli: Any, stub_dir: Optional[Path] = None) -> PodVideos:
     process_item = getattr(swarm, "_process_item", None)
 
     def process(ctx: Any, m: dict, key: str) -> Any:
-        item = ((getattr(ctx, "run", None) or {}).get("items") or {}).get(key)
+        items = (getattr(ctx, "run", None) or {}).get("items") or {}
+        for mk, it in items.items():
+            if isinstance(it, dict) and isinstance(it.get("video_key"), str):
+                pods.known.setdefault(mk, it["video_key"])
+        item = items.get(key)
         if isinstance(item, dict):
             restub(item)
         return process_item(ctx, m, key)

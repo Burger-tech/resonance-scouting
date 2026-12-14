@@ -65,8 +65,8 @@ class FakeGpu:
             return json.dumps(self.calib) + "\n"
         if cmd.startswith("cat /workspace/batch/resonance-calibration.json"):
             return self.state + "\n"
-        if cmd.startswith("printf '%s' "):
-            self.state = shlex.split(cmd)[2]
+        if cmd.startswith("mkdir -p /workspace/batch && printf '%s' "):
+            self.state = shlex.split(cmd)[6]
             return ""
         if "/api/calibration/auto/confirm" in cmd:
             body = json.loads(shlex.split(cmd.split(" -d ")[1])[0])
@@ -132,6 +132,17 @@ class Stubs(unittest.TestCase):
         for mk in ("2026code_qm10", "2026code_qm2", "2026code_sf1m1", "2026code_qm1", "2026code_qm3", "2026cur_qm1"):
             pv.write_stub(f"vid{mk[-3:].replace('_', 'x')}", d / f"{mk}.mp4")
         self.assertEqual([mk for mk, _ in pv.reference_matches(d, "2026code", 3)], ["2026code_qm1", "2026code_qm2", "2026code_qm3"])
+
+    def test_reference_matches_also_come_from_the_runs_list(self):
+        # The local notes were cleaned up after an earlier run: only qm1's is back so far.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        pv.write_stub("vidqm1", d / "2026code_qm1.mp4")
+        known = {"2026code_qm2": "vidqm2", "2026code_qm3": "vidqm3", "2026code_sf1m1": "x", "2026cur_qm1": "y",
+                 "2026code_qm4": None}
+        self.assertEqual(pv.reference_matches(d, "2026code", 3, known=known),
+                         [("2026code_qm1", "vidqm1"), ("2026code_qm2", "vidqm2"), ("2026code_qm3", "vidqm3")])
 
     def test_tunnel_and_download_commands(self):
         argv = pv.tunnel_argv(BASE, 18323)
@@ -241,7 +252,7 @@ class Calibration(unittest.TestCase):
         h = self.harness({"main": "failed"}, results={"main": "failed"})
         h.pods.calibrate(POD, "2026code", h.log.append)
         self.assertEqual(h.gpu.started, ["main", "main"])
-        self.assertIn("main didn't calibrate; matches run without it", h.log[-1])
+        self.assertIn("the main camera didn't calibrate, so Parallax can't run", h.log[-1])
 
     def test_never_waits_forever(self):
         h = self.harness({"main": "running"})
@@ -299,6 +310,17 @@ class Install(unittest.TestCase):
         self.assertEqual(pv.read_stub(seen[0]["video"]), "UMOfz9XR7xY")
         self.assertEqual(seen[1]["video"], str(kept))
         self.assertEqual(seen[2]["video"], str(gone))  # no YouTube key: left for Parallax to report
+
+    def test_the_runs_matches_are_known_for_calibration(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        swarm, cli, _ = self.fake_parallax(tmp.name)
+        swarm._process_item = lambda ctx, m, key: (True, {})
+        pods = pv.install(swarm, cli)
+        run = {"items": {"2026code_qm1": {"video": "x", "video_key": "k1"}, "2026code_qm2": {"video": "y", "video_key": "k2"},
+                         "2026code_qm3": {"video": "z"}}}
+        swarm._process_item(types.SimpleNamespace(run=run), POD, "2026code_qm1")
+        self.assertEqual(pods.known, {"2026code_qm1": "k1", "2026code_qm2": "k2"})
 
 
 if __name__ == "__main__":

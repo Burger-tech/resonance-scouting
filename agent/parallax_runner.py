@@ -104,6 +104,36 @@ def up_failure(members: List[Dict[str, Any]], last: str) -> str:
     return f"No GPU came up. {last}".strip()
 
 
+def release_gone_pods(sw: Dict[str, Any]) -> bool:
+    """A swarm is reused when an event runs again, and its saved run still counts the last run's
+    GPUs, which are gone. Marks them dead and puts the match each was on back in the queue, without
+    counting that try against it. True if anything changed."""
+    run = sw.get("run")
+    if not isinstance(run, dict) or not isinstance(run.get("items"), dict):
+        return False
+    gone = {m.get("pod_id") for m in sw.get("members") or [] if isinstance(m, dict) and m.get("status") == "terminated"}
+    current = run.get("current") if isinstance(run.get("current"), dict) else {}
+    dead = run.setdefault("dead", [])
+    retry = run.setdefault("retry", [])
+    changed = False
+    for pod in set(current) | set(run.get("queues") or {}):
+        if pod not in gone:
+            continue
+        if pod not in dead:
+            dead.append(pod)
+            changed = True
+        mk = current.get(pod)
+        if mk:
+            current[pod] = None
+            it = run["items"].get(mk)
+            if isinstance(it, dict):
+                it.update(status="retry", pod=None, attempts=max(0, int(it.get("attempts") or 1) - 1))
+                if mk not in retry:
+                    retry.insert(0, mk)
+            changed = True
+    return changed
+
+
 def parse_memory(text: Optional[str]) -> Optional[Tuple[int, int]]:
     """"32-48" -> (32, 48); "" or "none" -> None (only the --gpu cards)."""
     if not text or text.strip().lower() in ("none", "off"):
@@ -571,6 +601,9 @@ class Runner:
             self._spawn("up", self._rp(*args))
         elif name == "live":
             s["phase"] = "running"
+            sw = self.swarm()
+            if release_gone_pods(sw):
+                self._write_swarm(sw)
             self._spawn("live", self._rp_pod_videos("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
                                                     "--auto-import", "--hours", f"{float(s.get('hours') or self.max_hours):g}",
                                                     "--terminate-when-done"))
@@ -700,6 +733,13 @@ class Runner:
             return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
+
+    def _write_swarm(self, sw: Dict[str, Any]) -> None:
+        """Only while no Parallax process is running: it keeps the file in memory and saves it often."""
+        path = self.dir / "deploy" / "runpod" / ".swarm" / f"{self.state.get('swarm')}.json"
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(sw, indent=1))
+        tmp.replace(path)
 
     def _members(self, sw: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """This run's pods (a swarm is reused when an event runs again the next day)."""

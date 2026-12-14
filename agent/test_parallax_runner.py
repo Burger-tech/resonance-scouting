@@ -281,6 +281,24 @@ class StartAndStop(unittest.TestCase):
         h.finish(1)
         self.assertEqual(h.runner.state["failed"], "No GPU came up.")
 
+    def test_the_last_runs_gpus_are_released_before_going_live(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        old = h.pod("pod-old", status="terminated", terminated_at=h.now - 86400)
+        items = {"2026cocc_qm32": {"status": "running", "attempts": 1, "pod": "pod-old", "avoid": []},
+                 "2026cocc_qm33": {"status": "pending", "attempts": 0, "avoid": []}}
+        run = {"items": items, "current": {"pod-old": "2026cocc_qm32"}, "queues": {"pod-old": []},
+               "retry": ["2026cocc_qm9"], "dead": [], "unassigned": ["2026cocc_qm33"]}
+        h.swarm([old, h.pod("pod-a")], run=run)
+        h.finish(0)
+        self.assertEqual(h.step(), "live")
+        saved = json.loads((h.parallax / "deploy" / "runpod" / ".swarm" / "rs-2026cocc.json").read_text())
+        self.assertEqual(saved["run"]["dead"], ["pod-old"])
+        self.assertIsNone(saved["run"]["current"]["pod-old"])
+        self.assertEqual(saved["run"]["retry"], ["2026cocc_qm32", "2026cocc_qm9"])
+        self.assertEqual(saved["run"]["items"]["2026cocc_qm32"]["attempts"], 0)
+        self.assertEqual(saved["run"]["items"]["2026cocc_qm32"]["status"], "retry")
+
     def test_nothing_rented_means_nothing_to_terminate(self):
         h = Harness(self)
         h.command("start", event="2026cocc", count=1, hours=4)
