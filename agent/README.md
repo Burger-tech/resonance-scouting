@@ -151,7 +151,11 @@ Stop.
 
 **Cost.** Parallax's swarm is tuned for 48 GB cards. An A40 is about $0.59/h on
 RunPod's secure cloud, and one GPU takes about 7 minutes a match, so one or two
-cover a regional. The GPU page shows the real rate once they're rented.
+cover a regional. The Start form lists every 32-48 GB card RunPod rents with its
+price per GPU-hour (looked up with `RUNPOD_API` from Parallax's `.env`), and the
+GPU page shows the real rate once they're rented. 32 GB cards such as the RTX
+5090 work; Parallax uses smaller pieces on them, so matches can take a little
+longer.
 
 ### Setting up the computer
 
@@ -185,7 +189,8 @@ app listens on `127.0.0.1` only. It has no login, so don't expose it.
 
 | Option | What |
 | --- | --- |
-| `--gpu` | The GPU types the Start form offers (repeatable). `default` (the default) lets Parallax pick a 48 GB card; add e.g. `--gpu "NVIDIA GeForce RTX 5090"` to offer that too |
+| `--gpu` | GPU types the Start form offers first (repeatable). `default` (the default) lets Parallax pick a 48 GB card; add e.g. `--gpu "NVIDIA A100 80GB PCIe"` to offer a card outside `--gpu-memory` |
+| `--gpu-memory` | Also offer any RunPod NVIDIA card with this much memory, with its price (default `32-48`; `none` offers only `--gpu`) |
 | `--max-pods` | Most GPUs one run may rent (default 2) |
 | `--max-hours` | Longest run (default 10). The form's hours can't exceed it |
 | `--cloud` | `SECURE` or `COMMUNITY` (default: Parallax's choice) |
@@ -244,7 +249,7 @@ systemctl --user enable --now resonance-cloud
 | Option | What |
 | --- | --- |
 | `--max-runs` | Teams' runs at once (default 2). Each takes about 0.5 GB of memory here, plus the video downloads and uploads for its event |
-| `--max-pods`, `--max-hours`, `--gpu` | What a team may rent, as for the runner |
+| `--max-pods`, `--max-hours`, `--gpu`, `--gpu-memory` | What a team may rent, as for the runner. Prices come from RunPod with the team's own key |
 | `--workspaces`, `--port-base` | Where teams' workspaces go (`~/parallax/teams`), and their apps' first port (8100) |
 
 The sign-in service hands a team's keys and a database token (AI results and

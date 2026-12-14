@@ -232,7 +232,7 @@ class CloudService(unittest.TestCase):
         self.assertEqual(status["runner"]["id"], "cloud")
         self.assertEqual(status["runner"]["state"], "starting")
         self.assertEqual(w.api.reports[-1][1]["state"], "starting")
-        self.assertEqual(w.api.heartbeats[0][0], {"gpus": ["default"], "maxPods": 2, "maxHours": 10, "maxRuns": 2})
+        self.assertEqual(w.api.heartbeats[0][0], {"gpus": ["default"], "memory": None, "cloud": "SECURE", "maxPods": 2, "maxHours": 10, "maxRuns": 2})
 
         # GPUs up → live; the failsafe gets the pod ids.
         w.swarm(9068, [{"pod_id": "pod-a", "status": "ready", "created_at": w.now, "cost_per_hr": 0.59, "ssh_host": "1.2.3.4"}])

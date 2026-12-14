@@ -48,6 +48,14 @@ import resonance_agent as ra  # noqa: E402
 #: RTX 6000 Ada), whichever RunPod has. Its swarm is tuned for those; 32 GB cards work but
 #: get Parallax's smallest memory profile.
 DEFAULT_GPU = "default"
+#: Parallax's list behind DEFAULT_GPU (deploy/runpod/swarm.py DEFAULT_SWARM_GPUS), for its price.
+PARALLAX_DEFAULT_GPUS = ("NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40", "NVIDIA RTX 6000 Ada Generation")
+#: Besides --gpu, any RunPod card with this much memory (GB) may be picked on the GPU page.
+GPU_MEMORY = (32, 48)
+#: RunPod's GPU catalog (REST v2): prices per GPU-hour and stock.
+RUNPOD_CATALOG = "https://api.runpod.io/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud={cloud}"
+#: How long RunPod's prices are reused.
+CATALOG_TTL_S = 300.0
 #: TBA event keys: a year and a short code.
 EVENT_RE = re.compile(r"^20\d\d[a-z0-9]{2,16}$")
 #: How often the control document is checked (status docs go out every --interval).
@@ -73,6 +81,48 @@ def short_gpu(name: Optional[str]) -> str:
     if not name:
         return "GPU"
     return re.sub(r"^NVIDIA (GeForce )?", "", name)
+
+
+def parse_memory(text: Optional[str]) -> Optional[Tuple[int, int]]:
+    """"32-48" -> (32, 48); "" or "none" -> None (only the --gpu cards)."""
+    if not text or text.strip().lower() in ("none", "off"):
+        return None
+    m = re.match(r"^\s*(\d+)\s*-\s*(\d+)\s*$", text)
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)) <= 1024:
+        raise ValueError(f"{text!r} isn't a memory range like 32-48")
+    return int(m.group(1)), int(m.group(2))
+
+
+def catalog_options(body: Any, cloud: str) -> List[Dict[str, Any]]:
+    """RunPod's NVIDIA cards in `cloud` from its catalog, cheapest first, as the GPU page lists them."""
+    side = "secure" if cloud == "SECURE" else "community"
+    out = []
+    gpus = body.get("gpus") if isinstance(body, dict) else None
+    for g in gpus if isinstance(gpus, list) else []:
+        if not isinstance(g, dict):
+            continue
+        gid = g.get("id") if isinstance(g.get("id"), str) else ""
+        mem, price = ra._num(g.get("memory")), ra._num((g.get("price") or {}).get(side) if isinstance(g.get("price"), dict) else None)
+        nvidia = g.get("manufacturer") == "NVIDIA" or gid.startswith("NVIDIA")
+        if not gid or len(gid) > 80 or not nvidia or "MIG" in gid or g.get(side) is False or not mem or not price:
+            continue
+        a = g.get("availability")
+        out.append({"id": gid, "name": str(g.get("name") or gid)[:80], "memory": int(mem), "price": round(price, 3),
+                    "availability": a if a in ("HIGH", "MEDIUM", "LOW", "NONE") else None})
+    return sorted(out, key=lambda o: (o["price"], o["memory"], o["name"]))
+
+
+def read_dotenv(path: Path) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        k, sep, v = line.strip().partition("=")
+        if sep and k and not k.startswith("#"):
+            out[k.strip().removeprefix("export ").strip()] = v.strip().strip("'\"")
+    return out
 
 
 def _ms(seconds: Any) -> Optional[int]:
@@ -192,11 +242,16 @@ class Runner:
                  log: Callable[[str], None] = print, clock: Callable[[], float] = time.time,
                  popen: Callable[..., Any] = subprocess.Popen, killpg: Callable[[int, int], None] = os.killpg,
                  request: Callable[..., Tuple[int, Any]] = ra.http,
-                 ssh_run: Optional[Callable[[List[str]], Tuple[int, str, str]]] = None, slug: Optional[str] = None):
+                 ssh_run: Optional[Callable[[List[str]], Tuple[int, str, str]]] = None, slug: Optional[str] = None,
+                 gpu_memory: Optional[Tuple[int, int]] = None):
         self.db, self.name, self.dir = db, name, Path(parallax_dir)
         self.slug = slug or ra.slug(name)
         self.control_id = f"runner-{self.slug}"
         self.gpus, self.max_pods, self.max_hours, self.cloud = list(gpus) or [DEFAULT_GPU], max_pods, max_hours, cloud
+        self.gpu_memory = gpu_memory
+        self.catalog: Optional[List[Dict[str, Any]]] = None
+        self.catalog_at = 0.0
+        self.catalog_error: Optional[str] = None
         self.app_url = app_url.rstrip("/")
         self.ssh_key = ssh_key
         self.state_dir = Path(state_dir)
@@ -300,8 +355,15 @@ class Runner:
             return
         gpu = str(cmd.get("gpu") or self.gpus[0])
         if gpu not in self.gpus:
-            self._note(f"This runner only rents {', '.join(self.gpus)}.")
-            return
+            option = next((o for o in self.gpu_options() if o["id"] == gpu), None)
+            if not option:
+                lo_hi = f" or a {self.gpu_memory[0]}-{self.gpu_memory[1]} GB card RunPod lists" if self.gpu_memory else ""
+                self._note(f"This runner only rents {', '.join(map(short_gpu, self.gpus))}{lo_hi}." +
+                           (f" ({self.catalog_error})" if self.catalog_error else ""))
+                return
+            if option["availability"] == "NONE":
+                self._note(f"RunPod has no {option['name']} free right now. Pick another card, or try again later.")
+                return
         self.tail.clear()
         self.state.update({
             "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
@@ -335,6 +397,55 @@ class Runner:
         if self.step:
             self.step.interrupted_at = self.clock()
             self.step.signal(signal.SIGINT)
+
+    # -- GPU choices -----------------------------------------------------------
+    def runpod_key(self) -> str:
+        return os.environ.get("RUNPOD_API") or read_dotenv(self.dir / ".env").get("RUNPOD_API", "")
+
+    def gpu_catalog(self) -> List[Dict[str, Any]]:
+        """RunPod's cards and prices (every NVIDIA card in this runner's cloud), reused for a few minutes."""
+        if self.catalog is not None and self.clock() - self.catalog_at < CATALOG_TTL_S:
+            return self.catalog
+        key = self.runpod_key()
+        if not key:
+            self.catalog_error = "no RUNPOD_API key to look up RunPod's prices"
+            return self.catalog or []
+        url = RUNPOD_CATALOG.format(cloud=self.cloud or "SECURE")
+        try:
+            code, body = self.request("GET", url, None, {"Authorization": f"Bearer {key}"}, 15)
+        except ra.HttpError as e:
+            code, body = 0, str(e)
+        self.catalog_at = self.clock()
+        if code == 200:
+            self.catalog, self.catalog_error = catalog_options(body, self.cloud or "SECURE"), None
+        else:
+            # Keep the last good list; try again after the TTL.
+            msg = "RunPod didn't accept the RunPod key" if code in (401, 403) else f"RunPod's prices aren't available ({code or body})"
+            if msg != self.catalog_error:
+                self.log(f"GPU prices: {msg}")
+            self.catalog_error = msg
+        return self.catalog or []
+
+    def gpu_options(self) -> List[Dict[str, Any]]:
+        """The cards the dashboard may pick besides DEFAULT_GPU: the --gpu ones, then any in the memory range."""
+        if self.gpus == [DEFAULT_GPU] and not self.gpu_memory:
+            return []
+        all_ = self.gpu_catalog()
+        named = [o for g in self.gpus for o in all_ if o["id"] == g]
+        lo, hi = self.gpu_memory or (0, -1)
+        return named + [o for o in all_ if lo <= o["memory"] <= hi and o["id"] not in self.gpus]
+
+    def parallax_price(self) -> Optional[Dict[str, float]]:
+        if DEFAULT_GPU not in self.gpus:
+            return None
+        prices = [o["price"] for o in self.gpu_catalog() if o["id"] in PARALLAX_DEFAULT_GPUS]
+        return {"min": min(prices), "max": max(prices)} if prices else None
+
+    def limits(self) -> Dict[str, Any]:
+        options = self.gpu_options()
+        return {"gpus": self.gpus, "maxPods": self.max_pods, "maxHours": self.max_hours,
+                "memory": list(self.gpu_memory) if self.gpu_memory else None, "cloud": self.cloud or "SECURE",
+                "options": options, "parallaxPrice": self.parallax_price(), "optionsError": None if options else self.catalog_error}
 
     # -- steps ---------------------------------------------------------------
     def _rp(self, *args: str) -> List[str]:
@@ -572,7 +683,7 @@ class Runner:
             "event": s.get("event"), "gpu": s.get("gpu"), "count": s.get("count"), "hours": s.get("hours"),
             "startedAt": s.get("startedAt"), "endedAt": s.get("endedAt"), "handled": s.get("handled"),
             "message": s.get("message"), "log": list(self.tail)[-10:],
-            "limits": {"gpus": self.gpus, "maxPods": self.max_pods, "maxHours": self.max_hours},
+            "limits": self.limits(),
             "pods": pods, "cost": round(sum(p["cost"] for p in pods), 2),
         }
 
@@ -665,6 +776,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--name", default=os.environ.get("RESONANCE_AGENT_NAME") or socket.gethostname(), help="runner name on the GPU page")
     p.add_argument("--gpu", action="append", help="RunPod GPU type the dashboard may pick, e.g. \"NVIDIA GeForce RTX 5090\" (repeatable; the first is "
                    "preselected). \"default\" leaves it to Parallax: 48 GB cards (A40, RTX A6000, L40S, RTX 6000 Ada). Default: default")
+    p.add_argument("--gpu-memory", default=f"{GPU_MEMORY[0]}-{GPU_MEMORY[1]}",
+                   help="also offer any RunPod card with this much memory, in GB, with its price (default %(default)s; \"none\" = only --gpu)")
     p.add_argument("--max-pods", type=int, default=2, help="most GPUs one run may rent (default 2)")
     p.add_argument("--max-hours", type=float, default=10.0, help="longest run (default 10 hours)")
     p.add_argument("--cloud", choices=("SECURE", "COMMUNITY"), help="RunPod cloud (default: Parallax's choice)")
@@ -676,6 +789,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--version", action="version", version=ra.VERSION)
     args = p.parse_args(argv)
 
+    try:
+        gpu_memory = parse_memory(args.gpu_memory)
+    except ValueError as e:
+        p.error(str(e))
     if bool(args.key) == bool(args.couch):
         p.error("give either --key (hosted) or --couch (self-hosted)")
     if not (args.parallax_dir / "deploy" / "runpod" / "runpod_cli.py").exists():
@@ -685,7 +802,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     interval = max(5.0, args.interval)
     runner = Runner(db, args.name, args.parallax_dir, gpus=args.gpu or [DEFAULT_GPU],
                     max_pods=max(1, args.max_pods), max_hours=max(0.5, args.max_hours), cloud=args.cloud,
-                    app_url=args.app, ssh_key=args.ssh_key, state_dir=args.state_dir, interval=interval, log=stamp)
+                    app_url=args.app, ssh_key=args.ssh_key, state_dir=args.state_dir, interval=interval, log=stamp,
+                    gpu_memory=gpu_memory)
     agent = ra.Agent(db, ra.Parallax(args.app), ra.Machine(has_gpu=False), args.name, None, interval, log=stamp,
                      role="coordinator")
     agent.extras["runner"] = runner.block

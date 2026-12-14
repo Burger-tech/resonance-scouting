@@ -272,6 +272,14 @@ class ServiceRunner(pr.Runner):
             self.secrets = self.api.keys(self.team)
         return self.secrets
 
+    def runpod_key(self) -> str:
+        return self._keys().get("RUNPOD_API", "")
+
+    def limits(self) -> Dict[str, Any]:
+        # The dashboard gets the service's limits and the team's prices from the sign-in service.
+        return {"gpus": self.gpus, "maxPods": self.max_pods, "maxHours": self.max_hours,
+                "memory": list(self.gpu_memory) if self.gpu_memory else None, "cloud": self.cloud or "SECURE"}
+
     def up_flags(self) -> List[str]:
         """With the team's Jev token, Jev names the robots; without one, Parallax's own judge on the GPU does."""
         return ["--no-judge"] if self._keys().get("JEV_TYPESAFE_API_TOKEN") else []
@@ -375,7 +383,7 @@ class Team:
                                     max_hours=o["max_hours"], cloud=o.get("cloud"), ssh_key=o.get("ssh_key"),
                                     state_dir=state_dir, interval=o["interval"], log=self.log, clock=service.clock,
                                     popen=service.popen, killpg=service.killpg, request=service.request,
-                                    ssh_run=service.ssh_run)
+                                    ssh_run=service.ssh_run, gpu_memory=o.get("gpu_memory"))
         self.agent = ra.Agent(self.db, None, ra.Machine(has_gpu=False), NAME, None, o["interval"], log=self.log,
                               clock=service.clock, role="coordinator")
         self.agent.doc_id = f"gpu-{SLUG}"
@@ -444,7 +452,9 @@ class Service:
 
     def limits(self) -> Dict[str, Any]:
         o = self.opts
-        return {"gpus": o["gpus"], "maxPods": o["max_pods"], "maxHours": o["max_hours"], "maxRuns": o["max_runs"]}
+        memory = o.get("gpu_memory")
+        return {"gpus": o["gpus"], "memory": list(memory) if memory else None, "cloud": o.get("cloud") or "SECURE",
+                "maxPods": o["max_pods"], "maxHours": o["max_hours"], "maxRuns": o["max_runs"]}
 
     def tick(self) -> None:
         active = sum(1 for t in self.teams.values() if t.active())
@@ -480,6 +490,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--parallax-dir", required=True, type=Path, help="the main Parallax checkout (with its .venv)")
     p.add_argument("--workspaces", type=Path, default=Path.home() / "parallax" / "teams", help="where teams' workspaces go")
     p.add_argument("--gpu", action="append", help="GPU types teams may pick (repeatable; \"default\" = Parallax's 48 GB list). Default: default")
+    p.add_argument("--gpu-memory", default=f"{pr.GPU_MEMORY[0]}-{pr.GPU_MEMORY[1]}",
+                   help="also let teams pick any RunPod card with this much memory, in GB, priced on the GPU page "
+                        "(default %(default)s; \"none\" = only --gpu)")
     p.add_argument("--max-pods", type=int, default=2, help="most GPUs one team's run may rent (default 2)")
     p.add_argument("--max-hours", type=float, default=10.0, help="longest run (default 10 hours)")
     p.add_argument("--max-runs", type=int, default=2, help="teams' runs at once on this machine (default 2)")
@@ -491,6 +504,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--version", action="version", version=ra.VERSION)
     args = p.parse_args(argv)
     # Out of the environment, so Parallax's processes (and the team's GPUs) never see it.
+    try:
+        gpu_memory = pr.parse_memory(args.gpu_memory)
+    except ValueError as e:
+        p.error(str(e))
     token = os.environ.pop("RESONANCE_RUNNER_SERVICE_TOKEN", "")
     if not token:
         p.error("set RESONANCE_RUNNER_SERVICE_TOKEN")
@@ -499,11 +516,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     stamp = lambda m: print(f"{datetime.now().strftime('%H:%M:%S')} {m}", flush=True)  # noqa: E731
     opts = {"parallax_dir": args.parallax_dir.resolve(), "workspaces": args.workspaces, "gpus": args.gpu or [pr.DEFAULT_GPU],
             "max_pods": max(1, args.max_pods), "max_hours": max(0.5, args.max_hours), "max_runs": max(1, args.max_runs),
-            "cloud": args.cloud, "ssh_key": args.ssh_key, "port_base": args.port_base, "state_dir": args.state_dir,
+            "cloud": args.cloud, "gpu_memory": gpu_memory, "ssh_key": args.ssh_key, "port_base": args.port_base, "state_dir": args.state_dir,
             "interval": max(5.0, args.interval)}
     service = Service(ServiceApi(args.auth_url, token), opts, log=stamp)
+    also = f" or any {gpu_memory[0]}-{gpu_memory[1]} GB card" if gpu_memory else ""
     stamp(f"cloud-runner {ra.VERSION} → {args.auth_url}: up to {opts['max_runs']} runs of {opts['max_pods']} x "
-          f"{', '.join(opts['gpus'])} GPUs for {opts['max_hours']:g} h")
+          f"{', '.join(opts['gpus'])}{also} GPUs for {opts['max_hours']:g} h")
 
     def on_term(signum: int, frame: Any) -> None:
         raise KeyboardInterrupt

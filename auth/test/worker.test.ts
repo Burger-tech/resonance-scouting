@@ -3,7 +3,7 @@ import worker from "../src/index";
 import type { Env } from "../src/env";
 import { secretBytes, signJwt, verifyJwt } from "../src/jwt";
 import { pkceChallenge, Store } from "../src/store";
-import { sweepCloudRuns } from "../src/cloud";
+import { clearGpuCatalog, sweepCloudRuns } from "../src/cloud";
 import { FakeCouch } from "./fake-couch";
 
 const SECRET = btoa("0123456789abcdef0123456789abcdef");
@@ -16,10 +16,31 @@ let providerCalls: string[];
 /** RunPod pods the fake API knows, and the ones deleted. */
 let runpodPods: { id: string; name: string }[];
 let runpodDeleted: string[];
+/** The team's RunPod key was revoked on RunPod after it was saved. */
+let runpodRevoked: boolean;
 /** What the fake Resend was asked to send. */
 let emails: { headers: Headers; body: { from: string; to: string[]; subject: string; html: string; text: string } }[];
 
+/** RunPod's GPU catalog (v2), trimmed to what the Worker reads. */
+const gpu = (id: string, name: string, memory: number, secure: number, availability = "HIGH", extra: Record<string, unknown> = {}) => ({
+  id, name, manufacturer: id.startsWith("AMD") ? "AMD" : "NVIDIA", memory, secure: true, community: true,
+  price: { secure, community: secure * 0.7 }, availability, ...extra,
+});
+const RUNPOD_CATALOG = [
+  gpu("NVIDIA GeForce RTX 4090", "RTX 4090", 24, 0.69),
+  gpu("NVIDIA GeForce RTX 5090", "RTX 5090", 32, 0.89),
+  gpu("NVIDIA RTX PRO 4500 Blackwell", "RTX PRO 4500", 32, 0.64, "LOW"),
+  gpu("NVIDIA RTX A6000", "RTX A6000", 48, 0.69),
+  gpu("NVIDIA A40", "A40", 48, 0.59, "NONE"),
+  gpu("NVIDIA L40S", "L40S", 48, 1.09, "MEDIUM"),
+  gpu("NVIDIA RTX 6000 Ada Generation", "RTX 6000 Ada", 48, 0.99, "HIGH", { secure: false }),
+  gpu("NVIDIA A100 80GB PCIe", "A100 PCIe", 80, 2.09),
+  gpu("AMD Instinct MI300X OAM", "MI300X", 192, 2.49),
+];
+
 beforeEach(() => {
+  clearGpuCatalog();
+  runpodRevoked = false;
   couch = new FakeCouch();
   couch.createDb("resonance_auth");
   env = {
@@ -50,6 +71,10 @@ beforeEach(() => {
       if (sent.to[0].startsWith("full@")) return new Response(JSON.stringify({ name: "daily_quota_exceeded", message: "quota" }), { status: 429 });
       emails.push({ headers: new Headers(init?.headers), body: sent });
       return ok({ id: `email-${emails.length}` });
+    }
+    if (url.startsWith("https://api.runpod.io/v2/catalog/gpus?")) {
+      if (runpodRevoked || header("Authorization") !== "Bearer rpa_GOODKEY123") return new Response("{}", { status: 401 });
+      return ok({ gpus: RUNPOD_CATALOG });
     }
     if (url.startsWith("https://api.runpod.io/v2/pods")) {
       if (header("Authorization") !== "Bearer rpa_GOODKEY123") return new Response("{}", { status: 401 });
@@ -413,7 +438,7 @@ describe("cloud GPUs", () => {
   });
   const service = (method: string, path: string, body?: unknown, token = SERVICE) =>
     call(method, path, { body, headers: { Authorization: `Bearer ${token}` } });
-  const heartbeat = (limits = { gpus: ["default", "NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10, maxRuns: 2 }) =>
+  const heartbeat = (limits: Record<string, unknown> = { gpus: ["default", "NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10, maxRuns: 2 }) =>
     service("POST", "/service/heartbeat", { limits, active: 0, version: "1.1.0" });
   async function adminOf(team: number) {
     const ada = await signUp("Ada", `ada-cloud-${team}@example.com`);
@@ -422,7 +447,7 @@ describe("cloud GPUs", () => {
 
   it("checks, seals and reports a team's keys without giving them back", async () => {
     const t = await adminOf(3001);
-    expect((await call("GET", "/config")).data.cloud).toEqual({ online: false, gpus: [], maxPods: 1, maxHours: 10 });
+    expect((await call("GET", "/config")).data.cloud).toEqual({ online: false, gpus: [], memory: null, cloud: "SECURE", maxPods: 1, maxHours: 10 });
     const empty = await call("GET", "/teams/3001/gpu-keys", { token: t });
     expect(empty.data).toMatchObject({ configured: true, ready: false, keys: { runpod: { set: false } } });
 
@@ -469,7 +494,14 @@ describe("cloud GPUs", () => {
     expect((await cmd(start)).data.error).toBe("runner_offline");
 
     expect((await heartbeat()).status).toBe(200);
-    expect((await call("GET", "/config")).data.cloud).toEqual({ online: true, gpus: ["default", "NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10 });
+    expect((await call("GET", "/config")).data.cloud).toEqual({
+      online: true,
+      gpus: ["default", "NVIDIA GeForce RTX 5090"],
+      memory: null,
+      cloud: "SECURE",
+      maxPods: 2,
+      maxHours: 10,
+    });
     expect((await cmd({ ...start, count: 3 })).status).toBe(400);
     expect((await cmd({ ...start, hours: 12 })).status).toBe(400);
     expect((await cmd({ ...start, gpu: "NVIDIA H100 80GB HBM3" })).status).toBe(400);
@@ -509,6 +541,65 @@ describe("cloud GPUs", () => {
     // Members can't start.
     const bob = await signUp("Bob", "bob-cloud2@example.com");
     expect((await call("POST", "/teams/3002/runners/cloud/command", { token: bob.accessToken, body: start })).status).toBe(403);
+  });
+
+  it("lists the cards a team may pick with RunPod's prices, and only starts those", async () => {
+    const t = await adminOf(3006);
+    const options = () => call("GET", "/teams/3006/gpu-options", { token: t });
+    const cmd = (gpuId: string | null) =>
+      call("POST", "/teams/3006/runners/cloud/command", { token: t, body: { action: "start", event: "2026cocc", count: 1, hours: 4, gpu: gpuId } });
+    expect((await options()).data.error).toBe("keys_missing");
+    await call("PATCH", "/teams/3006/gpu-keys", { token: t, body: GOOD });
+    await heartbeat({ gpus: ["default"], memory: [32, 48], cloud: "SECURE", maxPods: 2, maxHours: 10, maxRuns: 2 });
+    expect((await call("GET", "/config")).data.cloud).toMatchObject({ gpus: ["default"], memory: [32, 48], cloud: "SECURE" });
+
+    const got = await options();
+    expect(got.status).toBe(200);
+    // 32-48 GB NVIDIA cards on secure cloud, cheapest first; not 24 or 80 GB, AMD, or community-only.
+    expect(got.data.options.map((o: { id: string }) => o.id)).toEqual([
+      "NVIDIA A40",
+      "NVIDIA RTX PRO 4500 Blackwell",
+      "NVIDIA RTX A6000",
+      "NVIDIA GeForce RTX 5090",
+      "NVIDIA L40S",
+    ]);
+    expect(got.data.options[3]).toEqual({ id: "NVIDIA GeForce RTX 5090", name: "RTX 5090", memory: 32, price: 0.89, availability: "HIGH" });
+    // What Parallax's own list costs, among the ones on secure cloud.
+    expect(got.data.parallaxPrice).toEqual({ min: 0.59, max: 1.09 });
+    expect(got.data).toMatchObject({ cloud: "SECURE", memory: [32, 48] });
+
+    // Prices are cached for a few minutes, per team.
+    const calls = providerCalls.filter((u) => u.includes("/catalog/gpus")).length;
+    await options();
+    expect(providerCalls.filter((u) => u.includes("/catalog/gpus")).length).toBe(calls);
+
+    expect((await cmd("NVIDIA A100 80GB PCIe")).status).toBe(400);
+    expect((await cmd("NVIDIA GeForce RTX 4090")).status).toBe(400);
+    const none = await cmd("NVIDIA A40");
+    expect(none.status).toBe(409);
+    expect(none.data).toMatchObject({ error: "unavailable" });
+    expect(none.data.message).toContain("A40");
+    const ok = await cmd("NVIDIA GeForce RTX 5090");
+    expect(ok.status).toBe(202);
+    expect(ok.data.command).toMatchObject({ gpu: "NVIDIA GeForce RTX 5090" });
+
+    // Only admins see the prices.
+    const bob = await signUp("Bob", "bob-cloud-options@example.com");
+    expect((await call("GET", "/teams/3006/gpu-options", { token: bob.accessToken })).status).toBe(403);
+  });
+
+  it("asks for the RunPod key again when RunPod stops taking it", async () => {
+    const t = await adminOf(3007);
+    await call("PATCH", "/teams/3007/gpu-keys", { token: t, body: GOOD });
+    await heartbeat({ gpus: ["default"], memory: [32, 48], cloud: "SECURE", maxPods: 2, maxHours: 10, maxRuns: 2 });
+    runpodRevoked = true;
+    const got = await call("GET", "/teams/3007/gpu-options", { token: t });
+    expect(got.status).toBe(409);
+    expect(got.data).toMatchObject({ error: "bad_key" });
+    expect(got.data.message).toContain("Save it again");
+    // Parallax's own choice doesn't need the price list.
+    const start = { action: "start", event: "2026cocc", count: 1, hours: 4 };
+    expect((await call("POST", "/teams/3007/runners/cloud/command", { token: t, body: { ...start, gpu: null } })).status).toBe(202);
   });
 
   it("terminates a run's GPUs itself when the runner goes quiet or a run overstays", async () => {

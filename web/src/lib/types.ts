@@ -204,9 +204,43 @@ export interface RunnerStatus {
   handled: string | null;
   message: string | null;
   log: string[];
-  limits: { gpus: string[]; maxPods: number; maxHours: number };
+  limits: RunnerLimits;
   pods: RunnerPod[];
   cost: number | null;
+}
+
+/** A RunPod card a runner may rent, at RunPod's list price for one GPU. */
+export interface GpuOption {
+  id: string;
+  name: string;
+  /** GB of GPU memory. */
+  memory: number;
+  /** US dollars per GPU-hour. */
+  price: number;
+  availability: "HIGH" | "MEDIUM" | "LOW" | "NONE" | null;
+}
+
+/** What a runner rents: named GPU types ("default" = Parallax's 48 GB list), and priced cards to pick from. */
+export interface RunnerLimits {
+  gpus: string[];
+  maxPods: number;
+  maxHours: number;
+  /** Any RunPod card with this much memory (GB) may be picked too. */
+  memory?: [number, number] | null;
+  cloud?: string;
+  options?: GpuOption[];
+  /** What "default" costs per GPU-hour: the cheapest and dearest of Parallax's list. */
+  parallaxPrice?: { min: number; max: number } | null;
+  /** Why RunPod's prices aren't there (no key, RunPod down). */
+  optionsError?: string | null;
+}
+
+/** The cards a team may pick on the hosted site, priced with the team's own RunPod key. */
+export interface GpuPrices {
+  cloud: string;
+  memory: [number, number] | null;
+  options: GpuOption[];
+  parallaxPrice: { min: number; max: number } | null;
 }
 
 export type RunnerCommand = { action: "start"; event: string; gpu: string | null; count: number; hours: number } | { action: "stop" };

@@ -90,10 +90,36 @@ interface ServiceDoc {
   _rev?: string;
   type: "service";
   seenAt: number;
-  limits: { gpus: string[]; maxPods: number; maxHours: number; maxRuns: number };
+  limits: ServiceLimits;
   active: number;
   version: string | null;
 }
+
+type Cloud = "SECURE" | "COMMUNITY";
+interface ServiceLimits {
+  /** GPU types the runner names itself ("default" = Parallax's own list of 48 GB cards). */
+  gpus: string[];
+  /** Any RunPod GPU type with this much memory (GB, inclusive) may be picked too; null = only `gpus`. */
+  memory: [number, number] | null;
+  cloud: Cloud;
+  maxPods: number;
+  maxHours: number;
+  maxRuns: number;
+}
+
+/** A card teams can pick on the GPU page, at RunPod's list price for one GPU. */
+export interface GpuOption {
+  id: string;
+  name: string;
+  memory: number;
+  price: number;
+  availability: "HIGH" | "MEDIUM" | "LOW" | "NONE" | null;
+}
+
+/** Parallax's own priority list when the GPU is left to it (deploy/runpod/swarm.py DEFAULT_SWARM_GPUS). */
+const PARALLAX_DEFAULT_GPUS = ["NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40", "NVIDIA RTX 6000 Ada Generation"];
+/** RunPod's prices and stock, per team, for this long. */
+const CATALOG_TTL_MS = 5 * 60_000;
 
 const keysId = (n: number) => `gpukeys:${n}`;
 const runId = (n: number) => `cloudrun:${n}`;
@@ -132,11 +158,11 @@ async function unseal(env: Env, team: number, name: KeyName, s: Sealed): Promise
 
 // Checking keys with their services -------------------------------------------
 
-async function reach(url: string, init: RequestInit, service: string): Promise<Response> {
+async function reach(url: string, init: RequestInit, service: string, purpose = "check the key"): Promise<Response> {
   try {
     return await fetch(url, { ...init, headers: { "User-Agent": "resonance-scouting-auth", ...(init.headers ?? {}) } });
   } catch {
-    throw new HttpError(502, `Couldn't reach ${service} to check the key. Try again in a minute.`, "upstream");
+    throw new HttpError(502, `Couldn't reach ${service} to ${purpose}. Try again in a minute.`, "upstream");
   }
 }
 
@@ -273,7 +299,13 @@ export const cloudCommand: Handler = async (ctx) => {
     const l = service!.limits;
     if (Number(command.count) > l.maxPods) throw new HttpError(400, `The cloud runner rents up to ${l.maxPods} GPUs per team.`, "bad_request");
     if (Number(command.hours) > l.maxHours) throw new HttpError(400, `The cloud runner runs up to ${l.maxHours} hours at a time.`, "bad_request");
-    if (command.gpu !== null && !l.gpus.includes(String(command.gpu))) throw new HttpError(400, "The cloud runner doesn't rent that GPU.", "bad_request");
+    if (command.gpu !== null && !l.gpus.includes(String(command.gpu))) {
+      const option = l.memory ? inMemory(await teamCatalog(ctx.env, n, keys!, l.cloud), l.memory).find((o) => o.id === command.gpu) : undefined;
+      if (!option) throw new HttpError(400, "The cloud runner doesn't rent that GPU.", "bad_request");
+      if (option.availability === "NONE") {
+        throw new HttpError(409, `RunPod has no ${option.name} free right now. Pick another card, or try again later.`, "unavailable");
+      }
+    }
     if (run?.status && ACTIVE.includes(run.status.state)) throw new HttpError(409, `Already running ${run.status.event ?? "an event"}. Stop it first.`, "busy");
   } else if (!online(service) && run?.status && (ACTIVE.includes(run.status.state) || run.status.pods?.length)) {
     // The runner can't hear a Stop while it's down; give the GPUs back from here.
@@ -306,13 +338,23 @@ const num = (v: unknown, min: number, max: number, fallback: number) => {
   return Number.isFinite(x) ? Math.min(max, Math.max(min, x)) : fallback;
 };
 
+/** `[min, max]` GB, both whole numbers from 1 to 1024, min <= max; anything else is null. */
+function parseMemory(v: unknown): [number, number] | null {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const [lo, hi] = v.map(Number);
+  const ok = (x: number) => Number.isInteger(x) && x >= 1 && x <= 1024;
+  return ok(lo!) && ok(hi!) && lo! <= hi! ? [lo!, hi!] : null;
+}
+
 /** Every few seconds: the runner says it's alive (and its limits) and gets the teams' runs. */
 export const serviceHeartbeat: Handler = async (ctx) => {
   await requireService(ctx);
   const b = await body<{ limits?: Record<string, unknown>; active?: unknown; version?: unknown }>(ctx.req);
   const l = b.limits ?? {};
-  const limits = {
+  const limits: ServiceLimits = {
     gpus: (Array.isArray(l.gpus) ? l.gpus : []).filter((g): g is string => typeof g === "string" && g.length <= 80).slice(0, 10),
+    memory: parseMemory(l.memory),
+    cloud: l.cloud === "COMMUNITY" ? "COMMUNITY" : "SECURE",
     maxPods: Math.floor(num(l.maxPods, 1, 8, 1)),
     maxHours: num(l.maxHours, 0.5, 24, 10),
     maxRuns: Math.floor(num(l.maxRuns, 1, 20, 1)),
@@ -400,9 +442,92 @@ export const config: Handler = async (ctx) =>
 export async function cloudInfo(env: Env, store: Store) {
   if (!cloudConfigured(env)) return null;
   const s = await serviceDoc(store).catch(() => null);
-  if (!s) return { online: false, gpus: [], maxPods: 1, maxHours: 10 };
-  return { online: online(s), gpus: s.limits.gpus, maxPods: s.limits.maxPods, maxHours: s.limits.maxHours };
+  if (!s) return { online: false, gpus: [], memory: null, cloud: "SECURE" as Cloud, maxPods: 1, maxHours: 10 };
+  const { gpus, maxPods, maxHours } = s.limits;
+  return { online: online(s), gpus, memory: s.limits.memory ?? null, cloud: s.limits.cloud ?? "SECURE", maxPods, maxHours };
 }
+
+// GPU choices and prices ------------------------------------------------------------
+
+const catalogCache = new Map<string, { at: number; options: GpuOption[] }>();
+
+/** RunPod's NVIDIA cards in `cloud`, cheapest first, at list price for one GPU. */
+export async function runpodGpuOptions(key: string, cloud: Cloud): Promise<GpuOption[]> {
+  const res = await reach(
+    `${RUNPOD_REST}/catalog/gpus?include=AVAILABILITY&product=POD&cloud=${cloud}`,
+    { headers: { Authorization: `Bearer ${key}` } },
+    "RunPod",
+    "get its GPU prices",
+  );
+  if (res.status === 401 || res.status === 403) {
+    throw new HttpError(409, "RunPod no longer accepts the team's API key. Save it again in Settings → Cloud GPUs.", "bad_key");
+  }
+  if (!res.ok) throw new HttpError(502, `RunPod answered ${res.status} for its GPU prices. Try again in a minute.`, "upstream");
+  const gpus = ((await res.json().catch(() => null)) as { gpus?: unknown } | null)?.gpus;
+  const side = cloud === "SECURE" ? "secure" : "community";
+  const options: GpuOption[] = [];
+  for (const g of Array.isArray(gpus) ? (gpus as Record<string, unknown>[]) : []) {
+    const id = typeof g.id === "string" ? g.id : "";
+    const mem = Number(g.memory);
+    const price = Number((g.price as Record<string, unknown> | undefined)?.[side]);
+    const nvidia = g.manufacturer === "NVIDIA" || id.startsWith("NVIDIA");
+    if (!id || id.length > 80 || !nvidia || id.includes("MIG") || g[side] === false) continue;
+    if (!(mem > 0) || !(price > 0)) continue;
+    const a = g.availability;
+    options.push({
+      id,
+      name: typeof g.name === "string" && g.name ? g.name.slice(0, 80) : id,
+      memory: mem,
+      price: Math.round(price * 1000) / 1000,
+      availability: a === "HIGH" || a === "MEDIUM" || a === "LOW" || a === "NONE" ? a : null,
+    });
+  }
+  return options.sort((a, b) => a.price - b.price || a.memory - b.memory || a.name.localeCompare(b.name));
+}
+
+const inMemory = (options: GpuOption[], [lo, hi]: [number, number]) => options.filter((o) => o.memory >= lo && o.memory <= hi);
+
+/** RunPod's cards for the team (with the team's key), cached for a few minutes. */
+async function teamCatalog(env: Env, n: number, keys: GpuKeysDoc, cloud: Cloud, now = Date.now()): Promise<GpuOption[]> {
+  const sealed = keys.sealed.runpod;
+  if (!sealed) return [];
+  // A newly saved key gets a fresh list.
+  const cacheKey = `${n}:${cloud}:${sealed.ct.slice(0, 16)}`;
+  const hit = catalogCache.get(cacheKey);
+  if (hit && now - hit.at < CATALOG_TTL_MS) return hit.options;
+  const options = await runpodGpuOptions(await unseal(env, n, "runpod", sealed), cloud);
+  catalogCache.set(cacheKey, { at: now, options });
+  return options;
+}
+
+/** Forgets cached prices (tests). */
+export const clearGpuCatalog = () => catalogCache.clear();
+
+/** For the GPU page's picker (admins): the cards the team may rent, with RunPod's price for each. */
+export const getGpuOptions: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  requireConfigured(ctx.env);
+  const service = await serviceDoc(ctx.store);
+  const keys = await ctx.store.couch.get<GpuKeysDoc>(ctx.store.db, keysId(n));
+  if (!keys?.sealed.runpod) throw new HttpError(409, "Add the team's RunPod API key in Settings → Cloud GPUs first.", "keys_missing");
+  const l: ServiceLimits = service
+    ? { ...service.limits, memory: service.limits.memory ?? null, cloud: service.limits.cloud ?? "SECURE" }
+    : { gpus: [], memory: null, cloud: "SECURE", maxPods: 1, maxHours: 10, maxRuns: 1 };
+  const all = await teamCatalog(ctx.env, n, keys, l.cloud);
+  // What Parallax's own list costs (it rents whichever of them is free).
+  const parallax = all.filter((o) => PARALLAX_DEFAULT_GPUS.includes(o.id)).map((o) => o.price);
+  // The cards the runner names itself, then any in its memory range.
+  const named = l.gpus.flatMap((g) => all.filter((o) => o.id === g));
+  const ranged = l.memory ? inMemory(all, l.memory).filter((o) => !l.gpus.includes(o.id)) : [];
+  return json({
+    cloud: l.cloud,
+    memory: l.memory,
+    options: [...named, ...ranged],
+    parallaxPrice: parallax.length ? { min: Math.min(...parallax), max: Math.max(...parallax) } : null,
+  });
+};
 
 // The failsafe ------------------------------------------------------------------
 

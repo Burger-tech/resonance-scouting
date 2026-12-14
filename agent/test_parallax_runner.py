@@ -47,6 +47,26 @@ class FakeProc:
         return self.code
 
 
+def _gpu(gid, name, memory, price, availability="HIGH", **extra):
+    return {"id": gid, "name": name, "manufacturer": "NVIDIA", "memory": memory, "secure": True, "community": True,
+            "price": {"secure": price, "community": round(price * 0.7, 3)}, "availability": availability, **extra}
+
+
+#: RunPod's GPU catalog (REST v2), trimmed to what the runner reads.
+CATALOG = [
+    _gpu("NVIDIA GeForce RTX 4090", "RTX 4090", 24, 0.69),
+    _gpu("NVIDIA GeForce RTX 5090", "RTX 5090", 32, 0.89),
+    _gpu("NVIDIA RTX PRO 4500 Blackwell", "RTX PRO 4500", 32, 0.64, "LOW"),
+    _gpu("NVIDIA RTX A6000", "RTX A6000", 48, 0.69),
+    _gpu("NVIDIA A40", "A40", 48, 0.59, "NONE"),
+    _gpu("NVIDIA L40S", "L40S", 48, 1.09, "MEDIUM"),
+    _gpu("NVIDIA RTX 6000 Ada Generation", "RTX 6000 Ada", 48, 0.99, "HIGH", secure=False),
+    _gpu("NVIDIA A100 80GB PCIe", "A100 PCIe", 80, 2.09),
+    {"id": "AMD Instinct MI300X OAM", "name": "MI300X", "manufacturer": "AMD", "memory": 192, "secure": True,
+     "community": True, "price": {"secure": 2.49, "community": 1.99}, "availability": "HIGH"},
+]
+
+
 class Harness:
     """A Parallax checkout on disk, RunPod pods as swarm-file entries, and fake commands."""
 
@@ -62,6 +82,7 @@ class Harness:
         self.signals = []
         self.requests = []
         self.load_status = 200
+        self.catalog_status = 200
         self.app_event = None
         self.ssh_calls = []
         self.db = FakeDb()
@@ -89,6 +110,10 @@ class Harness:
             return self.load_status, {"error": "TBA_API_KEY isn't set"}
         if url.endswith("/api/status"):
             return 200, {"event_key": self.app_event}
+        if "/v2/catalog/gpus?" in url:
+            if (headers or {}).get("Authorization") != "Bearer rpa_test":
+                return 401, {"error": "unauthorized"}
+            return self.catalog_status, {"gpus": CATALOG}
         return 404, None
 
     def ssh(self, argv):
@@ -326,6 +351,81 @@ class StartAndStop(unittest.TestCase):
         h.now += 120
         h.runner.tick()
         self.assertEqual(h.app_event, "2026cocc")
+
+
+class GpuChoices(unittest.TestCase):
+    def harness(self, key=True, **opts):
+        h = Harness(self, **{"gpus": ["default"], "gpu_memory": (32, 48), **opts})
+        if key:
+            (h.parallax / ".env").write_text("TBA_API_KEY=x\nRUNPOD_API='rpa_test'\n")
+        return h
+
+    def catalog_calls(self, h):
+        return sum(1 for r in h.requests if "/catalog/gpus" in r[1])
+
+    def test_offers_priced_cards_in_its_memory_range(self):
+        h = self.harness()
+        limits = h.runner.block()["limits"]
+        self.assertEqual([o["id"] for o in limits["options"]], [
+            "NVIDIA A40", "NVIDIA RTX PRO 4500 Blackwell", "NVIDIA RTX A6000", "NVIDIA GeForce RTX 5090", "NVIDIA L40S"])
+        self.assertEqual(limits["options"][3], {"id": "NVIDIA GeForce RTX 5090", "name": "RTX 5090", "memory": 32,
+                                                "price": 0.89, "availability": "HIGH"})
+        self.assertEqual(limits["parallaxPrice"], {"min": 0.59, "max": 1.09})
+        self.assertEqual((limits["gpus"], limits["memory"], limits["cloud"]), (["default"], [32, 48], "SECURE"))
+        # Reused for a few minutes, then asked again.
+        h.runner.block()
+        self.assertEqual(self.catalog_calls(h), 1)
+        h.now += pr.CATALOG_TTL_S + 1
+        h.runner.block()
+        self.assertEqual(self.catalog_calls(h), 2)
+
+    def test_community_prices_and_named_cards_first(self):
+        h = self.harness(gpus=["NVIDIA A100 80GB PCIe", "default"], cloud="COMMUNITY")
+        options = h.runner.block()["limits"]["options"]
+        self.assertEqual(options[0]["id"], "NVIDIA A100 80GB PCIe")
+        self.assertIn("NVIDIA RTX 6000 Ada Generation", [o["id"] for o in options])
+        self.assertEqual(next(o for o in options if o["id"] == "NVIDIA GeForce RTX 5090")["price"], 0.623)
+        self.assertIn("cloud=COMMUNITY", next(r[1] for r in h.requests if "/catalog/gpus" in r[1]))
+
+    def test_rents_a_card_from_the_range(self):
+        h = self.harness()
+        h.command("start", event="2026cocc", count=1, hours=4, gpu="NVIDIA GeForce RTX 5090")
+        h.runner.tick()
+        self.assertEqual(h.step(), "up")
+        self.assertIn("NVIDIA GeForce RTX 5090", h.proc.argv)
+        self.assertEqual(h.runner.state["gpu"], "NVIDIA GeForce RTX 5090")
+
+    def test_refuses_cards_outside_the_range_or_out_of_stock(self):
+        h = self.harness()
+        h.command("start", cid="a", event="2026cocc", count=1, hours=4, gpu="NVIDIA A100 80GB PCIe")
+        self.assertIn("32-48 GB", h.runner.state["message"])
+        h.command("start", cid="b", event="2026cocc", count=1, hours=4, gpu="NVIDIA A40")
+        self.assertIn("no A40 free", h.runner.state["message"])
+        self.assertEqual(h.procs, [])
+
+    def test_without_a_key_only_parallaxs_choice(self):
+        h = self.harness(key=False)
+        self.assertEqual(h.runner.block()["limits"]["options"], [])
+        self.assertIn("no RUNPOD_API key", h.runner.block()["limits"]["optionsError"])
+        h.command("start", event="2026cocc", count=1, hours=4, gpu="NVIDIA GeForce RTX 5090")
+        self.assertIn("no RUNPOD_API key", h.runner.state["message"])
+        self.assertEqual(self.catalog_calls(h), 0)
+
+    def test_keeps_the_last_prices_when_runpod_is_down(self):
+        h = self.harness()
+        self.assertEqual(len(h.runner.block()["limits"]["options"]), 5)
+        h.catalog_status = 503
+        h.now += pr.CATALOG_TTL_S + 1
+        self.assertEqual(len(h.runner.block()["limits"]["options"]), 5)
+        self.assertTrue(any("prices aren't available" in m for m in h.messages))
+
+    def test_parses_memory_ranges(self):
+        self.assertEqual(pr.parse_memory("32-48"), (32, 48))
+        self.assertEqual(pr.parse_memory(" 24 - 24 "), (24, 24))
+        self.assertIsNone(pr.parse_memory("none"))
+        for bad in ("48-32", "0-8", "lots", "32"):
+            with self.assertRaises(ValueError):
+                pr.parse_memory(bad)
 
 
 class Reporting(unittest.TestCase):

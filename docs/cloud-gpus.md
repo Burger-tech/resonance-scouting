@@ -40,7 +40,7 @@ On the **GPU** page, under **Cloud GPUs**, fill in **Start an event run**:
 | Field | What |
 | --- | --- |
 | **Event key** | The event's key from The Blue Alliance, like `2026cocc`. It's the end of the event's address there. |
-| **GPU** | Which GPU to rent, when there's a choice. |
+| **GPU** | Which card to rent, with RunPod's price per GPU-hour. See [Choosing a GPU](#choosing-a-gpu). |
 | **How many** | One GPU takes about 7 minutes a match. A second one helps Parallax keep up with a busy schedule. |
 | **Follow the event for (hours)** | How long Parallax keeps watching for new match videos. |
 
@@ -49,6 +49,32 @@ card shows the run's progress, each GPU, what it has cost so far, and when it
 will give the GPUs back. Results reach the team board as matches finish.
 
 Only admins can press **Start** and **Stop**.
+
+## Choosing a GPU
+
+The **GPU** list shows every NVIDIA card with 32 to 48 GB of memory that
+RunPod rents, such as the RTX 5090, RTX PRO 4500, RTX A6000, A40 and L40S.
+Each comes with RunPod's price for one GPU-hour, cheapest first.
+
+- **Any free 48 GB card (Parallax picks)** is the default. Parallax rents
+  whichever of the L40S, RTX A6000, A40 and RTX 6000 Ada RunPod has free, so
+  it's the least likely to fail for lack of stock. The price shown is the
+  range across those four.
+- **A specific card** rents only that card. If RunPod runs out of it, no GPU
+  comes up and the run stops without charging anything. Cards marked
+  *few free* may run out; cards marked *none free now* can't be picked.
+- **32 GB cards** (RTX 5090, RTX PRO 4500) work. Parallax spots the smaller
+  card and analyses in smaller pieces, so a match can take a little longer.
+
+Under the list, the form shows the most the run can cost: the price ×
+how many GPUs × the hours. A run usually costs less, because the GPUs are
+given back once the last match is done. The prices are RunPod's list prices
+on its secure cloud, looked up with your team's RunPod key and refreshed every
+few minutes. RunPod's bill is what counts.
+
+If the list only shows Parallax's choice and says why, the RunPod key may have
+been revoked or RunPod may be down. Save the key again under **Settings →
+Cloud GPUs**, or try again later.
 
 ## Stop a run
 

@@ -9,7 +9,7 @@
  *    with `Authorization: Bearer <token>`.
  */
 
-import type { RunnerCommand } from "./types";
+import type { GpuPrices, RunnerCommand } from "./types";
 
 export type Provider = "google" | "github";
 export type LoginKind = "email" | Provider;
@@ -63,6 +63,9 @@ export interface SyncLogin {
 export interface CloudInfo {
   online: boolean;
   gpus: string[];
+  /** Teams may also pick any RunPod card with this much memory (GB). */
+  memory?: [number, number] | null;
+  cloud?: string;
   maxPods: number;
   maxHours: number;
 }
@@ -276,6 +279,7 @@ export const api = {
   /** Joins the team an invite link is for. */
   acceptInvite: (s: Session, token: string) => s.api<TokenResponse>("POST", `/invites/${encodeURIComponent(token)}/accept`).then((r) => s.accept(r)),
   gpuKeys: (s: Session, n: number) => s.api<GpuKeys>("GET", `/teams/${n}/gpu-keys`),
+  gpuOptions: (s: Session, n: number) => s.api<GpuPrices>("GET", `/teams/${n}/gpu-options`),
   /** A string saves a key (the server checks it first), null removes it, absent leaves it. */
   saveGpuKeys: (s: Session, n: number, patch: Partial<Record<GpuKeyName, string | null>>) => s.api<GpuKeys>("PATCH", `/teams/${n}/gpu-keys`, patch),
   /** Start or Stop for a Parallax runner (admins). */

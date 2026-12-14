@@ -44,6 +44,7 @@ const routes: Route[] = [
   ["DELETE", "/teams/:team/agents/:id", api.deleteAgent],
   ["GET", "/teams/:team/gpu-keys", cloud.getGpuKeys],
   ["PATCH", "/teams/:team/gpu-keys", cloud.putGpuKeys],
+  ["GET", "/teams/:team/gpu-options", cloud.getGpuOptions],
   // Before the general runner route: "cloud" is the hosted runner.
   ["POST", "/teams/:team/runners/cloud/command", cloud.cloudCommand],
   ["POST", "/teams/:team/runners/:runner/command", api.runnerCommand],

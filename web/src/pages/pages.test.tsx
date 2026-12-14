@@ -241,6 +241,30 @@ describe("pages render", () => {
     expect(noKeys).not.toContain("Event key");
     const offline = render(<Gpu feed={empty} hosted now={NOW} cloud={{ info: { ...info, online: false }, control: admin }} />);
     expect(offline).toContain("Runner offline");
+
+    // With the team's RunPod key: every 32-48 GB card RunPod lists, with its price.
+    const prices = {
+      cloud: "SECURE",
+      memory: [32, 48] as [number, number],
+      options: [
+        { id: "NVIDIA A40", name: "A40", memory: 48, price: 0.59, availability: "NONE" as const },
+        { id: "NVIDIA RTX PRO 4500 Blackwell", name: "RTX PRO 4500", memory: 32, price: 0.64, availability: "LOW" as const },
+        { id: "NVIDIA GeForce RTX 5090", name: "RTX 5090", memory: 32, price: 0.89, availability: "HIGH" as const },
+      ],
+      parallaxPrice: { min: 0.59, max: 1.09 },
+    };
+    const priced = render(<Gpu feed={empty} hosted now={NOW} cloud={{ info: { ...info, memory: [32, 48] }, control: admin, prices }} />);
+    for (const s of [
+      "Any free 48 GB card (Parallax picks) · $0.59–1.09/h",
+      "RTX 5090 · 32 GB · $0.89/h",
+      "RTX PRO 4500 · 32 GB · $0.64/h · few free",
+      "A40 · 48 GB · $0.59/h · none free now",
+      "Up to about $10.90 for 1 × 10 h",
+    ])
+      expect(priced).toContain(s);
+    expect(priced).toMatch(/<option value="NVIDIA A40" disabled="">/);
+    const noPrices = render(<Gpu feed={empty} hosted now={NOW} cloud={{ info, control: admin, prices: null, pricesError: "RunPod no longer accepts the team's API key." }} />);
+    expect(noPrices).toContain("Only Parallax&#x27;s own choice for now");
     expect(offline).toContain("The runner is offline");
 
     const doc = toGpuStatus({
@@ -382,7 +406,7 @@ describe("pages render", () => {
       updatedAt: NOW,
       updatedBy: "Ada",
     };
-    const cloud = { info, keys, reloadKeys: () => {}, setKeys: () => {} };
+    const cloud = { info, keys, reloadKeys: () => {}, setKeys: () => {}, prices: null, pricesError: null };
     const withCloud = render(
       <Account session={session} me={me} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} cloud={cloud} />,
     );
@@ -401,7 +425,7 @@ describe("pages render", () => {
     const session = new Session(new AuthClient("https://auth.example"), "rt", { onMe() {}, onExpired() {} });
     const me = { user: { id: "u_1", name: "Ada", email: "ada@example.com", logins: ["google" as const] }, team: { number: 9068, name: "Resonance", role: "admin" as const, db: "team-9068" }, request: null };
     const info = { online: true, gpus: ["default"], maxPods: 2, maxHours: 10 };
-    const cloud = { info, keys: null, reloadKeys: () => {}, setKeys: () => {} };
+    const cloud = { info, keys: null, reloadKeys: () => {}, setKeys: () => {}, prices: null, pricesError: null };
     const fresh: ReportFeed = { ...empty, status: "live" };
     const at = (step?: string, c: typeof cloud | null = cloud, feed = fresh) =>
       render(<Setup session={session} me={me} feed={feed} step={step} siteUrl="https://scout.example/" cloud={c ?? undefined} onSaveMode={async () => {}} onDone={async () => {}} />);

@@ -17,7 +17,7 @@ import {
 } from "../components/ui";
 import { gpuOnline, matchName, sessionCost } from "../lib/teamdocs";
 import type { CloudInfo } from "../lib/session";
-import type { GpuStatus, ParallaxStatus, RunnerCommand, RunnerState, RunnerStatus } from "../lib/types";
+import type { GpuOption, GpuPrices, GpuStatus, ParallaxStatus, RunnerCommand, RunnerLimits, RunnerState, RunnerStatus } from "../lib/types";
 import { useNow } from "../lib/useNow";
 import type { ReportFeed } from "../lib/useReports";
 
@@ -55,6 +55,32 @@ const EVENT_KEY = /^20\d\d[a-z0-9]{2,16}$/;
 const shortGpu = (name: string | null | undefined) => (name ? name.replace(/^NVIDIA (GeForce )?/, "") : "GPU");
 /** A runner's GPU choice; "default" leaves it to Parallax (48 GB cards, whichever RunPod has). */
 const gpuChoice = (name: string) => (name === "default" ? "48 GB card (Parallax picks)" : shortGpu(name));
+const perHour = (v: number) => `$${v.toFixed(2)}/h`;
+const STOCK: Record<string, string> = { LOW: " · few free", NONE: " · none free now" };
+
+/** The GPU picker's entries: the runner's named choices, then priced cards; each with what one GPU-hour costs. */
+export function gpuChoices(limits: RunnerLimits): { value: string; label: string; disabled?: boolean; price: number | null }[] {
+  const options = limits.options ?? [];
+  const named = limits.gpus.map((g) => {
+    if (g === "default") {
+      const p = limits.parallaxPrice;
+      const price = p ? (p.min === p.max ? perHour(p.min) : `$${p.min.toFixed(2)}–${p.max.toFixed(2)}/h`) : null;
+      return { value: g, label: `Any free 48 GB card (Parallax picks)${price ? ` · ${price}` : ""}`, price: p?.max ?? null };
+    }
+    const o = options.find((x) => x.id === g);
+    return o ? cardChoice(o) : { value: g, label: shortGpu(g), price: null };
+  });
+  return [...named, ...options.filter((o) => !limits.gpus.includes(o.id)).map(cardChoice)];
+}
+
+function cardChoice(o: GpuOption) {
+  return {
+    value: o.id,
+    label: `${shortGpu(o.name)} · ${o.memory} GB · ${perHour(o.price)}${STOCK[o.availability ?? ""] ?? ""}`,
+    disabled: o.availability === "NONE",
+    price: o.price,
+  };
+}
 const money = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(2)}`);
 const BILLING = new Set(["created", "ssh_wait", "pushing", "secrets", "bootstrapping", "ready", "setup_failed", "lost"]);
 
@@ -71,7 +97,7 @@ const RUNNER_PILL: Record<RunnerState, { text: string; color: string }> = {
 const CLOUD = "cloud";
 
 /** Before a team's first cloud run there's no status document yet: an idle runner with the service's limits. */
-function cloudPlaceholder(info: CloudInfo): RunnerStatus {
+function cloudPlaceholder(info: CloudInfo, prices?: GpuPrices | null, pricesError?: string | null): RunnerStatus {
   return {
     id: CLOUD,
     controlId: `runner-${CLOUD}`,
@@ -86,7 +112,16 @@ function cloudPlaceholder(info: CloudInfo): RunnerStatus {
     handled: null,
     message: null,
     log: [],
-    limits: { gpus: info.gpus.length ? info.gpus : ["default"], maxPods: info.maxPods, maxHours: info.maxHours },
+    limits: {
+      gpus: info.gpus.length ? info.gpus : ["default"],
+      maxPods: info.maxPods,
+      maxHours: info.maxHours,
+      memory: info.memory ?? null,
+      cloud: info.cloud,
+      options: prices?.options ?? [],
+      parallaxPrice: prices?.parallaxPrice ?? null,
+      optionsError: pricesError ?? null,
+    },
     pods: [],
     cost: null,
   };
@@ -104,7 +139,7 @@ export function Gpu({
   hosted: boolean;
   control?: RunnerControl;
   /** Cloud GPUs (hosted site): the shared runner's status, and Start/Stop for this team. */
-  cloud?: { info: CloudInfo; control: RunnerControl };
+  cloud?: { info: CloudInfo; control: RunnerControl; prices?: GpuPrices | null; pricesError?: string | null };
   /** For tests: a fixed clock. */
   now?: number;
 }) {
@@ -150,7 +185,7 @@ export function Gpu({
       subtitle={cloud.info.online ? "Rented on your team's RunPod account" : "Rented on your team's RunPod account · the cloud runner is offline"}
       live={cloud.info.online}
       liveText={cloud.info.online ? "Runner online" : "Runner offline"}
-      r={{ ...(cloudDoc?.runner ?? cloudPlaceholder(cloud.info)), limits: cloudPlaceholder(cloud.info).limits }}
+      r={{ ...(cloudDoc?.runner ?? cloudPlaceholder(cloud.info)), limits: cloudPlaceholder(cloud.info, cloud.prices, cloud.pricesError).limits }}
       parallax={cloudDoc?.parallax ?? null}
       now={now}
       control={cloud.control}
@@ -658,9 +693,14 @@ function StartForm({
   suggestedEvent: string | null;
   onStart: (c: RunnerCommand) => void;
 }) {
-  const { gpus, maxPods, maxHours } = r.limits;
+  const { maxPods, maxHours } = r.limits;
+  const choices = gpuChoices(r.limits);
   const [event, setEvent] = useState(r.event ?? suggestedEvent ?? "");
-  const [gpu, setGpu] = useState(r.gpu && gpus.includes(r.gpu) ? r.gpu : (gpus[0] ?? ""));
+  const [picked, setGpu] = useState<string | null>(null);
+  // Last run's card if it's still offered, else the runner's first choice; prices can arrive after the form.
+  const usable = (g: string | null | undefined) => !!g && choices.some((c) => c.value === g && !c.disabled);
+  const gpu = usable(picked) ? picked! : usable(r.gpu) ? r.gpu! : (choices.find((c) => !c.disabled)?.value ?? r.limits.gpus[0] ?? "");
+  const choice = choices.find((c) => c.value === gpu);
   const [count, setCount] = useState(String(Math.min(r.count ?? 1, maxPods)));
   const [hours, setHours] = useState(String(Math.min(r.hours ?? maxHours, maxHours)));
   const [problem, setProblem] = useState<string | null>(null);
@@ -674,7 +714,10 @@ function StartForm({
     if (!(h > 0 && h <= maxHours)) return setProblem(`Pick up to ${maxHours} hours.`);
     setProblem(null);
     const what = `${n} × ${gpuChoice(gpu)}`;
-    if (!window.confirm(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.`)) return;
+    const cost = choice?.price ? ` At ${perHour(choice.price)} a GPU, that's up to about $${(choice.price * n * h).toFixed(2)}.` : "";
+    if (!window.confirm(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.${cost}`)) {
+      return;
+    }
     onStart({ action: "start", event: key, gpu: gpu || null, count: n, hours: h });
   };
 
@@ -682,7 +725,15 @@ function StartForm({
     <form className="stack" style={{ gap: 12 }} onSubmit={submit} aria-label="Start an event run">
       <div className="field-row">
         <Field label="Event key" value={event} onChange={setEvent} placeholder="2026cocc" hint="From The Blue Alliance" />
-        {gpus.length > 1 && <SelectField label="GPU" value={gpu} onChange={setGpu} options={gpus.map((g) => ({ value: g, label: gpuChoice(g) }))} />}
+        {choices.length > 1 && (
+          <SelectField
+            label="GPU"
+            value={gpu}
+            onChange={setGpu}
+            options={choices}
+            hint={estimate(choice?.price ?? null, Number(count), Number(hours)) ?? "RunPod's price per GPU-hour"}
+          />
+        )}
       </div>
       <div className="field-row">
         <SelectField
@@ -694,6 +745,9 @@ function StartForm({
         />
         <Field label="Follow the event for (hours)" type="number" value={hours} onChange={setHours} hint={`Up to ${maxHours}`} />
       </div>
+      {r.limits.optionsError && (
+        <div className="t-body-sm c-muted">Only Parallax's own choice for now: {r.limits.optionsError}</div>
+      )}
       {problem && (
         <div className="t-body-sm c-warning" role="alert">
           {problem}
@@ -704,11 +758,17 @@ function StartForm({
           Start
         </PrimaryButton>
         <span className="t-body-sm c-muted">
-          {gpus.length === 1 ? `${gpuChoice(gpus[0]!)} on RunPod. ` : ""}Parallax follows the event for new match videos, then gives the GPUs back.
+          {choices.length === 1 ? `${choices[0]!.label} on RunPod. ` : ""}Parallax follows the event for new match videos, then gives the GPUs back.
         </span>
       </div>
     </form>
   );
+}
+
+/** "Up to about $X" for the whole run, at list price. */
+function estimate(price: number | null, n: number, h: number): string | null {
+  if (!price || !(n > 0) || !(h > 0)) return null;
+  return `Up to about $${(price * n * h).toFixed(2)} for ${n} × ${h} h, at RunPod's list price`;
 }
 
 function ParallaxCard({

@@ -143,8 +143,8 @@ export function App({ config }: { config: AppConfig }) {
       const n = me.team.number;
       control = { blocked: null, send: async (runner, command) => (await api.runnerCommand(session, n, runner, command)).command.id };
     }
-    return { info: cloud.info, control };
-  }, [hosted, demo, cloud.info, cloud.keys, signedIn, session, me]);
+    return { info: cloud.info, control, prices: cloud.prices, pricesError: cloud.pricesError };
+  }, [hosted, demo, cloud.info, cloud.keys, cloud.prices, cloud.pricesError, signedIn, session, me]);
   const requests = useJoinRequestCount(liveSession, signedIn && me.team?.role === "admin" ? me.team.number : null);
   const sourceKey = source.kind === "couch" ? `${source.url}|${source.db}|${source.username}` : source.kind;
   const { fresh, unseen, clearUnseen } = useFresh(feed.reports, sourceKey, feed.loaded && feed.status !== "connecting");
