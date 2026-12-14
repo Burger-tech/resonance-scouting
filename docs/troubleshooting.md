@@ -147,6 +147,14 @@ The GPU is probably on a machine with slow internet: setup downloads about
 after about 20 minutes, press **Stop**, then **Start** again to get a
 different machine. See [Setup time](cloud-gpus.md#setup-time).
 
+### Matches fail with "No calibration found"
+
+Parallax couldn't work out where the event's main camera is. It tries again on
+its own with later matches, twice. It usually fails when the camera moved
+during the early qualification matches, or when they aren't on YouTube yet.
+If every match keeps failing, press **Stop**, then **Start** again once more
+qualification videos are out.
+
 ### GPUs are still billing after the event
 
 Press **Stop** on the GPU page, then look at your RunPod console to be sure

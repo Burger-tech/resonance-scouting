@@ -50,6 +50,19 @@ will give the GPUs back. Results reach the team board as matches finish.
 
 Only admins can press **Start** and **Stop**.
 
+### Match videos and calibration
+
+Each GPU downloads its match videos from YouTube itself. YouTube blocks
+data-center addresses, so the downloads go out through the Resonance runner's
+connection instead, but nothing is saved on the runner: the video goes
+straight to the GPU.
+
+Before its first match, Parallax works out where the event's cameras are from
+the first few qualification matches (camera calibration). That takes a few
+minutes once those videos are out. If it can't work out the main camera, the
+matches fail with "No calibration found"; see
+[Troubleshooting](troubleshooting.md#matches-fail-with-no-calibration-found).
+
 ### Setup time
 
 Each GPU downloads about 7 GB the first time it starts: Parallax's Python

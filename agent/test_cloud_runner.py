@@ -184,10 +184,10 @@ class World:
         self.api.runs = [r for r in self.api.runs if r["team"] != team] + [{"team": team, "command": cmd}]
 
     def steps(self):
-        return [p.argv[3] for p in self.procs if "runpod_cli.py" in " ".join(p.argv)]
+        return [p.argv[3] for p in self.procs if "runpod_cli.py" in " ".join(p.argv) or "pod_videos.py" in " ".join(p.argv)]
 
     def step_proc(self):
-        return [p for p in self.procs if "runpod_cli.py" in " ".join(p.argv)][-1]
+        return [p for p in self.procs if "runpod_cli.py" in " ".join(p.argv) or "pod_videos.py" in " ".join(p.argv)][-1]
 
     def ws(self, team):
         return self.root / "teams" / f"team-{team}" / "frc-vision-scorer"

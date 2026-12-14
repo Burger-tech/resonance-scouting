@@ -5,6 +5,7 @@ import signal
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import parallax_runner as pr
@@ -386,6 +387,16 @@ class GpuChoices(unittest.TestCase):
         self.assertIn("NVIDIA RTX 6000 Ada Generation", [o["id"] for o in options])
         self.assertEqual(next(o for o in options if o["id"] == "NVIDIA GeForce RTX 5090")["price"], 0.623)
         self.assertIn("cloud=COMMUNITY", next(r[1] for r in h.requests if "/catalog/gpus" in r[1]))
+
+    def test_live_mode_downloads_on_the_gpus_when_pod_videos_is_there(self):
+        h = Harness(self)
+        live = h.runner._rp_pod_videos("swarm", "live", "--name", "rs-2026cocc")
+        self.assertEqual(live[1], str(pr.POD_VIDEOS))
+        self.assertEqual(live[2:4], ["swarm", "live"])
+        self.assertEqual(h.runner._rp("swarm", "pull")[1], "deploy/runpod/runpod_cli.py")
+        missing = Path(h.tmp.name) / "nope.py"
+        with unittest.mock.patch.object(pr, "POD_VIDEOS", missing):
+            self.assertEqual(h.runner._rp_pod_videos("swarm", "live")[1], "deploy/runpod/runpod_cli.py")
 
     def test_rents_a_card_from_the_range(self):
         h = self.harness()

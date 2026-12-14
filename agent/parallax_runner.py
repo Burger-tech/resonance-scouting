@@ -54,6 +54,8 @@ PARALLAX_DEFAULT_GPUS = ("NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40", "NVIDI
 GPU_MEMORY = (32, 48)
 #: RunPod's GPU catalog (REST v2): prices per GPU-hour and stock.
 RUNPOD_CATALOG = "https://api.runpod.io/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud={cloud}"
+#: Runs Parallax's live mode with the match videos downloaded on the GPUs, through this machine.
+POD_VIDEOS = Path(__file__).resolve().parent / "pod_videos.py"
 #: How long RunPod's prices are reused.
 CATALOG_TTL_S = 300.0
 #: Weights Parallax ships to every GPU that aren't in its git: Ultralytics downloads them the first time Parallax
@@ -475,6 +477,14 @@ class Runner:
         py = self.dir / ".venv" / "bin" / "python"
         return [str(py if py.exists() else sys.executable), "deploy/runpod/runpod_cli.py", *args]
 
+    def _rp_pod_videos(self, *args: str) -> List[str]:
+        """Like _rp, but the GPUs download their own match videos through this machine (pod_videos.py,
+        next to this file): nothing is kept on this disk. Without it, Parallax downloads them here."""
+        argv = self._rp(*args)
+        if POD_VIDEOS.exists():
+            argv[1] = str(POD_VIDEOS)
+        return argv
+
     def _env(self) -> Dict[str, str]:
         env = dict(os.environ, PYTHONUNBUFFERED="1")
         if self.ssh_key:
@@ -543,9 +553,9 @@ class Runner:
             self._spawn("up", self._rp(*args))
         elif name == "live":
             s["phase"] = "running"
-            self._spawn("live", self._rp("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
-                                         "--auto-import", "--hours", f"{float(s.get('hours') or self.max_hours):g}",
-                                         "--terminate-when-done"))
+            self._spawn("live", self._rp_pod_videos("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
+                                                    "--auto-import", "--hours", f"{float(s.get('hours') or self.max_hours):g}",
+                                                    "--terminate-when-done"))
         elif name == "pull":
             self._spawn("pull", self._rp("swarm", "pull", "--name", swarm))
         elif name in ("terminate", "terminate-force"):

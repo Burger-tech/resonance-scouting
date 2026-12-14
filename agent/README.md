@@ -138,9 +138,11 @@ tooling:
 2. It rents the GPUs on RunPod and sets Parallax up on them
    (`rp swarm up`, about 10 minutes).
 3. It follows the event (`rp swarm live`): when The Blue Alliance posts a
-   match video, the computer downloads it (YouTube blocks data-center
-   addresses, so downloads can't happen on the GPUs) and hands it to an idle
-   GPU, then pulls the results back into the local Parallax.
+   match video, it hands the match to an idle GPU, then pulls the results
+   back into the local Parallax. The GPU downloads the video itself, through
+   an SSH tunnel to this computer (YouTube blocks data-center addresses), so
+   videos never touch this computer's disk. Before the first match, the GPU
+   calibrates the event's cameras from the first four qualification matches.
 4. After the hours you chose, it finishes the last matches and gives the GPUs
    back. **Stop** does that right away.
 
@@ -170,8 +172,8 @@ longer.
    for the pods: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/resonance_runpod`.
 3. Make an agent key: **Account → Parallax** (hosted) for a machine called, for
    example, "Home server".
-4. Copy `parallax_runner.py` and `resonance_agent.py` into one folder, then
-   start Parallax's app and the runner. The `systemd/` folder here has user
+4. Copy `parallax_runner.py`, `pod_videos.py` and `resonance_agent.py` into one
+   folder, then start Parallax's app and the runner. The `systemd/` folder here has user
    units for both:
 
    ```sh
@@ -232,11 +234,12 @@ and never shown again.
 ### Running the cloud runner (site operators)
 
 `cloud_runner.py` does this for every team from one always-on Linux machine.
-It needs the three files here, a Parallax checkout with its `.venv` (as in the
+It needs the four Python files here (`cloud_runner.py`, `parallax_runner.py`,
+`pod_videos.py`, `resonance_agent.py`), a Parallax checkout with its `.venv` (as in the
 runner setup above, but with no `.env`: each team's keys come from the sign-in
 service), `ffmpeg` and `deno`, and an SSH key for the pods. Each team with a run
 gets its own workspace (a copy of the checkout's code, about 140 MB, with the
-model weights hard-linked) with its own `.env`, database, videos and swarm
+model weights hard-linked) with its own `.env`, database and swarm
 state, and its own Parallax app on
 `127.0.0.1:8100` and up while the run lasts.
 
@@ -250,13 +253,13 @@ systemctl --user enable --now resonance-cloud
 
 | Option | What |
 | --- | --- |
-| `--max-runs` | Teams' runs at once (default 2). Each takes about 0.5 GB of memory here, plus the video downloads and uploads for its event |
+| `--max-runs` | Teams' runs at once (default 2). Each takes about 0.5 GB of memory here. Its GPUs' video downloads pass through this machine's connection (about 125 MB a match) but aren't stored |
 | `--max-pods`, `--max-hours`, `--gpu`, `--gpu-memory` | What a team may rent, as for the runner. Prices come from RunPod with the team's own key |
 | `--workspaces`, `--port-base` | Where teams' workspaces go (`~/parallax/teams`), and their apps' first port (8100) |
 
 The sign-in service hands a team's keys and a database token (AI results and
 GPU status only) to the runner only while that team has a run. After a run the
-workspace's `.env` and videos are deleted. If the runner goes quiet for 30
+workspace's `.env` is deleted. If the runner goes quiet for 30
 minutes during a run, or a run goes 3 hours past its limit, the sign-in
 service terminates the team's GPUs itself with the team's RunPod key. A Stop
 while the runner is offline does the same.
