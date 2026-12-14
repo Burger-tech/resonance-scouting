@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoRoutines, DriveHeatmap, PitFacts, TypicalPaths, type AiMetric } from "../components/ai";
+import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoMap, AutoRoutines, DriveHeatmap, PitFacts, TypicalPaths, type AiMetric } from "../components/ai";
 import { RatingChart } from "../components/charts";
 import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
@@ -292,7 +292,14 @@ function AiSection({ ai, paths }: { ai: AiStats; paths: AiMatchPaths[] }) {
         <Card title="AI match stats" subtitle={`From Parallax at ${ai.event}`}>
           <AiFacts ai={ai} />
         </Card>
-        <Card title="Auto routines" subtitle="Each distinct path, from the team's own alliance wall (left)">
+        <Card title="Autos" subtitle="From the team's own alliance wall (left)">
+          {paths.some((m) => m.robots.some((r) => r.team === ai.team && r.pieces.some((p) => p.auto))) && (
+            <>
+              <div className="t-overline card-section-label">Every auto it ran</div>
+              <AutoMap team={ai.team} paths={paths} field={ai.field} />
+              <div className="t-overline card-section-label">Auto routines</div>
+            </>
+          )}
           <AutoRoutines ai={ai} />
         </Card>
       </div>

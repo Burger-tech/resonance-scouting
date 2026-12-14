@@ -359,14 +359,14 @@ export function MatchPaths({ paths, highlight }: { paths: AiMatchPaths; highligh
 }
 
 /** A team's match paths turned to its own alliance's view (own wall at x = 0), as the metrics use. */
-export function teamPieces(paths: AiMatchPaths[], team: string): { match: string; points: [number, number][] }[] {
+export function teamPieces(paths: AiMatchPaths[], team: string): { match: string; auto: boolean; points: [number, number][] }[] {
   return paths.flatMap((m) => {
     const r = m.robots.find((x) => x.team === team);
     if (!r) return [];
     const [L, W] = m.field ?? FIELD_2026;
     // 2026's field is rotationally symmetric: red's (x, y) is blue's (L − x, W − y).
     const turn = r.alliance === "red" ? ([x, y]: [number, number]) => [L - x, W - y] as [number, number] : (p: [number, number]) => p;
-    return r.pieces.map((p) => ({ match: m.match, points: p.points.map(turn) }));
+    return r.pieces.map((p) => ({ match: m.match, auto: p.auto, points: p.points.map(turn) }));
   });
 }
 
@@ -404,6 +404,61 @@ export function TypicalPaths({ ai, paths }: { ai: AiStats; paths: AiMatchPaths[]
       <figcaption className="t-body-sm c-muted">
         {matches === 1 ? "1 match" : `${matches} matches`} overlaid. Brighter lines are routes it drives again and again.
       </figcaption>
+    </figure>
+  );
+}
+
+/**
+ * Every auto this team ran in its analysed matches, overlaid from its own
+ * alliance wall (left): a ring where each auto started, a dot where it ended.
+ * Starting spots and the routes it repeats stand out.
+ */
+export function AutoMap({ team, paths, field, compact = false }: { team: string; paths: AiMatchPaths[]; field?: [number, number] | null; compact?: boolean }) {
+  const pieces = teamPieces(paths, team).filter((p) => p.auto);
+  if (pieces.length === 0) return <div className="empty-note">No autos tracked yet.</div>;
+  const frame = field ?? paths[0]?.field ?? FIELD_2026;
+  const W = frame[1];
+  const byMatch = new Map<string, [number, number][][]>();
+  for (const p of pieces) byMatch.set(p.match, [...(byMatch.get(p.match) ?? []), p.points]);
+  const runs = [...byMatch.entries()].map(([match, parts]) => {
+    const last = parts[parts.length - 1]!;
+    return { match, parts, start: parts[0]![0]!, end: last[last.length - 1]! };
+  });
+  const opacity = Math.max(0.3, Math.min(0.9, 2 / runs.length));
+  const flip = ([x, y]: [number, number]) => `${x.toFixed(2)},${(W - y).toFixed(2)}`;
+  return (
+    <figure className={`heatmap ${compact ? "compact" : ""}`}>
+      <FieldFrame field={frame} label={`${team}'s autos in ${runs.length} matches, own alliance wall on the left: rings are starts, dots are ends`}>
+        {runs.map((r) => (
+          <g key={r.match}>
+            <title>{`Auto in match ${r.match}`}</title>
+            {r.parts.map((pts, k) => (
+              <path
+                key={k}
+                d={pts.map((pt, i) => `${i ? "L" : "M"}${flip(pt)}`).join("")}
+                fill="none"
+                stroke="var(--series-auto)"
+                strokeOpacity={opacity}
+                strokeWidth={2}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </g>
+        ))}
+        {runs.map((r) => (
+          <g key={`ends-${r.match}`}>
+            <circle cx={r.start[0]} cy={W - r.start[1]} r={0.24} fill="var(--card)" stroke="var(--series-auto)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+            <circle cx={r.end[0]} cy={W - r.end[1]} r={0.16} fill="var(--series-auto)" opacity={opacity} />
+          </g>
+        ))}
+      </FieldFrame>
+      {!compact && (
+        <figcaption className="t-body-sm c-muted">
+          {runs.length === 1 ? "1 auto" : `${runs.length} autos`} overlaid. Rings are where it started, dots where auto ended.
+        </figcaption>
+      )}
     </figure>
   );
 }

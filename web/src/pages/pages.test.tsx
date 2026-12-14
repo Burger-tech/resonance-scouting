@@ -91,7 +91,7 @@ describe("pages render", () => {
     const aiOnly = { ...live, reports: [] };
     expect(render(<Teams feed={aiOnly} teams={[]} now={NOW} />)).toContain("from Parallax");
     const team = render(<Teams feed={aiOnly} teams={[]} team="9068" now={NOW} mode="ai" />);
-    for (const s of ["No match reports from scouts yet", "AI match stats", "Auto routines", "AI match by match", "Pit report", "Where it drives", "Typical paths", "Own zone 62%"]) expect(team).toContain(s);
+    for (const s of ["No match reports from scouts yet", "AI match stats", "Auto routines", "AI match by match", "Pit report", "Where it drives", "Typical paths", "Own zone 62%", "Every auto it ran", "autos overlaid"]) expect(team).toContain(s);
     const played = live.aiMatches.filter((m) => m.robots.some((r) => r.team === "9068")).length;
     expect(team).toContain(`${played} matches overlaid`);
     // No Parallax data: no toggle.
@@ -107,7 +107,8 @@ describe("pages render", () => {
   it("matches: Parallax's robot paths and where the teams usually drive", () => {
     const paths = live.aiMatches[0]!;
     const detail = render(<Matches feed={live} match={paths.match} fresh={none} now={NOW} />);
-    for (const s of ["Robot paths", "Whole match", "Where these teams usually drive", `Robot paths in match ${paths.match}`]) expect(detail).toContain(s);
+    for (const s of ["Robot paths", "Whole match", "Their autos", "Where these teams usually drive", `Robot paths in match ${paths.match}`]) expect(detail).toContain(s);
+    expect(detail).toMatch(new RegExp(`${paths.robots[0]!.team}(&#x27;|')s autos in`));
     for (const r of paths.robots) expect(detail).toContain(`>${r.team}</span>`);
     // A match only Parallax analysed still gets a row and a page.
     const aiOnly = { ...live, reports: [] };

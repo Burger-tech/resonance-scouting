@@ -759,6 +759,7 @@ table.data tbody tr.dim td { color: var(--muted); }
 .heatmap svg, .match-paths svg[role="img"] { display: block; width: 100%; height: auto; background: var(--black-soft); border-radius: 6px; }
 .heatmap figcaption { margin-top: 8px; }
 .heatmap.compact { padding: 0; }
+.card-section-label { padding: 16px 16px 0; }
 .heatmaps { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; padding: 16px; }
 .heatmaps figure { margin: 0; min-width: 0; }
 .heatmaps figcaption { margin-top: 6px; }

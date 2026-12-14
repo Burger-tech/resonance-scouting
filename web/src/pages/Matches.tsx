@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { DriveHeatmap, MatchPaths } from "../components/ai";
+import { AutoMap, DriveHeatmap, MatchPaths } from "../components/ai";
 import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction, Tiles } from "../components/ui";
@@ -171,23 +171,52 @@ function MatchList({
 }
 
 /** Parallax's paths for this match at the current event, and its teams' usual spots. */
-function useMatchAi(feed: ReportFeed, match: string, summary?: MatchSummary): { paths: AiMatchPaths | null; teams: AiStats[] } {
+interface MatchAiData {
+  paths: AiMatchPaths | null;
+  /** The match's teams with a heatmap. */
+  teams: AiStats[];
+  /** The match's teams with an auto tracked anywhere at the event. */
+  autos: string[];
+  /** Every analysed match at the event, for the auto maps. */
+  event: AiMatchPaths[];
+}
+
+function useMatchAi(feed: ReportFeed, match: string, summary?: MatchSummary): MatchAiData {
   return useMemo(() => {
     const { event, byTeam } = currentAi(feed.ai);
-    const paths = feed.aiMatches.filter((m) => m.match === match && (!event || m.event === event)).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
+    const atEvent = feed.aiMatches.filter((m) => !event || m.event === event);
+    const paths = atEvent.filter((m) => m.match === match).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
     // Paths list the lineup (red 1-3, then blue); otherwise the scouted robots.
     const order = paths ? paths.robots.map((r) => r.team) : (summary?.robots ?? []);
     const teams = order.map((t) => byTeam.get(t)).filter((a): a is AiStats => !!a?.heatmap);
-    return { paths, teams };
+    const autos = order.filter((t) => atEvent.some((m) => m.robots.some((r) => r.team === t && r.pieces.some((p) => p.auto))));
+    return { paths, teams, autos, event: atEvent };
   }, [feed.ai, feed.aiMatches, match, summary]);
 }
 
-function MatchAi({ paths, teams }: { paths: AiMatchPaths | null; teams: AiStats[] }) {
+function MatchAi({ paths, teams, autos, event }: MatchAiData) {
   return (
     <>
       {paths && (
         <Card title="Robot paths" subtitle="Where each robot drove this match, from Parallax">
           <MatchPaths paths={paths} />
+        </Card>
+      )}
+      {autos.length > 0 && (
+        <Card title="Their autos" subtitle="Every auto each team ran at this event, from its own alliance wall (left). Rings are starts, dots are ends">
+          <div className="heatmaps">
+            {autos.map((team) => (
+              <figure key={team}>
+                <AutoMap team={team} paths={event} compact />
+                <figcaption className="t-body-sm">
+                  <a className="team-num" href={href({ name: "teams", team })}>
+                    {team}
+                  </a>
+                  <span className="c-muted"> · {event.filter((m) => m.robots.some((r) => r.team === team && r.pieces.some((p) => p.auto))).length} autos</span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
         </Card>
       )}
       {teams.length > 0 && (
