@@ -412,7 +412,10 @@ class GpuChoices(unittest.TestCase):
         self.assertIn("32-48 GB", h.runner.state["message"])
         h.command("start", cid="b", event="2026cocc", count=1, hours=4, gpu="NVIDIA A40")
         self.assertIn("no A40 free", h.runner.state["message"])
+        self.assertTrue(h.runner.block()["alert"])  # the GPU page shows it as a warning
         self.assertEqual(h.procs, [])
+        h.command("start", cid="c", event="2026cocc", count=1, hours=4, gpu="NVIDIA GeForce RTX 5090")
+        self.assertFalse(h.runner.block()["alert"])
 
     def test_without_a_key_only_parallaxs_choice(self):
         h = self.harness(key=False)

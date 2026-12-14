@@ -313,8 +313,10 @@ class Runner:
         tmp.write_text(json.dumps(self.state, indent=1))
         tmp.replace(self.state_path)
 
-    def _note(self, message: str) -> None:
+    def _note(self, message: str, alert: bool = False) -> None:
+        """A message for the GPU page; `alert` shows it as a warning (a refused Start, a failed run)."""
         self.state["message"] = message
+        self.state["alert"] = alert
         self.log(message)
 
     # -- commands ------------------------------------------------------------
@@ -356,27 +358,27 @@ class Runner:
 
     def _start(self, cmd: Dict[str, Any], by: str) -> None:
         if self.state.get("phase") in ACTIVE:
-            self._note(f"Already working on {self.state.get('event')}. Stop it before starting another event.")
+            self._note(f"Already working on {self.state.get('event')}. Stop it before starting another event.", alert=True)
             return
         busy = self.busy()
         if busy:
-            self._note(busy)
+            self._note(busy, alert=True)
             return
         event = str(cmd.get("event") or "").strip().lower()
         if not EVENT_RE.match(event):
-            self._note(f"{event or 'That'} isn't an event key. It looks like 2026cocc.")
+            self._note(f"{event or 'That'} isn't an event key. It looks like 2026cocc.", alert=True)
             return
         try:
             count = int(cmd.get("count") or 1)
             hours = float(cmd.get("hours") or self.max_hours)
         except (TypeError, ValueError):
-            self._note("The number of GPUs and hours must be numbers.")
+            self._note("The number of GPUs and hours must be numbers.", alert=True)
             return
         if not 1 <= count <= self.max_pods:
-            self._note(f"This runner rents 1 to {self.max_pods} GPUs at a time.")
+            self._note(f"This runner rents 1 to {self.max_pods} GPUs at a time.", alert=True)
             return
         if not 0 < hours <= self.max_hours:
-            self._note(f"This runner runs at most {self.max_hours:g} hours at a time.")
+            self._note(f"This runner runs at most {self.max_hours:g} hours at a time.", alert=True)
             return
         gpu = str(cmd.get("gpu") or self.gpus[0])
         if gpu not in self.gpus:
@@ -384,16 +386,16 @@ class Runner:
             if not option:
                 lo_hi = f" or a {self.gpu_memory[0]}-{self.gpu_memory[1]} GB card RunPod lists" if self.gpu_memory else ""
                 self._note(f"This runner only rents {', '.join(map(short_gpu, self.gpus))}{lo_hi}." +
-                           (f" ({self.catalog_error})" if self.catalog_error else ""))
+                           (f" ({self.catalog_error})" if self.catalog_error else ""), alert=True)
                 return
             if option["availability"] == "NONE":
-                self._note(f"RunPod has no {option['name']} free right now. Pick another card, or try again later.")
+                self._note(f"RunPod has no {option['name']} free right now. Pick another card, or try again later.", alert=True)
                 return
         self.tail.clear()
         self.state.update({
             "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
             "swarm": self.swarm_for(event), "startedAt": int(self.clock() * 1000), "endedAt": None,
-            "next": self.first_step, "current": None, "failed": None, "message": f"Started by {by}.",
+            "next": self.first_step, "current": None, "failed": None, "message": f"Started by {by}.", "alert": False,
         })
         self.log(f"start {event}: {count} x {gpu} GPU for up to {hours:g} h ({by})")
 
@@ -615,6 +617,7 @@ class Runner:
         s["endedAt"] = int(self.clock() * 1000)
         s["next"] = None
         s["current"] = None
+        s["alert"] = False  # a failed run shows as an error anyway
         if s.get("failed"):
             s["phase"] = "error"
             s["message"] = f"{s['failed']} GPU time so far: about ${cost:.2f}."
@@ -715,7 +718,7 @@ class Runner:
             "state": s.get("phase", "idle"), "step": self.step.name if self.step else s.get("next"),
             "event": s.get("event"), "gpu": s.get("gpu"), "count": s.get("count"), "hours": s.get("hours"),
             "startedAt": s.get("startedAt"), "endedAt": s.get("endedAt"), "handled": s.get("handled"),
-            "message": s.get("message"), "log": list(self.tail)[-10:],
+            "message": s.get("message"), "alert": bool(s.get("alert")), "log": list(self.tail)[-10:],
             "limits": self.limits(),
             "pods": pods, "cost": round(sum(p["cost"] for p in pods), 2),
         }

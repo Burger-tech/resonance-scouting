@@ -140,6 +140,14 @@ Nothing was rented, so nothing was charged. The message after it says why:
   **Any free 48 GB card**. See [Choosing a GPU](cloud-gpus.md#choosing-a-gpu).
 - **The key**: save the RunPod key again under **Settings → Cloud GPUs**.
 
+### Start does nothing, and a yellow note says a card isn't free
+
+The runner turned the run down before renting anything, so nothing was
+charged. The note under **Cloud GPUs** says why. "RunPod has no L40S free right
+now" means RunPod ran out of that card in the minutes after the list was
+loaded (the list can be up to 5 minutes old). Pick another card, or **Any free
+48 GB card**, and press **Start** again.
+
 ### A GPU stays on "Setting up" for a long time
 
 The GPU is probably on a machine with slow internet: setup downloads about

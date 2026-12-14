@@ -245,6 +245,7 @@ function runnerBlock(v: unknown): RunnerStatus | null {
     endedAt: num(r.endedAt),
     handled: strOrNull(r.handled),
     message: strOrNull(r.message),
+    alert: r.alert === true,
     log: (Array.isArray(r.log) ? r.log : []).filter((l): l is string => typeof l === "string").slice(-40),
     limits: {
       gpus: (Array.isArray(limits?.gpus) ? limits.gpus : []).filter((g): g is string => typeof g === "string" && !!g),

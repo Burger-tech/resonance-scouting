@@ -302,7 +302,7 @@ class ServiceRunner(pr.Runner):
             self._ensure_setup()
         except (ra.HttpError, OSError) as e:
             self.state.update(phase="error", next=None, current=None, endedAt=int(self.clock() * 1000))
-            self._note(f"Couldn't set up for the {name} step: {e}")
+            self._note(f"Couldn't set up for the {name} step: {e}", alert=True)
             return
         super()._spawn(name, argv, stdin_text)
 
@@ -317,7 +317,7 @@ class ServiceRunner(pr.Runner):
                 self.app.start()
             except (ra.HttpError, OSError) as e:
                 s.update(phase="error", next=None, endedAt=int(self.clock() * 1000))
-                self._note(f"Couldn't get ready: {e}. Nothing was rented.")
+                self._note(f"Couldn't get ready: {e}. Nothing was rented.", alert=True)
                 return True
             self.log(f"workspace ready ({linked} files updated); starting Parallax on port {self.app.port}")
             s["next"], s["appWaitSince"] = "wait-app", self.clock()
@@ -327,7 +327,7 @@ class ServiceRunner(pr.Runner):
                 s["next"] = "load"
             elif self.clock() - float(s.get("appWaitSince") or 0) > APP_START_S or not self.app.running():
                 s.update(phase="error", next=None, endedAt=int(self.clock() * 1000))
-                self._note("Parallax didn't start on the cloud runner. Nothing was rented. Try again, or tell the site's admin.")
+                self._note("Parallax didn't start on the cloud runner. Nothing was rented. Try again, or tell the site's admin.", alert=True)
             return True
         return False
 

@@ -289,6 +289,21 @@ describe("pages render", () => {
     expect(noPrices).toContain("Only Parallax&#x27;s own choice for now");
     expect(offline).toContain("The runner is offline");
 
+    // A Start the runner turned down shows as a warning, not small print.
+    const refused = toGpuStatus({
+      _id: "gpu-cloud",
+      type: "gpu",
+      name: "Cloud GPUs",
+      role: "coordinator",
+      updatedAt: NOW - 5_000,
+      intervalS: 15,
+      gpus: [],
+      runner: { id: "cloud", state: "idle", message: "RunPod has no L40S free right now. Pick another card, or try again later.", alert: true, limits: { gpus: ["default"], maxPods: 2, maxHours: 10 }, pods: [] },
+    })!;
+    expect(refused.runner!.alert).toBe(true);
+    const refusedPage = render(<Gpu feed={{ ...empty, gpus: [refused] }} hosted now={NOW} cloud={{ info, control: admin }} />);
+    expect(refusedPage).toMatch(/class="t-body-sm c-warning"[^>]*>RunPod has no L40S free right now/);
+
     const doc = toGpuStatus({
       _id: "gpu-cloud",
       type: "gpu",

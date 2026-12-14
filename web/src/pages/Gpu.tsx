@@ -111,6 +111,7 @@ function cloudPlaceholder(info: CloudInfo, prices?: GpuPrices | null, pricesErro
     endedAt: null,
     handled: null,
     message: null,
+    alert: false,
     log: [],
     limits: {
       gpus: info.gpus.length ? info.gpus : ["default"],
@@ -596,7 +597,7 @@ function RunnerCard({
           </div>
         ) : null}
         {r.message && (
-          <div className={`t-body-sm ${r.state === "error" ? "c-warning" : "c-muted"}`} style={{ padding: "8px 0", overflowWrap: "anywhere" }} role="status">
+          <div className={`t-body-sm ${r.state === "error" || r.alert ? "c-warning" : "c-muted"}`} style={{ padding: "8px 0", overflowWrap: "anywhere" }} role="status">
             {r.message}
           </div>
         )}

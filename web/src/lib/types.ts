@@ -217,6 +217,8 @@ export interface RunnerStatus {
   /** Id of the last command it acted on. */
   handled: string | null;
   message: string | null;
+  /** The message is a warning: a Start the runner turned down. */
+  alert: boolean;
   log: string[];
   limits: RunnerLimits;
   pods: RunnerPod[];
