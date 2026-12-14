@@ -140,6 +140,13 @@ Nothing was rented, so nothing was charged. The message after it says why:
   **Any free 48 GB card**. See [Choosing a GPU](cloud-gpus.md#choosing-a-gpu).
 - **The key**: save the RunPod key again under **Settings → Cloud GPUs**.
 
+### A GPU stays on "Setting up" for a long time
+
+The GPU is probably on a machine with slow internet: setup downloads about
+7 GB, which takes 10 to 15 minutes on a fast one. If it's still setting up
+after about 20 minutes, press **Stop**, then **Start** again to get a
+different machine. See [Setup time](cloud-gpus.md#setup-time).
+
 ### GPUs are still billing after the event
 
 Press **Stop** on the GPU page, then look at your RunPod console to be sure

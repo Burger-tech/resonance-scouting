@@ -50,6 +50,22 @@ will give the GPUs back. Results reach the team board as matches finish.
 
 Only admins can press **Start** and **Stop**.
 
+### Setup time
+
+Each GPU downloads about 7 GB the first time it starts: Parallax's Python
+packages, then the SAM 3 model. On a GPU with a fast connection that takes
+10 to 15 minutes. RunPod picks the machine, and some have much slower internet,
+so setup can take 40 minutes or more. The run's hours only start counting once
+setup is done, but the GPU bills while it sets up too, so a slow machine costs
+more.
+
+If a GPU is still on **Setting up** after about 20 minutes, it's probably on a
+slow machine. Press **Stop**, then **Start** again: RunPod will likely give you a
+different machine. You only pay for the minutes the first one ran.
+
+Press **Start** at least 20 minutes before the first match you want
+analysed, so the GPUs are ready when its video comes out.
+
 ## Choosing a GPU
 
 The **GPU** list shows every NVIDIA card with 32 to 48 GB of memory that
