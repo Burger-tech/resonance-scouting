@@ -174,8 +174,9 @@ class Calibration(unittest.TestCase):
         self.assertEqual(step({"main": "running", "corner_left": "failed"}, {}), ("wait", None))
         self.assertEqual(step({"main": "failed", "corner_left": "ready"}, {}), ("redo", "main"))
         self.assertEqual(step({"main": "failed"}, {"main": 2}), ("done", None))
-        self.assertEqual(step({"main": "ready", "corner_left": "running"}, {}), ("go", None))
-        self.assertEqual(step({"main": "ready", "corner_left": "failed", "corner_right": "ready"}, {}), ("background", "corner_left"))
+        # A calibration run locks Parallax's database: no match while any camera calibrates.
+        self.assertEqual(step({"main": "ready", "corner_left": "running"}, {}), ("wait", None))
+        self.assertEqual(step({"main": "ready", "corner_left": "failed", "corner_right": "ready"}, {}), ("redo", "corner_left"))
         self.assertEqual(step({"main": "confirmed", "corner_left": "failed"}, {"corner_left": 2}), ("done", None))
         self.assertEqual(step({"corner_left": "ready"}, {}), ("done", None))
 
@@ -193,17 +194,8 @@ class Calibration(unittest.TestCase):
         h.pods.calibrate(POD, "2026code", h.log.append)
         self.assertEqual(sorted(f for f in h.gpu.files if "frc/data/videos" in f),
                          [f"/workspace/frc/data/videos/2026code_qm{n}.mp4" for n in (1, 2, 3, 4)])
-        self.assertEqual(h.gpu.started, ["main", "corner_left"])
-        self.assertNotIn(("pod1", "2026code"), h.pods.calibrated)
-        # While the corner calibrates, the next match just runs.
-        h.pods.calibrate(POD, "2026code", h.log.append)
-        self.assertEqual(h.gpu.started, ["main", "corner_left"])
-        # A match later: the other corner, in the background.
-        h.sleep(0)
-        h.pods.calibrate(POD, "2026code", h.log.append)
+        # Every camera that failed gets its retry before the first match; nothing runs meanwhile.
         self.assertEqual(h.gpu.started, ["main", "corner_left", "corner_right"])
-        h.sleep(0)
-        h.pods.calibrate(POD, "2026code", h.log.append)
         self.assertIn(("pod1", "2026code"), h.pods.calibrated)
         self.assertIn("every camera ready", h.log[-1])
         n = len(h.gpu.commands)

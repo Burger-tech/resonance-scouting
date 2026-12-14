@@ -116,25 +116,22 @@ def download_command(video_key: str, dest: str, port: int, link: Optional[str] =
 
 def calibration_step(statuses: Dict[str, str], tries: Dict[str, int]) -> Tuple[str, Optional[str]]:
     """What to do about an event's calibration on a GPU before a match. A match needs the main
-    camera; the others only add views, so they're calibrated in the background.
+    camera; the others only add views. A calibration run locks Parallax's database, so a match
+    never starts while one is going.
 
-    ("wait", None) while the main camera calibrates; ("start", "main") when nothing ever ran;
-    ("redo", "main") to retry a failed main camera; ("background", cam) to retry another camera
-    and run the match meanwhile; ("go", None) to run the match and check again next time;
-    ("done", None) when there's nothing left worth trying."""
+    ("start", "main") when nothing ever ran; ("wait", None) while a camera calibrates;
+    ("redo", cam) to retry a camera that failed; ("done", None) when there's nothing left worth
+    trying."""
     if not statuses:
         return ("start", "main") if tries.get("main", 0) < CALIB_TRIES else ("done", None)
-    running = any(s == "running" for s in statuses.values())
+    if any(s == "running" for s in statuses.values()):
+        return ("wait", None)
     # A layout without a main camera has nothing to wait for.
     if statuses.get("main", SETTLED[0]) not in SETTLED:
-        if running:
-            return ("wait", None)
         return ("redo", "main") if tries.get("main", 0) < CALIB_TRIES else ("done", None)
-    if running:
-        return ("go", None)
     for cam in sorted(statuses):
         if statuses[cam] not in SETTLED and tries.get(cam, 0) < CALIB_TRIES:
-            return ("background", cam)
+            return ("redo", cam)
     return ("done", None)
 
 
@@ -235,17 +232,13 @@ class PodVideos:
             except self.RemoteError as e:
                 out(f"calibration check: {e}")
                 what, cam, st = "wait", None, {}
-            if what in ("start", "redo", "background"):
+            if what in ("start", "redo"):
                 tries[cam] = tries.get(cam, 0) + 1
                 out(f"calibrating {event} {cam} camera on the GPU (try {tries[cam]})")
                 try:
                     self.start_calibration(m, event, cam)
                 except self.RemoteError as e:
                     out(f"calibration start: {e}")
-                if what == "background":
-                    return
-            elif what == "go":
-                return
             elif what == "done":
                 bad = sorted(c for c, s in st.items() if s not in SETTLED)
                 out(f"calibration for {event}: " + (f"{', '.join(bad)} didn't calibrate; matches run without "
