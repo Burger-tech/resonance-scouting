@@ -518,6 +518,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             "max_pods": max(1, args.max_pods), "max_hours": max(0.5, args.max_hours), "max_runs": max(1, args.max_runs),
             "cloud": args.cloud, "gpu_memory": gpu_memory, "ssh_key": args.ssh_key, "port_base": args.port_base, "state_dir": args.state_dir,
             "interval": max(5.0, args.interval)}
+    # Teams' workspaces copy the main checkout, so one download serves every team.
+    pr.fetch_downloaded_weights(opts["parallax_dir"], log=stamp)
     service = Service(ServiceApi(args.auth_url, token), opts, log=stamp)
     also = f" or any {gpu_memory[0]}-{gpu_memory[1]} GB card" if gpu_memory else ""
     stamp(f"cloud-runner {ra.VERSION} → {args.auth_url}: up to {opts['max_runs']} runs of {opts['max_pods']} x "

@@ -56,6 +56,9 @@ GPU_MEMORY = (32, 48)
 RUNPOD_CATALOG = "https://api.runpod.io/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud={cloud}"
 #: How long RunPod's prices are reused.
 CATALOG_TTL_S = 300.0
+#: Weights Parallax ships to every GPU that aren't in its git: Ultralytics downloads them the first time Parallax
+#: runs detection, which never happens on a runner (no GPU), and Parallax won't rent without them.
+DOWNLOADED_WEIGHTS = ("yolo26n.pt",)
 #: TBA event keys: a year and a short code.
 EVENT_RE = re.compile(r"^20\d\d[a-z0-9]{2,16}$")
 #: How often the control document is checked (status docs go out every --interval).
@@ -110,6 +113,26 @@ def catalog_options(body: Any, cloud: str) -> List[Dict[str, Any]]:
         out.append({"id": gid, "name": str(g.get("name") or gid)[:80], "memory": int(mem), "price": round(price, 3),
                     "availability": a if a in ("HIGH", "MEDIUM", "LOW", "NONE") else None})
     return sorted(out, key=lambda o: (o["price"], o["memory"], o["name"]))
+
+
+def fetch_downloaded_weights(parallax_dir: Path, run: Callable[..., Any] = subprocess.run,
+                             log: Callable[[str], None] = print) -> List[str]:
+    """Downloads DOWNLOADED_WEIGHTS into the checkout with Parallax's own Ultralytics. Returns what's still missing."""
+    parallax_dir = Path(parallax_dir)
+    py = parallax_dir / ".venv" / "bin" / "python"
+    for w in DOWNLOADED_WEIGHTS:
+        if (parallax_dir / w).exists():
+            continue
+        log(f"downloading {w} (Parallax needs it on every GPU it rents)")
+        try:
+            res = run([str(py if py.exists() else sys.executable), "-c", f"from ultralytics import YOLO; YOLO({w!r})"],
+                      cwd=str(parallax_dir), capture_output=True, text=True, timeout=600)
+            detail = (res.stderr or res.stdout or "").strip().splitlines()[-1:] if res.returncode else []
+        except (OSError, subprocess.TimeoutExpired) as e:
+            detail = [str(e)]
+        if not (parallax_dir / w).exists():
+            log(f"couldn't download {w}: {' '.join(detail) or 'no file'}. Runs will fail until it's in {parallax_dir}")
+    return [w for w in DOWNLOADED_WEIGHTS if not (parallax_dir / w).exists()]
 
 
 def read_dotenv(path: Path) -> Dict[str, str]:
@@ -798,6 +821,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not (args.parallax_dir / "deploy" / "runpod" / "runpod_cli.py").exists():
         p.error(f"{args.parallax_dir} isn't a Parallax checkout (no deploy/runpod/runpod_cli.py)")
     stamp = lambda m: print(f"{datetime.now().strftime('%H:%M:%S')} {m}", flush=True)  # noqa: E731
+    fetch_downloaded_weights(args.parallax_dir, log=stamp)
     db = ra.Database(key=args.key, auth_url=args.auth_url, couch=args.couch, db=args.db, user=args.user, password=args.password)
     interval = max(5.0, args.interval)
     runner = Runner(db, args.name, args.parallax_dir, gpus=args.gpu or [DEFAULT_GPU],

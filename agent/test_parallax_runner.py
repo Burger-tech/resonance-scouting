@@ -428,6 +428,33 @@ class GpuChoices(unittest.TestCase):
                 pr.parse_memory(bad)
 
 
+class DownloadedWeights(unittest.TestCase):
+    def test_fetches_what_ultralytics_would_download_on_first_use(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root, calls, logs = Path(tmp.name), [], []
+
+        def run(argv, cwd, **kw):
+            calls.append((argv, cwd))
+            (Path(cwd) / "yolo26n.pt").write_bytes(b"w" * 8192)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        self.assertEqual(pr.fetch_downloaded_weights(root, run=run, log=logs.append), [])
+        self.assertIn("YOLO('yolo26n.pt')", calls[0][0][-1])
+        self.assertEqual(calls[0][1], str(root))
+        # Already there: nothing to do.
+        self.assertEqual(pr.fetch_downloaded_weights(root, run=run, log=logs.append), [])
+        self.assertEqual(len(calls), 1)
+
+    def test_says_so_when_the_download_fails(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        logs = []
+        failed = lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "ConnectionError: no network")  # noqa: E731
+        self.assertEqual(pr.fetch_downloaded_weights(Path(tmp.name), run=failed, log=logs.append), ["yolo26n.pt"])
+        self.assertIn("no network", logs[-1])
+
+
 class Reporting(unittest.TestCase):
     RUN = {"event": "2026cocc", "current": {"pod-a": "2026cocc_qm7", "pod-b": None}, "items": {
         "2026cocc_qm5": {"match_key": "2026cocc_qm5", "pod": "pod-a", "status": "done", "launched_at": 1000,

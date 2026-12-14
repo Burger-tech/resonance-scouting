@@ -126,6 +126,20 @@ that they entered your team number, not another one.
   posted on The Blue Alliance.
 - Check the event key matches the event you're at.
 
+### A run says "No GPU came up"
+
+Nothing was rented, so nothing was charged. The message after it says why:
+
+- **"required weight missing … yolo26n.pt"** means the runner's copy of
+  Parallax is missing a small person detector. Runners now download it
+  themselves when they start. On the hosted site, press **Start** again. On a
+  runner of your own, restart the runner, or run
+  `.venv/bin/python -c "from ultralytics import YOLO; YOLO('yolo26n.pt')"` in
+  the Parallax folder.
+- **No stock**: RunPod ran out of the card you picked. Pick another card, or
+  **Any free 48 GB card**. See [Choosing a GPU](cloud-gpus.md#choosing-a-gpu).
+- **The key**: save the RunPod key again under **Settings → Cloud GPUs**.
+
 ### GPUs are still billing after the event
 
 Press **Stop** on the GPU page, then look at your RunPod console to be sure

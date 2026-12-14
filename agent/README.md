@@ -163,7 +163,9 @@ longer.
    `.venv`. A CPU-only PyTorch is enough here, since nothing runs on this
    computer's GPU. Put the keys in Parallax's `.env` (`chmod 600`):
    `RUNPOD_API`, `TBA_API_KEY`, `HF_TOKEN` (with access to `facebook/sam3`)
-   and `JEV_TYPESAFE_API_TOKEN`.
+   and `JEV_TYPESAFE_API_TOKEN`. The runner downloads `yolo26n.pt` into the
+   checkout when it starts: Parallax ships it to every GPU but only fetches it
+   the first time it runs detection, which never happens here.
 2. Install `ffmpeg` and `deno`, which the video downloads need. Make an SSH key
    for the pods: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/resonance_runpod`.
 3. Make an agent key: **Account → Parallax** (hosted) for a machine called, for
