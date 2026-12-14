@@ -35,7 +35,8 @@ const REQUIRED: KeyName[] = ["runpod", "hf", "tba"];
 const ENV_NAME: Record<KeyName, string> = { runpod: "RUNPOD_API", hf: "HF_TOKEN", tba: "TBA_API_KEY", jev: "JEV_TYPESAFE_API_TOKEN" };
 const LABEL: Record<KeyName, string> = { runpod: "RunPod API key", hf: "Hugging Face token", tba: "The Blue Alliance key", jev: "Jev token" };
 
-export const RUNPOD_REST = "https://rest.runpod.io/v1";
+/** RunPod REST v2 (v1 at rest.runpod.io was retired on 2026-11-15 and no longer resolves). */
+export const RUNPOD_REST = "https://api.runpod.io/v2";
 /** The runner checks in every few seconds; this long without it, it's offline. */
 const ONLINE_MS = 90_000;
 /** The sweep acts when the runner has been silent this long during a run... */
@@ -405,6 +406,12 @@ export async function cloudInfo(env: Env, store: Store) {
 
 // The failsafe ------------------------------------------------------------------
 
+/** v2 wraps the list as `{pods: [...]}`; a bare array (v1's shape) is accepted too. */
+function podList(body: unknown): { id?: string; name?: string }[] {
+  const pods = Array.isArray(body) ? body : (body as { pods?: unknown } | null)?.pods;
+  return Array.isArray(pods) ? pods : [];
+}
+
 /** Terminates a run's GPUs with the team's own RunPod key, and tells the runner to stop. */
 async function terminateRun(env: Env, store: Store, run: CloudRunDoc, reason: string): Promise<string[]> {
   const keys = await store.couch.get<GpuKeysDoc>(store.db, keysId(run.team));
@@ -417,8 +424,7 @@ async function terminateRun(env: Env, store: Store, run: CloudRunDoc, reason: st
   const swarm = run.status?.swarm;
   if (swarm) {
     const res = await fetch(`${RUNPOD_REST}/pods`, { headers: auth }).catch(() => null);
-    const pods = res?.ok ? ((await res.json().catch(() => [])) as { id?: string; name?: string }[]) : [];
-    for (const p of Array.isArray(pods) ? pods : []) if (p.id && p.name?.startsWith(`${swarm}-`)) ids.add(p.id);
+    for (const p of res?.ok ? podList(await res.json().catch(() => null)) : []) if (p.id && p.name?.startsWith(`${swarm}-`)) ids.add(p.id);
   }
   const terminated: string[] = [];
   for (const id of ids) {

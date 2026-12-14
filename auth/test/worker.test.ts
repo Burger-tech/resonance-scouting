@@ -51,13 +51,13 @@ beforeEach(() => {
       emails.push({ headers: new Headers(init?.headers), body: sent });
       return ok({ id: `email-${emails.length}` });
     }
-    if (url.startsWith("https://rest.runpod.io/v1/pods")) {
+    if (url.startsWith("https://api.runpod.io/v2/pods")) {
       if (header("Authorization") !== "Bearer rpa_GOODKEY123") return new Response("{}", { status: 401 });
       if (init?.method === "DELETE") {
         runpodDeleted.push(decodeURIComponent(url.split("/").pop()!));
         return ok({});
       }
-      return ok(runpodPods);
+      return ok({ pods: runpodPods });
     }
     if (url === "https://huggingface.co/api/whoami-v2") {
       return header("Authorization").startsWith("Bearer hf_") ? ok({ name: "ada-hf" }) : new Response("{}", { status: 401 });
