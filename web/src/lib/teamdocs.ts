@@ -1,4 +1,6 @@
 import type {
+  AiHeatmap,
+  AiMatchPaths,
   AiMatchRow,
   AiStats,
   GpuReading,
@@ -109,8 +111,52 @@ export function toAiStats(doc: Record<string, unknown> | undefined): AiStats | n
       );
       return [{ id: num(r.id), count: num(r.count), durationS: num(r.durationS), path }];
     }),
+    heatmap: aiHeatmap(doc.heatmap),
     field,
     matches: (Array.isArray(doc.matches) ? doc.matches : []).map(aiRow).filter((r): r is AiMatchRow => !!r),
+  };
+}
+
+const isTriple = (c: unknown): c is [number, number, number] =>
+  Array.isArray(c) && c.length >= 3 && c.slice(0, 3).every((n) => typeof n === "number" && Number.isFinite(n));
+const isPoint = (p: unknown): p is [number, number] =>
+  Array.isArray(p) && p.length >= 2 && typeof p[0] === "number" && typeof p[1] === "number";
+const fieldSize = (v: unknown): [number, number] | null =>
+  Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === "number" && n > 0) ? (v as [number, number]) : null;
+
+function aiHeatmap(v: unknown): AiHeatmap | null {
+  const h = obj(v);
+  const cellM = num(h?.cellM);
+  if (!h || !cellM || cellM <= 0) return null;
+  const cells = (Array.isArray(h.cells) ? h.cells : []).filter(isTriple).map((c) => [c[0], c[1], c[2]] as [number, number, number]);
+  return cells.length ? { cellM, seconds: num(h.seconds) ?? cells.reduce((a, c) => a + c[2], 0), cells } : null;
+}
+
+/** Robot paths for one analysed match (`ai-match-*`), or null. */
+export function toAiMatch(doc: Record<string, unknown> | undefined): AiMatchPaths | null {
+  if (!doc || doc.type !== "ai-match") return null;
+  const event = text(doc.event).trim();
+  const key = text(doc.key).trim();
+  if (!event || !key) return null;
+  return {
+    id: docId(doc),
+    event,
+    key,
+    match: text(doc.match, key),
+    field: fieldSize(doc.field),
+    updatedAt: num(doc.updatedAt) ?? 0,
+    robots: (Array.isArray(doc.robots) ? doc.robots : []).flatMap((v) => {
+      const r = obj(v);
+      const team = text(r?.team).trim();
+      if (!r || !team) return [];
+      const alliance = r.alliance === "red" || r.alliance === "blue" ? r.alliance : null;
+      const pieces = (Array.isArray(r.pieces) ? r.pieces : []).flatMap((pv) => {
+        const piece = obj(pv);
+        const points = (Array.isArray(piece?.points) ? piece.points : []).filter(isPoint).map((p) => [p[0], p[1]] as [number, number]);
+        return piece && points.length >= 2 ? [{ auto: piece.auto === true, points }] : [];
+      });
+      return [{ team, alliance, station: num(r.station), seenS: num(r.seenS), pieces }];
+    }),
   };
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoRoutines, PitFacts, type AiMetric } from "../components/ai";
+import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoRoutines, DriveHeatmap, PitFacts, TypicalPaths, type AiMetric } from "../components/ai";
 import { RatingChart } from "../components/charts";
 import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
@@ -16,7 +16,7 @@ import {
   type TeamSortKey,
 } from "../lib/stats";
 import { currentAi, latestPits, pitSummary } from "../lib/teamdocs";
-import type { AiStats, MatchScoutingMode, PitReport } from "../lib/types";
+import type { AiMatchPaths, AiStats, MatchScoutingMode, PitReport } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 
 export function Teams({
@@ -284,8 +284,8 @@ function AiBoard({ feed, ai, event, toggle }: { feed: ReportFeed; ai: AiStats[];
   );
 }
 
-/** Parallax's view of one team: numbers, auto paths and each analysed match. */
-function AiSection({ ai }: { ai: AiStats }) {
+/** Parallax's view of one team: numbers, auto paths, where it drives and each analysed match. */
+function AiSection({ ai, paths }: { ai: AiStats; paths: AiMatchPaths[] }) {
   return (
     <>
       <div className="grid-2-even">
@@ -296,6 +296,16 @@ function AiSection({ ai }: { ai: AiStats }) {
           <AutoRoutines ai={ai} />
         </Card>
       </div>
+      {(ai.heatmap || paths.length > 0) && (
+        <div className="grid-2-even">
+          <Card title="Where it drives" subtitle="Time on the field over all its matches, from its own alliance wall (left)">
+            <DriveHeatmap ai={ai} />
+          </Card>
+          <Card title="Typical paths" subtitle="Every analysed match, overlaid">
+            <TypicalPaths ai={ai} paths={paths} />
+          </Card>
+        </div>
+      )}
       <Card title="AI match by match" subtitle="Greyed rows had too little tracking to count toward averages">
         <AiMatchTable ai={ai} />
       </Card>
@@ -317,6 +327,10 @@ function PitCard({ pit, team, now }: { pit: PitReport | undefined; team: string;
 
 function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams: TeamRow[]; team: string; now: number; mode: MatchScoutingMode }) {
   const ai = useMemo(() => currentAi(feed.ai).byTeam.get(team), [feed.ai, team]);
+  const paths = useMemo(
+    () => (ai ? feed.aiMatches.filter((m) => m.event === ai.event && m.robots.some((r) => r.team === team)) : []),
+    [feed.aiMatches, ai, team],
+  );
   const pit = useMemo(() => latestPits(feed.pits).get(team), [feed.pits, team]);
   const idx = teams.findIndex((t) => t.robotNumber === team);
   const t = teams[idx];
@@ -363,7 +377,7 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
           <EmptyStateCard title="No reports for this team" body="Nobody has scouted this robot yet." />
         ) : (
           <>
-            {ai && <AiSection ai={ai} />}
+            {ai && <AiSection ai={ai} paths={paths} />}
             <PitCard pit={pit} team={team} now={now} />
           </>
         )}
@@ -425,7 +439,7 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
         ]}
       />
 
-      {ai && mode === "ai" && <AiSection ai={ai} />}
+      {ai && mode === "ai" && <AiSection ai={ai} paths={paths} />}
 
       <Card title="Ratings by match" subtitle="Hover or focus the chart and use ← → to read each match.">
         <div className="card-body">
@@ -478,7 +492,7 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
         </div>
       </div>
 
-      {ai && mode !== "ai" && <AiSection ai={ai} />}
+      {ai && mode !== "ai" && <AiSection ai={ai} paths={paths} />}
     </div>
   );
 }

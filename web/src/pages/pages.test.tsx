@@ -5,7 +5,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { OfflineCard } from "../components/offline";
 import { RatingChart } from "../components/charts";
 import { AuthShell, Shell } from "../components/Shell";
-import { demoAi, demoGpus, demoPits, demoReports } from "../lib/demo";
+import { demoAi, demoAiMatches, demoGpus, demoPits, demoReports } from "../lib/demo";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
 import { blankPitForm, buildPitDoc, toGpuStatus } from "../lib/teamdocs";
@@ -35,6 +35,7 @@ const live: ReportFeed = {
   reports,
   pits: demoPits(NOW),
   ai: demoAi(NOW),
+  aiMatches: demoAiMatches(NOW),
   gpus: demoGpus(NOW),
   settings: null,
   usb: null,
@@ -43,7 +44,7 @@ const live: ReportFeed = {
   errorStatus: null,
   lastSync: NOW,
 };
-const empty: ReportFeed = { status: "unconfigured", reports: [], pits: [], ai: [], gpus: [], settings: null, usb: null, loaded: true, error: null, errorStatus: null, lastSync: null };
+const empty: ReportFeed = { status: "unconfigured", reports: [], pits: [], ai: [], aiMatches: [], gpus: [], settings: null, usb: null, loaded: true, error: null, errorStatus: null, lastSync: null };
 const loading: ReportFeed = { ...empty, status: "connecting", loaded: false };
 const teams = teamRows(reports);
 const leader = teams[0]!.robotNumber;
@@ -90,7 +91,9 @@ describe("pages render", () => {
     const aiOnly = { ...live, reports: [] };
     expect(render(<Teams feed={aiOnly} teams={[]} now={NOW} />)).toContain("from Parallax");
     const team = render(<Teams feed={aiOnly} teams={[]} team="9068" now={NOW} mode="ai" />);
-    for (const s of ["No match reports from scouts yet", "AI match stats", "Auto routines", "AI match by match", "Pit report"]) expect(team).toContain(s);
+    for (const s of ["No match reports from scouts yet", "AI match stats", "Auto routines", "AI match by match", "Pit report", "Where it drives", "Typical paths", "Own zone 62%"]) expect(team).toContain(s);
+    const played = live.aiMatches.filter((m) => m.robots.some((r) => r.team === "9068")).length;
+    expect(team).toContain(`${played} matches overlaid`);
     // No Parallax data: no toggle.
     expect(render(<Teams feed={{ ...live, ai: [] }} teams={teams} now={NOW} mode="ai" />)).not.toContain('role="group"');
   });
@@ -99,6 +102,24 @@ describe("pages render", () => {
     expect(render(<Matches feed={live} fresh={none} now={NOW} />)).toContain("M14");
     expect(render(<Matches feed={live} match="3" fresh={none} now={NOW} />)).toContain("Match 3");
     expect(render(<Matches feed={live} match="999" fresh={none} now={NOW} />)).toContain("No reports for this match");
+  });
+
+  it("matches: Parallax's robot paths and where the teams usually drive", () => {
+    const paths = live.aiMatches[0]!;
+    const detail = render(<Matches feed={live} match={paths.match} fresh={none} now={NOW} />);
+    for (const s of ["Robot paths", "Whole match", "Where these teams usually drive", `Robot paths in match ${paths.match}`]) expect(detail).toContain(s);
+    for (const r of paths.robots) expect(detail).toContain(`>${r.team}</span>`);
+    // A match only Parallax analysed still gets a row and a page.
+    const aiOnly = { ...live, reports: [] };
+    const list = render(<Matches feed={aiOnly} fresh={none} now={NOW} />);
+    expect(list).toContain(`M${paths.match}`);
+    expect(list).toContain("no reports");
+    expect(list).toContain("robot paths");
+    const page = render(<Matches feed={aiOnly} match={paths.match} fresh={none} now={NOW} />);
+    expect(page).toContain("No reports for this match");
+    expect(page).toContain("Robot paths");
+    // Without Parallax there is nothing extra.
+    expect(render(<Matches feed={{ ...live, ai: [], aiMatches: [] }} match={paths.match} fresh={none} now={NOW} />)).not.toContain("Robot paths");
   });
 
   it("scout: form, match coverage, blocked and queued states", () => {

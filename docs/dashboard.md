@@ -36,15 +36,19 @@ teleop, consistency or flags, and filter by team number.
 A team's page has its ratings match by match as a chart (hover, or use the
 arrow keys), its match history, scout notes, issues, and its latest pit
 report. With AI scouting it adds Parallax's stats, the auto routines it saw,
-and AI numbers for each match. Press **[** and **]** to step through the
+where the robot spends its time (a heatmap), its paths from every analysed
+match on one field, and AI numbers for each match. Press **[** and **]** to step through the
 rankings.
 
 See [Scores and rankings](scores.md) for what the numbers mean.
 
 ### Matches
 
-Every scouted match. Click a match to see each robot's report, and click a
-team to open its page.
+Every scouted match, plus each match Parallax analysed. Click a match to see
+each robot's report, and click a team to open its page. With AI scouting, a
+match's page also draws every robot's path in that match (pick a team to
+single it out, or show only auto or teleop) and where each of its teams usually
+drives.
 
 ### Pit
 

@@ -85,6 +85,10 @@ export interface AiSummary {
   matchesLong?: number | null;
   autoPaths?: number | null;
   autoRoutines?: number | null;
+  /** Share of tracked time in the team's own alliance zone, the neutral zone, and the far one. */
+  ownZoneFrac?: number | null;
+  neutralZoneFrac?: number | null;
+  oppZoneFrac?: number | null;
 }
 
 export interface AiMatchRow {
@@ -113,6 +117,15 @@ export interface AiRoutine {
   path: [number, number][];
 }
 
+/** Where a team's robot spent its time over all its matches, on Parallax's grid. */
+export interface AiHeatmap {
+  cellM: number;
+  /** Seconds tracked in all the cells together. */
+  seconds: number;
+  /** [ix, iy, seconds]: cell (ix, iy) spans x ix·cellM..(ix+1)·cellM, alliance perspective (own wall at x = 0). */
+  cells: [number, number, number][];
+}
+
 /**
  * Parallax (vision scouting) results for one team at one event, written by
  * the Resonance agent (agent/resonance_agent.py) as `ai-<event>-<team>`.
@@ -127,6 +140,7 @@ export interface AiStats {
   summary: AiSummary;
   ranks: Record<string, { rank: number | null; of: number }>;
   routines: AiRoutine[];
+  heatmap: AiHeatmap | null;
   /** Field size in metres, [length, width]. */
   field: [number, number] | null;
   matches: AiMatchRow[];
@@ -299,4 +313,36 @@ export interface UsbSync {
   /** Port where plugged-in devices' browsers reach the dashboard (http://localhost:<port>); null when it isn't tunneled. */
   dashboardPort: number | null;
   tablets: UsbTablet[];
+}
+
+/** One drawable stretch of a robot's path: Parallax never joins points across a gap. */
+export interface AiPathPiece {
+  auto: boolean;
+  /** Absolute field metres, blue alliance wall at x = 0. */
+  points: [number, number][];
+}
+
+export interface AiMatchRobot {
+  team: string;
+  alliance: "red" | "blue" | null;
+  station: number | null;
+  /** Seconds Parallax located the robot. */
+  seenS: number | null;
+  pieces: AiPathPiece[];
+}
+
+/**
+ * Every robot's whole-match path in one analysed match, written by the agent
+ * as `ai-match-<event>-<match>`.
+ */
+export interface AiMatchPaths {
+  id: string;
+  event: string;
+  /** TBA match key, like 2026code_qm12. */
+  key: string;
+  /** "12" for a qualification, "sf4m1" for a playoff game. */
+  match: string;
+  field: [number, number] | null;
+  updatedAt: number;
+  robots: AiMatchRobot[];
 }

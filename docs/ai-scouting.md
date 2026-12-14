@@ -16,6 +16,17 @@ tablets show them.
   teleop scoring cycles per match.
 - **AI stats on each team's page:** averages, the auto routines it ran, and
   numbers for every match. See [Scores and rankings](scores.md#ai-numbers).
+- **Where each robot drives.** A team's page shows a heatmap of where it spends
+  its time, how its time splits between its own zone, the middle and the far
+  zone, and its paths from every analysed match drawn on one field, so the
+  routes it repeats stand out. Both are drawn from the team's own alliance
+  wall (left), so its red and blue matches line up.
+- **Robot paths for each match.** A match's page draws where every robot
+  drove, on the real field with the blue wall on the left. Pick a team to
+  single it out, or show only auto or teleop. Below that, a heatmap for each
+  team in the match shows where it usually drives, which helps when planning
+  for the next match against it. Matches only Parallax analysed are listed on
+  **Matches** too.
 - **The event's team list** for the [pit checklist](pit-scouting.md).
 - **The GPU page:** how hard the GPUs are working, what they cost so far, and
   what Parallax is working on.

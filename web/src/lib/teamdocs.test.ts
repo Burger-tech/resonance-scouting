@@ -13,6 +13,7 @@ import {
   pitSummary,
   scoutingMode,
   sessionCost,
+  toAiMatch,
   toAiStats,
   toGpuStatus,
   toPitReport,
@@ -42,6 +43,7 @@ const aiDoc = {
   ranks: { cycles: { rank: 2, of: 40 }, movement: { rank: null, of: 40 }, junk: "x" },
   routines: [{ id: 0, count: 4, durationS: 14.2, path: [[0.5, 1], [3, 2.5], ["x", 1]] }],
   field: [16.54, 8.07],
+  heatmap: { cellM: 0.5, nx: 34, ny: 17, seconds: 30, cells: [[1, 5, 10], [2, 5, 20], [3, "x", 1]] },
   matches: [{ key: "2026test_qm3", match: "3", level: "qm", alliance: "red", station: 2, cyclesTeleop: 8, counted: true }, "nope"],
   updatedAt: NOW - 1000,
 };
@@ -75,7 +77,34 @@ describe("team document parsers", () => {
       [3, 2.5],
     ]);
     expect(ai.matches).toHaveLength(1);
+    expect(ai.heatmap).toEqual({ cellM: 0.5, seconds: 30, cells: [[1, 5, 10], [2, 5, 20]] });
+    expect(toAiStats({ ...aiDoc, heatmap: { cellM: 0, cells: [[1, 1, 1]] } })!.heatmap).toBeNull();
     expect(toAiStats({ ...aiDoc, type: "match" })).toBeNull();
+  });
+
+  it("reads a match's robot paths", () => {
+    const doc = {
+      _id: "ai-match-2026test-qm3",
+      type: "ai-match",
+      event: "2026test",
+      key: "2026test_qm3",
+      match: "3",
+      field: [16.541, 8.069],
+      updatedAt: NOW,
+      robots: [
+        { team: "254", alliance: "red", station: 2, seenS: 120, pieces: [{ auto: true, points: [[1, 2], [2, 3], ["x", 1]] }, { auto: false, points: [[4, 4]] }] },
+        { team: "", alliance: "blue", pieces: [] },
+        { team: 9068, alliance: "green", pieces: "nope" },
+      ],
+    };
+    const m = toAiMatch(doc)!;
+    expect(m).toMatchObject({ id: "ai-match-2026test-qm3", event: "2026test", key: "2026test_qm3", match: "3", field: [16.541, 8.069] });
+    expect(m.robots).toEqual([
+      { team: "254", alliance: "red", station: 2, seenS: 120, pieces: [{ auto: true, points: [[1, 2], [2, 3]] }] },
+      { team: "9068", alliance: null, station: null, seenS: null, pieces: [] },
+    ]);
+    expect(toAiMatch({ ...doc, type: "ai" })).toBeNull();
+    expect(toAiStats(doc)).toBeNull();
   });
 
   it("reads GPU status with its history and the event's teams", () => {

@@ -1,10 +1,12 @@
 import { Fragment, useMemo, useState } from "react";
+import { DriveHeatmap, MatchPaths } from "../components/ai";
 import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction, Tiles } from "../components/ui";
 import { href } from "../lib/router";
 import { formatAverage, formatReportTime, pluralize, summarizeMatches } from "../lib/stats";
-import type { MatchSummary } from "../lib/types";
+import { currentAi } from "../lib/teamdocs";
+import type { AiMatchPaths, AiStats, MatchSummary } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 
 const avg = (values: string[]) => {
@@ -14,13 +16,37 @@ const avg = (values: string[]) => {
 
 export function Matches({ feed, match, fresh, now }: { feed: ReportFeed; match?: string; fresh: Set<string>; now: number }) {
   const summaries = useMemo(() => summarizeMatches(feed.reports), [feed.reports]);
+  const aiMatches = useMemo(() => {
+    const { event } = currentAi(feed.ai);
+    return new Map(feed.aiMatches.filter((m) => !event || m.event === event).map((m) => [m.match, m]));
+  }, [feed.ai, feed.aiMatches]);
+  // Matches only Parallax analysed get a row too, so their paths can be opened.
+  const rows = useMemo(() => {
+    const have = new Set(summaries.map((s) => s.matchNumber));
+    const extra = [...aiMatches.values()]
+      .filter((m) => !have.has(m.match))
+      .map((m): MatchSummary => ({ matchNumber: m.match, reports: [], robots: m.robots.map((r) => r.team), scouts: [], flagged: 0, latest: m.updatedAt }));
+    return [...summaries, ...extra].sort((a, b) => (Number.parseInt(b.matchNumber, 10) || 0) - (Number.parseInt(a.matchNumber, 10) || 0));
+  }, [summaries, aiMatches]);
   if (match !== undefined) {
-    return <MatchDetail match={match} summary={summaries.find((s) => s.matchNumber === match)} loaded={feed.loaded} fresh={fresh} now={now} />;
+    return <MatchDetail match={match} summary={summaries.find((s) => s.matchNumber === match)} feed={feed} fresh={fresh} now={now} />;
   }
-  return <MatchList feed={feed} summaries={summaries} fresh={fresh} now={now} />;
+  return <MatchList feed={feed} summaries={rows} withPaths={aiMatches} fresh={fresh} now={now} />;
 }
 
-function MatchList({ feed, summaries, fresh, now }: { feed: ReportFeed; summaries: MatchSummary[]; fresh: Set<string>; now: number }) {
+function MatchList({
+  feed,
+  summaries,
+  withPaths,
+  fresh,
+  now,
+}: {
+  feed: ReportFeed;
+  summaries: MatchSummary[];
+  withPaths: Map<string, AiMatchPaths>;
+  fresh: Set<string>;
+  now: number;
+}) {
   const [query, setQuery] = useState("");
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -111,17 +137,24 @@ function MatchList({ feed, summaries, fresh, now }: { feed: ReportFeed; summarie
                         </td>
                         <td>
                           <span className="c-silver">{s.robots.join(" · ")}</span>
-                          <span className="t-body-sm c-muted"> · {pluralize(s.reports.length, "report")}</span>
+                          <span className="t-body-sm c-muted"> · {s.reports.length ? pluralize(s.reports.length, "report") : "no reports"}</span>
+                          {withPaths.has(s.matchNumber) && <span className="t-body-sm c-muted"> · robot paths</span>}
                         </td>
-                        <td className="num hide-sm">{formatAverage(avg(s.reports.map((r) => r.autoPerformance)))}</td>
-                        <td className="num hide-sm">{formatAverage(avg(s.reports.map((r) => r.pointScoring)))}</td>
+                        <td className="num hide-sm">{s.reports.length ? formatAverage(avg(s.reports.map((r) => r.autoPerformance))) : "—"}</td>
+                        <td className="num hide-sm">{s.reports.length ? formatAverage(avg(s.reports.map((r) => r.pointScoring))) : "—"}</td>
                         <td className="num hide-sm">{s.flagged ? <span className="c-warning">{s.flagged}</span> : <span className="c-muted">0</span>}</td>
                         <td className="num hide-sm c-muted">{formatReportTime(s.latest, now)}</td>
                       </tr>
                       {isOpen && (
                         <tr className="expand-row">
                           <td colSpan={7}>
-                            <ReportsTable reports={s.reports} lead="team" fresh={fresh} />
+                            {s.reports.length ? (
+                              <ReportsTable reports={s.reports} lead="team" fresh={fresh} />
+                            ) : (
+                              <div className="empty-note">
+                                No reports. <a href={href({ name: "matches", match: s.matchNumber })}>Open the match</a> for Parallax's robot paths.
+                              </div>
+                            )}
                           </td>
                         </tr>
                       )}
@@ -137,19 +170,61 @@ function MatchList({ feed, summaries, fresh, now }: { feed: ReportFeed; summarie
   );
 }
 
+/** Parallax's paths for this match at the current event, and its teams' usual spots. */
+function useMatchAi(feed: ReportFeed, match: string, summary?: MatchSummary): { paths: AiMatchPaths | null; teams: AiStats[] } {
+  return useMemo(() => {
+    const { event, byTeam } = currentAi(feed.ai);
+    const paths = feed.aiMatches.filter((m) => m.match === match && (!event || m.event === event)).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
+    // Paths list the lineup (red 1-3, then blue); otherwise the scouted robots.
+    const order = paths ? paths.robots.map((r) => r.team) : (summary?.robots ?? []);
+    const teams = order.map((t) => byTeam.get(t)).filter((a): a is AiStats => !!a?.heatmap);
+    return { paths, teams };
+  }, [feed.ai, feed.aiMatches, match, summary]);
+}
+
+function MatchAi({ paths, teams }: { paths: AiMatchPaths | null; teams: AiStats[] }) {
+  return (
+    <>
+      {paths && (
+        <Card title="Robot paths" subtitle="Where each robot drove this match, from Parallax">
+          <MatchPaths paths={paths} />
+        </Card>
+      )}
+      {teams.length > 0 && (
+        <Card title="Where these teams usually drive" subtitle="Over all their analysed matches, each from its own alliance wall (left)">
+          <div className="heatmaps">
+            {teams.map((ai) => (
+              <figure key={ai.team}>
+                <DriveHeatmap ai={ai} compact />
+                <figcaption className="t-body-sm">
+                  <a className="team-num" href={href({ name: "teams", team: ai.team })}>
+                    {ai.team}
+                  </a>
+                  <span className="c-muted"> · {ai.summary.matches ?? "?"} matches</span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </Card>
+      )}
+    </>
+  );
+}
+
 function MatchDetail({
   match,
   summary,
-  loaded,
+  feed,
   fresh,
   now,
 }: {
   match: string;
   summary?: MatchSummary;
-  loaded: boolean;
+  feed: ReportFeed;
   fresh: Set<string>;
   now: number;
 }) {
+  const ai = useMatchAi(feed, match, summary);
   const crumbs = (
     <>
       <a href={href({ name: "matches" })}>Matches</a>
@@ -166,11 +241,12 @@ function MatchDetail({
     return (
       <div className="page">
         <PageHeading title={`Match ${match}`} crumbs={crumbs} trailing={scoutButton} />
-        {loaded ? (
+        {feed.loaded ? (
           <EmptyStateCard title="No reports for this match" body="No tablet has synced a report for this match yet." />
         ) : (
           <Skeleton height={240} />
         )}
+        <MatchAi {...ai} />
       </div>
     );
   }
@@ -193,6 +269,7 @@ function MatchDetail({
       <Card title="Reports" subtitle="Click a team to open its page">
         <ReportsTable reports={summary.reports} lead="team" fresh={fresh} now={now} />
       </Card>
+      <MatchAi {...ai} />
     </div>
   );
 }

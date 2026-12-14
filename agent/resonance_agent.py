@@ -53,10 +53,16 @@ GPU_QUERY = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu
 #: How much history the GPU doc keeps for the dashboard's charts.
 HISTORY_S = 30 * 60
 #: Parallax metrics we summarise, with the payload versions this agent understands.
-METRICS = {"cycles": 1, "movement": 1, "defense": 1, "auto_paths": 2}
+METRICS = {"cycles": 1, "movement": 1, "defense": 1, "auto_paths": 2, "shift_heatmap": 2}
 ENVELOPE_SCHEMA = ("frc-vision-scorer.scouting", 1)
 #: Points kept per auto routine path (the dashboard draws a small field).
 PATH_POINTS = 40
+#: Whole-match robot paths keep about one point per this many seconds.
+MATCH_PATH_STEP_S = 1.0
+#: Path pieces shorter than this are dropped: mostly a label jumping between robots.
+MATCH_PATH_MIN_S = 2.0
+#: Matches whose robot paths one import fetches at most (the rest come next time).
+MATCH_PATHS_PER_IMPORT = 12
 #: Re-import results at least this often even when no new match finished.
 IMPORT_EVERY_S = 10 * 60
 
@@ -326,11 +332,50 @@ def _auto_paths(doc, team, env):
         r["startCheck"] = row.get("start_check")
 
 
+def _shift_heatmap(doc, team, env):
+    """Where the robot spent its time over all its matches (every shift summed), on Parallax's
+    grid in alliance perspective (own wall at x = 0), plus the split over the three zones."""
+    grid = env.get("grid") or {}
+    cell = _num(grid.get("cell_m"))
+    buckets = ((team.get("by_station") or {}).get("all") or {})
+    if not cell or not isinstance(buckets, dict):
+        return
+    seconds: Dict[Tuple[int, int], float] = {}
+    zone = {"own": 0.0, "neutral": 0.0, "opp": 0.0}
+    for b in buckets.values():
+        if not isinstance(b, dict):
+            continue
+        for c in b.get("cells") or []:
+            if isinstance(c, (list, tuple)) and len(c) >= 3 and all(_num(v) is not None for v in c[:3]):
+                k = (int(c[0]), int(c[1]))
+                seconds[k] = seconds.get(k, 0.0) + float(c[2])
+        sm, secs = b.get("summary") or {}, _num(b.get("seconds")) or 0.0
+        for z in zone:
+            frac = _num(sm.get(f"{z}_zone_frac"))
+            if frac is not None:
+                zone[z] += frac * secs
+    total = sum(seconds.values())
+    if total <= 0:
+        return
+    doc["heatmap"] = {
+        "cellM": cell, "nx": grid.get("nx"), "ny": grid.get("ny"), "seconds": round(total, 1),
+        "cells": sorted([ix, iy, round(v, 1)] for (ix, iy), v in seconds.items() if round(v, 1) > 0),
+    }
+    zoned = sum(zone.values())
+    if zoned > 0:
+        s = doc["summary"]
+        s["ownZoneFrac"], s["neutralZoneFrac"], s["oppZoneFrac"] = (round(zone[z] / zoned, 3) for z in ("own", "neutral", "opp"))
+    field = grid.get("field_m")
+    if isinstance(field, list) and len(field) == 2 and "field" not in doc:
+        doc["field"] = field
+
+
 HANDLERS: Dict[str, Callable[[Dict[str, Any], Dict[str, Any], Dict[str, Any]], None]] = {
     "cycles": _cycles,
     "movement": _movement,
     "defense": _defense,
     "auto_paths": _auto_paths,
+    "shift_heatmap": _shift_heatmap,
 }
 
 
@@ -383,6 +428,80 @@ def build_ai_docs(event_key: str, envelopes: Iterable[Dict[str, Any]], log: Call
         doc["metrics"] = sorted(set(doc["metrics"]))
         out[doc["_id"]] = doc
     return out
+
+
+def match_doc_id(event_key: str, match_key: str) -> str:
+    """`ai-match-2026code-qm12` (agent keys may only write `ai-*` and `gpu-*` documents)."""
+    short = match_key[len(event_key) + 1:] if match_key.startswith(f"{event_key}_") else match_key
+    return f"ai-match-{slug(event_key)}-{slug(short)}"
+
+
+def _path_pieces(path: Dict[str, Any], auto_s: Optional[float]) -> List[Dict[str, Any]]:
+    """A robot's whole-match path as drawable pieces: Parallax's segments (never a line across a
+    gap), split where auto ends, short pieces dropped, about one point a second."""
+    t, x, y = path.get("t") or [], path.get("x") or [], path.get("y") or []
+    n = min(len(t), len(x), len(y))
+    segments = path.get("segments") or ([[0, n - 1]] if n else [])
+    pieces = []
+    for seg in segments:
+        if not (isinstance(seg, (list, tuple)) and len(seg) == 2):
+            continue
+        a, b = max(0, int(seg[0])), min(n - 1, int(seg[1]))
+        idx = [i for i in range(a, b + 1) if _num(t[i]) is not None and _num(x[i]) is not None and _num(y[i]) is not None]
+        runs: List[List[int]] = []
+        for i in idx:
+            auto = auto_s is not None and float(t[i]) < auto_s
+            if not runs or (auto_s is not None and (float(t[runs[-1][-1]]) < auto_s) != auto):
+                runs.append([])
+            runs[-1].append(i)
+        for run in runs:
+            if len(run) < 2 or float(t[run[-1]]) - float(t[run[0]]) < MATCH_PATH_MIN_S:
+                continue
+            keep, last = [], None
+            for i in run:
+                if last is None or float(t[i]) - last >= MATCH_PATH_STEP_S or i == run[-1]:
+                    keep.append([round(float(x[i]), 2), round(float(y[i]), 2)])
+                    last = float(t[i])
+            pieces.append({"auto": auto_s is not None and float(t[run[0]]) < auto_s, "points": keep})
+    return pieces
+
+
+def build_match_doc(event_key: str, payload: Dict[str, Any], replay: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """One `ai-match-<event>-<match>` document from Parallax's single-match file: every robot's
+    whole-match path in absolute field metres (blue wall at x = 0)."""
+    m = payload.get("match") if isinstance(payload, dict) else None
+    if not isinstance(m, dict) or not m.get("match_key"):
+        return None
+    auto_s = _num(m.get("auto_s"))
+    robots = []
+    for r in m.get("robots") or []:
+        if not isinstance(r, dict) or r.get("team_number") is None:
+            continue
+        path = r.get("path") or {}
+        seen = path.get("seen_s") or {}
+        robots.append({
+            "team": str(r.get("team_number")),
+            "alliance": r.get("alliance"),
+            "station": r.get("alliance_position"),
+            "seenS": _round(sum(_num(v) or 0.0 for v in seen.values()) if isinstance(seen, dict) else None),
+            "pieces": _path_pieces(path, auto_s),
+        })
+    field = (payload.get("path_frame") or {}).get("field_m")
+    return {
+        "_id": match_doc_id(event_key, str(m["match_key"])),
+        "type": "ai-match",
+        "source": "parallax",
+        "schema": 1,
+        "event": event_key,
+        "key": str(m["match_key"]),
+        "match": match_label(m),
+        "level": m.get("comp_level") or "qm",
+        "replay": replay or m.get("replay_id"),
+        "generatedAt": payload.get("generated_at"),
+        "field": field if isinstance(field, list) and len(field) == 2 else None,
+        "autoS": auto_s,
+        "robots": robots,
+    }
 
 
 def same_content(a: Optional[Dict[str, Any]], b: Dict[str, Any]) -> bool:
@@ -820,6 +939,8 @@ class Agent:
                 doc["updatedAt"] = int(now * 1000)
                 self.db.put(doc)
                 written += 1
+            paths, more = self.import_match_paths(event, done, now)
+            written += paths
             info = {"at": int(now * 1000), "event": event, "teams": len(docs), "written": written,
                     "matches": len(done), "metrics": sorted({m for d in docs.values() for m in d["metrics"]}), "error": None}
             self.log(f"results: {len(docs)} teams from {len(done)} matches, {written} updated")
@@ -828,8 +949,33 @@ class Agent:
             self.log(f"results import failed: {e}")
             self.last_import_info = info
             return info
-        self.import_sig, self.last_import, self.last_import_info = sig, now, info
+        # With robot paths still to fetch, the next loop imports again.
+        self.import_sig, self.last_import, self.last_import_info = (None if more else sig), now, info
         return info
+
+    def import_match_paths(self, event: str, done: List[Dict[str, Any]], now: float) -> Tuple[int, bool]:
+        """Robot paths for each analysed match whose newest run isn't stored yet: (written, more
+        left for next time)."""
+        newest: Dict[str, str] = {}
+        for r in sorted(done, key=lambda r: str(r.get("created_at") or "")):
+            newest[str(r["match_key"])] = str(r.get("id"))
+        existing = self.db.by_prefix(f"ai-match-{slug(event)}-")
+        written = 0
+        todo = [(mk, rid) for mk, rid in newest.items() if (existing.get(match_doc_id(event, mk)) or {}).get("replay") != rid]
+        for mk, rid in todo[:MATCH_PATHS_PER_IMPORT]:
+            q = urllib.parse.quote
+            try:
+                payload = self.parallax.get(f"/api/scouting/{q(event)}/match/{q(mk)}", timeout=120)
+            except HttpError as e:
+                self.log(f"robot paths for {mk}: {e}")
+                continue
+            doc = build_match_doc(event, payload or {}, replay=rid)
+            if doc is None:
+                continue
+            doc["updatedAt"] = int(now * 1000)
+            self.db.put(doc)
+            written += 1
+        return written, len(todo) > MATCH_PATHS_PER_IMPORT
 
     def run(self, once: bool = False, results: bool = True) -> bool:
         """Loops forever; with `once`, sends one update and says whether it worked."""

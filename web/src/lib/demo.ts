@@ -1,4 +1,4 @@
-import { NORMAL_STATUS, type AiStats, type GpuStatus, type MatchReport, type PitReport } from "./types";
+import { NORMAL_STATUS, type AiHeatmap, type AiMatchPaths, type AiStats, type GpuStatus, type MatchReport, type PitReport } from "./types";
 
 const TEAMS = ["9068", "1619", "2240", "3289", "4499", "5493", "6391", "7485", "8334", "1157", "2083", "3200"];
 const SCOUTS = ["Avery", "Jordan", "Sam", "Riley", "Quinn", "Morgan"];
@@ -143,9 +143,13 @@ export function demoAi(now = Date.now()): AiStats[] {
         matchesLong: matches.filter((m) => m.oppSideS >= 15).length,
         autoPaths: 5,
         autoRoutines: 2,
+        ownZoneFrac: team === "6391" ? 0.38 : 0.62,
+        neutralZoneFrac: team === "6391" ? 0.27 : 0.33,
+        oppZoneFrac: team === "6391" ? 0.35 : 0.05,
       },
       ranks: {} as AiStats["ranks"],
       routines: [{ id: 0, count: 4, durationS: 18.5, path }],
+      heatmap: demoHeatmap(rand, skill, team === "6391"),
       field: [16.541, 8.069] as [number, number],
       matches,
     };
@@ -227,4 +231,57 @@ export function demoGpus(now = Date.now()): GpuStatus[] {
       podStatus: null,
     },
   ];
+}
+
+/** Time spent around a home spot, with trips to the neutral zone (or the far side, for a defender). */
+function demoHeatmap(rand: () => number, skill: number, defender: boolean): AiHeatmap {
+  const cellM = 0.5;
+  const home: [number, number] = [2 + rand() * 1.5, 1.5 + rand() * 5];
+  const away: [number, number] = defender ? [13.5, 2 + rand() * 4] : [6 + skill, 1.5 + rand() * 5];
+  const cells: [number, number, number][] = [];
+  for (let ix = 0; ix < 33; ix++) {
+    for (let iy = 0; iy < 16; iy++) {
+      const x = (ix + 0.5) * cellM;
+      const y = (iy + 0.5) * cellM;
+      const near = (c: [number, number], r: number) => Math.exp(-((x - c[0]) ** 2 + (y - c[1]) ** 2) / (2 * r * r));
+      const s = 40 * near(home, 1.1) + 18 * near(away, 1.4) + 4 * near([(home[0] + away[0]) / 2, (home[1] + away[1]) / 2], 2);
+      if (s > 0.6) cells.push([ix, iy, Math.round(s * 10) / 10]);
+    }
+  }
+  return { cellM, seconds: Math.round(cells.reduce((a, c) => a + c[2], 0)), cells };
+}
+
+/** Robot paths for the demo matches: each robot loops between its zone and the middle. */
+export function demoAiMatches(now = Date.now()): AiMatchPaths[] {
+  const lineups = new Map<string, string[]>();
+  for (const r of demoReports(now)) lineups.set(r.matchNumber, [...(lineups.get(r.matchNumber) ?? []), r.robotNumber]);
+  return [...lineups.entries()].slice(0, 10).map(([match, teams], m) => {
+    const rand = rng(700 + m);
+    return {
+      id: `ai-match-${DEMO_EVENT}-qm${match}`,
+      event: DEMO_EVENT,
+      key: `${DEMO_EVENT}_qm${match}`,
+      match,
+      field: [16.541, 8.069],
+      updatedAt: now - 5 * 60_000,
+      robots: teams.map((team, i) => {
+        const red = i % 2 === 1;
+        const wall = (x: number) => (red ? 16.541 - x : x);
+        const lane = 1.2 + ((i >> 1) % 3) * 2.8 + rand() * 0.6;
+        const reach = 4 + rand() * 4;
+        const loop = (k: number, n: number) =>
+          Array.from({ length: n }, (_, j) => {
+            const t = (k + j / (n - 1)) * Math.PI;
+            return [Math.round(wall(2 + (reach * (1 - Math.cos(t))) / 2) * 100) / 100, Math.round((lane + Math.sin(t * 1.7) * 0.9) * 100) / 100] as [number, number];
+          });
+        return {
+          team,
+          alliance: red ? "red" : "blue",
+          station: 1 + (i >> 1),
+          seenS: Math.round(110 + rand() * 40),
+          pieces: [{ auto: true, points: loop(0, 12) }, ...[1, 3, 5].map((k) => ({ auto: false, points: loop(k, 16) }))],
+        };
+      }),
+    };
+  });
 }

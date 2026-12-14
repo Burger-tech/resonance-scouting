@@ -40,6 +40,10 @@
   /* Chart series, validated for CVD separation on --card (dataviz validator). */
   --series-auto: #4c9fd6;
   --series-teleop: #e07b5a;
+  --alliance-red: #f26b6b;
+  --alliance-blue: #5aa2e6;
+  /* One hue for heatmaps; time there is shown by opacity. */
+  --heat: #9d7bea;
 
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --display: "Barlow Condensed", "Arial Narrow", var(--font);
@@ -751,6 +755,22 @@ table.data tbody tr.dim td { color: var(--muted); }
 .routine { margin: 0; min-width: 0; }
 .routine svg { display: block; width: 100%; height: auto; background: var(--black-soft); border-radius: 6px; }
 .routine figcaption { margin-top: 6px; }
+.heatmap { margin: 0; padding: 16px; }
+.heatmap svg, .match-paths svg[role="img"] { display: block; width: 100%; height: auto; background: var(--black-soft); border-radius: 6px; }
+.heatmap figcaption { margin-top: 8px; }
+.heatmap.compact { padding: 0; }
+.heatmaps { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; padding: 16px; }
+.heatmaps figure { margin: 0; min-width: 0; }
+.heatmaps figcaption { margin-top: 6px; }
+.match-paths { padding: 16px; }
+.match-paths-bar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-bottom: 12px; }
+.path-legend { display: flex; flex-wrap: wrap; gap: 6px; }
+.path-key { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--silver); font-variant-numeric: tabular-nums; }
+.path-key:hover { background: var(--card-hover); }
+.path-key[aria-pressed="true"] { background: var(--card-hover); border-color: var(--silver); color: var(--text); }
+.path-key:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.path-label { font-size: 0.5px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--black-soft); stroke-width: 0.12px; }
+.match-paths-note { margin: 10px 0 0; }
 .seg { display: inline-flex; padding: 2px; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); }
 .seg button { all: unset; cursor: pointer; padding: 5px 12px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .seg button:hover { color: var(--silver); }

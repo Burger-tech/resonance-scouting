@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
-import { demoAi, demoGpus, demoPits, demoReports } from "./demo";
-import { toAiStats, toGpuStatus, toPitReport, toTeamSettings, toUsbSync } from "./teamdocs";
-import type { AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
+import { demoAi, demoAiMatches, demoGpus, demoPits, demoReports } from "./demo";
+import { toAiMatch, toAiStats, toGpuStatus, toPitReport, toTeamSettings, toUsbSync } from "./teamdocs";
+import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
 
 export type FeedStatus = "unconfigured" | "connecting" | "live" | "reconnecting" | "error" | "demo";
 
@@ -12,6 +12,8 @@ export interface ReportFeed {
   pits: PitReport[];
   /** Parallax results, one per (event, team). */
   ai: AiStats[];
+  /** Parallax's robot paths, one per analysed match. */
+  aiMatches: AiMatchPaths[];
   /** GPU machines running the Resonance agent. */
   gpus: GpuStatus[];
   /** The team settings document, once someone has saved one. */
@@ -51,6 +53,7 @@ const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
   reports: [],
   pits: [],
   ai: [],
+  aiMatches: [],
   gpus: [],
   settings: null,
   usb: null,
@@ -81,7 +84,7 @@ export function useReports(source: FeedSource): ReportFeed {
   useEffect(() => {
     if (kind === "demo") {
       const now = Date.now();
-      setFeed({ ...blank("demo", true), reports: demoReports(now), pits: demoPits(now), ai: demoAi(now), gpus: demoGpus(now), lastSync: now });
+      setFeed({ ...blank("demo", true), reports: demoReports(now), pits: demoPits(now), ai: demoAi(now), aiMatches: demoAiMatches(now), gpus: demoGpus(now), lastSync: now });
       return;
     }
     if (kind === "none" || !url.trim() || !db.trim()) {
@@ -129,13 +132,14 @@ export function useReports(source: FeedSource): ReportFeed {
   return feed;
 }
 
-type Kind = "reports" | "pits" | "ai" | "gpus" | "settings" | "usb";
+type Kind = "reports" | "pits" | "ai" | "aiMatches" | "gpus" | "settings" | "usb";
 
 const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] = [
   ["settings", toTeamSettings],
   ["usb", toUsbSync],
   ["pits", toPitReport],
   ["ai", toAiStats],
+  ["aiMatches", toAiMatch],
   ["gpus", toGpuStatus],
   ["reports", toMatchReport],
 ];
@@ -150,6 +154,7 @@ export class TeamDocs {
     reports: new Map(),
     pits: new Map(),
     ai: new Map(),
+    aiMatches: new Map(),
     gpus: new Map(),
     settings: new Map(),
     usb: new Map(),
@@ -182,11 +187,12 @@ export class TeamDocs {
     return (this.cache[kind] ??= [...this.maps[kind].values()]) as T[];
   }
 
-  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "gpus" | "settings" | "usb"> {
+  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "aiMatches" | "gpus" | "settings" | "usb"> {
     return {
       reports: this.list<MatchReport>("reports"),
       pits: this.list<PitReport>("pits"),
       ai: this.list<AiStats>("ai"),
+      aiMatches: this.list<AiMatchPaths>("aiMatches"),
       gpus: this.list<GpuStatus>("gpus"),
       settings: this.list<TeamSettings>("settings")[0] ?? null,
       usb: this.list<UsbSync>("usb")[0] ?? null,

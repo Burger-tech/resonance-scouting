@@ -1,6 +1,7 @@
+import { useId, useState, type ReactNode } from "react";
 import { matchName } from "../lib/teamdocs";
 import { formatReportTime } from "../lib/stats";
-import type { AiStats, AiSummary, PitReport } from "../lib/types";
+import type { AiMatchPaths, AiMatchRobot, AiStats, AiSummary, PitReport } from "../lib/types";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -195,3 +196,214 @@ export function PitFacts({ pit, now }: { pit: PitReport; now: number }) {
   );
 }
 
+
+/** 2026's field when Parallax didn't say, in metres [length, width]. */
+const FIELD_2026: [number, number] = [16.541, 8.069];
+
+/** The field outline with the centre line; children draw in metres, y up. */
+function FieldFrame({ field, label, children }: { field: [number, number]; label: string; children: ReactNode }) {
+  const [L, W] = field;
+  // useId has characters that some browsers reject in url(#…).
+  const clip = `field${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
+  return (
+    <svg viewBox={`-0.3 -0.3 ${L + 0.6} ${W + 0.6}`} role="img" aria-label={label}>
+      {/* Tracking now and then puts a point just off the field: keep the drawing on it. */}
+      <clipPath id={clip}>
+        <rect x={-0.2} y={-0.2} width={L + 0.4} height={W + 0.4} />
+      </clipPath>
+      <rect x={0} y={0} width={L} height={W} rx={0.3} fill="none" stroke="var(--line)" vectorEffect="non-scaling-stroke" />
+      <line x1={L / 2} x2={L / 2} y1={0} y2={W} stroke="var(--line)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
+      <g clipPath={`url(#${clip})`}>{children}</g>
+    </svg>
+  );
+}
+
+const zoneText = (ai: AiStats): string | null => {
+  const own = aiValue(ai, "ownZoneFrac");
+  const mid = aiValue(ai, "neutralZoneFrac");
+  const far = aiValue(ai, "oppZoneFrac");
+  if (own === null || mid === null || far === null) return null;
+  return `Own zone ${pct(own)} · middle ${pct(mid)} · far zone ${pct(far)}`;
+};
+
+/**
+ * Where the robot spends its time over all its matches: Parallax's grid, darker
+ * where it spent longer. Drawn from the team's own alliance wall (left), so red
+ * and blue matches overlay.
+ */
+export function DriveHeatmap({ ai, compact = false }: { ai: AiStats; compact?: boolean }) {
+  const h = ai.heatmap;
+  if (!h) return <div className="empty-note">No positions tracked yet.</div>;
+  const field = ai.field ?? FIELD_2026;
+  const W = field[1];
+  const max = Math.max(...h.cells.map((c) => c[2]));
+  const zones = zoneText(ai);
+  return (
+    <figure className={`heatmap ${compact ? "compact" : ""}`}>
+      <FieldFrame field={field} label={`Where ${ai.team} drives: ${zones ?? "time on the field"}, own alliance wall on the left`}>
+        {h.cells.map(([ix, iy, s]) => (
+          <rect
+            key={`${ix}-${iy}`}
+            x={ix * h.cellM}
+            y={W - (iy + 1) * h.cellM}
+            width={h.cellM}
+            height={h.cellM}
+            fill="var(--heat)"
+            // Square root, so a spot visited now and then still shows next to where it parks.
+            opacity={0.1 + 0.9 * Math.sqrt(s / max)}
+          >
+            <title>{`${Math.round(s)} s here over ${ai.summary.matches ?? "its"} matches`}</title>
+          </rect>
+        ))}
+      </FieldFrame>
+      {!compact && (
+        <figcaption className="t-body-sm c-muted">
+          {zones ? `${zones}. ` : ""}Darker means more time there. {Math.round(h.seconds / 60)} min tracked.
+        </figcaption>
+      )}
+    </figure>
+  );
+}
+
+const ALLIANCE_COLOR = { red: "var(--alliance-red)", blue: "var(--alliance-blue)" } as const;
+/** Station 1, 2, 3: solid, dashed, dotted, so robots of one alliance stay apart without colour. */
+const STATION_DASH = ["", "6 3", "1.5 3"];
+type Phase = "all" | "auto" | "teleop";
+
+const robotName = (r: AiMatchRobot) => `${r.team}${r.alliance ? ` (${r.alliance}${r.station ? ` ${r.station}` : ""})` : ""}`;
+
+/**
+ * Every robot's path in one analysed match, on the real field (blue wall on
+ * the left). Gaps are left open: Parallax lost the robot there. Pick a team to
+ * pick it out.
+ */
+export function MatchPaths({ paths, highlight }: { paths: AiMatchPaths; highlight?: string }) {
+  const [focus, setFocus] = useState<string | null>(highlight ?? null);
+  const [phase, setPhase] = useState<Phase>("all");
+  const field = paths.field ?? FIELD_2026;
+  const W = field[1];
+  const robots = paths.robots;
+  const drawn = robots.filter((r) => r.pieces.some((p) => phase === "all" || p.auto === (phase === "auto")));
+  if (drawn.length === 0 && phase === "all") return <div className="empty-note">Parallax didn't locate any robot well enough to draw.</div>;
+  const line = (pts: [number, number][]) => pts.map(([x, y], k) => `${k ? "L" : "M"}${x.toFixed(2)},${(W - y).toFixed(2)}`).join("");
+  return (
+    <div className="match-paths">
+      <div className="match-paths-bar">
+        <div className="seg" role="group" aria-label="Part of the match">
+          {(["all", "auto", "teleop"] as const).map((p) => (
+            <button key={p} type="button" aria-pressed={phase === p} onClick={() => setPhase(p)}>
+              {p === "all" ? "Whole match" : p === "auto" ? "Auto" : "Teleop"}
+            </button>
+          ))}
+        </div>
+        <div className="path-legend" role="group" aria-label="Pick out a robot">
+          {robots.map((r) => (
+            <button
+              key={r.team}
+              type="button"
+              className="path-key"
+              aria-pressed={focus === r.team}
+              onClick={() => setFocus((f) => (f === r.team ? null : r.team))}
+              title={r.pieces.length ? `${robotName(r)}: located ${Math.round(r.seenS ?? 0)} s` : `${robotName(r)}: not located`}
+            >
+              <svg width="22" height="8" aria-hidden="true">
+                <line x1="1" x2="21" y1="4" y2="4" stroke={r.alliance ? ALLIANCE_COLOR[r.alliance] : "var(--silver)"} strokeWidth="2" strokeDasharray={STATION_DASH[(r.station ?? 1) - 1] ?? ""} />
+              </svg>
+              <span className={r.pieces.length ? "" : "c-muted"}>{r.team}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <FieldFrame field={field} label={`Robot paths in match ${paths.match}: ${robots.map(robotName).join(", ")}`}>
+        {drawn.map((r) => {
+          const dim = focus !== null && focus !== r.team;
+          const color = r.alliance ? ALLIANCE_COLOR[r.alliance] : "var(--silver)";
+          const pieces = r.pieces.filter((p) => phase === "all" || p.auto === (phase === "auto"));
+          const first = pieces[0]?.points[0];
+          const lastPiece = pieces[pieces.length - 1];
+          const last = lastPiece?.points[lastPiece.points.length - 1];
+          return (
+            <g key={r.team} opacity={dim ? 0.15 : focus === null ? 0.8 : 1} onClick={() => setFocus((f) => (f === r.team ? null : r.team))} style={{ cursor: "pointer" }}>
+              <title>{robotName(r)}</title>
+              {pieces.map((p, k) => (
+                <g key={k}>
+                  {/* A wide invisible stroke, so the path is easy to hover and click. */}
+                  <path d={line(p.points)} fill="none" stroke="transparent" strokeWidth={12} vectorEffect="non-scaling-stroke" />
+                  <path
+                    d={line(p.points)}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={focus === r.team ? 2.5 : 2}
+                    strokeDasharray={STATION_DASH[(r.station ?? 1) - 1] ?? ""}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </g>
+              ))}
+              {first && <circle cx={first[0]} cy={W - first[1]} r={0.22} fill="var(--card)" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+              {last && (focus === null || focus === r.team) && (
+                <text x={last[0]} y={W - last[1] - 0.35} className="path-label" textAnchor="middle">
+                  {r.team}
+                </text>
+              )}
+            </g>
+          );
+        })}
+      </FieldFrame>
+      <p className="t-body-sm c-muted match-paths-note">
+        Blue alliance wall on the left. The ring is where each robot was first seen; gaps are where Parallax lost it. Line style shows the driver station: solid 1, dashed 2, dotted 3.
+      </p>
+    </div>
+  );
+}
+
+/** A team's match paths turned to its own alliance's view (own wall at x = 0), as the metrics use. */
+export function teamPieces(paths: AiMatchPaths[], team: string): { match: string; points: [number, number][] }[] {
+  return paths.flatMap((m) => {
+    const r = m.robots.find((x) => x.team === team);
+    if (!r) return [];
+    const [L, W] = m.field ?? FIELD_2026;
+    // 2026's field is rotationally symmetric: red's (x, y) is blue's (L − x, W − y).
+    const turn = r.alliance === "red" ? ([x, y]: [number, number]) => [L - x, W - y] as [number, number] : (p: [number, number]) => p;
+    return r.pieces.map((p) => ({ match: m.match, points: p.points.map(turn) }));
+  });
+}
+
+/**
+ * Every path this team drove in its analysed matches, drawn faintly on one
+ * field from its own alliance wall (left): the routes it repeats stand out.
+ */
+export function TypicalPaths({ ai, paths }: { ai: AiStats; paths: AiMatchPaths[] }) {
+  const pieces = teamPieces(paths, ai.team);
+  if (pieces.length === 0) return <div className="empty-note">No match paths yet.</div>;
+  const field = ai.field ?? paths[0]?.field ?? FIELD_2026;
+  const W = field[1];
+  const matches = new Set(pieces.map((p) => p.match)).size;
+  // Fainter the more matches overlap, so repeated routes build up instead of saturating.
+  const opacity = Math.max(0.18, Math.min(0.8, 1.6 / matches));
+  return (
+    <figure className="heatmap">
+      <FieldFrame field={field} label={`${ai.team}'s paths in ${matches} matches, own alliance wall on the left`}>
+        {pieces.map((p, k) => (
+          <path
+            key={k}
+            d={p.points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(2)},${(W - y).toFixed(2)}`).join("")}
+            fill="none"
+            stroke="var(--heat)"
+            strokeOpacity={opacity}
+            strokeWidth={2}
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          >
+            <title>{`Match ${p.match}`}</title>
+          </path>
+        ))}
+      </FieldFrame>
+      <figcaption className="t-body-sm c-muted">
+        {matches === 1 ? "1 match" : `${matches} matches`} overlaid. Brighter lines are routes it drives again and again.
+      </figcaption>
+    </figure>
+  );
+}

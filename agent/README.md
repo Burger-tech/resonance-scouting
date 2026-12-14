@@ -318,9 +318,24 @@ with your server's address filled in.
   "summary": { "cyclesTeleop": 7.2, "cyclesAuto": 1, "cycleS": 13.6, "avgSpeed": 1.25, "movingFrac": 0.65,
                "oppSideS": 13, "autoRoutines": 2, "coverage": 0.7, "matches": 6 },
   "ranks": { "cycles": { "rank": 2, "of": 40 } },
-  "routines": [ … ], "matches": [ … ]
+  "routines": [ … ], "matches": [ … ],
+  // Parallax's shift_heatmap, every shift summed: seconds per 0.5 m cell, own wall at x = 0
+  "heatmap": { "cellM": 0.5, "seconds": 410.2, "cells": [[1, 5, 10.4], …] }
+}
+
+// ai-match-2026cocc-qm42: written once per analysed match (again if it's re-analysed)
+{
+  "type": "ai-match", "source": "parallax", "event": "2026cocc", "key": "2026cocc_qm42", "match": "42",
+  "replay": "…", "field": [16.541, 8.069], "autoS": 20,
+  // Each robot's whole-match path in field metres (blue wall at x = 0), about one point a second,
+  // in pieces that never join across a gap, split where auto ends.
+  "robots": [{ "team": "254", "alliance": "red", "station": 1, "seenS": 118.5,
+               "pieces": [{ "auto": true, "points": [[13.1, 4.2], …] }, …] }, …]
 }
 ```
+
+A match's paths come from Parallax's single-match file
+(`/api/scouting/<event>/match/<match>`), cut from about 2 MB to about 12 KB.
 
 Parallax's metrics are written for the 2026 game. If its payload versions
 change, the agent skips metrics it doesn't recognise instead of guessing.

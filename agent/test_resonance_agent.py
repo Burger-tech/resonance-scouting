@@ -49,7 +49,15 @@ ENVELOPES = [
                                  points=[[i * 0.1, 3 + i * 0.01, 2.0] for i in range(200)]),
                              row(3, coverage=0.0, cluster=None, start_check=None, points=[])]},
     }),
-    envelope("shift_heatmap", 2, {"9068": {"team_number": 9068}}),   # not summarised
+    envelope("shift_heatmap", 2, {
+        "9068": {"team_number": 9068, "n_matches": 2, "by_station": {"all": {
+            "active": {"seconds": 30.0, "cells": [[1, 5, 10.0], [2, 5, 20.0]],
+                       "summary": {"own_zone_frac": 1.0, "neutral_zone_frac": 0.0, "opp_zone_frac": 0.0}},
+            "endgame": {"seconds": 10.0, "cells": [[2, 5, 4.0], [20, 3, 6.0]],
+                        "summary": {"own_zone_frac": 0.4, "neutral_zone_frac": 0.0, "opp_zone_frac": 0.6}},
+            "unknown": {"seconds": 0.0, "cells": [], "summary": {"own_zone_frac": None}}}}},
+    }, grid={"cell_m": 0.5, "nx": 34, "ny": 17, "field_m": [16.541, 8.069]}),
+    envelope("shift_heatmap", 9, {"9068": {"team_number": 9068}}),   # unknown version
     envelope("cycles", 7, {"9068": {"team_number": 9068}}),          # unknown version
 ]
 
@@ -109,9 +117,9 @@ class AiDocs(unittest.TestCase):
         doc = self.docs["ai-2026test-9068"]
         self.assertEqual(doc["type"], "ai")
         self.assertEqual(doc["team"], "9068")
-        self.assertEqual(doc["metrics"], ["auto_paths", "cycles", "defense", "movement"])
+        self.assertEqual(doc["metrics"], ["auto_paths", "cycles", "defense", "movement", "shift_heatmap"])
         self.assertEqual(doc["generatedAt"], "2026-03-07T20:00:00+00:00")
-        self.assertTrue(any("shift_heatmap" in m for m in self.logged))
+        self.assertTrue(any("shift_heatmap v9" in m for m in self.logged))
         self.assertTrue(any("cycles v7" in m for m in self.logged))
 
     def test_summary_and_ranks(self):
@@ -144,12 +152,59 @@ class AiDocs(unittest.TestCase):
         self.assertEqual(doc["field"], [16.541, 8.069])
         self.assertLess(len(json.dumps(doc)), 4000)
 
+    def test_where_the_robot_drives(self):
+        doc = self.docs["ai-2026test-9068"]
+        self.assertEqual(doc["heatmap"], {"cellM": 0.5, "nx": 34, "ny": 17, "seconds": 40.0,
+                                          "cells": [[1, 5, 10.0], [2, 5, 24.0], [20, 3, 6.0]]})
+        s = doc["summary"]
+        self.assertEqual((s["ownZoneFrac"], s["neutralZoneFrac"], s["oppZoneFrac"]), (0.85, 0.0, 0.15))
+        self.assertNotIn("heatmap", self.docs["ai-2026test-254"])
+
     def test_same_content_ignores_bookkeeping(self):
         doc = self.docs["ai-2026test-9068"]
         stored = dict(doc, _rev="3-abc", updatedAt=123)
         self.assertTrue(ra.same_content(stored, doc))
         self.assertFalse(ra.same_content(dict(stored, team="1"), doc))
         self.assertFalse(ra.same_content(None, doc))
+
+
+def robot(team, alliance, pos, t, x, y, segments):
+    return {"team_number": team, "alliance": alliance, "alliance_position": pos,
+            "path": {"n_points": len(t), "seen_s": {"auto": 15.0, "teleop": 100.0},
+                     "segments": segments, "t": t, "x": x, "y": y}}
+
+
+T = [i * 0.2 for i in range(200)]      # 0..39.8 s, 5 points a second
+MATCH_FILE = {
+    "schema": "frc-vision-scorer.scouting-match", "schema_version": 3, "event_key": "2026test",
+    "generated_at": "2026-03-07T20:05:00+00:00", "path_frame": {"field_m": [16.541, 8.069]},
+    "match": {"match_key": "2026test_qm1", "comp_level": "qm", "set_number": 1, "match_number": 1,
+              "replay_id": "r1", "auto_s": 20.0, "robots": [
+                  # One piece 0..30 s, a lost second, then a 1 s scrap (a label jump).
+                  robot(9068, "blue", 1, T, [1 + i * 0.01 for i in range(200)], [2.0] * 200, [[0, 150], [160, 165]]),
+                  robot(254, "red", 2, [], [], [], []),
+              ]},
+}
+
+
+class MatchPaths(unittest.TestCase):
+    def test_whole_match_paths_split_at_auto_and_thinned(self):
+        doc = ra.build_match_doc("2026test", MATCH_FILE, replay="r1")
+        self.assertEqual(doc["_id"], "ai-match-2026test-qm1")
+        self.assertEqual((doc["type"], doc["match"], doc["replay"], doc["field"], doc["autoS"]),
+                         ("ai-match", "1", "r1", [16.541, 8.069], 20.0))
+        blue, red = doc["robots"]
+        self.assertEqual((blue["team"], blue["alliance"], blue["station"], blue["seenS"]), ("9068", "blue", 1, 115.0))
+        self.assertEqual([p["auto"] for p in blue["pieces"]], [True, False])   # the 1 s scrap is gone
+        auto, teleop = blue["pieces"]
+        self.assertEqual(auto["points"][0], [1.0, 2.0])
+        self.assertEqual(len(auto["points"]), 21)          # 0, 1 … 19 s, and the last point at 19.8 s
+        self.assertEqual(teleop["points"][-1], [2.5, 2.0])   # each piece keeps its last point
+        self.assertEqual(red["pieces"], [])
+        self.assertLess(len(json.dumps(doc)), 1500)
+
+    def test_nothing_usable(self):
+        self.assertIsNone(ra.build_match_doc("2026test", {"detail": "no usable replay"}))
 
 
 class ParallaxStatus(unittest.TestCase):
@@ -235,6 +290,8 @@ class FakeServers:
                 return 200, {"matches": []}
             if u.path == "/api/scouting/2026test/metrics":
                 return 200, {"metrics": [{"key": k} for k in ("movement", "cycles", "defense", "auto_paths", "shift_heatmap")]}
+            if u.path == "/api/scouting/2026test/match/2026test_qm1":
+                return 200, MATCH_FILE
             if u.path.startswith("/api/scouting/2026test/metric/"):
                 key = u.path.rsplit("/", 1)[1]
                 return 200, next(e for e in ENVELOPES if e["metric"] == key)
@@ -267,6 +324,7 @@ class AgentLoop(unittest.TestCase):
         self.assertEqual(gpu["parallax"]["lastImport"]["teams"], 2)
         self.assertEqual(len(gpu["history"]), 2)  # the status is re-sent right after the import
         self.assertIn("ai-2026test-9068", self.servers.docs)
+        self.assertEqual(self.servers.docs["ai-match-2026test-qm1"]["replay"], "r1")
         self.assertEqual(self.servers.tokens, 1)
 
     def test_skips_unchanged_results_and_keeps_history(self):
@@ -277,7 +335,8 @@ class AgentLoop(unittest.TestCase):
         self.assertIsNone(self.agent.import_results(raw))  # nothing new finished
         self.now[0] += 15
         info = self.agent.import_results(raw, force=True)
-        self.assertEqual(info["written"], 0)  # same numbers, so nothing rewritten
+        self.assertEqual(info["written"], 0)  # same numbers and the same run's paths, so nothing rewritten
+        self.assertEqual(sum(1 for c in self.servers.calls if c[1].endswith("/match/2026test_qm1")), 1)
         self.assertEqual(self.servers.docs["ai-2026test-9068"]["_rev"], first_rev)
         self.now[0] += ra.HISTORY_S + 60
         self.agent.heartbeat()
