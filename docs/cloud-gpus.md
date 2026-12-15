@@ -41,7 +41,7 @@ On the **GPU** page, under **Cloud GPUs**, fill in **Start an event run**:
 | --- | --- |
 | **Event key** | The event's key from The Blue Alliance, like `2026cocc`. It's the end of the event's address there. |
 | **GPU** | Which card to rent, with RunPod's price per GPU-hour. See [Choosing a GPU](#choosing-a-gpu). |
-| **How many** | One L40S takes about 8 minutes a match. Qualification matches come about every 7 minutes, so one GPU falls a little further behind each hour; two keep up with a busy schedule. |
+| **How many** | One L40S is enough for most events. It takes about 8 minutes a match, and quals come about every 7, so it falls about 10 minutes behind per hour of play, then catches up over lunch and overnight. Qualification data is usually all in before alliance selection, because lunch comes between the last qual and picks. Rent a second only for very tight schedules (6-minute cycles, a short lunch) or as a spare if a pod fails mid-event. An L40S costs about $1.09 an hour, about $11 for a 10-hour day. |
 | **Follow the event for (hours)** | How long Parallax keeps watching for new match videos. |
 
 After you confirm, the GPUs start, Parallax sets itself up on them, and the
