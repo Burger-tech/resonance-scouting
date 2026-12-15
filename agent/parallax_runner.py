@@ -54,12 +54,13 @@ DEFAULT_GPU = "default"
 #: camera views at the same time (sam3_parallel_views) is left off: it lost a fifth of the auto
 #: coverage on that match and was slower. Compiling SAM3 (sam3_compile) took the same match from
 #: 929 s to 684 s with the same coverage; our Parallax fork keeps the compiled model between matches.
-#: The fork's selective_spare_auto spends SAM3 on only half of teleop (selective_sam_budget_frac)
-#: but all of auto, and phase_a_batch batches the detector sweep: about 520-580 s a match with the
-#: same auto paths and team labels (the budget alone lost auto paths).
+#: The fork's selective_spare_auto spends SAM3 on about a third of teleop's hard moments
+#: (selective_sam_budget_frac) but all of auto, and phase_a_batch batches the detector and
+#: embedder sweep: about 430 s a match (495 s wall) with the same auto paths and team labels
+#: (the budget alone lost auto paths).
 JOB_KNOBS = {"floor_fuel_track": False, "airborne_corner_views": False, "fuel_final_labels": False,
              "announcer": False, "robot_height_sidecar": False, "sam3_parallel_views": False,
-             "sam3_compile": True, "selective_sam_budget_frac": 0.5, "selective_spare_auto": True,
+             "sam3_compile": True, "selective_sam_budget_frac": 0.35, "selective_spare_auto": True,
              "phase_a_batch": 16}
 #: Parallax's list behind DEFAULT_GPU (deploy/runpod/swarm.py DEFAULT_SWARM_GPUS), for its price.
 PARALLAX_DEFAULT_GPUS = ("NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40", "NVIDIA RTX 6000 Ada Generation")

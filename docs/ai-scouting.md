@@ -45,10 +45,10 @@ run Parallax yourself, any copy of it works.
 
 Results come in as matches finish: Parallax follows the event on The Blue
 Alliance and starts on each match as soon as its video is posted. One L40S takes
-about 10 minutes a match, so a busy event needs two GPUs to keep up.
+about 8 minutes a match, so a busy event needs two GPUs to keep up.
 Cloud runs skip what Resonance doesn't use (fuel tracking, the match
 commentary and the drawn overlay video), compile the tracking model for the GPU
-and use it more sparingly in teleop, which together save about 60% of the time.
+and use it more sparingly in teleop, which together save about 70% of the time.
 
 Results are saved with the event's key, so one event's numbers never mix with
 the next.

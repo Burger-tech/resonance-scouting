@@ -41,7 +41,7 @@ On the **GPU** page, under **Cloud GPUs**, fill in **Start an event run**:
 | --- | --- |
 | **Event key** | The event's key from The Blue Alliance, like `2026cocc`. It's the end of the event's address there. |
 | **GPU** | Which card to rent, with RunPod's price per GPU-hour. See [Choosing a GPU](#choosing-a-gpu). |
-| **How many** | One L40S takes about 10 minutes a match. Qualification matches come about every 7 minutes, so two GPUs keep up with a busy schedule. |
+| **How many** | One L40S takes about 8 minutes a match. Qualification matches come about every 7 minutes, so one GPU falls a little further behind each hour; two keep up with a busy schedule. |
 | **Follow the event for (hours)** | How long Parallax keeps watching for new match videos. |
 
 After you confirm, the GPUs start, Parallax sets itself up on them, and the
@@ -55,8 +55,8 @@ and turn off the parts Resonance doesn't read: fuel tracking, the match
 commentary, the robot-height notes and the drawn overlay video. Robot
 positions, paths, team numbers and auto paths are unchanged. SAM3, the model that
 follows each robot, is compiled for the GPU, follows every robot through all of
-auto, and in teleop only steps in for half of the hard moments (the rest come
-from the per-frame robot detector). On an L40S a match took about 580 seconds
+auto, and in teleop only steps in for about a third of the hard moments (the rest come
+from the per-frame robot detector). On an L40S a match took about 495 seconds
 this way, against 1598 with Parallax's own settings.
 
 ### Match videos and calibration
