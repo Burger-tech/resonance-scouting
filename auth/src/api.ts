@@ -312,7 +312,9 @@ export const oauthCallback: Handler = async (ctx) => {
       uid = null;
     }
     if (!uid) {
-      const user = await ctx.store.createAccount({ name: profile.name, email: profile.email, login: { kind: p, key: profile.id } });
+      // The same 80-character cap as names typed in (GitHub allows 255).
+      const name = profile.name.trim().slice(0, 80) || `${p === "google" ? "Google" : "GitHub"} user`;
+      const user = await ctx.store.createAccount({ name, email: profile.email, login: { kind: p, key: profile.id } });
       uid = user?.uid ?? (await ctx.store.findLogin(p, profile.id));
     }
     if (!uid) return fail("Couldn't create your account. Try again.");
