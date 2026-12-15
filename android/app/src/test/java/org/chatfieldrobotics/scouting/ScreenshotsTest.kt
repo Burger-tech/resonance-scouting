@@ -191,9 +191,10 @@ class ScreenshotsTest {
     @Test fun settingsPhone() {
         RuntimeEnvironment.setQualifiers(phone)
         val connection = Connection(mode = ServerMode.SELF_HOSTED, couchUrl = "http://192.168.1.20:8080/couchdb", db = "scouting", teamNumber = "9068", address = "192.168.1.20:8080")
+        val sync = SyncEngine.status.value
         compose.setContent {
             ScoutingTheme {
-                Settings(connection = connection, sync = SyncEngine.status.value, onBack = {}, onChangeServer = {}, onUpdateSeen = {})
+                Settings(connection = connection, sync = sync, onBack = {}, onChangeServer = {}, onUpdateSeen = {})
             }
         }
         shoot("phone-settings")

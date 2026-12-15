@@ -175,12 +175,17 @@ object AppUpdater {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             context.packageManager.canRequestPackageInstalls()
 
+    /** The per-app "install unknown apps" switch, or Security settings where a device lacks that screen. */
     fun openInstallPermissionSettings(context: Context) {
-        val intent = Intent(
+        val app = Intent(
             AndroidSettings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
             Uri.parse("package:${context.packageName}"),
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        try {
+            context.startActivity(app)
+        } catch (_: android.content.ActivityNotFoundException) {
+            context.startActivity(Intent(AndroidSettings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
     }
 
     fun launchInstaller(context: Context, apk: File) {

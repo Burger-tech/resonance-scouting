@@ -344,10 +344,15 @@ private fun UpdateCard(onUpdateSeen: () -> Unit) {
 
     fun install(apk: java.io.File, version: String) {
         state = UpdateState.Ready(apk, version)
-        if (AppUpdater.canInstall(context)) {
-            AppUpdater.launchInstaller(context, apk)
-        } else {
-            AppUpdater.openInstallPermissionSettings(context)
+        // Locked-down tablets may have no installer or settings screen to open: say so, don't crash.
+        try {
+            if (AppUpdater.canInstall(context)) {
+                AppUpdater.launchInstaller(context, apk)
+            } else {
+                AppUpdater.openInstallPermissionSettings(context)
+            }
+        } catch (e: Exception) {
+            state = UpdateState.Failed("Couldn't open the installer on this tablet: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
