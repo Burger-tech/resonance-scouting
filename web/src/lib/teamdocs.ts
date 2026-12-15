@@ -144,6 +144,7 @@ export function toAiMatch(doc: Record<string, unknown> | undefined): AiMatchPath
     key,
     match: text(doc.match, key),
     field: fieldSize(doc.field),
+    autoS: num(doc.autoS),
     updatedAt: num(doc.updatedAt) ?? 0,
     robots: (Array.isArray(doc.robots) ? doc.robots : []).flatMap((v) => {
       const r = obj(v);
@@ -153,7 +154,11 @@ export function toAiMatch(doc: Record<string, unknown> | undefined): AiMatchPath
       const pieces = (Array.isArray(r.pieces) ? r.pieces : []).flatMap((pv) => {
         const piece = obj(pv);
         const points = (Array.isArray(piece?.points) ? piece.points : []).filter(isPoint).map((p) => [p[0], p[1]] as [number, number]);
-        return piece && points.length >= 2 ? [{ auto: piece.auto === true, points }] : [];
+        if (!piece || points.length < 2) return [];
+        // Times only when every point has one, rising, so a replay can trust them.
+        const times = Array.isArray(piece.times) ? piece.times : null;
+        const timed = !!times && times.length === points.length && times.every((t, i) => typeof t === "number" && Number.isFinite(t) && (i === 0 || t >= (times[i - 1] as number)));
+        return [timed ? { auto: piece.auto === true, points, times: times as number[] } : { auto: piece.auto === true, points }];
       });
       return [{ team, alliance, station: num(r.station), seenS: num(r.seenS), pieces }];
     }),

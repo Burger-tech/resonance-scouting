@@ -59,6 +59,8 @@ ENVELOPE_SCHEMA = ("frc-vision-scorer.scouting", 1)
 PATH_POINTS = 40
 #: Whole-match robot paths keep about one point per this many seconds.
 MATCH_PATH_STEP_S = 1.0
+#: Version of `ai-match-*` documents: 2 added each point's match time (for the dashboard's replay).
+MATCH_DOC_SCHEMA = 2
 #: Path pieces shorter than this are dropped: mostly a label jumping between robots.
 MATCH_PATH_MIN_S = 2.0
 #: Matches whose robot paths one import fetches at most (the rest come next time).
@@ -438,7 +440,8 @@ def match_doc_id(event_key: str, match_key: str) -> str:
 
 def _path_pieces(path: Dict[str, Any], auto_s: Optional[float]) -> List[Dict[str, Any]]:
     """A robot's whole-match path as drawable pieces: Parallax's segments (never a line across a
-    gap), split where auto ends, short pieces dropped, about one point a second."""
+    gap), split where auto ends, short pieces dropped, about one point a second. `times` holds each
+    point's seconds from the start of the match."""
     t, x, y = path.get("t") or [], path.get("x") or [], path.get("y") or []
     n = min(len(t), len(x), len(y))
     segments = path.get("segments") or ([[0, n - 1]] if n else [])
@@ -457,12 +460,13 @@ def _path_pieces(path: Dict[str, Any], auto_s: Optional[float]) -> List[Dict[str
         for run in runs:
             if len(run) < 2 or float(t[run[-1]]) - float(t[run[0]]) < MATCH_PATH_MIN_S:
                 continue
-            keep, last = [], None
+            keep, times, last = [], [], None
             for i in run:
                 if last is None or float(t[i]) - last >= MATCH_PATH_STEP_S or i == run[-1]:
                     keep.append([round(float(x[i]), 2), round(float(y[i]), 2)])
+                    times.append(round(float(t[i]), 1))
                     last = float(t[i])
-            pieces.append({"auto": auto_s is not None and float(t[run[0]]) < auto_s, "points": keep})
+            pieces.append({"auto": auto_s is not None and float(t[run[0]]) < auto_s, "points": keep, "times": times})
     return pieces
 
 
@@ -491,7 +495,7 @@ def build_match_doc(event_key: str, payload: Dict[str, Any], replay: Optional[st
         "_id": match_doc_id(event_key, str(m["match_key"])),
         "type": "ai-match",
         "source": "parallax",
-        "schema": 1,
+        "schema": MATCH_DOC_SCHEMA,
         "event": event_key,
         "key": str(m["match_key"]),
         "match": match_label(m),
@@ -954,14 +958,17 @@ class Agent:
         return info
 
     def import_match_paths(self, event: str, done: List[Dict[str, Any]], now: float) -> Tuple[int, bool]:
-        """Robot paths for each analysed match whose newest run isn't stored yet: (written, more
-        left for next time)."""
+        """Robot paths for each analysed match whose newest run isn't stored yet, or is stored in an
+        older document version: (written, more left for next time)."""
         newest: Dict[str, str] = {}
         for r in sorted(done, key=lambda r: str(r.get("created_at") or "")):
             newest[str(r["match_key"])] = str(r.get("id"))
         existing = self.db.by_prefix(f"ai-match-{slug(event)}-")
         written = 0
-        todo = [(mk, rid) for mk, rid in newest.items() if (existing.get(match_doc_id(event, mk)) or {}).get("replay") != rid]
+        def stale(mk: str, rid: str) -> bool:
+            old = existing.get(match_doc_id(event, mk)) or {}
+            return old.get("replay") != rid or (_num(old.get("schema")) or 1) < MATCH_DOC_SCHEMA
+        todo = [(mk, rid) for mk, rid in newest.items() if stale(mk, rid)]
         for mk, rid in todo[:MATCH_PATHS_PER_IMPORT]:
             q = urllib.parse.quote
             try:

@@ -322,6 +322,8 @@ export interface AiPathPiece {
   auto: boolean;
   /** Absolute field metres, blue alliance wall at x = 0. */
   points: [number, number][];
+  /** Each point's seconds from the start of the match; missing in paths from agents before schema 2. */
+  times?: number[];
 }
 
 export interface AiMatchRobot {
@@ -345,6 +347,8 @@ export interface AiMatchPaths {
   /** "12" for a qualification, "sf4m1" for a playoff game. */
   match: string;
   field: [number, number] | null;
+  /** Seconds the auto period lasted, when Parallax said. */
+  autoS?: number | null;
   updatedAt: number;
   robots: AiMatchRobot[];
 }

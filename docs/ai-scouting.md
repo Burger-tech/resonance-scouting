@@ -17,17 +17,23 @@ tablets show them.
 - **AI stats on each team's page:** averages, the auto routines it ran, and
   numbers for every match. See [Scores and rankings](scores.md#ai-numbers).
 - **A map of each team's autos.** A team's page draws every auto it ran at
-  the event on one field: a ring where each auto started and a dot where it
-  ended, so its starting spots and the routes it repeats stand out. Under it
-  are the distinct auto routines Parallax found.
+  the event on one field, with the field's hubs, bumps, trenches, depots and
+  towers outlined: a ring where each auto started and a dot where it ended, so
+  its starting spots and the routes it repeats stand out. Pick a match (or
+  hover one) to see that auto alone, with arrows the way it drove and a dot
+  every 5 seconds. **Replay** plays all of its autos at once, in match time.
+  Under it are the distinct auto routines Parallax found.
 - **Where each robot drives.** A team's page shows a heatmap of where it spends
   its time, how its time splits between its own zone, the middle and the far
   zone, and its paths from every analysed match drawn on one field, so the
   routes it repeats stand out. Both are drawn from the team's own alliance
   wall (left), so its red and blue matches line up.
 - **Robot paths for each match.** A match's page draws where every robot
-  drove, on the real field with the blue wall on the left. Pick a team to
-  single it out, or show only auto or teleop. Below that are each team's auto
+  drove, on an outline of the real field with the blue wall on the left. Pick
+  a team to single it out (arrows show the way it drove), or show only auto or
+  teleop. **Replay** plays the match back: each robot is a square driving in
+  match time, with play, pause, a slider to jump around, and 1×, 2× and 4×
+  speed. A faded, dashed square is where Parallax last saw a robot it lost. Below that are each team's auto
   map and a heatmap of where it usually drives, which helps when planning
   for the next match against it. Matches only Parallax analysed are listed on
   **Matches** too.
@@ -43,6 +49,12 @@ commentary), which saves about a quarter of the time.
 
 Results are saved with the event's key, so one event's numbers never mix with
 the next.
+
+Replays need each path point's match time, which agents from this release on
+save. Cloud GPUs need nothing from you. If you run the agent yourself, update
+it (`git pull` where it runs, then restart it). On its next import it fetches
+the paths it already stored again, a dozen matches per import, so older matches get **Replay** within a
+few imports. Until then their **Replay** button stays greyed out.
 
 ## Ways to run it
 

@@ -1,4 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
+import { useMemo, useState } from "react";
+import { Chevrons, FIELD_2026, FieldFrame, ReplayBar, RobotMarker, TimeTicks, Trail, drivenBy, poseAt, svgLine, timed, useReplay, type Pt, type Timed } from "./field";
 import { matchName } from "../lib/teamdocs";
 import { formatReportTime } from "../lib/stats";
 import type { AiMatchPaths, AiMatchRobot, AiStats, AiSummary, PitReport } from "../lib/types";
@@ -84,25 +85,24 @@ export function AiFacts({ ai }: { ai: AiStats }) {
 export function AutoRoutines({ ai }: { ai: AiStats }) {
   const routines = ai.routines.filter((r) => r.path.length >= 2);
   if (routines.length === 0) return <div className="empty-note">No auto paths tracked yet.</div>;
-  const [L, W] = ai.field ?? fieldFrom(routines.flatMap((r) => r.path));
+  const field = ai.field ?? (routines.every((r) => r.path.every(([x, y]) => x <= FIELD_2026[0] && y <= FIELD_2026[1])) ? FIELD_2026 : fieldFrom(routines.flatMap((r) => r.path)));
+  const W = field[1];
   const total = routines.reduce((a, r) => a + (r.count ?? 0), 0);
   return (
     <div className="routines">
       {routines.map((r, i) => {
-        const pts = r.path.map(([x, y]) => [x, W - y] as const);
-        const d = pts.map(([x, y], k) => `${k ? "L" : "M"}${x.toFixed(2)},${y.toFixed(2)}`).join("");
+        const pts = r.path;
         const [sx, sy] = pts[0]!;
         const [ex, ey] = pts[pts.length - 1]!;
         const name = `Routine ${String.fromCharCode(65 + i)}`;
         return (
           <figure className="routine" key={`${r.id}-${i}`}>
-            <svg viewBox={`-0.3 -0.3 ${L + 0.6} ${W + 0.6}`} role="img" aria-label={`${name}: path from the start ring to the end dot`}>
-              <rect x={0} y={0} width={L} height={W} rx={0.3} fill="none" stroke="var(--line)" vectorEffect="non-scaling-stroke" />
-              <line x1={L / 2} x2={L / 2} y1={0} y2={W} stroke="var(--line)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-              <path d={d} fill="none" stroke="var(--series-auto)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-              <circle cx={sx} cy={sy} r={0.28} fill="var(--card)" stroke="var(--series-auto)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-              <circle cx={ex} cy={ey} r={0.28} fill="var(--series-auto)" stroke="var(--card)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-            </svg>
+            <FieldFrame field={field} view="own" labels={false} label={`${name}: path from the start ring to the end dot`}>
+              <Trail pts={pts} W={W} color="var(--series-auto)" width={2.5} />
+              <Chevrons pts={pts} W={W} color="var(--series-auto)" every={2.2} size={0.28} />
+              <circle cx={sx} cy={W - sy} r={0.3} fill="var(--card)" stroke="var(--series-auto)" strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+              <circle cx={ex} cy={W - ey} r={0.26} fill="var(--series-auto)" stroke="var(--black)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+            </FieldFrame>
             <figcaption className="t-body-sm">
               <span className="c-silver bold">{name}</span>
               <span className="c-muted">
@@ -197,27 +197,6 @@ export function PitFacts({ pit, now }: { pit: PitReport; now: number }) {
 }
 
 
-/** 2026's field when Parallax didn't say, in metres [length, width]. */
-const FIELD_2026: [number, number] = [16.541, 8.069];
-
-/** The field outline with the centre line; children draw in metres, y up. */
-function FieldFrame({ field, label, children }: { field: [number, number]; label: string; children: ReactNode }) {
-  const [L, W] = field;
-  // useId has characters that some browsers reject in url(#…).
-  const clip = `field${useId().replace(/[^A-Za-z0-9_-]/g, "")}`;
-  return (
-    <svg viewBox={`-0.3 -0.3 ${L + 0.6} ${W + 0.6}`} role="img" aria-label={label}>
-      {/* Tracking now and then puts a point just off the field: keep the drawing on it. */}
-      <clipPath id={clip}>
-        <rect x={-0.2} y={-0.2} width={L + 0.4} height={W + 0.4} />
-      </clipPath>
-      <rect x={0} y={0} width={L} height={W} rx={0.3} fill="none" stroke="var(--line)" vectorEffect="non-scaling-stroke" />
-      <line x1={L / 2} x2={L / 2} y1={0} y2={W} stroke="var(--line)" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-      <g clipPath={`url(#${clip})`}>{children}</g>
-    </svg>
-  );
-}
-
 const zoneText = (ai: AiStats): string | null => {
   const own = aiValue(ai, "ownZoneFrac");
   const mid = aiValue(ai, "neutralZoneFrac");
@@ -240,7 +219,7 @@ export function DriveHeatmap({ ai, compact = false }: { ai: AiStats; compact?: b
   const zones = zoneText(ai);
   return (
     <figure className={`heatmap ${compact ? "compact" : ""}`}>
-      <FieldFrame field={field} label={`Where ${ai.team} drives: ${zones ?? "time on the field"}, own alliance wall on the left`}>
+      <FieldFrame field={field} view="own" labels={!compact} label={`Where ${ai.team} drives: ${zones ?? "time on the field"}, own alliance wall on the left`}>
         {h.cells.map(([ix, iy, s]) => (
           <rect
             key={`${ix}-${iy}`}
@@ -269,33 +248,67 @@ const ALLIANCE_COLOR = { red: "var(--alliance-red)", blue: "var(--alliance-blue)
 /** Station 1, 2, 3: solid, dashed, dotted, so robots of one alliance stay apart without colour. */
 const STATION_DASH = ["", "6 3", "1.5 3"];
 type Phase = "all" | "auto" | "teleop";
+type Mode = "paths" | "replay";
 
 const robotName = (r: AiMatchRobot) => `${r.team}${r.alliance ? ` (${r.alliance}${r.station ? ` ${r.station}` : ""})` : ""}`;
+const lastTime = (pieces: Timed[]) => Math.max(0, ...pieces.map((p) => p.times[p.times.length - 1]!));
+
+/** Paths or a replay, for views that have both. */
+function ModeSwitch({ mode, setMode, canReplay }: { mode: Mode; setMode: (m: Mode) => void; canReplay: boolean }) {
+  return (
+    <div className="seg" role="group" aria-label="View">
+      <button type="button" aria-pressed={mode === "paths"} onClick={() => setMode("paths")}>
+        Paths
+      </button>
+      <button
+        type="button"
+        aria-pressed={mode === "replay"}
+        disabled={!canReplay}
+        onClick={() => setMode("replay")}
+        title={canReplay ? "Watch the robots drive, in match time" : "These paths were imported before replays: the agent refreshes them on its next import"}
+      >
+        ▶ Replay
+      </button>
+    </div>
+  );
+}
 
 /**
  * Every robot's path in one analysed match, on the real field (blue wall on
- * the left). Gaps are left open: Parallax lost the robot there. Pick a team to
- * pick it out.
+ * the left), or a replay of the match with each robot driving in match time.
+ * Gaps are left open: Parallax lost the robot there. Pick a team to pick it out.
  */
 export function MatchPaths({ paths, highlight }: { paths: AiMatchPaths; highlight?: string }) {
   const [focus, setFocus] = useState<string | null>(highlight ?? null);
   const [phase, setPhase] = useState<Phase>("all");
+  const [mode, setMode] = useState<Mode>("paths");
   const field = paths.field ?? FIELD_2026;
   const W = field[1];
   const robots = paths.robots;
+  const timedRobots = useMemo(() => robots.map((r) => ({ r, pieces: r.pieces.filter(timed) })).filter((x) => x.pieces.length > 0), [robots]);
+  const end = useMemo(() => Math.ceil(Math.max(0, ...timedRobots.map((x) => lastTime(x.pieces)))), [timedRobots]);
+  const replay = useReplay(end);
+  const canReplay = end > 0;
+  const replaying = mode === "replay" && canReplay;
   const drawn = robots.filter((r) => r.pieces.some((p) => phase === "all" || p.auto === (phase === "auto")));
-  if (drawn.length === 0 && phase === "all") return <div className="empty-note">Parallax didn't locate any robot well enough to draw.</div>;
-  const line = (pts: [number, number][]) => pts.map(([x, y], k) => `${k ? "L" : "M"}${x.toFixed(2)},${(W - y).toFixed(2)}`).join("");
+  if (robots.every((r) => r.pieces.length === 0)) return <div className="empty-note">Parallax didn't locate any robot well enough to draw.</div>;
+  const color = (r: AiMatchRobot) => (r.alliance ? ALLIANCE_COLOR[r.alliance] : "var(--silver)");
+  const dash = (r: AiMatchRobot) => STATION_DASH[(r.station ?? 1) - 1] ?? "";
+  const pickOut = (team: string) => setFocus((f) => (f === team ? null : team));
+  const groupOpacity = (team: string) => (focus !== null && focus !== team ? 0.18 : 1);
   return (
     <div className="match-paths">
       <div className="match-paths-bar">
-        <div className="seg" role="group" aria-label="Part of the match">
-          {(["all", "auto", "teleop"] as const).map((p) => (
-            <button key={p} type="button" aria-pressed={phase === p} onClick={() => setPhase(p)}>
-              {p === "all" ? "Whole match" : p === "auto" ? "Auto" : "Teleop"}
-            </button>
-          ))}
-        </div>
+        <ModeSwitch mode={replaying ? "replay" : "paths"} setMode={setMode} canReplay={canReplay} />
+        {!replaying && (
+          <div className="seg" role="group" aria-label="Part of the match">
+            {(["all", "auto", "teleop"] as const).map((p) => (
+              <button key={p} type="button" aria-pressed={phase === p} onClick={() => setPhase(p)}>
+                {p === "all" ? "Whole match" : p === "auto" ? "Auto" : "Teleop"}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="path-legend" role="group" aria-label="Pick out a robot">
           {robots.map((r) => (
             <button
@@ -303,11 +316,11 @@ export function MatchPaths({ paths, highlight }: { paths: AiMatchPaths; highligh
               type="button"
               className="path-key"
               aria-pressed={focus === r.team}
-              onClick={() => setFocus((f) => (f === r.team ? null : r.team))}
+              onClick={() => pickOut(r.team)}
               title={r.pieces.length ? `${robotName(r)}: located ${Math.round(r.seenS ?? 0)} s` : `${robotName(r)}: not located`}
             >
               <svg width="22" height="8" aria-hidden="true">
-                <line x1="1" x2="21" y1="4" y2="4" stroke={r.alliance ? ALLIANCE_COLOR[r.alliance] : "var(--silver)"} strokeWidth="2" strokeDasharray={STATION_DASH[(r.station ?? 1) - 1] ?? ""} />
+                <line x1="1" x2="21" y1="4" y2="4" stroke={color(r)} strokeWidth="2.5" strokeDasharray={dash(r)} />
               </svg>
               <span className={r.pieces.length ? "" : "c-muted"}>{r.team}</span>
             </button>
@@ -315,58 +328,81 @@ export function MatchPaths({ paths, highlight }: { paths: AiMatchPaths; highligh
         </div>
       </div>
       <FieldFrame field={field} label={`Robot paths in match ${paths.match}: ${robots.map(robotName).join(", ")}`}>
-        {drawn.map((r) => {
-          const dim = focus !== null && focus !== r.team;
-          const color = r.alliance ? ALLIANCE_COLOR[r.alliance] : "var(--silver)";
-          const pieces = r.pieces.filter((p) => phase === "all" || p.auto === (phase === "auto"));
-          const first = pieces[0]?.points[0];
-          const lastPiece = pieces[pieces.length - 1];
-          const last = lastPiece?.points[lastPiece.points.length - 1];
-          return (
-            <g key={r.team} opacity={dim ? 0.15 : focus === null ? 0.8 : 1} onClick={() => setFocus((f) => (f === r.team ? null : r.team))} style={{ cursor: "pointer" }}>
-              <title>{robotName(r)}</title>
-              {pieces.map((p, k) => (
-                <g key={k}>
-                  {/* A wide invisible stroke, so the path is easy to hover and click. */}
-                  <path d={line(p.points)} fill="none" stroke="transparent" strokeWidth={12} vectorEffect="non-scaling-stroke" />
-                  <path
-                    d={line(p.points)}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={focus === r.team ? 2.5 : 2}
-                    strokeDasharray={STATION_DASH[(r.station ?? 1) - 1] ?? ""}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </g>
-              ))}
-              {first && <circle cx={first[0]} cy={W - first[1]} r={0.22} fill="var(--card)" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />}
-              {last && (focus === null || focus === r.team) && (
-                <text x={last[0]} y={W - last[1] - 0.35} className="path-label" textAnchor="middle">
-                  {r.team}
-                </text>
-              )}
-            </g>
-          );
-        })}
+        {replaying ? (
+          <>
+            {timedRobots.map(({ r, pieces }) => (
+              <g key={r.team} opacity={groupOpacity(r.team)}>
+                {pieces.map((p, k) => (
+                  <Trail key={`all-${k}`} pts={p.points} W={W} color={color(r)} width={1.5} dash={dash(r)} opacity={0.22} casing={false} />
+                ))}
+                {drivenBy(pieces, replay.t).map((pts, k) => (
+                  <Trail key={`run-${k}`} pts={pts} W={W} color={color(r)} width={focus === r.team ? 2.5 : 2} dash={dash(r)} opacity={0.9} />
+                ))}
+              </g>
+            ))}
+            {timedRobots.map(({ r, pieces }) => {
+              const pose = poseAt(pieces, replay.t);
+              return (
+                pose && (
+                  <g key={`bot-${r.team}`} opacity={groupOpacity(r.team)} onClick={() => pickOut(r.team)} style={{ cursor: "pointer" }}>
+                    <title>{robotName(r)}</title>
+                    <RobotMarker pose={pose} W={W} color={color(r)} name={r.team} />
+                  </g>
+                )
+              );
+            })}
+          </>
+        ) : (
+          drawn.map((r) => {
+            const pieces = r.pieces.filter((p) => phase === "all" || p.auto === (phase === "auto"));
+            const first = pieces[0]?.points[0];
+            const lastPiece = pieces[pieces.length - 1];
+            const last = lastPiece?.points[lastPiece.points.length - 1];
+            const lit = focus === r.team;
+            return (
+              <g key={r.team} opacity={focus !== null && !lit ? 0.15 : 1} onClick={() => pickOut(r.team)} style={{ cursor: "pointer" }}>
+                <title>{robotName(r)}</title>
+                {pieces.map((p, k) => (
+                  <g key={k}>
+                    {/* A wide invisible stroke, so the path is easy to hover and click. */}
+                    <path d={svgLine(p.points, W)} fill="none" stroke="transparent" strokeWidth={12} vectorEffect="non-scaling-stroke" />
+                    <Trail pts={p.points} W={W} color={color(r)} width={lit ? 3 : 2} dash={dash(r)} casing={lit || focus === null} />
+                    {lit && <Chevrons pts={p.points} W={W} color={color(r)} every={2.4} />}
+                  </g>
+                ))}
+                {first && <circle cx={first[0]} cy={W - first[1]} r={0.24} fill="var(--card)" stroke={color(r)} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />}
+                {last && (focus === null || lit) && (
+                  <>
+                    <rect x={last[0] - 0.17} y={W - last[1] - 0.17} width={0.34} height={0.34} rx={0.06} fill={color(r)} stroke="var(--black)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                    <text x={last[0]} y={W - last[1] - 0.38} className="path-label" textAnchor="middle">
+                      {r.team}
+                    </text>
+                  </>
+                )}
+              </g>
+            );
+          })
+        )}
       </FieldFrame>
+      {replaying && <ReplayBar replay={replay} autoS={paths.autoS ?? null} />}
       <p className="t-body-sm c-muted match-paths-note">
-        Blue alliance wall on the left. The ring is where each robot was first seen; gaps are where Parallax lost it. Line style shows the driver station: solid 1, dashed 2, dotted 3.
+        {replaying
+          ? "Each square is a robot, its arrow the way it's driving; a faded, dashed square is where Parallax last saw a robot it lost. Pick a team to pick it out."
+          : "Blue alliance wall on the left. The ring is where each robot was first seen, the square where it was last seen; gaps are where Parallax lost it. Line style shows the driver station: solid 1, dashed 2, dotted 3."}
       </p>
     </div>
   );
 }
 
 /** A team's match paths turned to its own alliance's view (own wall at x = 0), as the metrics use. */
-export function teamPieces(paths: AiMatchPaths[], team: string): { match: string; auto: boolean; points: [number, number][] }[] {
+export function teamPieces(paths: AiMatchPaths[], team: string): { match: string; key: string; auto: boolean; points: Pt[]; times?: number[] }[] {
   return paths.flatMap((m) => {
     const r = m.robots.find((x) => x.team === team);
     if (!r) return [];
     const [L, W] = m.field ?? FIELD_2026;
     // 2026's field is rotationally symmetric: red's (x, y) is blue's (L − x, W − y).
-    const turn = r.alliance === "red" ? ([x, y]: [number, number]) => [L - x, W - y] as [number, number] : (p: [number, number]) => p;
-    return r.pieces.map((p) => ({ match: m.match, auto: p.auto, points: p.points.map(turn) }));
+    const turn = r.alliance === "red" ? ([x, y]: Pt) => [L - x, W - y] as Pt : (p: Pt) => p;
+    return r.pieces.map((p) => ({ match: m.match, key: m.key, auto: p.auto, points: p.points.map(turn), ...(p.times ? { times: p.times } : {}) }));
   });
 }
 
@@ -384,21 +420,12 @@ export function TypicalPaths({ ai, paths }: { ai: AiStats; paths: AiMatchPaths[]
   const opacity = Math.max(0.18, Math.min(0.8, 1.6 / matches));
   return (
     <figure className="heatmap">
-      <FieldFrame field={field} label={`${ai.team}'s paths in ${matches} matches, own alliance wall on the left`}>
+      <FieldFrame field={field} view="own" label={`${ai.team}'s paths in ${matches} matches, own alliance wall on the left`}>
         {pieces.map((p, k) => (
-          <path
-            key={k}
-            d={p.points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(2)},${(W - y).toFixed(2)}`).join("")}
-            fill="none"
-            stroke="var(--heat)"
-            strokeOpacity={opacity}
-            strokeWidth={2}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            vectorEffect="non-scaling-stroke"
-          >
-            <title>{`Match ${p.match}`}</title>
-          </path>
+          <g key={k}>
+            <title>{`Match ${matchName(p.key)}`}</title>
+            <Trail pts={p.points} W={W} color="var(--heat)" opacity={opacity} casing={false} />
+          </g>
         ))}
       </FieldFrame>
       <figcaption className="t-body-sm c-muted">
@@ -408,55 +435,127 @@ export function TypicalPaths({ ai, paths }: { ai: AiStats; paths: AiMatchPaths[]
   );
 }
 
+interface AutoRun {
+  match: string;
+  name: string;
+  parts: Pt[][];
+  timed: Timed[];
+  start: Pt;
+  end: Pt;
+}
+
 /**
  * Every auto this team ran in its analysed matches, overlaid from its own
  * alliance wall (left): a ring where each auto started, a dot where it ended.
- * Starting spots and the routes it repeats stand out.
+ * Pick a match to see that auto alone, with arrows and 5-second marks, or
+ * replay them all at once in match time.
  */
 export function AutoMap({ team, paths, field, compact = false }: { team: string; paths: AiMatchPaths[]; field?: [number, number] | null; compact?: boolean }) {
-  const pieces = teamPieces(paths, team).filter((p) => p.auto);
-  if (pieces.length === 0) return <div className="empty-note">No autos tracked yet.</div>;
+  const [pick, setPick] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const [mode, setMode] = useState<Mode>("paths");
+  const runs = useMemo<AutoRun[]>(() => {
+    const byMatch = new Map<string, AutoRun>();
+    for (const p of teamPieces(paths, team)) {
+      if (!p.auto) continue;
+      const run = byMatch.get(p.match) ?? { match: p.match, name: matchName(p.key), parts: [], timed: [], start: p.points[0]!, end: p.points[0]! };
+      run.parts.push(p.points);
+      if (timed(p)) run.timed.push(p);
+      run.end = p.points[p.points.length - 1]!;
+      byMatch.set(p.match, run);
+    }
+    return [...byMatch.values()];
+  }, [paths, team]);
+  const end = useMemo(() => Math.ceil(Math.max(0, ...runs.map((r) => lastTime(r.timed)))), [runs]);
+  const replay = useReplay(end);
+  if (runs.length === 0) return <div className="empty-note">No autos tracked yet.</div>;
   const frame = field ?? paths[0]?.field ?? FIELD_2026;
   const W = frame[1];
-  const byMatch = new Map<string, [number, number][][]>();
-  for (const p of pieces) byMatch.set(p.match, [...(byMatch.get(p.match) ?? []), p.points]);
-  const runs = [...byMatch.entries()].map(([match, parts]) => {
-    const last = parts[parts.length - 1]!;
-    return { match, parts, start: parts[0]![0]!, end: last[last.length - 1]! };
-  });
-  const opacity = Math.max(0.3, Math.min(0.9, 2 / runs.length));
-  const flip = ([x, y]: [number, number]) => `${x.toFixed(2)},${(W - y).toFixed(2)}`;
+  const canReplay = !compact && end > 0;
+  const replaying = mode === "replay" && canReplay;
+  const lit = hover ?? pick ?? (runs.length === 1 ? runs[0]!.match : null);
+  const opacity = Math.max(0.35, Math.min(0.9, 2 / runs.length));
+  const pickRun = (m: string) => setPick((p) => (p === m ? null : m));
+  const C = "var(--series-auto)";
   return (
-    <figure className={`heatmap ${compact ? "compact" : ""}`}>
-      <FieldFrame field={frame} label={`${team}'s autos in ${runs.length} matches, own alliance wall on the left: rings are starts, dots are ends`}>
-        {runs.map((r) => (
-          <g key={r.match}>
-            <title>{`Auto in match ${r.match}`}</title>
-            {r.parts.map((pts, k) => (
-              <path
-                key={k}
-                d={pts.map((pt, i) => `${i ? "L" : "M"}${flip(pt)}`).join("")}
-                fill="none"
-                stroke="var(--series-auto)"
-                strokeOpacity={opacity}
-                strokeWidth={2}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
-            ))}
-          </g>
-        ))}
-        {runs.map((r) => (
-          <g key={`ends-${r.match}`}>
-            <circle cx={r.start[0]} cy={W - r.start[1]} r={0.24} fill="var(--card)" stroke="var(--series-auto)" strokeWidth={2} vectorEffect="non-scaling-stroke" />
-            <circle cx={r.end[0]} cy={W - r.end[1]} r={0.16} fill="var(--series-auto)" opacity={opacity} />
-          </g>
-        ))}
+    <figure className={`heatmap auto-map ${compact ? "compact" : ""}`}>
+      {!compact && (
+        <div className="match-paths-bar">
+          <ModeSwitch mode={replaying ? "replay" : "paths"} setMode={setMode} canReplay={canReplay} />
+        </div>
+      )}
+      <FieldFrame field={frame} view="own" labels={!compact} label={`${team}'s autos in ${runs.length} matches, own alliance wall on the left: rings are starts, dots are ends`}>
+        {runs.map((r) => {
+          const on = lit === r.match;
+          const dim = lit !== null && !on;
+          return (
+            <g
+              key={r.match}
+              opacity={dim ? 0.15 : 1}
+              onClick={() => pickRun(r.match)}
+              onMouseEnter={compact ? undefined : () => setHover(r.match)}
+              onMouseLeave={compact ? undefined : () => setHover(null)}
+              style={{ cursor: "pointer" }}
+            >
+              <title>{`Auto in ${r.name}`}</title>
+              {r.parts.map((pts, k) => (
+                <g key={k}>
+                  <path d={svgLine(pts, W)} fill="none" stroke="transparent" strokeWidth={12} vectorEffect="non-scaling-stroke" />
+                  {replaying ? (
+                    <Trail pts={pts} W={W} color={C} width={1.5} opacity={0.25} casing={false} />
+                  ) : (
+                    <Trail pts={pts} W={W} color={C} width={on ? 3 : 2} opacity={on ? 1 : opacity} casing={on} />
+                  )}
+                  {on && !replaying && <Chevrons pts={pts} W={W} color={C} every={compact ? 2.4 : 1.6} size={compact ? 0.28 : 0.22} />}
+                </g>
+              ))}
+              {on && !replaying && r.timed.map((p, k) => <TimeTicks key={k} pts={p.points} times={p.times} W={W} label={!compact} />)}
+              {replaying && drivenBy(r.timed, replay.t).map((pts, k) => <Trail key={`run-${k}`} pts={pts} W={W} color={C} width={on ? 3 : 2} />)}
+              <circle cx={r.start[0]} cy={W - r.start[1]} r={0.26} fill="var(--card)" stroke={C} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+              {!replaying && <circle cx={r.end[0]} cy={W - r.end[1]} r={on ? 0.22 : 0.17} fill={C} stroke="var(--black)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />}
+            </g>
+          );
+        })}
+        {replaying &&
+          runs.map((r) => {
+            const pose = poseAt(r.timed, replay.t);
+            return (
+              pose && (
+                <g key={`bot-${r.match}`} opacity={lit !== null && lit !== r.match ? 0.2 : 1} onClick={() => pickRun(r.match)} style={{ cursor: "pointer" }}>
+                  <RobotMarker pose={pose} W={W} color={C} name={r.name} />
+                </g>
+              )
+            );
+          })}
       </FieldFrame>
+      {replaying && <ReplayBar replay={replay} />}
+      {!compact && runs.length > 1 && (
+        <div className="path-legend run-picker" role="group" aria-label="Pick out one auto">
+          {runs.map((r) => {
+            const secs = lastTime(r.timed);
+            return (
+              <button
+                key={r.match}
+                type="button"
+                className="path-key"
+                aria-pressed={pick === r.match}
+                onClick={() => pickRun(r.match)}
+                onMouseEnter={() => setHover(r.match)}
+                onMouseLeave={() => setHover(null)}
+                onFocus={() => setHover(r.match)}
+                onBlur={() => setHover(null)}
+              >
+                {r.name}
+                {secs > 0 && <span className="c-muted"> {secs.toFixed(1)} s</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {!compact && (
         <figcaption className="t-body-sm c-muted">
-          {runs.length === 1 ? "1 auto" : `${runs.length} autos`} overlaid. Rings are where it started, dots where auto ended.
+          {runs.length === 1 ? "1 auto" : `${runs.length} autos`} overlaid. Rings are where it started, dots where auto ended
+          {runs.length > 1 ? "; pick a match to see that auto alone, with arrows and a mark every 5 s." : ", arrows the way it drove, dots every 5 s."}
         </figcaption>
       )}
     </figure>

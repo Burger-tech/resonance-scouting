@@ -200,8 +200,11 @@ class MatchPaths(unittest.TestCase):
         self.assertEqual(auto["points"][0], [1.0, 2.0])
         self.assertEqual(len(auto["points"]), 21)          # 0, 1 … 19 s, and the last point at 19.8 s
         self.assertEqual(teleop["points"][-1], [2.5, 2.0])   # each piece keeps its last point
+        self.assertEqual(len(auto["times"]), len(auto["points"]))
+        self.assertEqual((auto["times"][0], auto["times"][1]), (0.0, 1.0))
+        self.assertEqual(doc["schema"], ra.MATCH_DOC_SCHEMA)
         self.assertEqual(red["pieces"], [])
-        self.assertLess(len(json.dumps(doc)), 1500)
+        self.assertLess(len(json.dumps(doc)), 2500)
 
     def test_nothing_usable(self):
         self.assertIsNone(ra.build_match_doc("2026test", {"detail": "no usable replay"}))
@@ -326,6 +329,15 @@ class AgentLoop(unittest.TestCase):
         self.assertIn("ai-2026test-9068", self.servers.docs)
         self.assertEqual(self.servers.docs["ai-match-2026test-qm1"]["replay"], "r1")
         self.assertEqual(self.servers.tokens, 1)
+
+    def test_refetches_paths_stored_by_an_older_agent(self):
+        self.agent.run(once=True)
+        self.servers.docs["ai-match-2026test-qm1"]["schema"] = 1   # written before paths had times
+        self.now[0] += 15
+        _, raw = self.agent.heartbeat()
+        self.agent.import_results(raw, force=True)
+        self.assertEqual(sum(1 for c in self.servers.calls if c[1].endswith("/match/2026test_qm1")), 2)
+        self.assertEqual(self.servers.docs["ai-match-2026test-qm1"]["schema"], ra.MATCH_DOC_SCHEMA)
 
     def test_skips_unchanged_results_and_keeps_history(self):
         self.agent.run(once=True)

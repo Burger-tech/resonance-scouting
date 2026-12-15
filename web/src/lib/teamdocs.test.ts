@@ -107,6 +107,22 @@ describe("team document parsers", () => {
     expect(toAiStats(doc)).toBeNull();
   });
 
+  it("keeps each point's match time only when every point has one, in order", () => {
+    const doc = (times: unknown) => ({
+      type: "ai-match",
+      event: "2026test",
+      key: "2026test_qm3",
+      autoS: 20,
+      robots: [{ team: "254", pieces: [{ auto: true, points: [[1, 2], [2, 3], [3, 3]], times }] }],
+    });
+    const piece = (times: unknown) => toAiMatch(doc(times))!.robots[0]!.pieces[0]!;
+    expect(piece([0, 1, 2.5]).times).toEqual([0, 1, 2.5]);
+    expect(toAiMatch(doc(null))!.autoS).toBe(20);
+    expect(piece([0, 1]).times).toBeUndefined();
+    expect(piece([0, 2, 1]).times).toBeUndefined();
+    expect(piece([0, "1", 2]).times).toBeUndefined();
+  });
+
   it("reads GPU status with its history and the event's teams", () => {
     const g = toGpuStatus(gpuDoc())!;
     expect(g.gpus[0]).toMatchObject({ util: 41, memTotalMb: 32_607 });

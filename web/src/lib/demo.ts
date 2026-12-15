@@ -263,6 +263,7 @@ export function demoAiMatches(now = Date.now()): AiMatchPaths[] {
       key: `${DEMO_EVENT}_qm${match}`,
       match,
       field: [16.541, 8.069],
+      autoS: 20,
       updatedAt: now - 5 * 60_000,
       robots: teams.map((team, i) => {
         const red = i % 2 === 1;
@@ -279,7 +280,11 @@ export function demoAiMatches(now = Date.now()): AiMatchPaths[] {
           alliance: red ? "red" : "blue",
           station: 1 + (i >> 1),
           seenS: Math.round(110 + rand() * 40),
-          pieces: [{ auto: true, points: loop(0, 12) }, ...[1, 3, 5].map((k) => ({ auto: false, points: loop(k, 16) }))],
+          // Auto 0–11 s; then a teleop loop every 40 s, each driven at a point a second.
+          pieces: [
+            { auto: true, points: loop(0, 12), times: Array.from({ length: 12 }, (_, j) => j) },
+            ...[1, 3, 5].map((k, n) => ({ auto: false, points: loop(k, 16), times: Array.from({ length: 16 }, (_, j) => 25 + n * 40 + j) })),
+          ],
         };
       }),
     };
