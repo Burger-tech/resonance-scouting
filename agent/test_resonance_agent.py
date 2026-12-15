@@ -122,6 +122,17 @@ class AiDocs(unittest.TestCase):
         self.assertTrue(any("shift_heatmap v9" in m for m in self.logged))
         self.assertTrue(any("cycles v7" in m for m in self.logged))
 
+    def test_team_keys_without_a_team_number_still_name_the_team(self):
+        envs = [envelope("movement", 1, {
+            "frc254": {"n_matches": 1, "matches": [row(1)]},
+            "frc0118": {"team_number": "0118", "n_matches": 1, "matches": [row(2)]},
+            "nonsense": {"n_matches": 1, "matches": [row(3)]},
+        })]
+        docs = ra.build_ai_docs("2026test", envs)
+        self.assertEqual(sorted(docs), ["ai-2026test-118", "ai-2026test-254"])
+        self.assertEqual(docs["ai-2026test-254"]["team"], "254")
+        self.assertEqual(docs["ai-2026test-118"]["team"], "118")
+
     def test_summary_and_ranks(self):
         doc = self.docs["ai-2026test-9068"]
         s = doc["summary"]

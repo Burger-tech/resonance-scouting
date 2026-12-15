@@ -401,7 +401,11 @@ def build_ai_docs(event_key: str, envelopes: Iterable[Dict[str, Any]], log: Call
         for key, team in (env.get("teams") or {}).items():
             if not isinstance(team, dict):
                 continue
-            number = str(team.get("team_number", key))
+            # "frc254", 254 and "0254" are all team 254; anything else isn't a team.
+            number = _team_number(team.get("team_number", key))
+            if number is None:
+                log(f"skipping {metric} entry {key!r}: not a team number")
+                continue
             doc = docs.get(number)
             if doc is None:
                 doc = docs[number] = {
@@ -479,12 +483,13 @@ def build_match_doc(event_key: str, payload: Dict[str, Any], replay: Optional[st
     auto_s = _num(m.get("auto_s"))
     robots = []
     for r in m.get("robots") or []:
-        if not isinstance(r, dict) or r.get("team_number") is None:
+        team = _team_number(r.get("team_number")) if isinstance(r, dict) else None
+        if team is None:
             continue
         path = r.get("path") or {}
         seen = path.get("seen_s") or {}
         robots.append({
-            "team": str(r.get("team_number")),
+            "team": team,
             "alliance": r.get("alliance"),
             "station": r.get("alliance_position"),
             "seenS": _round(sum(_num(v) or 0.0 for v in seen.values()) if isinstance(seen, dict) else None),
