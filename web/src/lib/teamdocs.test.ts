@@ -174,6 +174,7 @@ describe("team document parsers", () => {
     const pit = toPitReport({ _id: "p-254-1-aa", type: "pit", team: 254, scouterName: "Ada", timestamp: NOW, drivetrain: "Swerve", weightLb: "heavy", autoStarts: ["Left", 3] })!;
     expect(pit).toMatchObject({ team: "254", drivetrain: "Swerve", weightLb: null, autoStarts: ["Left"] });
     expect(toPitReport({ type: "pit", team: "", timestamp: NOW })).toBeNull();
+    expect(toPitReport({ type: "pit", team: "0254", timestamp: NOW })?.team).toBe("254");
     expect(toTeamSettings({ _id: "team-settings", matchScouting: "ai", updatedAt: NOW })).toMatchObject({ matchScouting: "ai" });
     expect(toTeamSettings({ _id: "team-settings", matchScouting: "robots" })!.matchScouting).toBe("both");
     // The setup guide's mark, on its own or beside the mode.

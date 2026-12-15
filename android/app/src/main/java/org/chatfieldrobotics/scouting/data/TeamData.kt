@@ -78,7 +78,7 @@ data class PitReport(
 
         fun fromDocument(doc: JSONObject): PitReport? {
             if (doc.optString("type") != "pit") return null
-            val team = doc.opt("team")?.toString()?.trim().orEmpty()
+            val team = Reports.canonicalNumber(doc.opt("team")?.toString().orEmpty())
             val timestamp = doc.optLong("timestamp", 0L)
             if (team.isEmpty() || team == "null" || timestamp <= 0L) return null
             val starts = doc.optJSONArray("autoStarts")
@@ -178,7 +178,7 @@ data class AiStats(
         fun fromDocument(doc: JSONObject): AiStats? {
             if (doc.optString("type") != "ai") return null
             val event = doc.optString("event")
-            val team = doc.opt("team")?.toString().orEmpty()
+            val team = Reports.canonicalNumber(doc.opt("team")?.toString().orEmpty())
             if (event.isEmpty() || team.isEmpty()) return null
             val summary = doc.optJSONObject("summary") ?: JSONObject()
             val values = KEYS.mapNotNull { k -> (summary.opt(k) as? Number)?.toDouble()?.takeIf { it.isFinite() }?.let { k to it } }.toMap()

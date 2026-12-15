@@ -1,3 +1,4 @@
+import { canonicalNumber } from "./couch";
 import { NORMAL_STATUS } from "./types";
 import type { PitDoc } from "./teamdocs";
 
@@ -89,8 +90,8 @@ export const reportId = (matchNumber: string, robotNumber: string, timestamp: nu
   `m-${slug(matchNumber)}-${slug(robotNumber)}-${timestamp}-${suffix}`;
 
 export function buildDoc(form: ScoutForm, scoutingTeam: string, timestamp: number, suffix?: string): MatchDoc {
-  const matchNumber = form.matchNumber.trim();
-  const robotNumber = form.robotNumber.trim();
+  const matchNumber = canonicalNumber(form.matchNumber.trim());
+  const robotNumber = canonicalNumber(form.robotNumber.trim());
   return {
     _id: reportId(matchNumber, robotNumber, timestamp, suffix),
     type: "match",

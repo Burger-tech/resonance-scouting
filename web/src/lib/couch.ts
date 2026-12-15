@@ -166,6 +166,9 @@ export async function upsertDoc(conn: Connection, id: string, patch: Record<stri
 const str = (v: unknown, fallback: string) =>
   v === undefined || v === null ? fallback : String(v).trim() || fallback;
 
+/** "09068" → "9068", so one team's reports group together; anything but plain digits is kept. */
+export const canonicalNumber = (s: string) => (/^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, "") : s);
+
 /**
  * Turns a CouchDB document into a match report, or null when the document is
  * not one (design docs, pit reports, schedules, …). Field defaults match the
@@ -180,10 +183,10 @@ export function toMatchReport(doc: Record<string, unknown> | undefined): MatchRe
   const ts = Number(doc.timestamp);
   return {
     id,
-    matchNumber: str(doc.matchNumber, "N/A"),
+    matchNumber: canonicalNumber(str(doc.matchNumber, "N/A")),
     scouterName: str(doc.scouterName, "Unknown"),
     scoutingTeam: str(doc.scoutingTeam, "Unknown"),
-    robotNumber: str(doc.robotNumber, "Unknown"),
+    robotNumber: canonicalNumber(str(doc.robotNumber, "Unknown")),
     autoPerformance: str(doc.autoPerformance, "0"),
     pointScoring: str(doc.pointScoring, "0"),
     special: str(doc.special, "None"),

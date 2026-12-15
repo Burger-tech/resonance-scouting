@@ -418,7 +418,7 @@ private fun PitReportForm(
                                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     BrandTextField(
                                         value = teamNumber,
-                                        onValueChange = { teamNumber = it.filter(Char::isDigit).take(5) },
+                                        onValueChange = { teamNumber = it.filter(Char::isDigit).trimStart('0').take(5) },
                                         label = "Team",
                                         placeholder = "Team #",
                                         keyboardType = KeyboardType.Number,

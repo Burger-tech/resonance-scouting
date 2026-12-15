@@ -96,10 +96,10 @@ fun loadAllMatchesLocally(context: Context): List<MatchData> {
                 val timestamp = jsonObject.optLong("timestamp", 0L)
                 matches.add(
                     MatchData(
-                        matchNumber = matchNumber,
+                        matchNumber = Reports.canonicalNumber(matchNumber),
                         scouterName = jsonObject.optString("scouterName", "Unknown"),
                         scoutingTeam = jsonObject.optString("scoutingTeam", "Unknown"),
-                        robotNumber = robotNumber,
+                        robotNumber = Reports.canonicalNumber(robotNumber),
                         autoPerformance = jsonObject.optString("autoPerformance", "0"),
                         pointScoring = jsonObject.optString("pointScoring", "0"),
                         special = jsonObject.optString("special", "None"),

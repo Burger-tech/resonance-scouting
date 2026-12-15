@@ -46,6 +46,8 @@ describe("scout form", () => {
       text: "fast cycles",
       timestamp: 1_750_000_000_000,
     });
+    // Leading zeros go, so the report joins the team's others.
+    expect(buildDoc({ ...filled, robotNumber: "09068", matchNumber: "012" }, "9068", 1, "a")).toMatchObject({ robotNumber: "9068", matchNumber: "12", _id: "m-12-9068-1-a" });
     // ...and the dashboard reads it back as a report.
     expect(toMatchReport(doc as unknown as Record<string, unknown>)).toMatchObject({ robotNumber: "9068", pointScoring: "5" });
   });

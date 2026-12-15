@@ -127,4 +127,15 @@ class SyncLogicTest {
         assertEquals("9 matches", pluralize(9, "match"))
         assertEquals("2 teams", pluralize(2, "team"))
     }
+
+    @Test
+    fun leadingZerosDontMakeANewTeam() {
+        assertEquals("9068", Reports.canonicalNumber(" 09068 "))
+        assertEquals("0", Reports.canonicalNumber("000"))
+        assertEquals("QF1", Reports.canonicalNumber("QF1"))
+        val doc = org.json.JSONObject().put("_id", "m-1").put("matchNumber", "007").put("robotNumber", "0254")
+        val r = Reports.fromDocument(doc)!!
+        assertEquals("7", r.matchNumber)
+        assertEquals("254", r.robotNumber)
+    }
 }

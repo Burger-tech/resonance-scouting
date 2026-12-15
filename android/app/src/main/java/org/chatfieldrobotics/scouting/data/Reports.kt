@@ -11,6 +11,12 @@ import java.security.SecureRandom
  * unique per save.
  */
 object Reports {
+    /** "09068" → "9068", so one team's reports group together (same as the dashboard); anything but plain digits is kept. */
+    fun canonicalNumber(s: String): String {
+        val t = s.trim()
+        return if (t.isNotEmpty() && t.all(Char::isDigit)) t.trimStart('0').ifEmpty { "0" } else t
+    }
+
     private fun slug(s: String) = s.trim().replace(Regex("[^A-Za-z0-9]+"), "_").take(24).ifEmpty { "x" }
 
     fun newId(matchNumber: String, robotNumber: String, timestamp: Long, random: SecureRandom = SecureRandom()): String {
@@ -41,10 +47,10 @@ object Reports {
         if (doc.has("type") && doc.optString("type") != "match") return null
         if (!doc.has("robotNumber") || !doc.has("matchNumber")) return null
         return MatchData(
-            matchNumber = doc.optString("matchNumber", "N/A"),
+            matchNumber = canonicalNumber(doc.optString("matchNumber", "N/A")),
             scouterName = doc.optString("scouterName", "Unknown"),
             scoutingTeam = doc.optString("scoutingTeam", "Unknown"),
-            robotNumber = doc.optString("robotNumber", "Unknown"),
+            robotNumber = canonicalNumber(doc.optString("robotNumber", "Unknown")),
             autoPerformance = doc.optString("autoPerformance", "0"),
             pointScoring = doc.optString("pointScoring", "0"),
             special = doc.optString("special", "None"),

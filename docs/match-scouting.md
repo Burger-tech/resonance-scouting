@@ -11,7 +11,7 @@ The tablet app and the dashboard's **Scout** page ask for the same things.
 | Field | What to enter |
 | --- | --- |
 | **Match** | The match number. |
-| **Team** | The team number of the robot you watched. |
+| **Team** | The team number of the robot you watched. Leading zeros are dropped, so `09068` is saved as `9068`. |
 | **Autonomous** | How well the robot did on its own at the start of the match, 1 to 5. |
 | **Teleop scoring** | How well it scored once the drivers took over, 1 to 5. |
 | **Robot status** | Anything that went wrong, or *None / Normal Operation*. |

@@ -32,6 +32,14 @@ describe("toMatchReport", () => {
     expect(r).toMatchObject({ matchNumber: "3", robotNumber: "1678", autoPerformance: "2", pointScoring: "0", special: "None", text: "", timestamp: 0 });
   });
 
+  it("drops leading zeros from numeric team and match numbers, so 09068 counts as 9068", () => {
+    const r = toMatchReport({ ...tabletDoc, robotNumber: "09068", matchNumber: "007" });
+    expect(r).toMatchObject({ robotNumber: "9068", matchNumber: "7" });
+    // Anything that isn't plain digits is left alone.
+    expect(toMatchReport({ ...tabletDoc, matchNumber: "QF1", robotNumber: "frc254" })).toMatchObject({ matchNumber: "QF1", robotNumber: "frc254" });
+    expect(toMatchReport({ ...tabletDoc, robotNumber: "0", matchNumber: "000" })).toMatchObject({ robotNumber: "0", matchNumber: "0" });
+  });
+
   it("skips design docs, other doc types and unrelated docs", () => {
     expect(toMatchReport({ ...tabletDoc, _id: "_design/views" })).toBeNull();
     expect(toMatchReport({ ...tabletDoc, type: "pit" })).toBeNull();

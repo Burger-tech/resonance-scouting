@@ -1,3 +1,4 @@
+import { canonicalNumber } from "./couch";
 import type {
   AiHeatmap,
   AiMatchPaths,
@@ -43,7 +44,7 @@ const docId = (doc: Record<string, unknown>) => String(doc._id ?? "");
 
 export function toPitReport(doc: Record<string, unknown> | undefined): PitReport | null {
   if (!doc || doc.type !== "pit") return null;
-  const team = text(doc.team).trim();
+  const team = canonicalNumber(text(doc.team).trim());
   if (!team) return null;
   return {
     id: docId(doc),
@@ -84,7 +85,7 @@ function aiRow(v: unknown): AiMatchRow | null {
 
 export function toAiStats(doc: Record<string, unknown> | undefined): AiStats | null {
   if (!doc || doc.type !== "ai") return null;
-  const team = text(doc.team).trim();
+  const team = canonicalNumber(text(doc.team).trim());
   const event = text(doc.event).trim();
   if (!team || !event) return null;
   const summary = obj(doc.summary) ?? {};
@@ -148,7 +149,7 @@ export function toAiMatch(doc: Record<string, unknown> | undefined): AiMatchPath
     updatedAt: num(doc.updatedAt) ?? 0,
     robots: (Array.isArray(doc.robots) ? doc.robots : []).flatMap((v) => {
       const r = obj(v);
-      const team = text(r?.team).trim();
+      const team = canonicalNumber(text(r?.team).trim());
       if (!r || !team) return [];
       const alliance = r.alliance === "red" || r.alliance === "blue" ? r.alliance : null;
       const pieces = (Array.isArray(r.pieces) ? r.pieces : []).flatMap((pv) => {
@@ -470,7 +471,7 @@ const hex = (bytes: number) => {
 export const pitId = (team: string, timestamp: number, suffix = hex(3)) => `p-${team.trim().replace(/[^0-9]/g, "") || "x"}-${timestamp}-${suffix}`;
 
 export function buildPitDoc(form: PitForm, scoutingTeam: string, timestamp: number, suffix?: string): PitDoc {
-  const team = form.team.trim();
+  const team = canonicalNumber(form.team.trim());
   const w = form.weightLb.trim();
   return {
     _id: pitId(team, timestamp, suffix),

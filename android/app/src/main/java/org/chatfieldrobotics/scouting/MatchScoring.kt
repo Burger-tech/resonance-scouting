@@ -301,17 +301,19 @@ fun MatchScoring(navController: NavController) {
                     AppState.scouterName = scoutName.trim()
                 }
                 val now = System.currentTimeMillis()
+                val matchKey = Reports.canonicalNumber(matchNumber)
+                val robotKey = Reports.canonicalNumber(robotNumber)
                 val match = MatchData(
-                    matchNumber = matchNumber.trim(),
+                    matchNumber = matchKey,
                     scouterName = scoutName.trim(),
                     scoutingTeam = teamLabel.ifBlank { AppState.teamNumber },
-                    robotNumber = robotNumber.trim(),
+                    robotNumber = robotKey,
                     autoPerformance = auto.toString(),
                     pointScoring = teleop.toString(),
                     special = special,
                     text = notes.trim(),
                     timestamp = now,
-                    id = Reports.newId(matchNumber, robotNumber, now),
+                    id = Reports.newId(matchKey, robotKey, now),
                 )
                 val filename = withContext(Dispatchers.IO) { saveMatchLocally(context, match) }
                 if (filename != null) {
@@ -358,7 +360,7 @@ fun MatchScoring(navController: NavController) {
                             showErrors = showErrors,
                             onMatchNumberChange = ::selectMatch,
                             onRobotNumberChange = {
-                                robotNumber = it.filter(Char::isDigit).take(5)
+                                robotNumber = it.filter(Char::isDigit).trimStart('0').take(5)
                                 saved = null
                             },
                             onStationChange = ::chooseStation,
