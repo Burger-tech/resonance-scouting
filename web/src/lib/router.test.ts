@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { href, parseHash, type Route } from "./router";
 
 describe("router", () => {
+  it("survives a badly escaped link instead of crashing the page", () => {
+    expect(parseHash("#/teams/%E0%A4%A")).toEqual({ name: "teams", team: "%E0%A4%A" });
+    expect(parseHash("#/matches/%")).toEqual({ name: "matches", match: "%" });
+  });
+
   it("round-trips routes", () => {
     const routes: Route[] = [
       { name: "overview" },

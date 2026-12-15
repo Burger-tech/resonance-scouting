@@ -21,9 +21,18 @@ export type Route =
   | { name: "signup" }
   | { name: "callback"; code?: string; error?: string };
 
+/** Decodes a path part; a badly escaped one (a mangled link) is kept as typed rather than crashing the page. */
+const decodePart = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
 export function parseHash(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
-  const [section, param] = path.split("/").map(decodeURIComponent);
+  const [section, param] = path.split("/").map(decodePart);
   switch (section) {
     case "auth": {
       const q = new URLSearchParams(query);
