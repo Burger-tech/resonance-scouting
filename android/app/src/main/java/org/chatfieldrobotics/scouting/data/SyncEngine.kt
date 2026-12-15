@@ -267,10 +267,12 @@ object SyncEngine {
             if (id in target.synced) continue
             try {
                 val res = Http.request("PUT", "$dbUrl/${Http.encode(id)}", headers, document().toString())
-                if (res.ok || res.status == 409) {
+                // Only CouchDB's {"ok": true} counts: a Wi-Fi sign-in page also answers 200.
+                if (res.savedDocument || res.status == 409) {
                     target.synced += id
                 } else {
-                    val err = Http.errorOf(res, "The server refused a report (HTTP ${res.status}).")
+                    val err = if (res.ok) HttpException(HttpResponse.NOT_JSON, null)
+                    else Http.errorOf(res, "The server refused a report (HTTP ${res.status}).")
                     if (res.status == 401 || res.status == 403) token = null
                     if (refusedOnlyThisReport(res.status)) {
                         refused = refused ?: err

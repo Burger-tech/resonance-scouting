@@ -33,6 +33,12 @@ upload, and the team's reports still download; the refused one stays on the
 tablet and is tried again each sync. The dashboard works the same way for
 reports scouted in a browser.
 
+If the message says it got a web page instead of the server's answer, the
+Wi-Fi wants you to sign in or accept its terms first (common at venues and
+hotels). Open a browser on the tablet, finish the Wi-Fi's sign-in page, then
+tap **Sync now**. Reports stay on the tablet until the server itself confirms
+it saved them.
+
 ### A tablet plugged into the server doesn't show up
 
 For a self-hosted server's [USB sync](self-hosting.md#getting-reports-off-the-tablets),

@@ -1,5 +1,7 @@
 package org.chatfieldrobotics.scouting
 
+import org.chatfieldrobotics.scouting.data.HttpException
+import org.chatfieldrobotics.scouting.data.HttpResponse
 import org.chatfieldrobotics.scouting.data.Pkce
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SelfHosted
@@ -13,6 +15,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class SyncLogicTest {
@@ -95,6 +98,7 @@ class SyncLogicTest {
         assertEquals("http://10.0.0.5:8080", SelfHosted.normalize(" 10.0.0.5:8080/ "))
         assertEquals("https://scout.example.org", SelfHosted.normalize("https://scout.example.org"))
         assertNull(SelfHosted.normalize("not an address"))
+        assertEquals("http://10.0.0.5:8080", SelfHosted.normalize("HTTP://10.0.0.5:8080"))
         assertEquals(
             listOf("http://10.0.0.5", "http://10.0.0.5:8080", "http://10.0.0.5:5984"),
             SelfHosted.candidates("http://10.0.0.5"),
@@ -102,6 +106,19 @@ class SyncLogicTest {
         assertEquals(listOf("http://10.0.0.5:5984"), SelfHosted.candidates("http://10.0.0.5:5984"))
         assertEquals("http://10.0.0.5:8080/couchdb", SelfHosted.resolve("http://10.0.0.5:8080", "/couchdb"))
         assertEquals("http://db.local:5984", SelfHosted.resolve("http://10.0.0.5:8080", "http://db.local:5984/"))
+    }
+
+    @Test fun aWifiSignInPageIsNotAnUpload() {
+        val portal = HttpResponse(200, "<html><body>Accept the terms to get online</body></html>")
+        assertFalse(portal.savedDocument)
+        try {
+            portal.json()
+            fail("expected an error")
+        } catch (e: HttpException) {
+            assertTrue(e.transient)
+        }
+        assertTrue(HttpResponse(201, """{"ok":true,"id":"m-1","rev":"1-a"}""").savedDocument)
+        assertFalse(HttpResponse(201, "").savedDocument)
     }
 
     @Test fun seatPicksTheRobotAndMatchesAdvance() {

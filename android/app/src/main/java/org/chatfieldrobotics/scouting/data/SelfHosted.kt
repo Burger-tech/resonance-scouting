@@ -17,7 +17,8 @@ object SelfHosted {
     fun normalize(input: String): String? {
         var s = input.trim().trimEnd('/')
         if (s.isEmpty() || s.contains(' ')) return null
-        if (!s.startsWith("http://") && !s.startsWith("https://")) s = "http://$s"
+        val scheme = Regex("^https?://", RegexOption.IGNORE_CASE).find(s)
+        s = if (scheme == null) "http://$s" else scheme.value.lowercase() + s.substring(scheme.value.length)
         return runCatching { URI(s) }.getOrNull()?.takeIf { !it.host.isNullOrBlank() }?.let { s }
     }
 
@@ -81,7 +82,7 @@ object SelfHosted {
     private suspend fun checkDb(couch: String, db: String) {
         val res = Http.request("GET", "$couch/${Http.encode(db)}", timeoutMs = 6_000)
         when {
-            res.ok -> Unit
+            res.ok -> if (!res.json().has("db_name")) throw HttpException(HttpResponse.NOT_JSON, null)
             res.status == 404 -> throw HttpException("The server is up, but it has no \"$db\" database yet. Re-run the installer on that computer.", 404)
             res.status == 401 || res.status == 403 ->
                 throw HttpException("The server needs a login for \"$db\". Self-hosted installs are normally open; check the server.", res.status)

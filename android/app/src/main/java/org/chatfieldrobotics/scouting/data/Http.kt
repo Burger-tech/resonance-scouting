@@ -2,6 +2,7 @@ package org.chatfieldrobotics.scouting.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -15,7 +16,22 @@ class HttpException(message: String, val status: Int?, val code: String? = null)
 
 data class HttpResponse(val status: Int, val body: String) {
     val ok: Boolean get() = status in 200..299
-    fun json(): JSONObject = if (body.isBlank()) JSONObject() else JSONObject(body)
+    /**
+     * The body as JSON. Anything else (a Wi-Fi sign-in page, a proxy's error page)
+     * is a network problem rather than an answer from the server.
+     */
+    fun json(): JSONObject = if (body.isBlank()) JSONObject() else try {
+        JSONObject(body)
+    } catch (e: JSONException) {
+        throw HttpException(NOT_JSON, null)
+    }
+
+    /** CouchDB's answer to a saved document: {"ok": true, "id": ..., "rev": ...}. */
+    val savedDocument: Boolean get() = ok && runCatching { json().optBoolean("ok") }.getOrDefault(false)
+
+    companion object {
+        const val NOT_JSON = "Got a web page instead of the server's answer. If the Wi-Fi has a sign-in page, open a browser and sign in first."
+    }
 }
 
 /** Small blocking-IO wrapper around HttpURLConnection, run on Dispatchers.IO. */
