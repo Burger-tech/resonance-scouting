@@ -259,8 +259,10 @@ object SyncEngine {
 
         val dbUrl = "${conn.couchUrl.trimEnd('/')}/${Http.encode(conn.db)}"
 
-        // Push: oldest first, stop at the first failure.
+        // Push: oldest first. Stop at the first failure, unless the server refused just that
+        // report: then the rest still go, and that one is tried again next time.
         var pushError: HttpException? = null
+        var refused: HttpException? = null
         for ((id, document) in local) {
             if (id in target.synced) continue
             try {
@@ -268,9 +270,14 @@ object SyncEngine {
                 if (res.ok || res.status == 409) {
                     target.synced += id
                 } else {
-                    pushError = Http.errorOf(res, "The server refused a report (HTTP ${res.status}).")
+                    val err = Http.errorOf(res, "The server refused a report (HTTP ${res.status}).")
                     if (res.status == 401 || res.status == 403) token = null
-                    break
+                    if (refusedOnlyThisReport(res.status)) {
+                        refused = refused ?: err
+                    } else {
+                        pushError = err
+                        break
+                    }
                 }
             } catch (e: HttpException) {
                 pushError = e
@@ -304,6 +311,8 @@ object SyncEngine {
             }
             target.lastSync = System.currentTimeMillis()
             state.save(context)
+            // Everything else went; the refused report still waits, and says why.
+            refused?.let { return failure(it) }
             SyncStatus(SyncStatus.State.SYNCED, pending = 0, lastSync = target.lastSync, teamReports = remote.matches.size, overUsb = usb)
         } catch (e: HttpException) {
             failure(e)
@@ -461,3 +470,6 @@ internal fun atomicWrite(file: File, text: String) {
         tmp.delete()
     }
 }
+
+/** HTTP statuses about one report (malformed, too large), not the connection or the login. */
+internal fun refusedOnlyThisReport(status: Int?): Boolean = status == 400 || status == 413 || status == 415

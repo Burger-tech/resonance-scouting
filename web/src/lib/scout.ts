@@ -158,9 +158,13 @@ export function saveOutbox(store: KeyValueStore, entries: OutboxEntry[]): void {
 /** Thrown by a writer when the database already has the document (an earlier upload got through). */
 export const isAlreadySaved = (err: unknown) => (err as { status?: number })?.status === 409;
 
+/** The database refused this one document (malformed, too large), not the connection or the login. */
+const refusedOnlyThis = (err: unknown) => [400, 413, 415].includes((err as { status?: number })?.status ?? 0);
+
 /**
  * Sends the entries for `target`, oldest first, stopping at the first failure
- * (the rest would most likely fail the same way). Entries for other targets
+ * (the rest would most likely fail the same way), except when the database
+ * refused just that report: then the rest still go. Entries for other targets
  * are kept untouched.
  */
 export async function flushOutbox(
@@ -171,8 +175,9 @@ export async function flushOutbox(
   const sent: OutboxDoc[] = [];
   const left: OutboxEntry[] = [];
   let error: unknown = null;
+  let stopped = false;
   for (const entry of entries) {
-    if (entry.target !== target || error) {
+    if (entry.target !== target || stopped) {
       left.push(entry);
       continue;
     }
@@ -183,7 +188,8 @@ export async function flushOutbox(
       if (isAlreadySaved(err)) {
         sent.push(entry.doc);
       } else {
-        error = err;
+        error ??= err;
+        stopped = !refusedOnlyThis(err);
         left.push(entry);
       }
     }

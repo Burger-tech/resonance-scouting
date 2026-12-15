@@ -9,6 +9,7 @@ import org.chatfieldrobotics.scouting.data.UsbLink
 import org.chatfieldrobotics.scouting.ui.syncLabel
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -137,5 +138,15 @@ class SyncLogicTest {
         val r = Reports.fromDocument(doc)!!
         assertEquals("7", r.matchNumber)
         assertEquals("254", r.robotNumber)
+    }
+
+    @Test
+    fun oneRefusedReportDoesntHoldUpTheRest() {
+        assertTrue(org.chatfieldrobotics.scouting.data.refusedOnlyThisReport(400))
+        assertTrue(org.chatfieldrobotics.scouting.data.refusedOnlyThisReport(413))
+        // The login, the server or the connection: stop and try everything later.
+        for (s in listOf(401, 403, 404, 500, 502, 503, null)) {
+            assertFalse(org.chatfieldrobotics.scouting.data.refusedOnlyThisReport(s))
+        }
     }
 }

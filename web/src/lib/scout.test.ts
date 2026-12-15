@@ -87,6 +87,16 @@ describe("outbox", () => {
     expect(r.error).toBeNull();
   });
 
+  it("sends the rest when the database refuses just one report", async () => {
+    const c: OutboxEntry = { target: "db-a", doc: doc(4) };
+    const r = await flushOutbox([a, b, c], "db-a", async (d) => {
+      if (d._id === a.doc._id) throw Object.assign(new Error("Document too large"), { status: 413 });
+    });
+    expect(r.sent.map((d) => d._id)).toEqual([b.doc._id, c.doc._id]);
+    expect(r.left).toEqual([a]);
+    expect((r.error as Error).message).toBe("Document too large");
+  });
+
   it("stops at the first failure and keeps the rest", async () => {
     const r = await flushOutbox([a, b], "db-a", async () => {
       throw Object.assign(new Error("offline"), { status: undefined });

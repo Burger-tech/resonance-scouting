@@ -27,6 +27,12 @@ tablet login was reset. Sign out under **Settings → Connection** and sign in
 again with the new password. Reports on the tablet are kept and upload after
 you sign back in.
 
+If the message says the server refused a report, that one report is the
+problem (for example, notes far too long). The tablet's other reports still
+upload, and the team's reports still download; the refused one stays on the
+tablet and is tried again each sync. The dashboard works the same way for
+reports scouted in a browser.
+
 ### A tablet plugged into the server doesn't show up
 
 For a self-hosted server's [USB sync](self-hosting.md#getting-reports-off-the-tablets),
@@ -161,7 +167,8 @@ loaded (the list can be up to 5 minutes old). Pick another card, or **Any free
 The GPU is probably on a machine with slow internet: setup downloads about
 7 GB, which takes 10 to 15 minutes on a fast one. If it's still setting up
 after about 20 minutes, press **Stop**, then **Start** again to get a
-different machine. See [Setup time](cloud-gpus.md#setup-time).
+different machine. See [Setup time](cloud-gpus.md#setup-time). If the GPUs
+still aren't ready 90 minutes after **Start**, Resonance stops the run itself.
 
 ### Matches fail with "No calibration found"
 
