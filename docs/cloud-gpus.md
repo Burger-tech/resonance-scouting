@@ -50,10 +50,11 @@ will give the GPUs back. Results reach the team board as matches finish.
 
 Only admins can press **Start** and **Stop**.
 
-Cloud runs turn off the parts of Parallax that Resonance doesn't read: fuel
-tracking, the match commentary and the robot-height notes. Robot positions,
-paths, team numbers and auto paths are unchanged, and each match takes about a
-quarter less time.
+Cloud runs use [our fork of Parallax](https://github.com/Burger-tech/frc-vision-scorer/blob/main/RESONANCE.md)
+and turn off the parts Resonance doesn't read: fuel tracking, the match
+commentary, the robot-height notes and the drawn overlay video. Robot
+positions, paths, team numbers and auto paths are unchanged. On an L40S a
+match took 929 seconds this way, against 1598 with Parallax's own settings.
 
 ### Match videos and calibration
 

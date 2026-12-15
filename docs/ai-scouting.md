@@ -6,9 +6,11 @@ open-source vision scorer. It watches each match's video on a GPU and measures
 every robot: scoring cycles, cycle time, speed, time spent defending, and auto
 routines.
 
-Resonance doesn't change Parallax. It runs Parallax for you, or alongside you,
-and brings its results into your team's database, where the dashboard and the
-tablets show them.
+Resonance runs Parallax for you, or alongside you, and brings its results into
+your team's database, where the dashboard and the tablets show them. Cloud GPU
+runs use [our fork of Parallax](https://github.com/Burger-tech/frc-vision-scorer/blob/main/RESONANCE.md),
+which skips work Resonance doesn't need so each match finishes sooner. When you
+run Parallax yourself, any copy of it works.
 
 ## What you get
 
@@ -44,8 +46,8 @@ tablets show them.
 Results come in as matches finish: Parallax follows the event on The Blue
 Alliance and starts on each match as soon as its video is posted. One L40S takes
 15 to 20 minutes a match, so a busy event needs two or three GPUs to keep up.
-Cloud runs skip what Resonance doesn't use (fuel tracking and the match
-commentary), which saves about a quarter of the time.
+Cloud runs skip what Resonance doesn't use (fuel tracking, the match
+commentary and the drawn overlay video), which saves about 40% of the time.
 
 Results are saved with the event's key, so one event's numbers never mix with
 the next.
