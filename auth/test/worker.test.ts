@@ -18,6 +18,8 @@ let runpodPods: { id: string; name: string }[];
 let runpodDeleted: string[];
 /** The team's RunPod key was revoked on RunPod after it was saved. */
 let runpodRevoked: boolean;
+/** RunPod is down: its pod list and deletes fail. */
+let runpodDown: boolean;
 /** What the fake Resend was asked to send. */
 let emails: { headers: Headers; body: { from: string; to: string[]; subject: string; html: string; text: string } }[];
 
@@ -41,6 +43,7 @@ const RUNPOD_CATALOG = [
 beforeEach(() => {
   clearGpuCatalog();
   runpodRevoked = false;
+  runpodDown = false;
   couch = new FakeCouch();
   couch.createDb("resonance_auth");
   env = {
@@ -77,6 +80,7 @@ beforeEach(() => {
       return ok({ gpus: RUNPOD_CATALOG });
     }
     if (url.startsWith("https://api.runpod.io/v2/pods")) {
+      if (runpodDown) return new Response("upstream error", { status: 503 });
       if (header("Authorization") !== "Bearer rpa_GOODKEY123") return new Response("{}", { status: 401 });
       if (init?.method === "DELETE") {
         runpodDeleted.push(decodeURIComponent(url.split("/").pop()!));
@@ -638,6 +642,40 @@ describe("cloud GPUs", () => {
     expect(runpodDeleted).toContain("pod-c");
   });
 
+  it("keeps trying when RunPod fails to terminate a run's GPUs", async () => {
+    const t = await adminOf(3008);
+    await call("PATCH", "/teams/3008/gpu-keys", { token: t, body: GOOD });
+    await heartbeat();
+    await call("POST", "/teams/3008/runners/cloud/command", { token: t, body: { action: "start", event: "2026cocc", count: 1, hours: 4 } });
+    await service("POST", "/service/teams/3008/run", { state: "running", swarm: "rs-3008-2026cocc", pods: ["pod-a"], startedAt: Date.now(), hours: 4 });
+    runpodPods = [{ id: "pod-b", name: "rs-3008-2026cocc-1" }];
+    runpodDown = true;
+    const later = Date.now() + 31 * 60_000;
+    expect(await sweepCloudRuns(env, later)).toBe(1);
+    expect(runpodDeleted).toEqual([]);
+    type Run = { status: { state: string; pods: string[]; message: string }; failsafe: { terminated: string[] } };
+    let run = couch.doc<Run>("resonance_auth", "cloudrun:3008")!;
+    // Still billing, so still active: the next sweep tries again.
+    expect(run.status.state).toBe("running");
+    expect(run.status.pods).toEqual(["pod-a"]);
+    expect(run.status.message).toContain("RunPod");
+    // A Stop from the dashboard says so rather than claiming the GPUs are gone.
+    const svc = couch.doc<Record<string, unknown>>("resonance_auth", "service:runner")!;
+    couch.dbs.get("resonance_auth")!.docs.set("service:runner", { ...svc, seenAt: Date.now() - 10 * 60_000 } as never);
+    const stop = await call("POST", "/teams/3008/runners/cloud/command", { token: t, body: { action: "stop" } });
+    expect(stop.status).toBe(502);
+    expect(stop.data.error).toBe("upstream");
+    expect((await call("DELETE", "/teams/3008", { token: t })).status).toBe(409);
+
+    runpodDown = false;
+    expect(await sweepCloudRuns(env, later + 10 * 60_000)).toBe(1);
+    expect(runpodDeleted.sort()).toEqual(["pod-a", "pod-b"]);
+    run = couch.doc<Run>("resonance_auth", "cloudrun:3008")!;
+    expect(run.status.state).toBe("error");
+    expect(run.status.pods).toEqual([]);
+    expect(await sweepCloudRuns(env, later + 20 * 60_000)).toBe(0);
+  });
+
   it("gives the GPUs back on Stop even while the runner is offline", async () => {
     const t = await adminOf(3005);
     await call("PATCH", "/teams/3005/gpu-keys", { token: t, body: GOOD });
@@ -1058,6 +1096,23 @@ describe("http", () => {
     expect((await call("GET", "/nope")).status).toBe(404);
     expect((await call("GET", "/signup")).status).toBe(405);
     expect((await call("POST", "/login", { body: undefined, headers: { "Content-Type": "application/json" } })).data.error).toBe("bad_request");
+  });
+
+  it("answers 400, not 500, for JSON bodies that aren't objects", async () => {
+    for (const bad of [null, [], "text", 7, true]) {
+      for (const path of ["/signup", "/login", "/token", "/logout", "/oauth/exchange", "/oauth/claim", "/agent/token"]) {
+        const r = await call("POST", path, { body: bad });
+        expect([r.status, path, bad]).toEqual([400, path, bad]);
+        expect(r.data.error).toBe("bad_request");
+      }
+    }
+  });
+
+  it("answers 400, not 500, for a badly escaped path", async () => {
+    const r = await call("GET", "/teams/%E0%A4%A/members");
+    expect(r.status).toBe(400);
+    expect(r.data.error).toBe("bad_request");
+    expect((await call("GET", "/invites/%zz")).status).toBe(400);
   });
 
   it("reports an unreachable database as 502", async () => {

@@ -63,7 +63,11 @@ function match(pattern: string, path: string): Record<string, string> | null {
   for (let i = 0; i < want.length; i++) {
     if (want[i]!.startsWith(":")) {
       if (!got[i]) return null;
-      params[want[i]!.slice(1)] = decodeURIComponent(got[i]!);
+      try {
+        params[want[i]!.slice(1)] = decodeURIComponent(got[i]!);
+      } catch {
+        throw new HttpError(400, "That address is badly escaped.", "bad_request");
+      }
     } else if (want[i] !== got[i]) return null;
   }
   return params;

@@ -153,8 +153,12 @@ Rented GPUs cost money every hour, so Resonance watches for runs that get stuck:
 - If Resonance's runner goes quiet for 30 minutes during a run, the GPUs are
   shut down with your RunPod key.
 - A run still going 3 hours past its time is shut down the same way.
+- GPUs that still aren't ready 90 minutes after **Start** are given back.
 - **Stop** still works while the runner is offline: Resonance asks RunPod to
-  shut the GPUs down directly.
+  shut the GPUs down directly. If RunPod doesn't confirm, **Stop** says so;
+  press it again, or stop them on runpod.io.
+- If RunPod fails to shut a GPU down, Resonance keeps trying every 10 minutes
+  until it does.
 - While a run is going, you can't remove the keys it needs or delete your team.
 
 It's still worth a glance at your RunPod console after an event, to be sure

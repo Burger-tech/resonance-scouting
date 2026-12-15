@@ -309,7 +309,11 @@ export const cloudCommand: Handler = async (ctx) => {
     if (run?.status && ACTIVE.includes(run.status.state)) throw new HttpError(409, `Already running ${run.status.event ?? "an event"}. Stop it first.`, "busy");
   } else if (!online(service) && run?.status && (ACTIVE.includes(run.status.state) || run.status.pods?.length)) {
     // The runner can't hear a Stop while it's down; give the GPUs back from here.
-    await terminateRun(ctx.env, ctx.store, run, `Stopped by ${user.name} while the cloud runner was offline`);
+    const { complete } = await terminateRun(ctx.env, ctx.store, run, `Stopped by ${user.name} while the cloud runner was offline`);
+    if (!complete) {
+      await upsertRun(ctx.store, n, (doc) => ({ ...doc, command, updatedAt: Date.now() }));
+      throw new HttpError(502, "RunPod didn't confirm the GPUs were terminated. Press Stop again in a minute, or stop them on runpod.io.", "upstream");
+    }
   }
   const saved = await upsertRun(ctx.store, n, (doc) => ({ ...doc, command, updatedAt: Date.now() }));
   return json({ ok: true, command: saved.command }, 202);
@@ -537,37 +541,48 @@ function podList(body: unknown): { id?: string; name?: string }[] {
   return Array.isArray(pods) ? pods : [];
 }
 
-/** Terminates a run's GPUs with the team's own RunPod key, and tells the runner to stop. */
-async function terminateRun(env: Env, store: Store, run: CloudRunDoc, reason: string): Promise<string[]> {
+/**
+ * Terminates a run's GPUs with the team's own RunPod key, and tells the runner to stop.
+ * If RunPod couldn't list or delete them all, the run stays active with the pods still
+ * to go, so the next sweep (or Stop) tries again instead of forgetting GPUs that bill.
+ */
+async function terminateRun(env: Env, store: Store, run: CloudRunDoc, reason: string): Promise<{ terminated: string[]; complete: boolean }> {
   const keys = await store.couch.get<GpuKeysDoc>(store.db, keysId(run.team));
   const sealed = keys?.sealed.runpod;
-  if (!sealed) return [];
+  if (!sealed) return { terminated: [], complete: false };
   const key = await unseal(env, run.team, "runpod", sealed);
   const auth = { Authorization: `Bearer ${key}`, "User-Agent": "resonance-scouting-auth" };
   const ids = new Set(run.status?.pods ?? []);
   // Pods created just before the runner went quiet may not have been reported: match the swarm's names too.
   const swarm = run.status?.swarm;
+  let listed = true;
   if (swarm) {
     const res = await fetch(`${RUNPOD_REST}/pods`, { headers: auth }).catch(() => null);
-    for (const p of res?.ok ? podList(await res.json().catch(() => null)) : []) if (p.id && p.name?.startsWith(`${swarm}-`)) ids.add(p.id);
+    listed = !!res?.ok;
+    for (const p of listed ? podList(await res!.json().catch(() => null)) : []) if (p.id && p.name?.startsWith(`${swarm}-`)) ids.add(p.id);
   }
   const terminated: string[] = [];
   for (const id of ids) {
     const res = await fetch(`${RUNPOD_REST}/pods/${encodeURIComponent(id)}`, { method: "DELETE", headers: auth }).catch(() => null);
     if (res && (res.ok || res.status === 404)) terminated.push(id);
   }
+  const left = [...ids].filter((id) => !terminated.includes(id));
+  const complete = listed && left.length === 0;
   const now = Date.now();
   await upsertRun(store, run.team, (doc) => ({
     ...doc,
     command: { id: randomToken(8), action: "stop", requestedBy: "the failsafe", requestedAt: now },
-    status: doc.status
-      ? { ...doc.status, state: "error", pods: [], message: `${reason}, so its GPUs were terminated to stop the billing.`, at: now }
-      : null,
-    failsafe: { at: now, reason, terminated },
+    status: !doc.status
+      ? null
+      : complete
+        ? { ...doc.status, state: "error", pods: [], message: `${reason}, so its GPUs were terminated to stop the billing.`, at: now }
+        : // Left active, and `at` untouched, so the sweep comes back for the rest.
+          { ...doc.status, pods: left, message: `${reason}. RunPod didn't confirm all its GPUs were terminated; trying again.` },
+    failsafe: { at: now, reason, terminated: [...new Set([...(doc.failsafe?.terminated ?? []), ...terminated])] },
     updatedAt: now,
   }));
-  console.log(`cloud failsafe: team ${run.team}: ${reason}; terminated ${terminated.length} pod(s)`);
-  return terminated;
+  console.log(`cloud failsafe: team ${run.team}: ${reason}; terminated ${terminated.length} pod(s)${complete ? "" : `; ${left.length} left, RunPod list ${listed ? "ok" : "failed"}`}`);
+  return { terminated, complete };
 }
 
 /** Cron: runs whose runner went quiet, or that went far past their hours, lose their GPUs. */

@@ -29,11 +29,17 @@ export function corsHeaders(req: Request, env: Env): Record<string, string> {
 }
 
 export async function body<T>(req: Request): Promise<T> {
+  let parsed: unknown;
   try {
-    return (await req.json()) as T;
+    parsed = await req.json();
   } catch {
     throw new HttpError(400, "Expected a JSON body.", "bad_request");
   }
+  // Handlers read fields off the body: null, arrays and bare values would crash them.
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new HttpError(400, "Expected a JSON object.", "bad_request");
+  }
+  return parsed as T;
 }
 
 export const str = (v: unknown, field: string, max = 200): string => {
