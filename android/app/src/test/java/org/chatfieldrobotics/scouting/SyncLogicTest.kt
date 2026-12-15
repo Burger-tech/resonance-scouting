@@ -1,5 +1,6 @@
 package org.chatfieldrobotics.scouting
 
+import org.chatfieldrobotics.scouting.data.CloudAuth
 import org.chatfieldrobotics.scouting.data.HttpException
 import org.chatfieldrobotics.scouting.data.HttpResponse
 import org.chatfieldrobotics.scouting.data.Pkce
@@ -119,6 +120,15 @@ class SyncLogicTest {
         }
         assertTrue(HttpResponse(201, """{"ok":true,"id":"m-1","rev":"1-a"}""").savedDocument)
         assertFalse(HttpResponse(201, "").savedDocument)
+    }
+
+    @Test fun aSignInReplyMissingItsFieldsIsAnErrorNotACrash() {
+        try {
+            CloudAuth.parseMe(JSONObject("""{"user":{}}"""))
+            fail("expected an error")
+        } catch (e: HttpException) {
+            assertTrue(e.transient)
+        }
     }
 
     @Test fun seatPicksTheRobotAndMatchesAdvance() {

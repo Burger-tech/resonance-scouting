@@ -1,5 +1,6 @@
 package org.chatfieldrobotics.scouting.data
 
+import org.json.JSONException
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -85,7 +86,7 @@ class CloudAuth(private val base: String) {
     /** A fresh access token (and the latest account details) from a refresh token. */
     suspend fun refresh(refreshToken: String): Pair<AccessToken, Me> {
         val json = call("POST", "/token", JSONObject().put("refreshToken", refreshToken))
-        return access(json) to parseMe(json.getJSONObject("me"))
+        return parsed { access(json) to parseMe(json.getJSONObject("me")) }
     }
 
     suspend fun logout(refreshToken: String) {
@@ -100,7 +101,7 @@ class CloudAuth(private val base: String) {
     }
 
     suspend fun createTeam(token: String, number: Int, name: String): Me =
-        parseMe(call("POST", "/teams", JSONObject().put("number", number).put("name", name), token).getJSONObject("me"))
+        call("POST", "/teams", JSONObject().put("number", number).put("name", name), token).let { parsed { parseMe(it.getJSONObject("me")) } }
 
     suspend fun requestJoin(token: String, number: Int): Me =
         parseMe(call("POST", "/teams/$number/requests", JSONObject(), token))
@@ -112,17 +113,25 @@ class CloudAuth(private val base: String) {
 
     private fun access(json: JSONObject) = AccessToken(json.getString("accessToken"), json.getLong("expiresAt"))
 
-    private fun session(json: JSONObject) =
+    private fun session(json: JSONObject) = parsed {
         SessionResult(json.getString("refreshToken"), access(json), parseMe(json.getJSONObject("me")))
+    }
 
     companion object {
-        fun parseMe(json: JSONObject): Me {
+        /** A reply missing what the app expects is a server problem to retry, not a crash. */
+        internal inline fun <T> parsed(block: () -> T): T = try {
+            block()
+        } catch (e: JSONException) {
+            throw HttpException("The sign-in service's answer didn't make sense. Try again, or check for an app update.", null)
+        }
+
+        fun parseMe(json: JSONObject): Me = parsed {
             val user = json.getJSONObject("user")
             val team = json.optJSONObject("team")?.let {
                 TeamMembership(it.getInt("number"), it.optString("name"), it.optString("role"), it.getString("db"))
             }
             val request = json.optJSONObject("request")?.let { JoinRequest(it.getInt("team"), it.optString("name")) }
-            return Me(user.getString("id"), user.optString("name"), user.optString("email"), team, request)
+            Me(user.getString("id"), user.optString("name"), user.optString("email"), team, request)
         }
     }
 }
