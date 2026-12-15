@@ -70,13 +70,13 @@ with no team number (lower is better).
 | Settings | Time | Wall | Seen in auto | Seen in teleop | Unidentified in teleop | Notes |
 |---|---|---|---|---|---|---|
 | Parallax's own settings | 1598 s | | | | | |
-| Skip unused parts | 929 s | | 92.7 | 562.5 | 133.0 | starting point for the rest |
+| Skip unused parts (no compile) | 929 s | | 92.7 | 562.5 | 133.0 | starting point for the rest |
 | + compile SAM3 | 684 s | 742 s | 92.5 | 570.2 | 132.7 | same coverage |
-| Compile, SAM3 on every frame | 851 s | | 76.6 | 584.5 | 192.5 | worse: more unidentified robots |
-| Compile, track at 5 frames a second | 473 s | 521 s | 83.7 | 589.6 | 130.7 | lost auto paths (7725: 3 s of 18.7) |
-| Compile, SAM3 on half of hard moments | 379 s | 438 s | 74.0 | 570.1 | 142.2 | lost auto paths |
-| + all of auto, batched detector | 579 s | 651 s | 92.7 | 586.2 | 126.8 | auto paths back |
-| + batched robot IDs, SAM3 on a third | 432 s | 495 s | 92.5 | 598.2 | 129.5 | **current settings** |
+| No compile, SAM3 on every frame | 851 s | | 76.6 | 584.5 | 192.5 | worse: lost auto paths, more unidentified robots |
+| No compile, track at 5 frames a second | 473 s | 521 s | 83.7 | 589.6 | 130.7 | lost auto paths (7725: 3 s of 18.7) |
+| No compile, SAM3 on half of hard moments | 379 s | 438 s | 74.0 | 570.1 | 142.2 | lost auto paths |
+| Compile, SAM3 on half of hard moments but all of auto, batched detector | 579 s | 651 s | 92.7 | 586.2 | 126.8 | auto paths back |
+| + batched robot IDs, SAM3 on a third of hard moments | 432 s | 495 s | 92.5 | 598.2 | 129.5 | **current settings** |
 
 The first match on a fresh GPU takes about 3 minutes longer while SAM3
 compiles. We also tried running two matches at once on one GPU (about 15% more
