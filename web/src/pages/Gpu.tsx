@@ -742,7 +742,7 @@ function StartForm({
           value={count}
           onChange={setCount}
           options={Array.from({ length: maxPods }, (_, i) => ({ value: String(i + 1), label: i ? `${i + 1} GPUs` : "1 GPU" }))}
-          hint="One GPU takes about 7 minutes a match"
+          hint="One L40S takes 15 to 20 minutes a match"
         />
         <Field label="Follow the event for (hours)" type="number" value={hours} onChange={setHours} hint={`Up to ${maxHours}`} />
       </div>

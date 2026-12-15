@@ -298,6 +298,17 @@ class StartAndStop(unittest.TestCase):
         self.assertEqual(saved["run"]["retry"], ["2026cocc_qm32", "2026cocc_qm9"])
         self.assertEqual(saved["run"]["items"]["2026cocc_qm32"]["attempts"], 0)
         self.assertEqual(saved["run"]["items"]["2026cocc_qm32"]["status"], "retry")
+        self.assertEqual(saved["run"]["config"], pr.JOB_KNOBS)
+
+    def test_live_sends_the_job_settings(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([h.pod("pod-a")], run={"items": {}, "config": {"sam3_track_fps": 8}})
+        h.finish(0)
+        argv = h.proc.argv
+        self.assertEqual(json.loads(argv[argv.index("--config-json") + 1]), pr.JOB_KNOBS)
+        saved = json.loads((h.parallax / "deploy" / "runpod" / ".swarm" / "rs-2026cocc.json").read_text())
+        self.assertEqual(saved["run"]["config"], {"sam3_track_fps": 8, **pr.JOB_KNOBS})
 
     def test_nothing_rented_means_nothing_to_terminate(self):
         h = Harness(self)

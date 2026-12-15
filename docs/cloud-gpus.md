@@ -41,7 +41,7 @@ On the **GPU** page, under **Cloud GPUs**, fill in **Start an event run**:
 | --- | --- |
 | **Event key** | The event's key from The Blue Alliance, like `2026cocc`. It's the end of the event's address there. |
 | **GPU** | Which card to rent, with RunPod's price per GPU-hour. See [Choosing a GPU](#choosing-a-gpu). |
-| **How many** | One GPU takes about 7 minutes a match. A second one helps Parallax keep up with a busy schedule. |
+| **How many** | One L40S takes 15 to 20 minutes a match. Qualification matches come about every 7 minutes, so two or three GPUs keep up with a busy schedule. |
 | **Follow the event for (hours)** | How long Parallax keeps watching for new match videos. |
 
 After you confirm, the GPUs start, Parallax sets itself up on them, and the
@@ -49,6 +49,11 @@ card shows the run's progress, each GPU, what it has cost so far, and when it
 will give the GPUs back. Results reach the team board as matches finish.
 
 Only admins can press **Start** and **Stop**.
+
+Cloud runs turn off the parts of Parallax that Resonance doesn't read: fuel
+tracking, the match commentary and the robot-height notes. Robot positions,
+paths, team numbers and auto paths are unchanged, and each match takes about a
+quarter less time.
 
 ### Match videos and calibration
 

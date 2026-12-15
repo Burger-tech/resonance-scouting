@@ -48,6 +48,13 @@ import resonance_agent as ra  # noqa: E402
 #: RTX 6000 Ada), whichever RunPod has. Its swarm is tuned for those; 32 GB cards work but
 #: get Parallax's smallest memory profile.
 DEFAULT_GPU = "default"
+#: Parallax settings for every match the runner sends. Resonance only reads robot positions and
+#: team labels, so the 2026 fuel tracking and the announcer commentary are turned off. On an L40S
+#: that took 2026code qm1 from 1598 s to 929 s with the same robot coverage in auto. Tracking the
+#: camera views at the same time (sam3_parallel_views) is left off: it lost a fifth of the auto
+#: coverage on that match and was slower.
+JOB_KNOBS = {"floor_fuel_track": False, "airborne_corner_views": False, "fuel_final_labels": False,
+             "announcer": False, "robot_height_sidecar": False, "sam3_parallel_views": False}
 #: Parallax's list behind DEFAULT_GPU (deploy/runpod/swarm.py DEFAULT_SWARM_GPUS), for its price.
 PARALLAX_DEFAULT_GPUS = ("NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40", "NVIDIA RTX 6000 Ada Generation")
 #: Besides --gpu, any RunPod card with this much memory (GB) may be picked on the GPU page.
@@ -132,6 +139,20 @@ def release_gone_pods(sw: Dict[str, Any]) -> bool:
                     retry.insert(0, mk)
             changed = True
     return changed
+
+
+def apply_job_knobs(sw: Dict[str, Any], knobs: Dict[str, Any] = JOB_KNOBS) -> bool:
+    """A saved live run keeps the settings it started with: bring them up to date before it
+    resumes (matches already running keep theirs). True if anything changed."""
+    run = sw.get("run")
+    if not isinstance(run, dict):
+        return False
+    cfg = run.get("config") if isinstance(run.get("config"), dict) else {}
+    merged = {**cfg, **knobs}
+    if merged == cfg:
+        return False
+    run["config"] = merged
+    return True
 
 
 def parse_memory(text: Optional[str]) -> Optional[Tuple[int, int]]:
@@ -602,9 +623,11 @@ class Runner:
         elif name == "live":
             s["phase"] = "running"
             sw = self.swarm()
-            if release_gone_pods(sw):
+            released, tuned = release_gone_pods(sw), apply_job_knobs(sw)
+            if released or tuned:
                 self._write_swarm(sw)
             self._spawn("live", self._rp_pod_videos("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
+                                                    "--config-json", json.dumps(JOB_KNOBS, sort_keys=True),
                                                     "--auto-import", "--hours", f"{float(s.get('hours') or self.max_hours):g}",
                                                     "--terminate-when-done"))
         elif name == "pull":
