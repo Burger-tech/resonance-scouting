@@ -35,9 +35,15 @@ export class CouchError extends Error {
   }
 }
 
-/** Absolute server root without a trailing slash. Relative URLs resolve against the page. */
+/**
+ * Absolute server root without a trailing slash. Paths starting with "/"
+ * resolve against the page; an address typed without a scheme
+ * ("192.168.1.5:5984") gets http://, since otherwise the browser would treat it
+ * as a path on the dashboard's own server.
+ */
 export function serverUrl(url: string): string {
   let base = url.trim();
+  if (base && !base.startsWith("/") && !/^https?:\/\//i.test(base)) base = `http://${base}`;
   if (base.startsWith("/") && typeof window !== "undefined") {
     base = new URL(base, window.location.href).toString();
   }
@@ -92,7 +98,12 @@ export async function couchFetch<T>(
     if (res.status === 404 && notFound) reason = notFound;
     throw new CouchError(reason, res.status);
   }
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch (err) {
+    if ((err as Error).name === "AbortError") throw err;
+    throw new CouchError("That address answered, but it isn't a CouchDB server. Check the URL.");
+  }
 }
 
 export interface DbInfo {

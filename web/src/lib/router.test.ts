@@ -43,6 +43,14 @@ describe("router", () => {
     expect(href({ name: "scout", match: "Q 3" })).toBe("#/scout?match=Q+3");
   });
 
+  it("drops leading zeros from team and match numbers", () => {
+    expect(parseHash("#/teams/09068")).toEqual({ name: "teams", team: "9068" });
+    expect(parseHash("#/matches/012")).toEqual({ name: "matches", match: "12" });
+    expect(parseHash("#/pit/0254")).toEqual({ name: "pit", team: "254" });
+    expect(parseHash("#/pit/new")).toEqual({ name: "pit", team: "new" });
+    expect(parseHash("#/scout?match=07&team=0")).toEqual({ name: "scout", match: "7", team: "0" });
+  });
+
   it("falls back to overview", () => {
     expect(parseHash("")).toEqual({ name: "overview" });
     expect(parseHash("#/nope")).toEqual({ name: "overview" });

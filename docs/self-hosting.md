@@ -29,7 +29,8 @@ everything, and prints the addresses:
 
 Use the computer's address on the stands network, like `192.168.1.20`. Use
 `http`, not `https`: browsers won't let an `https` page reach a plain `http`
-server.
+server. You can leave `http://` off (`192.168.1.20:5984`); the app and the
+dashboard's Settings add it.
 
 ## Getting reports off the tablets
 

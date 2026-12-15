@@ -98,3 +98,15 @@ describe("HTTP", () => {
     await expect(getDbInfo(conn)).rejects.toThrow("CORS");
   });
 });
+
+describe("couchFetch", () => {
+  it("explains a page that answers with something other than CouchDB", async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("<!doctype html><html></html>", { status: 200 })) as typeof fetch;
+    try {
+      await expect(getDbInfo({ url: "http://x", db: "scouting", username: "", password: "" })).rejects.toThrow(/isn't a CouchDB server/);
+    } finally {
+      globalThis.fetch = real;
+    }
+  });
+});

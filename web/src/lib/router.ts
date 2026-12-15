@@ -30,6 +30,9 @@ const decodePart = (s: string) => {
   }
 };
 
+/** "09068" and "9068" name the same team, as they do in reports. */
+const num = (s: string | null | undefined) => (s ? (/^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, "") : s) : undefined);
+
 export function parseHash(hash: string): Route {
   const [path = "", query = ""] = hash.replace(/^#\/?/, "").split("?");
   const [section, param] = path.split("/").map(decodePart);
@@ -39,15 +42,15 @@ export function parseHash(hash: string): Route {
       return { name: "callback", code: q.get("code") ?? undefined, error: q.get("error") ?? undefined };
     }
     case "teams":
-      return { name: "teams", team: param || undefined };
+      return { name: "teams", team: num(param) };
     case "matches":
-      return { name: "matches", match: param || undefined };
+      return { name: "matches", match: num(param) };
     case "scout": {
       const q = new URLSearchParams(query);
-      return { name: "scout", match: q.get("match") || undefined, team: q.get("team") || undefined };
+      return { name: "scout", match: num(q.get("match")), team: num(q.get("team")) };
     }
     case "pit":
-      return { name: "pit", team: param || undefined };
+      return { name: "pit", team: num(param) };
     case "setup":
       return { name: "setup", step: param || undefined };
     case "invite":

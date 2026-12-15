@@ -23,4 +23,10 @@ describe("serverUrl", () => {
   it("trims trailing slashes", () => {
     expect(serverUrl("https://db.example///")).toBe("https://db.example");
   });
+  it("adds http:// to an address typed without one", () => {
+    expect(serverUrl("192.168.1.5:5984")).toBe("http://192.168.1.5:5984");
+    expect(serverUrl(" stands.local:5984/ ")).toBe("http://stands.local:5984");
+    expect(serverUrl("HTTPS://db.example")).toBe("HTTPS://db.example");
+    expect(serverUrl("")).toBe("");
+  });
 });
