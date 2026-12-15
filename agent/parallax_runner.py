@@ -83,6 +83,8 @@ TICK_S = 5.0
 GRACE_S = 180.0
 #: Live mode stops polling after --hours and then drains; past this much extra, Stop anyway.
 WATCHDOG_EXTRA_S = 2 * 3600
+#: GPUs that still aren't ready this long after Start are given back (they may already bill).
+STARTING_LIMIT_S = 90 * 60
 #: Pod states that bill (or may: "lost" means SSH stopped answering), as Parallax counts them.
 BILLING = ("created", "ssh_wait", "pushing", "secrets", "bootstrapping", "ready", "setup_failed", "lost")
 #: A Start older than this (the runner was off) is ignored rather than acted on late; Stop always counts.
@@ -611,6 +613,8 @@ class Runner:
         limit = float(self.state.get("hours") or self.max_hours) * 3600 + WATCHDOG_EXTRA_S
         if self.state.get("phase") == "running" and started and now - started > limit:
             self.stop("Stopped: past the run's time limit.")
+        elif self.state.get("phase") == "starting" and started and now - started > STARTING_LIMIT_S:
+            self.stop(f"Stopped: the GPUs weren't ready {STARTING_LIMIT_S // 60} minutes after Start.")
 
     def _begin(self, name: str) -> None:
         s = self.state

@@ -392,6 +392,22 @@ class StartAndStop(unittest.TestCase):
         self.assertEqual(h.runner.state["phase"], "stopping")
         self.assertIn("time limit", h.runner.state["message"])
 
+    def test_the_watchdog_stops_gpus_that_never_get_ready(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=10)
+        self.assertEqual(h.step(), "up")
+        h.swarm([h.pod("pod-a", status="bootstrapping")])  # billing, but `swarm up` never returns
+        h.now += 80 * 60
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "starting")
+        h.now += 15 * 60
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "stopping")
+        self.assertIn("ready", h.runner.state["message"])
+        self.assertEqual(h.signals[-1], signal.SIGINT)
+        h.finish(130)
+        self.assertEqual(h.step(), "terminate")
+
     def test_reloads_the_event_if_the_local_app_forgot_it(self):
         h = Harness(self)
         h.command("start", event="2026cocc", count=1, hours=2)

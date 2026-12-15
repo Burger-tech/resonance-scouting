@@ -317,8 +317,9 @@ class Install(unittest.TestCase):
         swarm, cli, _ = self.fake_parallax(tmp.name)
         swarm._process_item = lambda ctx, m, key: (True, {})
         pods = pv.install(swarm, cli)
-        run = {"items": {"2026code_qm1": {"video": "x", "video_key": "k1"}, "2026code_qm2": {"video": "y", "video_key": "k2"},
-                         "2026code_qm3": {"video": "z"}}}
+        v = lambda n: str(Path(tmp.name) / n)  # never the working directory: a resume writes stubs beside these
+        run = {"items": {"2026code_qm1": {"video": v("x"), "video_key": "k1"},
+                         "2026code_qm2": {"video": v("y"), "video_key": "k2"}, "2026code_qm3": {"video": v("z")}}}
         swarm._process_item(types.SimpleNamespace(run=run), POD, "2026code_qm1")
         self.assertEqual(pods.known, {"2026code_qm1": "k1", "2026code_qm2": "k2"})
 
