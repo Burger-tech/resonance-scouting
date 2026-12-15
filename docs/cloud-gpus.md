@@ -59,6 +59,31 @@ auto, and in teleop only steps in for about a third of the hard moments (the res
 from the per-frame robot detector). On an L40S a match took about 495 seconds
 this way, against 1598 with Parallax's own settings.
 
+#### Speed tests
+
+We tested on 2026code qualification match 1 (an L40S), one run per setting.
+**Time** is processing time; **wall** is from upload to finished results.
+**Seen** counts robot-seconds where a robot was tracked (all six robots
+together; higher is better), and **unidentified** counts teleop robot-seconds
+with no team number (lower is better).
+
+| Settings | Time | Wall | Seen in auto | Seen in teleop | Unidentified in teleop | Notes |
+|---|---|---|---|---|---|---|
+| Parallax's own settings | 1598 s | | | | | |
+| Skip unused parts | 929 s | | 92.7 | 562.5 | 133.0 | starting point for the rest |
+| + compile SAM3 | 684 s | 742 s | 92.5 | 570.2 | 132.7 | same coverage |
+| Compile, SAM3 on every frame | 851 s | | 76.6 | 584.5 | 192.5 | worse: more unidentified robots |
+| Compile, track at 5 frames a second | 473 s | 521 s | 83.7 | 589.6 | 130.7 | lost auto paths (7725: 3 s of 18.7) |
+| Compile, SAM3 on half of hard moments | 379 s | 438 s | 74.0 | 570.1 | 142.2 | lost auto paths |
+| + all of auto, batched detector | 579 s | 651 s | 92.7 | 586.2 | 126.8 | auto paths back |
+| + batched robot IDs, SAM3 on a third | 432 s | 495 s | 92.5 | 598.2 | 129.5 | **current settings** |
+
+The first match on a fresh GPU takes about 3 minutes longer while SAM3
+compiles. We also tried running two matches at once on one GPU (about 15% more
+matches an hour, not worth the memory risk) and running SAM3 on several robots in
+one pass (slower). The full write-up, with each setting's name, is in the fork's
+[RESONANCE.md](https://github.com/Burger-tech/frc-vision-scorer/blob/main/RESONANCE.md).
+
 ### Match videos and calibration
 
 Each GPU downloads its match videos from YouTube itself. YouTube blocks
