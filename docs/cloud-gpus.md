@@ -41,7 +41,7 @@ On the **GPU** page, under **Cloud GPUs**, fill in **Start an event run**:
 | --- | --- |
 | **Event key** | The event's key from The Blue Alliance, like `2026cocc`. It's the end of the event's address there. |
 | **GPU** | Which card to rent, with RunPod's price per GPU-hour. See [Choosing a GPU](#choosing-a-gpu). |
-| **How many** | One L40S takes 15 to 20 minutes a match. Qualification matches come about every 7 minutes, so two or three GPUs keep up with a busy schedule. |
+| **How many** | One L40S takes about 12 minutes a match. Qualification matches come about every 7 minutes, so two GPUs keep up with a busy schedule. |
 | **Follow the event for (hours)** | How long Parallax keeps watching for new match videos. |
 
 After you confirm, the GPUs start, Parallax sets itself up on them, and the
@@ -53,8 +53,9 @@ Only admins can press **Start** and **Stop**.
 Cloud runs use [our fork of Parallax](https://github.com/Burger-tech/frc-vision-scorer/blob/main/RESONANCE.md)
 and turn off the parts Resonance doesn't read: fuel tracking, the match
 commentary, the robot-height notes and the drawn overlay video. Robot
-positions, paths, team numbers and auto paths are unchanged. On an L40S a
-match took 929 seconds this way, against 1598 with Parallax's own settings.
+positions, paths, team numbers and auto paths are unchanged. SAM3, the model that
+follows each robot, is also compiled for the GPU. On an L40S a match took 684
+seconds this way, against 1598 with Parallax's own settings.
 
 ### Match videos and calibration
 

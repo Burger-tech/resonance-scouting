@@ -52,9 +52,11 @@ DEFAULT_GPU = "default"
 #: team labels, so the 2026 fuel tracking and the announcer commentary are turned off. On an L40S
 #: that took 2026code qm1 from 1598 s to 929 s with the same robot coverage in auto. Tracking the
 #: camera views at the same time (sam3_parallel_views) is left off: it lost a fifth of the auto
-#: coverage on that match and was slower.
+#: coverage on that match and was slower. Compiling SAM3 (sam3_compile) took the same match from
+#: 929 s to 684 s with the same coverage; our Parallax fork keeps the compiled model between matches.
 JOB_KNOBS = {"floor_fuel_track": False, "airborne_corner_views": False, "fuel_final_labels": False,
-             "announcer": False, "robot_height_sidecar": False, "sam3_parallel_views": False}
+             "announcer": False, "robot_height_sidecar": False, "sam3_parallel_views": False,
+             "sam3_compile": True}
 #: Parallax's list behind DEFAULT_GPU (deploy/runpod/swarm.py DEFAULT_SWARM_GPUS), for its price.
 PARALLAX_DEFAULT_GPUS = ("NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40", "NVIDIA RTX 6000 Ada Generation")
 #: Besides --gpu, any RunPod card with this much memory (GB) may be picked on the GPU page.
