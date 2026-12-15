@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/env";
-import { secretBytes, signJwt, verifyJwt } from "../src/jwt";
+import { secretBytes, sha256, signJwt, verifyJwt } from "../src/jwt";
 import { pkceChallenge, Store } from "../src/store";
 import { clearGpuCatalog, sweepCloudRuns } from "../src/cloud";
 import { FakeCouch } from "./fake-couch";
@@ -974,6 +974,21 @@ describe("oauth", () => {
     expect(await store.sweepExpiredSignIns()).toBe(0);
     expect(await store.sweepExpiredSignIns(Date.now() + 11 * 60_000)).toBeGreaterThanOrEqual(3); // claims 1, 2 and 4, code 4
     expect((await call("POST", "/oauth/claim", { body: { verifier: verifier4 } })).status).toBe(404);
+  });
+
+  it("the cron clears sessions that ran out unused, a batch at a time", async () => {
+    const store = new Store(env);
+    const tokens = [await store.createSession("u_sweep1"), await store.createSession("u_sweep2"), await store.createSession("u_sweep3")];
+    const left = async () => {
+      let n = 0;
+      for (const t of tokens) if (await store.couch.get(store.db, `session:${await sha256(t)}`)) n++;
+      return n;
+    };
+    await store.sweepExpiredSignIns();
+    expect(await left()).toBe(3);
+    const later = Date.now() + 31 * 24 * 60 * 60_000;
+    while ((await store.sweepExpiredSignIns(later, 1)) > 0);
+    expect(await left()).toBe(0);
   });
 
   it("app sign-ins survive replays, races and lost accounts", async () => {

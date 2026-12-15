@@ -349,12 +349,18 @@ export class Store {
     return { uid: doc.uid };
   }
 
-  /** Sign-in codes and app claims nobody collected (cron, see index.ts). */
-  async sweepExpiredSignIns(now = Date.now()): Promise<number> {
+  /**
+   * Sign-in codes and app claims nobody collected, and sessions that ran out
+   * without being used again (cron, see index.ts). At most `limit` go per run
+   * so one sweep stays inside the Worker's subrequest budget; the next run
+   * takes the rest.
+   */
+  async sweepExpiredSignIns(now = Date.now(), limit = 200): Promise<number> {
     let removed = 0;
-    for (const prefix of ["code:", "claim:"]) {
+    for (const prefix of ["code:", "claim:", "session:"]) {
       for (const doc of await this.couch.byPrefix<Expiring & { _id: string }>(this.db, prefix)) {
-        if (doc.expiresAt >= now) continue;
+        if (removed >= limit) return removed;
+        if (!(doc.expiresAt < now)) continue;
         const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(doc._id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
         if (del.ok) removed++;
       }
