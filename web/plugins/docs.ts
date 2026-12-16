@@ -363,7 +363,7 @@ export function libraryFiles(lib: Library, fonts: { semibold: string; bold: stri
   return files;
 }
 
-const FONT_FILES = { semibold: "BarlowCondensed-SemiBold.ttf", bold: "BarlowCondensed-Bold.ttf" } as const;
+const FONT_FILES = { semibold: "BarlowCondensed-SemiBold.woff2", bold: "BarlowCondensed-Bold.woff2" } as const;
 const FONT_SRC = "src/assets/fonts";
 
 const TYPES: Record<string, string> = { html: "text/html", css: "text/css", js: "text/javascript", json: "application/json" };
