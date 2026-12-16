@@ -91,9 +91,10 @@ fun TransferCard() {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val plan by SyncEngine.plan.collectAsState()
-    var docs by remember(plan) { mutableStateOf(emptyList<Pair<String,String>>()) }
-    var doc by remember(plan) { mutableIntStateOf(0) }
-    var frame by remember(plan) { mutableIntStateOf(0) }
+    var docs by remember(open, plan) { mutableStateOf(emptyList<Pair<String, String>>()) }
+    var doc by remember(open, plan) { mutableIntStateOf(0) }
+    var frame by remember(open, plan) { mutableIntStateOf(0) }
+    var loading by remember(open, plan) { mutableStateOf(open) }
     LaunchedEffect(open, plan) {
         if (!open) return@LaunchedEffect
         docs = withContext(Dispatchers.IO) {
@@ -103,13 +104,15 @@ fun TransferCard() {
                 .map { Triple(it.timestamp, "Pit · ${it.team}", it.toDocument()) }
             (matches + pits).sortedByDescending { it.first }.map { it.second to it.third.toString() }
         }
+        loading = false
     }
     BrandCard {
         SectionHeading(title = "QR transfer", subtitle = "Read each code in Events → Reports on the receiving dashboard.")
         SecondaryButton(if (open) "Hide reports" else "Show this tablet's reports", { open = !open })
         if (open) {
             val current = docs.getOrNull(doc)
-            if (current == null) Text("No local reports for this event.", color = ResonanceText)
+            if (loading) Text("Loading reports…", color = ResonanceText)
+            else if (current == null) Text("No local reports for this event.", color = ResonanceText)
             else {
                 val bytes = remember(current) { current.second.toByteArray() }
                 val count = (bytes.size + 719) / 720
@@ -123,12 +126,12 @@ fun TransferCard() {
                 }
                 Image(bitmap, "Report QR", Modifier.fillMaxWidth().heightIn(max = 460.dp))
                 if (count > 1) Row {
-                    SecondaryButton("Back", { frame-- }, enabled = frame > 0)
-                    SecondaryButton("Next code", { frame++ }, enabled = frame+1 < count)
+                    SecondaryButton("Back", { frame = (frame - 1).coerceAtLeast(0) }, enabled = frame > 0)
+                    SecondaryButton("Next code", { frame = (frame + 1).coerceAtMost(count - 1) }, enabled = frame+1 < count)
                 }
                 Row {
-                    SecondaryButton("Newer", { doc--; frame=0 }, enabled = doc > 0)
-                    SecondaryButton("Older", { doc++; frame=0 }, enabled = doc+1 < docs.size)
+                    SecondaryButton("Newer", { doc = (doc - 1).coerceAtLeast(0); frame = 0 }, enabled = doc > 0)
+                    SecondaryButton("Older", { doc = (doc + 1).coerceAtMost(docs.lastIndex); frame = 0 }, enabled = doc+1 < docs.size)
                 }
             }
         }

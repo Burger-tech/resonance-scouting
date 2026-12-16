@@ -82,6 +82,9 @@ tablet.
 - With a shift assignment, saving advances to the next match. Otherwise the form keeps the match number for the next robot.
 - The side panel shows who has already scouted that match, and **Your reports**
   lists what you've saved.
+- Saving in the browser frees the form for your next report while the upload
+  runs. Queued reports count toward match coverage on this device and trigger
+  the same duplicate warning as uploaded reports.
 - If a report can't upload (no connection, or you were signed out), it waits in
   the browser and retries every 20 seconds and when the connection is back.
 - Once you've signed in, the dashboard opens even with no connection, so you

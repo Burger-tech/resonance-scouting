@@ -192,3 +192,104 @@ it("uses the imported pit roster and preserves team preference order", async () 
   await act(async () => input('[aria-label="Move down 1"]').click());
   expect(writes.at(-1)).toMatchObject({ _id: "event-2026test", order: ["7", "2", "1", "3", "4", "5", "9068"] });
 });
+
+it("keeps scouting during a slow upload and preserves another tab's queued report", async () => {
+  await go("scout");
+  let finish!: (response: Response) => void;
+  vi.mocked(fetch).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await act(async () => {
+    input("#scout-auto").click();
+    input("#scout-teleop").click();
+  });
+  await click("Save report");
+  expect(input("#scout-matchNumber").value).toBe("2");
+  expect(document.body.textContent).toContain("Saved in this browser");
+  const queue = JSON.parse(localStorage.getItem("resonance.outbox")!);
+  expect(queue).toHaveLength(1);
+  const other = { ...queue[0], target: "other-db" };
+  localStorage.setItem("resonance.outbox", JSON.stringify([...queue, other]));
+  await act(async () => input("#scout-auto").click());
+  await act(async () => finish(Response.json({ ok: true })));
+  expect(input("#scout-auto").checked).toBe(true);
+  expect(document.body.textContent).not.toContain("Saved in this browser");
+  expect(JSON.parse(localStorage.getItem("resonance.outbox")!)).toEqual([other]);
+});
+
+it("keeps a draft and the original queue when browser storage is damaged", async () => {
+  await go("scout");
+  localStorage.setItem("resonance.outbox", "{");
+  await act(async () => {
+    input("#scout-auto").click();
+    input("#scout-teleop").click();
+  });
+  await click("Save report");
+  expect(document.body.textContent).toContain("Cannot read the upload queue");
+  expect(input("#scout-auto").checked).toBe(true);
+  expect(localStorage.getItem("resonance.outbox")).toBe("{");
+  expect(writes).toHaveLength(0);
+});
+
+it("reviews a report file before importing it and keeps its original ID", async () => {
+  await click("Reports");
+  const report = { ...docs[2], _id: "m-10-7-1000-new", source: "android", scoutingTeam: "9068", text: "Fast", special: "None" };
+  const picker = input('input[accept*="json"]');
+  Object.defineProperty(picker, "files", { value: [{ size: 512, text: async () => JSON.stringify(report) }] });
+  await act(async () => {
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(writes).toHaveLength(0);
+  await click("Import Ana · M10 · 7");
+  expect(writes[0]).toMatchObject({ _id: report._id, text: "Fast" });
+  expect(writes[0]).not.toHaveProperty("_rev");
+});
+
+it("drains a second save made during an upload and retries after reconnecting", async () => {
+  await go("scout");
+  let finish!: (response: Response) => void;
+  vi.mocked(fetch)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockRejectedValueOnce(new TypeError("Offline"));
+  for (let i = 0; i < 2; i++) {
+    await act(async () => {
+      input("#scout-auto").click();
+      input("#scout-teleop").click();
+    });
+    await click("Save report");
+  }
+  expect(JSON.parse(localStorage.getItem("resonance.outbox")!)).toHaveLength(2);
+  await act(async () => finish(Response.json({ ok: true })));
+  expect(JSON.parse(localStorage.getItem("resonance.outbox")!)).toHaveLength(1);
+  expect(document.body.textContent).toContain("Retry now");
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ matchNumber: "2", robotNumber: "9068" });
+  expect(localStorage.getItem("resonance.outbox")).toBe("[]");
+  expect(document.body.textContent).not.toContain("Retry now");
+});
+
+it("prevents pit submission while a photo is decoding and recovers after a bad image", async () => {
+  await go("pit/9068");
+  let reject!: (reason: Error) => void;
+  vi.stubGlobal("createImageBitmap", () => new Promise((_, fail) => { reject = fail; }));
+  const picker = input('input[type="file"]');
+  Object.defineProperty(picker, "files", { value: [new File(["invalid"], "robot.jpg")] });
+  await act(async () => { picker.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(input("button[type=submit]").disabled).toBe(true);
+  expect(document.body.textContent).toContain("Processing photo");
+  await act(async () => reject(new Error("Invalid image")));
+  expect(input("button[type=submit]").disabled).toBe(false);
+  expect(document.body.textContent).toContain("Could not load this image");
+  expect(writes).toHaveLength(0);
+});

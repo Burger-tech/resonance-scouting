@@ -62,14 +62,24 @@ export function Questions({
   );
 }
 
-export function Photo({ value, change }: { value?: string; change: (s?: string) => void }) {
+export function Photo({
+  value,
+  change,
+  processing,
+  setProcessing,
+}: {
+  value?: string;
+  change: (s?: string) => void;
+  processing: boolean;
+  setProcessing: (busy: boolean) => void;
+}) {
   const [error, setError] = useState("");
   return (
     <div className="work">
       {value && (
         <>
           <img src={value} className="robot-photo" alt="Robot" />
-          <button type="button" onClick={() => change()}>
+          <button type="button" disabled={processing} onClick={() => change()}>
             Remove photo
           </button>
         </>
@@ -78,10 +88,14 @@ export function Photo({ value, change }: { value?: string; change: (s?: string) 
         Robot photo
         <input
           type="file"
+          disabled={processing}
           accept="image/*"
           onChange={async (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
+            e.target.value = "";
+            setProcessing(true);
+            setError("");
             try {
               const bitmap = await createImageBitmap(file);
               const scale = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
@@ -93,14 +107,15 @@ export function Photo({ value, change }: { value?: string; change: (s?: string) 
               const data = canvas.toDataURL("image/jpeg", 0.65);
               if (data.length > 220000) throw Error();
               change(data);
-              setError("");
             } catch {
               setError("Could not load this image. Try a smaller JPEG.");
+            } finally {
+              setProcessing(false);
             }
           }}
         />
       </label>
-      {error}
+      {error && <p role="alert">{error}</p>}
     </div>
   );
 }

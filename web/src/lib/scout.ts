@@ -136,15 +136,18 @@ export interface KeyValueStore {
   setItem(key: string, value: string): void;
 }
 
-const OUTBOX_KEY = "resonance.outbox";
+export const OUTBOX_KEY = "resonance.outbox";
 
-export function loadOutbox(store: KeyValueStore): OutboxEntry[] {
+export function loadOutbox(store: KeyValueStore, strict = false): OutboxEntry[] {
   try {
     const parsed = JSON.parse(store.getItem(OUTBOX_KEY) ?? "[]") as unknown;
-    return Array.isArray(parsed)
+    const entries = Array.isArray(parsed)
       ? parsed.filter((e): e is OutboxEntry => !!e && typeof e.target === "string" && !!e.doc && typeof e.doc._id === "string")
       : [];
+    if (strict && (!Array.isArray(parsed) || entries.length !== parsed.length)) throw Error();
+    return entries;
   } catch {
+    if (strict) throw Error("Cannot read the upload queue. Check browser storage before saving again.");
     return [];
   }
 }

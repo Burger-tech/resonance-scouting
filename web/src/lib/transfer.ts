@@ -44,7 +44,13 @@ const schema = z.discriminatedUnion("type", [
   }),
 ]);
 export function decodeReport(value: string, event: string, teamNumber: string): OutboxDoc {
-  const doc = schema.safeParse(JSON.parse(value)).data;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw Error("Invalid Resonance report.");
+  }
+  const doc = schema.safeParse(parsed).data;
   if (!doc) throw Error("Invalid Resonance report.");
   if ((doc.event ?? "") !== event) throw Error("Report belongs to a different event.");
   if (teamNumber && /^\d+$/.test(doc.scoutingTeam) && doc.scoutingTeam !== teamNumber) throw Error("Report belongs to another scouting team.");
@@ -61,9 +67,10 @@ export class Assembly {
   private parts = new Map<number, string>();
   private key = "";
   add(input: string) {
-    const [prefix, id, n, total, data] = input.split(":");
+    const [prefix, id, n, total, data, extra] = input.split(":");
     if (
       prefix !== "RS1" ||
+      extra !== undefined ||
       !id ||
       !n ||
       !total ||
@@ -76,13 +83,17 @@ export class Assembly {
       data.length > 1000
     )
       throw Error("Choose a Resonance QR code.");
-    if (this.key !== id + ":" + total) {
-      this.parts.clear();
-      this.key = id + ":" + total;
-    }
-    this.parts.set(+n, atob(data));
+    const key = id + ":" + total;
+    if (this.key && this.key !== key) throw Error("Different report. Finish this set or reset the scanner first.");
+    const part = atob(data);
+    this.key = key;
+    this.parts.set(+n, part);
     if (this.parts.size !== +total) return { progress: this.parts.size + " / " + total };
     const bytes = Array.from({ length: +total }, (_, i) => this.parts.get(i)!).join("");
-    return { value: new TextDecoder().decode(Uint8Array.from(bytes, (c) => c.charCodeAt(0))) };
+    this.parts.clear();
+    this.key = "";
+    const value = new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bytes, (c) => c.charCodeAt(0)));
+    if (JSON.parse(value)?._id !== id) throw Error("Report ID does not match the code.");
+    return { value };
   }
 }

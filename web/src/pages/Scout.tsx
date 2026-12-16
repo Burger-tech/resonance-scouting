@@ -1,21 +1,11 @@
-import {useEffect} from "react";
-import {assigned} from "../lib/events";
-import {Questions,useDraft} from "../components/Questions";
-import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
+import { canonicalNumber } from "../lib/couch";
+import { assigned, roster } from "../lib/events";
+import { Questions, useDraft } from "../components/Questions";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Icon } from "../components/icons";
 import { Card, PrimaryButton, PageHeading, SecondaryButton, StatusPill, TextAction } from "../components/ui";
 import { href } from "../lib/router";
-import {
-  blankForm,
-  buildDoc,
-  nextMatch,
-  RATING_HINTS,
-  STATUS_OPTIONS,
-  validate,
-  type FormErrors,
-  type MatchDoc,
-  type ScoutForm,
-} from "../lib/scout";
+import { blankForm, buildDoc, nextMatch, RATING_HINTS, STATUS_OPTIONS, validate, type FormErrors, type MatchDoc, type ScoutForm } from "../lib/scout";
 import { formatReportTime, isFlagged, pluralize } from "../lib/stats";
 import type { MatchReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
@@ -37,7 +27,20 @@ export const storeName = (name: string) => {
   }
 };
 
-type Saved = { kind: "saved" | "queued"; doc: MatchDoc };
+export function UploadError({ outbox }: { outbox: Outbox }) {
+  if (!outbox.error || !outbox.pending.length) return null;
+  return (
+    <div className="banner" role="alert">
+      <div className="banner-main">
+        <div className="t-title">{pluralize(outbox.pending.length, "report")} saved in this browser, awaiting upload</div>
+        <div className="t-body-sm c-muted">{outbox.error} Automatic retries are on. For offline transfer, open Events → Reports.</div>
+      </div>
+      <SecondaryButton onClick={outbox.retry} disabled={outbox.sending}>
+        {outbox.sending ? "Retrying…" : "Retry now"}
+      </SecondaryButton>
+    </div>
+  );
+}
 
 export function Scout({
   feed,
@@ -64,47 +67,48 @@ export function Scout({
   prefill: { match?: string; team?: string };
   now: number;
 }) {
-  const [form,setForm,draftError]=useDraft<ScoutForm>(feed,"match-"+JSON.stringify(prefill),() => ({
-    ...blankForm(feed.scope==="practice"?"Practice scout":loadName() || accountName || "", prefill.match ?? feed.plan?.schedule.find(m=>!feed.reports.some(r=>r.matchNumber===m.match))?.match??""),
+  const [form, setForm, draftError] = useDraft<ScoutForm>(feed, "match-" + JSON.stringify(prefill), () => ({
+    ...blankForm(
+      feed.scope === "practice" ? "Practice scout" : loadName() || accountName || "",
+      prefill.match ?? feed.plan?.schedule.find((m) => !feed.reports.some((r) => r.matchNumber === m.match))?.match ?? "",
+    ),
     robotNumber: prefill.team ?? "",
   }));
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState<Saved | null>(null);
+  const [saved, setSaved] = useState<MatchDoc | null>(null);
   const teamInput = useRef<HTMLInputElement>(null);
   const matchInput = useRef<HTMLInputElement>(null);
 
-  const [saveError,setError]=useState("");
+  const [saveError, setError] = useState("");
   const errors: FormErrors = showErrors ? validate(form) : {};
   const set = <K extends keyof ScoutForm>(key: K, value: ScoutForm[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-  const knownTeams = useMemo(
-    () => [...new Set(feed.reports.map((r) => r.robotNumber))].sort((a, b) => Number(a) - Number(b) || a.localeCompare(b)),
-    [feed.reports],
-  );
-  const match = form.matchNumber.trim();
-  const robot = form.robotNumber.trim();
-  const inMatch = useMemo(
-    () => (match ? feed.reports.filter((r) => r.matchNumber === match).sort((a, b) => b.timestamp - a.timestamp) : []),
-    [feed.reports, match],
-  );
+  const knownTeams = useMemo(() => roster(feed), [feed]);
+  const match = canonicalNumber(form.matchNumber.trim());
+  const robot = canonicalNumber(form.robotNumber.trim());
+  const reports = useMemo(() => {
+    const pending = outbox.pending.filter((d): d is MatchDoc => d.type === "match");
+    const ids = new Set(pending.map((d) => d._id));
+    return [...pending.map((d) => ({ ...d, id: d._id, waiting: true })), ...feed.reports.filter((r) => !ids.has(r.id))].sort(
+      (a, b) => b.timestamp - a.timestamp,
+    );
+  }, [feed.reports, outbox.pending]);
+  const inMatch = match ? reports.filter((r) => r.matchNumber === match) : [];
+  const uploaded = !outbox.pending.some((d) => d._id === saved?._id);
+  const lineup = feed.plan?.schedule.find((row) => row.match === match);
   const duplicate = robot ? inMatch.filter((r) => r.robotNumber === robot) : [];
   const name = form.scouterName.trim();
-  const assignment=assigned(feed.plan,match,name);
-  useEffect(()=>{
-    if(assignment.team&&!prefill.team)setForm(f=>f.auto||f.teleop||f.text||f.robotNumber?f:{...f,robotNumber:assignment.team!});
-  },[match,assignment.team,prefill.team,setForm]);
-  const mine = useMemo(() => {
-    const pendingIds = new Set(outbox.pending.map((d) => d._id));
-    const synced = feed.reports.filter((r) => r.scouterName === name && !pendingIds.has(r.id));
-    const rows: (MatchReport & { waiting?: boolean })[] = [
-      ...outbox.pending
-        .filter((d): d is MatchDoc => d.type === "match" && d.scouterName === name)
-        .map((d) => ({ ...d, id: d._id, waiting: true })),
-      ...synced,
-    ];
-    return rows.sort((a, b) => b.timestamp - a.timestamp).slice(0, 8);
-  }, [feed.reports, outbox.pending, name]);
+  const assignment = assigned(feed.plan, match, name);
+  useEffect(() => {
+    if (assignment.team && !prefill.team) setForm((f) => (f.auto || f.teleop || f.text || f.robotNumber ? f : { ...f, robotNumber: assignment.team! }));
+  }, [match, assignment.team, prefill.team, setForm]);
+  const mine: (MatchReport & { waiting?: boolean })[] = reports.filter((r) => r.scouterName === name).slice(0, 8);
+  const following = (number: string) => {
+    const schedule = feed.plan?.schedule ?? [];
+    const index = schedule.findIndex((row) => row.match === number);
+    return (index >= 0 && schedule[index + 1]?.match) || nextMatch(number);
+  };
 
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -119,18 +123,20 @@ export function Scout({
     setSaving(true);
     try {
       const doc = buildDoc(form, scoutingTeam, Date.now());
-      if(feed.event)doc.event=feed.event;
-      doc.answers=form.answers;
+      if (feed.event) doc.event = feed.event;
+      doc.answers = form.answers;
       setError("");
-      if(feed.scope!=="practice")storeName(doc.scouterName);
-      const kind = await outbox.submit(doc);
-      setSaved({ kind, doc });
+      if (feed.scope !== "practice") storeName(doc.scouterName);
+      await outbox.submit(doc);
+      setSaved(doc);
       navigator.vibrate?.(45);
       setShowErrors(false);
-      const next=assignment.team?nextMatch(doc.matchNumber):doc.matchNumber;
-      setForm(f=>({...blankForm(f.scouterName,next),robotNumber:assigned(feed.plan,next,name).team??""}));
+      const next = assignment.team ? following(doc.matchNumber) : doc.matchNumber;
+      setForm((f) => ({ ...blankForm(f.scouterName, next), robotNumber: assigned(feed.plan, next, name).team ?? "" }));
       teamInput.current?.focus();
-    } catch(error){setError(String(error))} finally {
+    } catch (error) {
+      setError(String(error));
+    } finally {
       setSaving(false);
     }
   };
@@ -144,10 +150,7 @@ export function Scout({
 
   const syncPill =
     outbox.pending.length > 0 ? (
-      <StatusPill
-        text={outbox.sending ? "Uploading…" : `${outbox.pending.length} waiting to upload`}
-        color="var(--warning)"
-      />
+      <StatusPill text={outbox.sending ? "Uploading…" : `${outbox.pending.length} waiting to upload`} color="var(--warning)" />
     ) : canSave ? (
       <StatusPill text="Ready" color="var(--success)" />
     ) : (
@@ -159,9 +162,14 @@ export function Scout({
       <PageHeading
         title="Scout a match"
         subtitle={
-          feed.scope==="practice"?"Simulated match · You are watching Red 1. Saves stay in this session.":canSave ? (
+          feed.scope === "practice" ? (
+            "Simulated match · You are watching Red 1. Saves stay in this session."
+          ) : canSave ? (
             <>
-              Reports go to {destination} and show up on every dashboard and tablet. <span className="hide-sm">Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to save.</span>
+              Reports go to {destination} and show up on every dashboard and tablet.{" "}
+              <span className="hide-sm">
+                Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to save.
+              </span>
             </>
           ) : (
             "Fill in what you saw in the match."
@@ -176,40 +184,37 @@ export function Scout({
         </div>
       )}
 
-      {outbox.error && (
-        <div className="banner" role="alert">
-          <div className="banner-main">
-            <div className="t-title">{pluralize(outbox.pending.length, "report")} saved in this browser, not uploaded yet</div>
-            <div className="t-body-sm c-muted">{outbox.error} They'll upload on their own once the database is reachable.</div>
-          </div>
-          <SecondaryButton onClick={outbox.retry} disabled={outbox.sending}>
-            {outbox.sending ? "Retrying…" : "Retry now"}
-          </SecondaryButton>
-        </div>
-      )}
+      <UploadError outbox={outbox} />
 
       <div className="scout-grid">
         <form className="card scout-form" onSubmit={submit} onKeyDown={onKeyDown} noValidate aria-label="Match report">
           {saved && (
-            <div className={`scout-saved ${saved.kind}`} role="status">
-              <Icon name={saved.kind === "saved" ? "check" : "cloudOff"} size={18} />
+            <div className={`scout-saved ${uploaded ? "saved" : "queued"}`} role="status">
+              <Icon name={uploaded ? "check" : "cloudOff"} size={18} />
               <div className="list-main">
                 <div className="t-label-lg">
-                  {saved.kind === "saved" ? "Saved" : "Saved in this browser"} · Team {saved.doc.robotNumber} in M{saved.doc.matchNumber}
+                  {uploaded ? "Saved" : "Saved in this browser"} · Team {saved.robotNumber} in M{saved.matchNumber}
                 </div>
                 <div className="t-body-sm c-muted">
-                  {saved.kind === "saved" ? saved.doc.matchNumber===match?"The match number is kept.":"Ready for the next match." : "It uploads when the connection is back."}
+                  {uploaded
+                    ? saved.matchNumber === match
+                      ? "The match number is kept."
+                      : "Ready for the next match."
+                    : "Waiting for upload confirmation."}
                 </div>
               </div>
-              <TextAction
-                onClick={() => {
-                  set("matchNumber", nextMatch(saved.doc.matchNumber));
-                  setSaved(null);
-                  teamInput.current?.focus();
-                }}
-              >
-                Next match →
-              </TextAction>
+              {match === saved.matchNumber && following(match) !== match && (
+                <TextAction
+                  onClick={() => {
+                    const next = following(match);
+                    setForm((f) => ({ ...f, matchNumber: next, robotNumber: assigned(feed.plan, next, name).team ?? "" }));
+                    setSaved(null);
+                    teamInput.current?.focus();
+                  }}
+                >
+                  Next match →
+                </TextAction>
+              )}
             </div>
           )}
 
@@ -218,7 +223,13 @@ export function Scout({
               id="scout-matchNumber"
               label="Match"
               value={form.matchNumber}
-              onChange={v=>setForm(f=>({...f,matchNumber:v,robotNumber:assigned(feed.plan,v,name).team??(assignment.seat?"":f.robotNumber)}))}
+              onChange={(v) =>
+                setForm((f) => ({
+                  ...f,
+                  matchNumber: v,
+                  robotNumber: assigned(feed.plan, canonicalNumber(v.trim()), name).team ?? (assignment.seat ? "" : f.robotNumber),
+                }))
+              }
               error={errors.matchNumber}
               placeholder="Match #"
               inputRef={matchInput}
@@ -241,28 +252,55 @@ export function Scout({
               ))}
             </datalist>
           </div>
-          {feed.plan?.schedule.find(s=>s.match===match)&&<div className="work work-row">
-          {feed.plan.schedule.find(s=>s.match===match)!.teams.map((t,i)=><button key={t} type="button" aria-pressed={robot===t} onClick={()=>set("robotNumber",t)}>{i<3?"R":"B"}{i%3+1} · {t}</button>)}</div>}
-          {assignment.seat&&<div className="scout-note">Assigned {assignment.seat} · Team {assignment.team}{assignment.team!==robot?" · Manual override":""}</div>}
-          {assignment.onBreak&&<div className="scout-note">You are on break this match.</div>}
+          {lineup && (
+            <div className="work work-row">
+              {lineup.teams.map((t, i) => (
+                <button key={t} type="button" aria-pressed={robot === t} onClick={() => set("robotNumber", t)}>
+                  {i < 3 ? "R" : "B"}
+                  {(i % 3) + 1} · {t}
+                </button>
+              ))}
+            </div>
+          )}
+          {assignment.team && (
+            <div className="scout-note">
+              Assigned {assignment.seat} · Team {assignment.team}
+              {assignment.team !== robot ? " · Manual override" : ""}
+            </div>
+          )}
+          {assignment.onBreak && <div className="scout-note">You are on break this match.</div>}
           {duplicate.length > 0 && (
             <div className="scout-note" role="note">
               <Icon name="info" size={16} />
               <span>
-                Team {robot} in M{match} already has {pluralize(duplicate.length, "report")} (
-                {duplicate.map((r) => r.scouterName).join(", ")}). Saving adds a second opinion.
+                Team {robot} in M{match} already has {pluralize(duplicate.length, "report")} ({duplicate.map((r) => r.scouterName).join(", ")}). Saving
+                adds a second opinion.
               </span>
             </div>
           )}
 
-          <Rating id="scout-auto" label="Autonomous" hint="Moving and scoring on its own" value={form.auto} onChange={(v) => set("auto", v)} error={errors.auto} />
-          <Rating id="scout-teleop" label="Teleop scoring" hint="Points put up with drivers in control" value={form.teleop} onChange={(v) => set("teleop", v)} error={errors.teleop} />
+          <Rating
+            id="scout-auto"
+            label="Autonomous"
+            hint="Moving and scoring on its own"
+            value={form.auto}
+            onChange={(v) => set("auto", v)}
+            error={errors.auto}
+          />
+          <Rating
+            id="scout-teleop"
+            label="Teleop scoring"
+            hint="Points put up with drivers in control"
+            value={form.teleop}
+            onChange={(v) => set("teleop", v)}
+            error={errors.teleop}
+          />
 
           <fieldset className="scout-block">
             <legend className="scout-label">Robot status</legend>
             <div className="status-options" role="radiogroup">
               {STATUS_OPTIONS.map((s, i) => (
-                <label key={s} className={`status-option ${i === 0 || s==="Played Heavy Defense" ? "normal" : "flag"}`}>
+                <label key={s} className={`status-option ${i === 0 || s === "Played Heavy Defense" ? "normal" : "flag"}`}>
                   <input type="radio" name="scout-status" value={s} checked={form.special === s} onChange={() => set("special", s)} />
                   <span>{i === 0 ? "Normal" : s}</span>
                 </label>
@@ -282,8 +320,8 @@ export function Scout({
             />
           </label>
 
-          {(saveError||draftError)&&<p role="alert">{saveError||draftError}</p>}
-          <Questions feed={feed} form="match" answers={form.answers} change={a=>set("answers",a)}/>
+          {(saveError || draftError) && <p role="alert">{saveError || draftError}</p>}
+          <Questions feed={feed} form="match" answers={form.answers} change={(a) => set("answers", a)} />
           <div className="scout-foot">
             <div className="field scout-name">
               <label>
@@ -300,7 +338,16 @@ export function Scout({
               {errors.scouterName && <div className="field-error">{errors.scouterName}</div>}
             </div>
             <div className="scout-actions">
-              <SecondaryButton onClick={() => setForm((f) => blankForm(f.scouterName, f.matchNumber))}>Clear</SecondaryButton>
+              <SecondaryButton
+                onClick={() => {
+                  setSaved(null);
+                  setShowErrors(false);
+                  setError("");
+                  setForm((f) => ({ ...blankForm(f.scouterName, f.matchNumber), robotNumber: assignment.team ?? "" }));
+                }}
+              >
+                Clear
+              </SecondaryButton>
               <PrimaryButton type="submit" disabled={!canSave || saving}>
                 {saving ? "Saving…" : "Save report"}
               </PrimaryButton>
@@ -311,14 +358,19 @@ export function Scout({
         <div className="scout-side">
           <Card
             title={match ? `Match ${match}` : "This match"}
-            subtitle={match ? (inMatch.length ? `${pluralize(inMatch.length, "report")} so far` : "No reports yet") : "Enter a match number to see who's covered"}
+            subtitle={
+              match ? (inMatch.length ? `${pluralize(inMatch.length, "report")} so far` : "No reports yet") : "Enter a match number to see who's covered"
+            }
             action={match && inMatch.length > 0 ? <TextAction href={href({ name: "matches", match })}>Open →</TextAction> : undefined}
           >
             {inMatch.length > 0 &&
               inMatch.map((r) => (
                 <div key={r.id} className={`list-row ${r.robotNumber === robot ? "is-current" : ""}`}>
                   <div className="list-main">
-                    <div className="t-label-lg">{r.robotNumber}</div>
+                    <div className="t-label-lg">
+                      {r.robotNumber}
+                      {"waiting" in r && " · Queued"}
+                    </div>
                     <div className="t-body-sm c-muted ellipsis">
                       Auto {r.autoPerformance} · Teleop {r.pointScoring} · {r.scouterName}
                     </div>

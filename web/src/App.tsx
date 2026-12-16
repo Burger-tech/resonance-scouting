@@ -119,7 +119,8 @@ export function App({ config }: { config: AppConfig }) {
     };
     return {
       key: `${writeUrl}|${writeDb}`,
-      put: async (doc) => void (await withAuth((c) => putDoc(c, doc))),
+      // A stalled PUT must not block the queue indefinitely. Retrying the same ID is safe.
+      put: async (doc) => void (await withAuth((c) => putDoc(c, doc, AbortSignal.timeout?.(30_000)))),
       upsert: async (id, patch) => void (await withAuth((c) => upsertDoc(c, id, patch))),
     };
   }, [writeUrl, writeDb, writeUser, writePass, writeToken, hosted]);

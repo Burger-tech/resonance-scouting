@@ -142,9 +142,10 @@ export function getChanges(
 }
 
 /** Creates a document. CouchDB answers 409 when the id already exists. */
-export const putDoc = (conn: Connection, doc: { _id: string }) =>
+export const putDoc = (conn: Connection, doc: { _id: string }, signal?: AbortSignal) =>
   couchFetch<{ ok: boolean; id: string; rev: string }>(`${dbUrl(conn)}/${encodeURIComponent(doc._id)}`, {
     method: "PUT",
+    signal,
     body: JSON.stringify(doc),
     creds: conn,
     notFound: missingDb(conn.db),

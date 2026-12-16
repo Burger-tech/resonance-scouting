@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { flushOutbox, loadOutbox, saveOutbox, type KeyValueStore, type OutboxDoc, type OutboxEntry } from "./scout";
+import { OUTBOX_KEY, flushOutbox, loadOutbox, saveOutbox, type KeyValueStore, type OutboxDoc, type OutboxEntry } from "./scout";
 
 /** Where reports scouted on the dashboard are written. */
 export interface WriteTarget {
@@ -23,84 +23,100 @@ export interface Outbox {
 
 const RETRY_MS = 20_000;
 
-const memory = (): KeyValueStore => {
-  const m = new Map<string, string>();
-  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, v) };
+// Resolve storage lazily so private browsing restrictions surface as a save error.
+const browserStore: KeyValueStore = {
+  getItem: (key) => localStorage.getItem(key),
+  setItem: (key, value) => localStorage.setItem(key, value),
 };
-const browserStore = (): KeyValueStore => (typeof localStorage !== "undefined" ? localStorage : memory());
 
-export function useOutbox(target: WriteTarget | null, store: KeyValueStore = browserStore()): Outbox {
-  const storeRef = useRef(store);
-  const [entries, setEntries] = useState<OutboxEntry[]>(() => loadOutbox(storeRef.current));
-  const entriesRef = useRef(entries);
+export function useOutbox(target: WriteTarget | null, store: KeyValueStore = browserStore): Outbox {
+  const [entries, setEntries] = useState(() => loadOutbox(store));
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string }>();
   const targetRef = useRef(target);
   targetRef.current = target;
-  const inFlight = useRef<Promise<void> | null>(null);
+  const uploading = useRef<string | undefined>(undefined);
+  const requested = useRef(false);
 
-  const commit = (next: OutboxEntry[]) => {
-    saveOutbox(storeRef.current, next);
-    entriesRef.current = next;
-    setEntries(next);
-  };
+  // Never hold a cross-tab lock during network I/O. Merge changes into the
+  // latest persisted queue, including reports added while a PUT was in flight.
+  const update = useCallback(
+    async (change: (current: OutboxEntry[]) => OutboxEntry[]) => {
+      const commit = () => {
+        const current = loadOutbox(store, true);
+        const next = change(current);
+        if (next !== current) saveOutbox(store, next);
+        setEntries(next);
+      };
+      if (navigator.locks) await navigator.locks.request(OUTBOX_KEY, commit);
+      else commit();
+    },
+    [store],
+  );
 
-  const flush = useCallback((): Promise<void> => {
-    if (inFlight.current) return inFlight.current;
-    const t = targetRef.current;
-    if (!t || !entriesRef.current.some((e) => e.target === t.key)) return Promise.resolve();
+  useEffect(() => {
+    const refresh = (event: StorageEvent) => {
+      if (event.key === OUTBOX_KEY || event.key === null) setEntries(loadOutbox(store));
+    };
+    window.addEventListener("storage", refresh);
+    return () => window.removeEventListener("storage", refresh);
+  }, [store]);
+
+  const flush = useCallback(async () => {
+    requested.current = true;
+    if (uploading.current !== undefined) return;
     setSending(true);
-    const run = (async () => {
-      try {
-        const { sent, error: err } = await flushOutbox(entriesRef.current, t.key, t.put);
-        // Entries may have been added while uploading; drop only what was sent.
-        const sentIds = new Set(sent.map((d) => d._id));
-        commit(entriesRef.current.filter((e) => !(e.target === t.key && sentIds.has(e.doc._id))));
-        setError(err ? (err as Error).message || "Upload failed." : null);
-      } catch (err) {
-        setError(err instanceof Error?err.message:"Upload failed.");
-      } finally {
-        inFlight.current = null;
-        setSending(false);
+    try {
+      while (requested.current) {
+        requested.current = false;
+        const t = targetRef.current;
+        if (!t) break;
+        uploading.current = t.key;
+        try {
+          const { sent, error } = await flushOutbox(loadOutbox(store, true), t.key, t.put);
+          if (sent.length) {
+            const ids = new Set(sent.map((d) => d._id));
+            await update((current) => current.filter((e) => e.target !== t.key || !ids.has(e.doc._id)));
+          }
+          setFailure(error ? { key: t.key, message: (error as Error).message || "Upload failed." } : undefined);
+        } catch (error) {
+          setFailure({ key: t.key, message: error instanceof Error ? error.message : "Upload failed." });
+        }
       }
-    })();
-    inFlight.current = run;
-    return run;
-  }, []);
+    } finally {
+      uploading.current = undefined;
+      setSending(false);
+    }
+  }, [store, update]);
 
   const submit = useCallback(
     async (doc: OutboxDoc) => {
       const t = targetRef.current;
       if (!t) throw new Error("Not connected to a database.");
-      if(!entriesRef.current.some(e=>e.target===t.key&&e.doc._id===doc._id))commit([...entriesRef.current, { target: t.key, doc }]);
-      await inFlight.current;
-      await flush();
-      return entriesRef.current.some((e) => e.doc._id === doc._id) ? "queued" : "saved";
+      await update((current) =>
+        current.some((e) => e.target === t.key && e.doc._id === doc._id) ? current : [...current, { target: t.key, doc }],
+      );
+      // The scout can move on as soon as the device has a durable copy.
+      void flush();
+      return "queued" as const;
     },
-    [flush],
+    [flush, update],
   );
 
-  const key = target?.key ?? null;
-  const pendingCount = key ? entries.filter((e) => e.target === key).length : 0;
-
-  // Retry on a timer while anything is waiting, when the browser comes back online, and on reconnect.
+  const key = target?.key;
+  const pending = entries.filter((e) => e.target === key).map((e) => e.doc);
+  const waiting = pending.length > 0;
   useEffect(() => {
-    if (!key || pendingCount === 0) return;
-    void flush();
-    const timer = setInterval(() => void flush(), RETRY_MS);
-    const onOnline = () => void flush();
-    window.addEventListener("online", onOnline);
+    if (!waiting) return;
+    if (uploading.current !== key) void flush();
+    const retry = () => void flush();
+    const timer = setInterval(retry, RETRY_MS);
+    window.addEventListener("online", retry);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("online", onOnline);
+      window.removeEventListener("online", retry);
     };
-  }, [key, pendingCount > 0, flush]);
+  }, [key, waiting, flush]);
 
-  return {
-    pending: key ? entries.filter((e) => e.target === key).map((e) => e.doc) : [],
-    sending,
-    error: pendingCount > 0 ? error : null,
-    submit,
-    retry: () => void flush(),
-  };
+  return { pending, sending, error: waiting && failure && failure.key === key ? failure.message : null, submit, retry: flush };
 }

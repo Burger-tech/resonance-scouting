@@ -177,3 +177,13 @@ it("reads an encoded QR matrix using the dashboard scanner", async () => {
     }
   expect(scan(pixels, side, side)?.data).toBe(frame);
 });
+
+it("keeps partial QR progress across duplicates and unrelated scans", () => {
+  const reader = new Assembly();
+  const parts = frames({ ...doc, text: "notes".repeat(300) });
+  const first = reader.add(parts[0]!);
+  expect(reader.add(parts[0]!)).toEqual(first);
+  expect(() => reader.add(frames({ ...doc, _id: "m-other" })[0]!)).toThrow("Different report");
+  expect(parts.slice(1).map((part) => reader.add(part)).at(-1)?.value).toContain(doc._id);
+  expect(() => reader.add(frames(doc)[0]!.replace(doc._id, "m-other"))).toThrow("ID");
+});

@@ -40,70 +40,142 @@ function QR({ doc }: { doc: OutboxDoc }) {
     </div>
   );
 }
+function QueuedReport({ doc }: { doc: OutboxDoc }) {
+  const [open, setOpen] = useState(false);
+  const download = () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(doc)], { type: "application/json" }));
+    link.download = doc._id + ".json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>
+        {doc.type === "pit" ? "Pit · " + doc.team : "M" + doc.matchNumber + " · " + doc.robotNumber} · {doc.scouterName}
+      </summary>
+      <div className="work-row">
+        <button onClick={download}>Download report file</button>
+        {doc.type === "pit" && doc.photo && <small>File includes the robot photo.</small>}
+      </div>
+      {open && <QR doc={doc} />}
+    </details>
+  );
+}
 function Transfer({ outbox, team, feed, run }: Props) {
   const assembly = useRef(new Assembly());
   const [value, setValue] = useState(""),
     [pending, setPending] = useState<OutboxDoc>();
+  const [busy, setBusy] = useState(false);
+  const transfer = (job: () => Promise<void>, message: string) => {
+    setBusy(true);
+    run(async () => {
+      try {
+        await job();
+      } finally {
+        setBusy(false);
+      }
+    }, message);
+  };
+  const reset = () => {
+    assembly.current = new Assembly();
+    setValue("");
+    setPending(undefined);
+  };
   return (
     <Card>
-      <h2>Transfer by QR</h2>
-      <p>
-        On the receiving device, take a photo of each code in the set. Confirm the scout and robot before importing. The original device can
-        still sync later.
-      </p>
-      {outbox.pending.map((d) => (
-        <details key={d._id}>
-          <summary>
-            {d.type} · {d._id}
-          </summary>
-          <QR doc={d} />
-        </details>
-      ))}
-      <label>
-        Scan code
-        <input
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            e.target.value = "";
-            setPending(undefined);
-            run(async () => {
-              const { default: scan } = await import("jsqr");
-              const bitmap = await createImageBitmap(file);
-              const canvas = document.createElement("canvas");
-              const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
-              canvas.width = bitmap.width * scale;
-              canvas.height = bitmap.height * scale;
-              const ctx = canvas.getContext("2d")!;
-              ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-              bitmap.close();
-              const hit = scan(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
-              if (!hit) throw Error("No QR detected. Try again closer to the screen.");
-              const result = assembly.current.add(hit.data);
-              setValue(result.progress ?? "Complete");
-              if (result.value) setPending(decodeReport(result.value, feed.event ?? "", team));
-            }, "Code read.");
-          }}
-        />
-      </label>
-      {value}
-      {pending && (
-        <button
-          onClick={() =>
-            run(async () => {
-              await outbox.submit(pending);
-              setPending(undefined);
-              setValue("");
-            }, "Report accepted. Check the upload queue for sync status.")
-          }
-        >
-          Import {pending.scouterName} ·{" "}
-          {pending.type === "pit" ? "Pit " + pending.team : "M" + pending.matchNumber + " · " + pending.robotNumber}
-        </button>
+      <h2>Transfer reports</h2>
+      {outbox.pending.length > 0 && (
+        <>
+          <div className="work-row">
+            <strong>{outbox.pending.length} waiting to upload</strong>
+            <button disabled={outbox.sending} onClick={outbox.retry}>
+              {outbox.sending ? "Uploading…" : "Retry now"}
+            </button>
+          </div>
+          {outbox.error && <p role="alert">{outbox.error}</p>}
+          <p>Open a report to show its QR codes or download a file. Files are quicker for reports with photos.</p>
+          {outbox.pending.map((doc) => (
+            <QueuedReport key={doc._id} doc={doc} />
+          ))}
+        </>
       )}
+      <h3>Receive a report</h3>
+      <p>
+        Choose a report file or photograph each QR code. Check the scout and robot before importing. The original device can still sync
+        later.
+      </p>
+      <fieldset className="work-grid" disabled={busy || !!pending}>
+        <label>
+          Choose report file
+          <input
+            type="file"
+            accept=".json,application/json"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              e.target.value = "";
+              reset();
+              transfer(async () => {
+                if (file.size > 1024 * 1024) throw Error("Choose a single report file under 1 MB.");
+                setPending(decodeReport(await file.text(), feed.event ?? "", team));
+              }, "File ready for review.");
+            }}
+          />
+        </label>
+        <label>
+          Scan code
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              e.target.value = "";
+              setPending(undefined);
+              transfer(async () => {
+                const { default: scan } = await import("jsqr");
+                const bitmap = await createImageBitmap(file);
+                const canvas = document.createElement("canvas");
+                const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+                canvas.width = bitmap.width * scale;
+                canvas.height = bitmap.height * scale;
+                const ctx = canvas.getContext("2d")!;
+                ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                bitmap.close();
+                const hit = scan(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+                if (!hit) throw Error("No QR detected. Try again closer to the screen.");
+                const result = assembly.current.add(hit.data);
+                setValue(result.progress ?? "");
+                if (result.value) setPending(decodeReport(result.value, feed.event ?? "", team));
+              }, "Code read.");
+            }}
+          />
+        </label>
+      </fieldset>
+      <div className="work-row">
+        {value && <span role="status">{value} codes read</span>}
+        {pending && (
+          <button
+            disabled={busy}
+            onClick={() =>
+              transfer(async () => {
+                await outbox.submit(pending);
+                reset();
+              }, "Report accepted. Check the upload queue for sync status.")
+            }
+          >
+            Import {pending.scouterName} ·{" "}
+            {pending.type === "pit" ? "Pit " + pending.team : "M" + pending.matchNumber + " · " + pending.robotNumber}
+          </button>
+        )}
+        {(value || pending) && (
+          <button disabled={busy} onClick={reset}>
+            {pending ? "Cancel" : "Reset scanner"}
+          </button>
+        )}
+      </div>
     </Card>
   );
 }
@@ -135,7 +207,8 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                     throw Error("Enter a match and ratings from 1 to 5.");
                 } else {
                   next.weightLb = next.weightLb ? Number(next.weightLb) : null;
-                  if (next.weightLb !== null && !(Number(next.weightLb) > 0 && Number(next.weightLb) < 1000)) throw Error("Invalid weight.");
+                  if (next.weightLb !== null && !(Number(next.weightLb) > 0 && Number(next.weightLb) < 1000))
+                    throw Error("Invalid weight.");
                   next.autoStarts = String(next.autoStarts)
                     .split(",")
                     .map((x) => x.trim())
@@ -146,7 +219,10 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                   ...next,
                   answers,
                   _rev: report.rev,
-                  history: [...(report.history ?? []), { by, at: Date.now(), before: JSON.stringify({ ...values, answers: report.answers }) }],
+                  history: [
+                    ...(report.history ?? []),
+                    { by, at: Date.now(), before: JSON.stringify({ ...values, answers: report.answers }) },
+                  ],
                 });
               });
             }}
@@ -187,15 +263,27 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
 }
 export function ReportTools(props: Props) {
   const [query, setQuery] = useState("");
+  const term = query.trim().toLowerCase();
   const reports = [...props.feed.reports, ...props.feed.pits]
-    .filter((r) => ("matchNumber" in r ? r.matchNumber + " " + r.robotNumber : r.team).includes(query))
+    .filter((r) =>
+      [r.scouterName, "matchNumber" in r ? "M" + r.matchNumber + " " + r.robotNumber : "Pit " + r.team].some((field) =>
+        field.toLowerCase().includes(term),
+      ),
+    )
     .sort((a, b) => b.timestamp - a.timestamp);
   return (
     <>
       {props.transferable && <Transfer {...props} />}
       <Card>
         <h2>Report history</h2>
-        <input placeholder="Match or team" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input
+          type="search"
+          aria-label="Search report history"
+          placeholder="Match, team or scout"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {!reports.length && <p role="status">{term ? "No matching reports." : "No synced reports for this event yet."}</p>}
         {reports.map((r) => (
           <Editor key={r.id + r.rev} report={r} {...props} />
         ))}

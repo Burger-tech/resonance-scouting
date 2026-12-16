@@ -97,7 +97,12 @@ the report's QR code. On a second device in the same event, choose **Events →
 Reports → Scan code**, photograph each code in the set and confirm the scout
 and robot before importing. The receiving browser can queue the report while
 offline. The original ID prevents a later sync from counting it twice.
-Photos can require many codes, so prefer USB or normal sync for those reports.
+
+For a browser-to-browser transfer, expand a queued report and select
+**Download report file**. Move that file to the receiving device and open
+**Events → Reports → Choose report file** to review and import it. This saves
+scanning multiple codes for photos. The file includes the scout’s name, notes
+and any robot photo, so share it only with your team.
 
 ## Plan a match
 
