@@ -121,6 +121,8 @@ def match_doc(file_name: str, data: object, now: int) -> Optional[dict]:
     return {
         "_id": doc_id,
         "type": "match",
+        **({"event": data["event"]} if isinstance(data.get("event"), str) else {}),
+        **({"answers": data["answers"]} if isinstance(data.get("answers"), dict) else {}),
         "source": "android",
         "matchNumber": match,
         "scouterName": _text(data, "scouterName", "Unknown"),

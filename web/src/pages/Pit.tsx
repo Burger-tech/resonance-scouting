@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import {Questions,useDraft,Photo} from "../components/Questions";
+import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { AiFacts, PitFacts } from "../components/ai";
 import { Icon } from "../components/icons";
 import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, PrimaryButton, SecondaryButton, Skeleton, StatusPill, TextAction } from "../components/ui";
@@ -50,8 +51,8 @@ export function Pit(props: Props) {
   const pits = useMemo(() => latestPits([...feed.pits, ...pending.map((d) => ({ ...d, id: d._id }))]), [feed.pits, pending]);
   const waiting = useMemo(() => new Set(pending.map((d) => d.team)), [pending]);
   const list = useMemo(
-    () => pitChecklist({ gpus: feed.gpus, ai: feed.ai, reports: feed.reports, pits: feed.pits }),
-    [feed.gpus, feed.ai, feed.reports, feed.pits],
+    () => pitChecklist(feed),
+    [feed.gpus, feed.ai, feed.reports, feed.pits, feed.plan],
   );
 
   if (props.team !== undefined) return <PitReportForm {...props} pits={pits} checklist={list.teams} />;
@@ -125,7 +126,7 @@ function PitList({
       {list.teams.length === 0 && !offerNew ? (
         <EmptyStateCard
           title="No team list yet"
-          body="The list fills in from Parallax's event data once a GPU machine is running, or from match reports as they arrive. You can still scout any team by number."
+          body="Import a roster in Events, connect Parallax or start scouting matches. You can still scout any team by number."
         >
           <PrimaryButton href={href({ name: "pit", team: "new" })}>New pit report</PrimaryButton>
         </EmptyStateCard>
@@ -177,7 +178,7 @@ function PitList({
         </Card>
       )}
       <div className="t-body-sm c-muted">
-        {list.fromRoster ? `Team list from Parallax's event data${list.event ? ` (${list.event})` : ""}.` : "Team list from match reports and AI results so far."}
+        {list.fromRoster ? `Team list from ${feed.plan?.roster.length?"the imported event roster":"Parallax"}${list.event ? ` (${list.event})` : ""}.` : "Team list from match reports and AI results so far."}
       </div>
     </div>
   );
@@ -198,18 +199,13 @@ function PitReportForm({
   checklist,
 }: Props & { pits: Map<string, PitReport>; checklist: string[] }) {
   const startTeam = routeTeam && routeTeam !== "new" ? routeTeam : "";
-  const [form, setForm] = useState<PitForm>(() => blankPitForm(startTeam, loadName() || accountName || ""));
+  const [form,setForm,draftError]=useDraft<PitForm>(feed,"pit-"+startTeam,() => blankPitForm(startTeam, loadName() || accountName || ""));
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<{ kind: "saved" | "queued"; team: string } | null>(null);
   const teamInput = useRef<HTMLInputElement>(null);
 
-  // Following a link to another team while the form is open.
-  useEffect(() => {
-    setForm((f) => (f.team === startTeam ? f : blankPitForm(startTeam, f.scouterName)));
-    setShowErrors(false);
-  }, [startTeam]);
-
+  const [saveError,setError]=useState("");
   const errors: PitErrors = showErrors ? validatePit(form) : {};
   const set = <K extends keyof PitForm>(key: K, value: PitForm[K]) => setForm((f) => ({ ...f, [key]: value }));
   const team = form.team.trim();
@@ -230,13 +226,17 @@ function PitReportForm({
     setSaving(true);
     try {
       const doc = buildPitDoc(form, scoutingTeam, Date.now());
-      storeName(doc.scouterName);
+      if(feed.event)doc.event=feed.event;
+      doc.answers=form.answers;doc.photo=form.photo;
+      setError("");
+      if(feed.scope!=="practice")storeName(doc.scouterName);
       const kind = await outbox.submit(doc);
       setSaved({ kind, team: doc.team });
+      navigator.vibrate?.(45);
       setShowErrors(false);
-      setForm((f) => blankPitForm("", f.scouterName));
+      setForm((f) => blankPitForm(startTeam, f.scouterName));
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } finally {
+    } catch(error){setError(String(error))} finally {
       setSaving(false);
     }
   };
@@ -381,6 +381,9 @@ function PitReportForm({
             />
           </label>
 
+          {(saveError||draftError)&&<p role="alert">{saveError||draftError}</p>}
+          <Photo value={form.photo} change={v=>set("photo",v)}/>
+          <Questions feed={feed} form="pit" answers={form.answers} change={a=>set("answers",a)}/>
           <div className="scout-foot">
             <div className="field scout-name">
               <label>

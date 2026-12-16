@@ -69,6 +69,8 @@ import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.DRIVETRAINS
 import org.chatfieldrobotics.scouting.data.ENDGAMES
 import org.chatfieldrobotics.scouting.data.PitForm
+import org.chatfieldrobotics.scouting.data.answers
+import org.json.JSONObject
 import org.chatfieldrobotics.scouting.data.PitReport
 import org.chatfieldrobotics.scouting.data.PitStore
 import org.chatfieldrobotics.scouting.data.SyncEngine
@@ -96,6 +98,7 @@ private enum class PitFilter(val label: String) { TODO("To visit"), DONE("Visite
 internal data class PitData(
     val checklist: List<String> = emptyList(),
     val fromRoster: Boolean = false,
+    val imported: Boolean = false,
     val pits: Map<String, PitReport> = emptyMap(),
     val ai: Map<String, AiStats> = emptyMap(),
 )
@@ -114,7 +117,7 @@ internal suspend fun loadPitData(context: android.content.Context): PitData {
         ai = ai.keys,
         pits = pits.keys,
     )
-    return PitData(checklist, roster.isNotEmpty(), pits, ai)
+    return PitData(checklist, roster.isNotEmpty(), SyncEngine.plan.value.roster.isNotEmpty(), pits, ai)
 }
 
 /** Pit scouting: the event's teams as a checklist, and a report form for each. */
@@ -123,7 +126,8 @@ fun PitScouting(navController: NavController) {
     val context = LocalContext.current
     var data by remember { mutableStateOf(PitData()) }
     var loaded by remember { mutableStateOf(false) }
-    var team by rememberSaveable { mutableStateOf<String?>(null) }
+    val plan by SyncEngine.plan.collectAsState()
+    var team by rememberSaveable(plan.event) { mutableStateOf<String?>(null) }
     var savedTeam by rememberSaveable { mutableStateOf<String?>(null) }
     val revision by SyncEngine.revision.collectAsState()
 
@@ -253,7 +257,11 @@ private fun PitChecklist(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                if (data.fromRoster) "Team list from Parallax's event data." else "Team list from the match schedule and reports so far.",
+                when {
+                    data.imported -> "Team list from the imported event roster."
+                    data.fromRoster -> "Team list from Parallax's event data."
+                    else -> "Team list from the match schedule and reports so far."
+                },
                 color = ResonanceMuted,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -342,6 +350,9 @@ private fun PitReportForm(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
+    val plan by SyncEngine.plan.collectAsState()
+    var answers by rememberSaveable(initialTeam) { mutableStateOf<Map<String,String>>(hashMapOf()) }
+    var photo by rememberSaveable(initialTeam) { mutableStateOf("") }
     val robotFields = remember { BringIntoViewRequester() }
     val scoutField = remember { BringIntoViewRequester() }
 
@@ -366,6 +377,33 @@ private fun PitReportForm(
         teamLabel = prefs[TEAM_NUMBER].orEmpty()
     }
 
+    val draft = remember(plan.event, initialTeam) { Draft(context, "pit-" + plan.event + "-" + initialTeam) }
+    var loadedDraft by remember { mutableStateOf(false) }
+    LaunchedEffect(draft) {
+        draft.read()?.let { d ->
+            teamNumber = d.optString("team", initialTeam)
+            drivetrain = d.optString("drive")
+            weight = d.optString("weight")
+            starts = d.optString("starts")
+            routines = d.optString("routines")
+            scoring = d.optString("scoring")
+            endgame = d.optString("endgame")
+            notes = d.optString("notes")
+            photo = d.optString("photo")
+            answers = HashMap(d.answers())
+            scoutName = d.optString("scout", scoutName)
+        }
+        loadedDraft = true
+    }
+    LaunchedEffect(loadedDraft, teamNumber, drivetrain, weight, starts, routines, scoring, endgame, notes, answers, photo, scoutName) {
+        if (!loadedDraft || saving) return@LaunchedEffect
+        val started = answers.isNotEmpty() || listOf(drivetrain, weight, starts, routines, scoring, endgame, notes, photo).any { it.isNotBlank() }
+        draft.write(if (started) JSONObject().put("team",teamNumber).put("drive",drivetrain)
+            .put("weight",weight).put("starts",starts).put("routines",routines).put("scoring",scoring)
+            .put("endgame",endgame).put("notes",notes).put("answers",JSONObject(answers))
+            .put("photo",photo).put("scout",scoutName) else null)
+    }
+
     val form = PitForm(
         team = teamNumber,
         drivetrain = drivetrain,
@@ -382,6 +420,8 @@ private fun PitReportForm(
     val ai = data.ai[team]
 
     fun fill(from: PitForm) {
+        answers = HashMap(previous?.answers.orEmpty())
+        photo = previous?.photo.orEmpty()
         drivetrain = from.drivetrain
         weight = from.weightLb
         starts = from.autoStarts.joinToString(",")
@@ -410,9 +450,10 @@ private fun PitReportForm(
                     context.dataStore.edit { it[SCOUTER_NAME] = scoutName.trim() }
                     AppState.scouterName = scoutName.trim()
                 }
-                val report = form.toReport(scoutName, teamLabel, System.currentTimeMillis())
+                val report = form.toReport(scoutName, teamLabel, System.currentTimeMillis()).copy(event = plan.event, answers = answers, photo = photo)
                 val ok = withContext(Dispatchers.IO) { PitStore.save(context, report) }
                 if (ok) {
+                    draft.write(null)
                     ScoutingRepository.onPitSaved(report)
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     onSaved(report)
@@ -491,6 +532,8 @@ private fun PitReportForm(
                                     singleLine = false,
                                     minLines = 2,
                                 )
+                                PhotoPicker(photo) { photo = it }
+                                ExtraFields(plan, "pit", answers) { answers = HashMap(it) }
                                 ChoiceGroup("Endgame", ENDGAMES, setOf(endgame)) { endgame = it }
                                 Spacer(Modifier.height(16.dp))
                                 BrandTextField(

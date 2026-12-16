@@ -66,6 +66,7 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
 import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.PitReport
+import org.chatfieldrobotics.scouting.data.answers
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.TeamData
@@ -108,6 +109,8 @@ fun loadAllMatchesLocally(context: Context): List<MatchData> {
                         special = jsonObject.optString("special", "None"),
                         text = jsonObject.optString("text", ""),
                         timestamp = timestamp,
+                        event = jsonObject.optString("event"),
+                        answers = jsonObject.answers(),
                         id = jsonObject.optString("id").ifEmpty {
                             Reports.legacyId(matchNumber, robotNumber, timestamp, file.name)
                         },
@@ -125,9 +128,10 @@ fun loadAllMatchesLocally(context: Context): List<MatchData> {
 
 fun processRobotStats(matches: List<MatchData>): List<RobotStats> {
     return matches.groupBy { it.robotNumber }.map { (robotNum, robotMatches) ->
-        val avgAuto = robotMatches.mapNotNull { it.autoPerformance.toFloatOrNull() }
+        val games = robotMatches.groupBy { it.event to it.matchNumber }.values
+        val avgAuto = games.mapNotNull { game -> game.mapNotNull { it.autoPerformance.toFloatOrNull() }.average().takeIf { it.isFinite() } }
             .average().toFloat().takeIf { !it.isNaN() } ?: 0f
-        val avgTeleop = robotMatches.mapNotNull { it.pointScoring.toFloatOrNull() }
+        val avgTeleop = games.mapNotNull { game -> game.mapNotNull { it.pointScoring.toFloatOrNull() }.average().takeIf { it.isFinite() } }
             .average().toFloat().takeIf { !it.isNaN() } ?: 0f
         val totalPerformance = (avgAuto * 0.75f + avgTeleop) / 2f
         RobotStats(
@@ -801,8 +805,9 @@ private fun CompactHistoryRow(match: MatchData) {
             Text("Auto ${match.autoPerformance}", color = SeriesAuto, style = MaterialTheme.typography.labelMedium)
             Text("Teleop ${match.pointScoring}", color = SeriesTeleop, style = MaterialTheme.typography.labelMedium)
         }
+        match.answers.forEach { (label, value) -> KeyValue(label, value) }
         if (match.special != specialOptions.first()) {
-            Text(match.special, color = ResonanceWarning, style = MaterialTheme.typography.bodySmall)
+            Text(match.special, color = if (match.special == "Played Heavy Defense") ResonanceMuted else ResonanceWarning, style = MaterialTheme.typography.bodySmall)
         }
         if (match.text.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
@@ -840,7 +845,7 @@ private fun MatchHistoryRow(match: MatchData) {
         )
         Text(
             text = if (match.special == specialOptions.first()) "Normal" else shortStatus(match.special),
-            color = if (match.special == specialOptions.first()) ResonanceMuted else ResonanceWarning,
+            color = if (match.special in listOf(specialOptions.first(), "Played Heavy Defense")) ResonanceMuted else ResonanceWarning,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.weight(1.1f),
         )

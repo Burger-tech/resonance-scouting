@@ -9,6 +9,8 @@ import { useEffect, useState } from "react";
  */
 export type Route =
   | { name: "overview" }
+  | { name: "events" }
+  | { name: "strategy" }
   | { name: "teams"; team?: string }
   | { name: "matches"; match?: string }
   | { name: "scout"; match?: string; team?: string }
@@ -55,6 +57,8 @@ export function parseHash(hash: string): Route {
       return { name: "setup", step: param || undefined };
     case "invite":
       return { name: "invite", token: param || undefined };
+    case "events":
+    case "strategy":
     case "gpu":
     case "settings":
     case "login":

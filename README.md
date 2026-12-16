@@ -27,6 +27,9 @@ network.
 **Using it?** Start with the docs at https://scout.chatfieldrobotics.org/docs/
 (the Markdown is in [`docs/`](docs)).
 
+**Preparing for competition?** See [Running an event](docs/events.md) for
+event imports, assignments, offline strategy, match briefings and alliance picks.
+
 **New team?** Sign up at https://scout.chatfieldrobotics.org and register your
 team number. A setup guide walks you through choosing how you scout, putting
 the app on your tablets (https://scout.chatfieldrobotics.org/app), inviting
@@ -84,8 +87,7 @@ off, and the app syncs both ways over the cable. See
 Scouting never waits on the network: reports save on the tablet first, then
 upload in the background (on save, every minute, and when the app opens). The
 team's other reports, AI results and pit reports are pulled down for the stats
-screens and kept in memory only, so a tablet stores nothing but what its own
-scout gathered.
+screens and kept in memory only, so the only reports stored on a tablet are its own. Its active event plan and drafts also survive offline restarts.
 
 **Releases:** push a tag like `v1.2.0`. `android-release.yml` builds a signed
 APK and attaches it to a GitHub Release here; the in-app updater

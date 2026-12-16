@@ -1,0 +1,412 @@
+import { useMemo, useState } from "react";
+import { Card, PageHeading } from "../components/ui";
+import { AutoMap } from "../components/ai";
+import { download, type Write, type PickEntry } from "../lib/events";
+import { autoRisks, candidates, confidence, prediction, starts, type Candidate } from "../lib/strategy";
+import { isFlagged } from "../lib/stats";
+import type { ReportFeed } from "../lib/useReports";
+
+function Detail({ c }: { c: Candidate }) {
+  const stats = c.stats;
+  return (
+    <article className="robot-summary">
+      <h3>
+        <a href={"#/teams/" + c.team}>{c.team}</a> <small>{c.games.length} matches</small>
+      </h3>
+      {c.pit?.photo && <img src={c.pit.photo} alt={"Robot " + c.team} />}
+      <p>
+        Auto {stats?.avgAuto.toFixed(1) ?? "—"} · Teleop {stats?.avgTeleop.toFixed(1) ?? "—"}
+      </p>
+      {stats && (
+        <p>
+          Recent ratings{" "}
+          {c.games
+            .slice(-5)
+            .map((g) => ((Number(g.autoPerformance) * 0.75 + Number(g.pointScoring)) / 1.75).toFixed(1))
+            .join(" → ")}
+        </p>
+      )}
+      {c.ai && (
+        <p>
+          {c.cycles ?? "—"} cycles · {c.ai.summary.cycleS ?? "—"} s per trip
+        </p>
+      )}
+      <p>{c.pit ? [c.pit.drivetrain, c.pit.endgame, c.pit.scoring].filter(Boolean).join(" · ") : "No pit visit"}</p>
+      <p>
+        {c.defense ? "Heavy defense · " : ""}
+        {c.issues} matches with issues
+      </p>
+      {c.notes
+        .filter(isFlagged)
+        .slice(0, 2)
+        .map((r) => (
+          <p key={r.id} className="c-warning">
+            M{r.matchNumber} · {r.special}
+          </p>
+        ))}
+      {c.notes.find((r) => r.text)?.text && <p>{c.notes.find((r) => r.text)?.text}</p>}
+      {c.pick?.note && <p className="c-success">{c.pick.note}</p>}
+    </article>
+  );
+}
+function Alliance({ feed, group, title }: { feed: ReportFeed; group: Candidate[]; title: string }) {
+  const risks = useMemo(
+    () =>
+      autoRisks(
+        group.map((c) => c.team),
+        feed.aiMatches,
+      ),
+    [group, feed.aiMatches],
+  );
+  const positions = starts(group.map((c) => c.pit));
+  return (
+    <Card>
+      <h2 className="t-title">{title}</h2>
+      <p className="forecast">{prediction(group)}</p>
+      <div className="work-grid">
+        {group.map((c, i) => (
+          <div key={c.team}>
+            <Detail c={c} />
+            <strong>Start · {positions[i] || "Confirm with drivers"}</strong>
+            {feed.aiMatches.some((m) => m.robots.some((r) => r.team === c.team)) && <AutoMap team={c.team} paths={feed.aiMatches} compact />}
+          </div>
+        ))}
+      </div>
+      <h3>Autonomous compatibility</h3>
+      {risks.length ? (
+        risks.map((r) => (
+          <p key={r} className="c-warning">
+            {r}
+          </p>
+        ))
+      ) : (
+        <p>No close approaches in compared paths.</p>
+      )}
+    </Card>
+  );
+}
+function Briefing({ feed, all, team }: { feed: ReportFeed; all: Candidate[]; team: string }) {
+  const [match, set] = useState("");
+  const games = feed.plan?.schedule ?? [];
+  const played = new Set([
+    ...feed.reports.map((r) => r.matchNumber),
+    ...feed.aiMatches.map((m) => m.match),
+    ...feed.ai.flatMap((a) => a.matches.map((m) => m.match)),
+  ]);
+  const pending = games.slice(games.map((m) => played.has(m.match)).lastIndexOf(true) + 1);
+  const current = games.find((m) => m.match === match) ?? pending.find((m) => m.teams.includes(team)) ?? pending[0] ?? games.at(-1);
+  if (!current)
+    return (
+      <Card>
+        <a href="#/events">Import a schedule in Events</a> for upcoming alliance briefings.
+      </Card>
+    );
+  return (
+    <>
+      <label>
+        Match{" "}
+        <select value={current.match} onChange={(e) => set(e.target.value)}>
+          {games.map((m) => (
+            <option key={m.match} value={m.match}>
+              M{m.match} {m.teams.includes(team) ? "· Your match" : ""} {m.time ? new Date(m.time * 1000).toLocaleTimeString() : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p>
+        Forecast uses your weighted ratings or AI cycles if all three robots have tracking. Confidence follows the least observed robot.
+        Suggested starts come from pit visits. Confirm routines with your partners.
+      </p>
+      {["Red", "Blue"].map((title, i) => {
+        const lineup = current.teams.slice(i * 3, i * 3 + 3);
+        return (
+          <Alliance
+            key={title}
+            title={title + (lineup.includes(team) ? " · Your alliance" : "")}
+            feed={feed}
+            group={lineup.map((t) => all.find((c) => c.team === t)!)}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Write; team: string }) {
+  const [tab, change] = useState("Pick list");
+  const [auto, setAuto] = useState(75),
+    [tele, setTele] = useState(100),
+    [recent, setRecent] = useState(0);
+  const [filters, setFilters] = useState<string[]>([]);
+  const [compare, setCompare] = useState<string[]>([]);
+  const [error, setError] = useState("");
+  const [drag, setDrag] = useState("");
+  const all = useMemo(() => candidates(feed, recent, auto, tele), [feed, recent, auto, tele]);
+  const order = feed.plan?.order ?? [];
+  const ranked = [...all].sort(
+    (a, b) => (order.includes(a.team) ? order.indexOf(a.team) : Infinity) - (order.includes(b.team) ? order.indexOf(b.team) : Infinity),
+  );
+  const tests: Record<string, (c: Candidate) => boolean> = {
+    Available: (c) => !c.pick?.selected,
+    Favorites: (c) => !!c.pick?.favorite,
+    First: (c) => c.pick?.preference === "First",
+    Second: (c) => c.pick?.preference === "Second",
+    Reliable: (c) => c.games.length >= 3 && !c.issues,
+    "Auto 4+": (c) => (c.stats?.avgAuto ?? 0) >= 4,
+    Defense: (c) => c.defense,
+    "Teleop 4+": (c) => (c.stats?.avgTeleop ?? 0) >= 4,
+  };
+  const visible = ranked.filter((c) => filters.every((f) => tests[f]!(c)));
+  const save = async (id: string, patch: Record<string, unknown>) => {
+    setError("");
+    try {
+      await write?.(id, patch);
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  const patch = (team: string, p: Partial<PickEntry>) =>
+    save("pick-" + (feed.event || "unassigned") + "-" + team, { type: "pick", team, event: feed.event ?? "", ...p });
+  function move(from: string, to: string) {
+    const next = ranked.map((c) => c.team);
+    const i = next.indexOf(from),
+      j = next.indexOf(to);
+    if (i < 0 || j < 0 || i === j) return;
+    next.splice(i, 1);
+    next.splice(j, 0, from);
+    void save("event-" + feed.event, { order: next });
+  }
+  const sortable = !!write && !!feed.plan;
+  return (
+    <div className="page work">
+      <PageHeading title="Strategy" subtitle={feed.plan?.title || feed.event || "Unassigned reports"} />
+      <div className="work-row">
+        {["Pick list", "Compare", "Match briefing"].map((t) => (
+          <button key={t} aria-pressed={t === tab} onClick={() => change(t)}>
+            {t}
+            {t === "Compare" ? " · " + compare.length : ""}
+          </button>
+        ))}
+      </div>
+      <Card>
+        <div className="work-row">
+          <label>
+            Match window
+            <select value={recent} onChange={(e) => setRecent(+e.target.value)}>
+              <option value="0">Full event</option>
+              <option value="3">Last three</option>
+              <option value="5">Last five</option>
+            </select>
+          </label>
+          <label>
+            Auto weight · {auto}
+            <input type="range" value={auto} onChange={(e) => setAuto(+e.target.value)} />
+          </label>
+          <label>
+            Teleop weight · {tele}
+            <input type="range" value={tele} onChange={(e) => setTele(+e.target.value)} />
+          </label>
+          <button
+            onClick={() => {
+              setAuto(75);
+              setTele(100);
+              setRecent(0);
+            }}
+          >
+            Reset weights
+          </button>
+        </div>
+        <small>
+          {auto + tele
+            ? "Scores use a weighted average out of five. Confidence is low for 1–2 matches, medium for 3–4 and high from 5."
+            : "Increase a weight to see ratings."}
+        </small>
+      </Card>
+      {error && <p role="alert">{error}</p>}
+      {tab === "Match briefing" ? (
+        <Briefing feed={feed} all={all} team={team} />
+      ) : tab === "Compare" ? (
+        <>
+          <div className="work-row">
+            {all.map((c) => (
+              <button
+                key={c.team}
+                aria-pressed={compare.includes(c.team)}
+                onClick={() => setCompare(compare.includes(c.team) ? compare.filter((t) => t !== c.team) : [...compare, c.team])}
+              >
+                {c.team}
+              </button>
+            ))}
+          </div>
+          {!compare.length && <p>Choose teams to compare their current form, pit capabilities and reliability.</p>}
+          <div className="work-grid">
+            {all
+              .filter((c) => compare.includes(c.team))
+              .map((c) => (
+                <Card key={c.team}>
+                  <Detail c={c} />
+                </Card>
+              ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="work-row">
+            {Object.keys(tests).map((f) => (
+              <button
+                key={f}
+                aria-pressed={filters.includes(f)}
+                onClick={() => setFilters(filters.includes(f) ? filters.filter((x) => x !== f) : [...filters, f])}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+          <div className="work-row">
+            <button
+              onClick={() =>
+                download("picks-" + (feed.event || "legacy"), [
+                  ["Rank", "Team", "Score", "Matches", "Auto", "Teleop", "Cycles", "Issues", "Defense", "Favorite", "Pick", "Selected", "Notes"],
+                  ...visible.map((c) => [
+                    ranked.indexOf(c) + 1,
+                    c.team,
+                    c.score,
+                    c.games.length,
+                    c.stats?.avgAuto,
+                    c.stats?.avgTeleop,
+                    c.cycles,
+                    c.issues,
+                    c.defense,
+                    !!c.pick?.favorite,
+                    c.pick?.preference,
+                    !!c.pick?.selected,
+                    c.pick?.note,
+                  ]),
+                ])
+              }
+            >
+              Export visible CSV
+            </button>
+            {sortable && order.length > 0 && <button onClick={() => save("event-" + feed.event, { order: [] })}>Return to score order</button>}
+            <small>
+              {order.length ? "Manual order" : "Score order · AI cycles break ties"}
+              {sortable ? " · Drag or use arrows to reorder" : !feed.plan ? " · Set up an event for manual ordering" : " · Read only"}
+            </small>
+          </div>
+          <Card flush>
+            <div className="table-wrap">
+              <table className="data">
+                <thead>
+                  <tr>
+                    {["Rank", "Team", "Score / 5", "Confidence", "Issues", "Favorite", "Pick", "Drafted", "Shared notes"].map((t) => (
+                      <th key={t}>{t}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {visible.map((c, i) => (
+                    <tr
+                      key={c.team}
+                      className={c.pick?.selected ? "drafted" : ""}
+                      draggable={sortable}
+                      onDragStart={() => setDrag(c.team)}
+                      onDragEnd={() => setDrag("")}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        move(drag, c.team);
+                      }}
+                    >
+                      <td>
+                        {ranked.indexOf(c) + 1}{" "}
+                        {sortable && (
+                          <>
+                            {[-1, 1].map((d) => (
+                              <button
+                                key={d}
+                                aria-label={(d < 0 ? "Move up " : "Move down ") + c.team}
+                                disabled={!visible[i + d]}
+                                onClick={() => move(c.team, visible[i + d]!.team)}
+                              >
+                                {d < 0 ? "↑" : "↓"}
+                              </button>
+                            ))}
+                          </>
+                        )}
+                      </td>
+                      <td>
+                        <a className="team-num" href={"#/teams/" + c.team}>
+                          {c.team}
+                        </a>
+                      </td>
+                      <td>
+                        {c.score?.toFixed(2) ?? "—"}
+                        {c.ai && <small> · {c.cycles ?? "—"} cycles</small>}
+                      </td>
+                      <td>
+                        {confidence(c.games.length || c.trackedCount)} · {c.games.length || c.trackedCount}
+                        {!c.games.length && c.trackedCount > 0 ? " AI" : ""}
+                      </td>
+                      <td>
+                        {c.issues}
+                        {c.defense ? " · DEF" : ""}
+                      </td>
+                      <td>
+                        <button
+                          aria-label={"Favorite " + c.team}
+                          disabled={!write}
+                          aria-pressed={!!c.pick?.favorite}
+                          onClick={() => patch(c.team, { favorite: !c.pick?.favorite })}
+                        >
+                          {c.pick?.favorite ? "★" : "☆"}
+                        </button>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={"Pick " + c.team}
+                          disabled={!write}
+                          value={c.pick?.preference ?? "Any"}
+                          onChange={(e) => patch(c.team, { preference: e.target.value as PickEntry["preference"] })}
+                        >
+                          {["Any", "First", "Second"].map((v) => (
+                            <option key={v}>{v}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <input
+                          aria-label={"Drafted " + c.team}
+                          type="checkbox"
+                          disabled={!write}
+                          checked={!!c.pick?.selected}
+                          onChange={(e) => patch(c.team, { selected: e.target.checked })}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          aria-label={"Notes " + c.team}
+                          key={c.pick?.note}
+                          readOnly={!write}
+                          placeholder="Add note"
+                          defaultValue={c.pick?.note}
+                          onBlur={(e) => {
+                            if (e.target.value !== (c.pick?.note ?? "")) void patch(c.team, { note: e.target.value });
+                          }}
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {!visible.length && (
+              <p className="card-body">
+                {all.length ? "No teams match those filters." : "Import an event or scout a robot to start your list."}
+              </p>
+            )}
+          </Card>
+        </>
+      )}
+    </div>
+  );
+}

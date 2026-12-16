@@ -1,3 +1,4 @@
+import { eventKey, metadata, type Extra, type Plan } from "./events";
 import { canonicalNumber } from "./couch";
 import type {
   AiHeatmap,
@@ -47,6 +48,7 @@ export function toPitReport(doc: Record<string, unknown> | undefined): PitReport
   const team = canonicalNumber(text(doc.team).trim());
   if (!team) return null;
   return {
+    ...metadata(doc),
     id: docId(doc),
     team,
     scouterName: text(doc.scouterName, "Unknown").trim() || "Unknown",
@@ -367,6 +369,9 @@ const isMode = (v: unknown): v is MatchScoutingMode => v === "people" || v === "
 export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSettings | null {
   if (!doc || docId(doc) !== SETTINGS_ID) return null;
   return {
+    ...(eventKey.safeParse(doc.activeEvent).success ? {activeEvent:String(doc.activeEvent)} : {}),
+    ...(typeof doc.brand==="string"?{brand:doc.brand.slice(0,32)}:{}),
+    ...(typeof doc.color==="string"&&/^#[0-9a-f]{6}$/i.test(doc.color)?{color:doc.color}:{}),
     matchScouting: isMode(doc.matchScouting) ? doc.matchScouting : "both",
     updatedAt: num(doc.updatedAt) ?? 0,
     updatedBy: text(doc.updatedBy),
@@ -407,6 +412,8 @@ export function matchName(key: string | null | undefined): string {
 // Pit reports -------------------------------------------------------------------
 
 export interface PitForm {
+  answers?:Record<string,string>;
+  photo?:string;
   team: string;
   drivetrain: string;
   weightLb: string;
@@ -418,10 +425,10 @@ export interface PitForm {
   scouterName: string;
 }
 
-export interface PitDoc {
+export interface PitDoc extends Extra {
   _id: string;
   type: "pit";
-  source: "web";
+  source: "web" | "android";
   team: string;
   scouterName: string;
   scoutingTeam: string;
@@ -529,11 +536,12 @@ export const byTeamNumber = (a: string, b: string) => Number(a) - Number(b) || a
  * Teams to visit in the pits: the event roster when Parallax has one,
  * otherwise every team seen so far in match reports, AI results or pit reports.
  */
-export function pitChecklist(o: { gpus: GpuStatus[]; ai: AiStats[]; reports: { robotNumber: string }[]; pits: { team: string }[] }): {
+export function pitChecklist(o: { plan?:Plan; gpus: GpuStatus[]; ai: AiStats[]; reports: { robotNumber: string }[]; pits: { team: string }[] }): {
   teams: string[];
   event: string | null;
   fromRoster: boolean;
 } {
+  if(o.plan?.roster.length)return {teams:o.plan.roster,event:o.plan.event,fromRoster:true};
   const roster = eventRoster(o.gpus);
   if (roster.teams.length) return { teams: roster.teams, event: roster.event, fromRoster: true };
   const seen = new Set<string>();
@@ -546,6 +554,7 @@ export function pitChecklist(o: { gpus: GpuStatus[]; ai: AiStats[]; reports: { r
 /** A pit report as form values, for updating an earlier visit. */
 export const pitFormFrom = (p: PitReport, scouterName: string): PitForm => ({
   team: p.team,
+  answers:p.answers,photo:p.photo,
   drivetrain: p.drivetrain,
   weightLb: p.weightLb === null ? "" : String(p.weightLb),
   autoStarts: [...p.autoStarts],

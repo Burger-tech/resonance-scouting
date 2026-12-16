@@ -40,8 +40,8 @@ export function useOutbox(target: WriteTarget | null, store: KeyValueStore = bro
   const inFlight = useRef<Promise<void> | null>(null);
 
   const commit = (next: OutboxEntry[]) => {
-    entriesRef.current = next;
     saveOutbox(storeRef.current, next);
+    entriesRef.current = next;
     setEntries(next);
   };
 
@@ -57,6 +57,8 @@ export function useOutbox(target: WriteTarget | null, store: KeyValueStore = bro
         const sentIds = new Set(sent.map((d) => d._id));
         commit(entriesRef.current.filter((e) => !(e.target === t.key && sentIds.has(e.doc._id))));
         setError(err ? (err as Error).message || "Upload failed." : null);
+      } catch (err) {
+        setError(err instanceof Error?err.message:"Upload failed.");
       } finally {
         inFlight.current = null;
         setSending(false);
@@ -70,7 +72,7 @@ export function useOutbox(target: WriteTarget | null, store: KeyValueStore = bro
     async (doc: OutboxDoc) => {
       const t = targetRef.current;
       if (!t) throw new Error("Not connected to a database.");
-      commit([...entriesRef.current, { target: t.key, doc }]);
+      if(!entriesRef.current.some(e=>e.target===t.key&&e.doc._id===doc._id))commit([...entriesRef.current, { target: t.key, doc }]);
       await inFlight.current;
       await flush();
       return entriesRef.current.some((e) => e.doc._id === doc._id) ? "queued" : "saved";

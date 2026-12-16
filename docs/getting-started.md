@@ -38,6 +38,9 @@ can reopen it any time from **Settings → Setup guide**.
 
 ## 4. Before your first event
 
+Open [Events](events.md) to import the roster and schedule, assign shifts
+and run a practice match. Sync the tablets before leaving Wi-Fi.
+
 - **Install the app** on every tablet and phone your scouts will use, and sign
   each one in. See [Tablets and the app](tablets.md).
 - **Set each scout's name.** Reports carry the scout's name, so the dashboard

@@ -14,13 +14,17 @@ reload. The dot next to your team number shows the connection:
 | **Connecting…** / **Reconnecting…** | Getting (back) in touch with the database. |
 | **Offline** | Can't reach the database. What's already loaded stays on screen. |
 
+## Events and strategy
+
+Use [Running an event](events.md) for schedule imports, shifts, coverage,
+report corrections, offline copies, match briefings and alliance selection.
+
 ## Pages
 
 ### Overview
 
 The event at a glance: report totals, the top teams by composite score, a live
-feed of incoming reports, **Needs attention** (breakdowns, disconnects, tips
-and heavy defense), and how many reports each scout has made. With pit or AI
+feed of incoming reports, **Needs attention** (breakdowns, disconnects, and tips), and how many reports each scout has made. With pit or AI
 scouting it also shows pit progress, Parallax's progress, and the AI leaders.
 
 Select **Flagged reports** to jump to the issues. **Show all** expands the
@@ -85,9 +89,9 @@ dashboard), the browser keeps a copy of the dashboard, so it opens and the
   Closing the tab or the browser doesn't lose them.
 - They upload by themselves once the connection is back. Signed-in scouts sign
   back in by themselves too.
-- While offline, the dashboard says so at the top. Team data (other scouts'
-  reports, the team board) isn't kept on the device, so it comes back when the
-  connection does. Until then you see your own reports.
+- The active event plan is cached automatically. To keep rankings, pit reports,
+  AI paths and pick lists, choose **Events → Download offline copy** on a
+  trusted device before going offline. The timestamp shows how old the copy is.
 - Team admin pages (members, invites, cloud GPUs) need a connection.
 
 **Settings → Works offline** shows whether this device is ready. Open the

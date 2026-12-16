@@ -1,3 +1,4 @@
+import type {Extra} from "./events";
 import { canonicalNumber } from "./couch";
 import { NORMAL_STATUS } from "./types";
 import type { PitDoc } from "./teamdocs";
@@ -21,6 +22,7 @@ export const STATUS_OPTIONS = [
 export const RATING_HINTS = ["Poor", "Below average", "Average", "Strong", "Elite"] as const;
 
 export interface ScoutForm {
+  answers?:Record<string,string>;
   matchNumber: string;
   robotNumber: string;
   auto: number | null;
@@ -30,10 +32,10 @@ export interface ScoutForm {
   scouterName: string;
 }
 
-export interface MatchDoc {
+export interface MatchDoc extends Extra {
   _id: string;
   type: "match";
-  source: "web";
+  source: "web" | "android";
   matchNumber: string;
   scouterName: string;
   scoutingTeam: string;
@@ -151,7 +153,7 @@ export function saveOutbox(store: KeyValueStore, entries: OutboxEntry[]): void {
   try {
     store.setItem(OUTBOX_KEY, JSON.stringify(entries));
   } catch {
-    /* storage full or blocked: entries stay in memory for this session */
+    throw new Error("Browser storage is full or blocked. Free space and try saving again.");
   }
 }
 

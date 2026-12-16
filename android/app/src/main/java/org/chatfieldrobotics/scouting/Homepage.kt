@@ -88,6 +88,7 @@ fun Homepage(navController: NavController) {
     var station by remember { mutableStateOf<String?>(null) }
 
     val revision by SyncEngine.revision.collectAsState()
+    val plan by SyncEngine.plan.collectAsState()
     val mode by SyncEngine.mode.collectAsState()
     var pitData by remember { mutableStateOf<PitData?>(null) }
 
@@ -105,6 +106,7 @@ fun Homepage(navController: NavController) {
     // brings in the rest of the team's reports.
     LaunchedEffect(revision) {
         // Cached in memory; SyncEngine clears the cache when the team's data changes.
+        registry = ScoutingRepository.loadRegistry(context)
         matches = ScoutingRepository.loadMatches(context)
         loaded = true
         pitData = loadPitData(context)
@@ -167,8 +169,8 @@ fun Homepage(navController: NavController) {
             } else {
                 NextUpPanel(
                     matchNumber = nextMatch,
-                    station = station,
-                    robot = robotAt(registry[nextMatch], station),
+                    station = plan.seat(nextMatch, scoutName) ?: station,
+                    robot = robotAt(registry[nextMatch], plan.seat(nextMatch, scoutName) ?: station),
                     hasSchedule = registry.isNotEmpty(),
                     scoutName = scoutName,
                     teamNumber = teamNumber,
@@ -752,7 +754,7 @@ private fun RecentReportRow(match: MatchData, onClick: () -> Unit) {
             )
         }
         // Only problems get a tag; a normal match needs no badge.
-        if (match.special != specialOptions.first()) {
+        if (match.special !in listOf(specialOptions.first(), "Played Heavy Defense", "None")) {
             Spacer(Modifier.width(8.dp))
             StatusPill(text = shortStatus(match.special), color = ResonanceWarning)
         }

@@ -9,6 +9,7 @@ export const SeriesKey = ({ series }: { series: "auto" | "teleop" }) => (
 );
 
 export function IssuePill({ report }: { report: MatchReport }) {
+  if (report.special==="Played Heavy Defense") return <StatusPill text="Heavy defense" />;
   return isFlagged(report) ? (
     <StatusPill text={report.special} color="var(--warning)" icon={<Icon name="flag" size={12} />} />
   ) : (
@@ -77,7 +78,7 @@ export function ReportsTable({
               <td className="hide-sm c-silver">{r.scouterName}</td>
               <td className="hide-sm c-muted" style={{ maxWidth: 320 }}>
                 <div className="ellipsis" title={r.text}>
-                  {r.text || "—"}
+                  {[r.text,...Object.entries(r.answers??{}).map(([k,v])=>k+" · "+v)].filter(Boolean).join(" / ")||"—"}
                 </div>
               </td>
               {now !== undefined && <td className="hide-sm num c-muted">{formatReportTime(r.timestamp, now)}</td>}

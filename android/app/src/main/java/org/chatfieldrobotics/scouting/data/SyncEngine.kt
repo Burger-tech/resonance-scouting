@@ -84,6 +84,8 @@ object SyncEngine {
 
     /** What the rest of the team has, by document id. Memory only. */
     private data class Remote(
+        val active: String = "",
+        val plans: Map<String,String> = emptyMap(),
         val matches: Map<String, MatchData> = emptyMap(),
         val pits: Map<String, PitReport> = emptyMap(),
         val ai: Map<String, AiStats> = emptyMap(),
@@ -98,6 +100,17 @@ object SyncEngine {
     /** The database [since] and the pulled data are from. */
     private var route: String? = null
 
+    private val _plan = MutableStateFlow(EventPlan())
+    val plan = _plan.asStateFlow()
+
+    private fun installPlan(next: EventPlan) {
+        if (_plan.value == next) return
+        _plan.value = next
+        ScoutingRepository.invalidateRegistry()
+        ScoutingRepository.invalidateMatches()
+        _revision.update { it + 1 }
+    }
+
     private val _mode = MutableStateFlow(MatchScoutingMode.BOTH)
 
     /** Who scouts matches, from the team settings (cached so it's right before the first sync). */
@@ -108,6 +121,7 @@ object SyncEngine {
         if (loop?.isActive == true) return
         val app = context.applicationContext
         loop = scope.launch(Dispatchers.IO) {
+            ConnectionStore.current(app)?.let { installPlan(EventCache.restore(app, it.targetKey)) }
             // Older builds kept the team's reports on disk; tablets now keep only their own.
             File(File(app.filesDir, "sync"), "team-reports.json").delete()
             runCatching { app.dataStore.data.first()[MATCH_SCOUTING_MODE] }.getOrNull()?.let { _mode.value = MatchScoutingMode.fromWire(it) }
@@ -171,10 +185,14 @@ object SyncEngine {
     fun remotePits(): Collection<PitReport> = remote.pits.values
 
     /** Parallax results for every team, all events. */
-    fun aiStats(): Collection<AiStats> = remote.ai.values
+    fun aiStats(): Collection<AiStats> = remote.ai.values.filter { plan.value.event.isBlank() || it.event == plan.value.event }
 
     /** Event team lists reported by GPU machines. */
-    fun rosters(): Collection<EventRoster> = remote.rosters.values
+    fun rosters(): Collection<EventRoster> {
+        val active = plan.value
+        return if (active.roster.isNotEmpty()) listOf(EventRoster(active.event, active.roster, 0))
+        else remote.rosters.values.filter { active.event.isBlank() || it.event == active.event }
+    }
 
     suspend fun syncNow(context: Context): SyncStatus = lock.withLock {
         withContext(Dispatchers.IO) { runSync(context) }.also { _status.value = it }
@@ -232,6 +250,7 @@ object SyncEngine {
             val sameServer = usb || route == UsbLink.targetKey
             route = conn.targetKey
             since = "0"
+            if (!sameServer) installPlan(EventCache.restore(context, conn.targetKey))
             if (!sameServer && remote != Remote()) {
                 remote = Remote()
                 ScoutingRepository.invalidateMatches()
@@ -301,10 +320,16 @@ object SyncEngine {
             val pulled = applyChanges(if (since == "0") Remote() else remote, json.optJSONArray("results") ?: JSONArray())
             since = json.opt("last_seq")?.toString() ?: since
             pulled.mode?.let { setMode(context, it) }
-            if (pulled.remote != remote) {
+            if (pulled.remote != remote || plan.value.event != pulled.remote.active) {
                 // Reports, pits and AI results feed the screens; GPU heartbeats only matter for the roster.
                 val screensChanged = pulled.remote.copy(rosters = remote.rosters) != remote ||
                     TeamData.roster(pulled.remote.rosters.values) != TeamData.roster(remote.rosters.values)
+                if (remote.active != pulled.remote.active || remote.plans != pulled.remote.plans || plan.value.event != pulled.remote.active) {
+                    val key = pulled.remote.active
+                    val doc = pulled.remote.plans[key]
+                    EventCache.save(context, saved.targetKey, key, doc)
+                    installPlan(EventPlan.parse(key, doc?.let { JSONObject(it) }))
+                }
                 remote = pulled.remote
                 if (screensChanged) {
                     ScoutingRepository.invalidateMatches()
@@ -313,6 +338,9 @@ object SyncEngine {
             }
             target.lastSync = System.currentTimeMillis()
             state.save(context)
+            // A failed status update must never cause reports to be retried.
+            runCatching { EventCache.heartbeat(context, dbUrl, headers, plan.value, waiting()) }
+                .onFailure { Log.w(TAG, "Tablet status unavailable", it) }
             // Everything else went; the refused report still waits, and says why.
             refused?.let { return failure(it) }
             SyncStatus(SyncStatus.State.SYNCED, pending = 0, lastSync = target.lastSync, teamReports = remote.matches.size, overUsb = usb)
@@ -325,6 +353,8 @@ object SyncEngine {
 
     /** Folds a page of the changes feed into what we hold. */
     private fun applyChanges(start: Remote, rows: JSONArray): Pulled {
+        var active = start.active
+        val plans = start.plans.toMutableMap()
         val matches = start.matches.toMutableMap()
         val pits = start.pits.toMutableMap()
         val ai = start.ai.toMutableMap()
@@ -334,13 +364,20 @@ object SyncEngine {
             val row = rows.getJSONObject(i)
             val id = row.optString("id")
             matches.remove(id); pits.remove(id); ai.remove(id); rosters.remove(id)
+            if (id.startsWith("event-")) plans.remove(id.removePrefix("event-"))
+            if (id == SETTINGS_ID) active = ""
             if (row.optBoolean("deleted")) {
                 if (id == SETTINGS_ID) mode = MatchScoutingMode.BOTH
                 continue
             }
             val doc = row.optJSONObject("doc") ?: continue
+            if (doc.optString("type") == "event" && id == "event-" + doc.optString("event")) {
+                plans[doc.getString("event")] = doc.toString()
+                continue
+            }
             val settings = settingsModeOf(doc)
             if (settings != null) {
+                active = doc.optString("activeEvent")
                 mode = settings
                 continue
             }
@@ -353,7 +390,7 @@ object SyncEngine {
             stats?.let { ai[id] = it }
             roster?.let { rosters[id] = it }
         }
-        return Pulled(Remote(matches, pits, ai, rosters), mode)
+        return Pulled(Remote(active, plans, matches, pits, ai, rosters), mode)
     }
 
     private suspend fun setMode(context: Context, mode: MatchScoutingMode) {
@@ -397,6 +434,9 @@ object SyncEngine {
         lock.withLock {
             token = null
             remote = Remote()
+            EventCache.save(context, "", "", null)
+            context.getSharedPreferences("scout-drafts", Context.MODE_PRIVATE).edit().clear().apply()
+            installPlan(EventPlan())
             since = "0"
             route = null
             withContext(Dispatchers.IO) {

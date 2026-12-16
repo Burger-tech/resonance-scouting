@@ -171,6 +171,11 @@ class ReportsTest(unittest.TestCase):
         self.assertIsNone(usb.match_doc("c.json", [1, 2], 5))
         self.assertIsNone(usb.match_doc("d.json", {"id": "_design/x"}, 5))
 
+    def test_match_event_and_custom_answers_survive_usb(self):
+        doc = usb.match_doc("1.json", {"event": "2026test", "answers": {"Fuel": "8"}}, 5)
+        self.assertEqual(doc["event"], "2026test")
+        self.assertEqual(doc["answers"], {"Fuel": "8"})
+
     def test_pit_files_are_already_documents(self):
         pit = {"_id": "pit-254-1", "_rev": "3-a", "type": "pit", "team": "254"}
         self.assertEqual(usb.report_doc("pit/pit-254-1.json", json.dumps(pit), 5), {"_id": "pit-254-1", "type": "pit", "team": "254"})

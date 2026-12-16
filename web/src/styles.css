@@ -933,3 +933,41 @@ a.pit-row:hover { background: var(--card-hover); }
 .mode-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .copy-box { display: flex; align-items: flex-start; gap: 10px; }
 .copy-box pre { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Event tools */
+.event-bar, .work-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; }
+.event-bar { padding:12px clamp(14px,3vw,40px); background:var(--sidebar); border-bottom:1px solid var(--line); font-size:14px; }
+.event-bar > button:last-child { margin-left:auto; }
+.work a {color:var(--text); text-decoration:underline; text-decoration-color:var(--brand); text-underline-offset:4px}
+.work .work-row {margin:12px 0}
+.work h2 {font-size:21px; margin:0 0 10px}
+.work h3 {margin:14px 0 6px}
+.work p,.work small {line-height:1.5;color:var(--silver);overflow-wrap:anywhere}
+.work p {margin:6px 0 12px}
+.work .c-warning, .work [role=alert] {color:var(--warning)}
+.work .c-success {color:var(--success)}
+.work button,.work select,.work input,.work textarea {font:inherit; color:var(--text);background:var(--black-soft);border:1px solid var(--line);border-radius:8px; padding:9px 12px;min-width:0;max-width:100%;accent-color:var(--brand)}
+.work button,.work select,.work summary {cursor:pointer}
+.work button:hover,.work button[aria-pressed=true] {border-color:var(--brand);background:var(--card-hover)}
+.work button[aria-pressed=true] {box-shadow:inset 0 -3px var(--brand)}
+.work button:disabled {opacity:.55;cursor:default}
+.work input[type=checkbox] {width:20px;height:20px;vertical-align:middle}
+.work label {display:grid;gap:5px;font-size:14px;min-width:0;max-width:100%}
+.work textarea {width:100%}
+.work input[type=color] {height:40px;padding:3px}
+.work details {padding:14px 0;border-top:1px solid var(--line)}
+.work summary {margin-bottom:6px}
+.work fieldset {padding:12px 0; border:0}
+.work-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));gap:16px;margin:14px 0}
+.robot-summary img,.robot-photo {max-width:100%;border-radius:10px;max-height:300px}
+.robot-summary h3 {font:700 28px "Barlow Condensed",sans-serif}
+.robot-summary small {font:400 14px system-ui}
+.work .forecast {font-size:19px;color:var(--text)}
+.work .drafted td {opacity:.6}
+.work .drafted a {text-decoration:line-through}
+.work tr[draggable=true] {cursor:grab}
+.work .work-message {position:sticky;top:8px;z-index:3;padding:14px;border-radius:10px;background:var(--card-hover);overflow-wrap:anywhere}
+.projector .sidebar,.projector .bottom-nav,.projector .mobilebar {display:none}
+.projector .app {display:block}
+.projector .app main {margin:0;zoom:1.3}
+.projector .page {max-width:none}

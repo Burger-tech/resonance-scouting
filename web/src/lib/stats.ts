@@ -5,15 +5,29 @@ const matchOrder = (m: MatchReport) => {
   return Number.isNaN(n) ? 0 : n;
 };
 
-export const sortByMatch = (reports: MatchReport[]) =>
-  [...reports].sort((a, b) => matchOrder(a) - matchOrder(b) || a.timestamp - b.timestamp);
+export const sortByMatch = (reports: MatchReport[]) => [...reports].sort((a, b) => matchOrder(a) - matchOrder(b) || a.timestamp - b.timestamp);
 
 export const averageRating = (values: string[]) => {
   const nums = values.map(Number.parseFloat).filter((n) => !Number.isNaN(n));
   return nums.length === 0 ? null : nums.reduce((a, b) => a + b, 0) / nums.length;
 };
 
-/** Mirrors processRobotStats() in the tablet app's Stats.kt so both rank identically. */
+/** Combine observers before averaging games. Raw reports remain available for notes and issue review. */
+export function perMatch(reports: MatchReport[]) {
+  const groups = new Map<string, MatchReport[]>();
+  for (const r of sortByMatch(reports)) {
+    const key = JSON.stringify([r.event, r.robotNumber, r.matchNumber]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(r);
+  }
+  return [...groups.values()].map((rows) => ({
+    ...rows[0]!,
+    scouterName: [...new Set(rows.map((r) => r.scouterName))].join(", "),
+    autoPerformance: String(averageRating(rows.map((r) => r.autoPerformance)) ?? ""),
+    pointScoring: String(averageRating(rows.map((r) => r.pointScoring)) ?? ""),
+  }));
+}
+
 export function processRobotStats(reports: MatchReport[]): RobotStats[] {
   const byRobot = new Map<string, MatchReport[]>();
   for (const r of reports) {
@@ -23,8 +37,9 @@ export function processRobotStats(reports: MatchReport[]): RobotStats[] {
   }
   return [...byRobot.entries()]
     .map(([robotNumber, matches]) => {
-      const avgAuto = averageRating(matches.map((m) => m.autoPerformance)) ?? 0;
-      const avgTeleop = averageRating(matches.map((m) => m.pointScoring)) ?? 0;
+      const distinct = perMatch(matches);
+      const avgAuto = averageRating(distinct.map((m) => m.autoPerformance)) ?? 0;
+      const avgTeleop = averageRating(distinct.map((m) => m.pointScoring)) ?? 0;
       return {
         robotNumber,
         matches: sortByMatch(matches),
@@ -57,24 +72,21 @@ export function summarizeMatches(reports: MatchReport[]): MatchSummary[] {
     .sort((a, b) => (Number.parseInt(b.matchNumber, 10) || 0) - (Number.parseInt(a.matchNumber, 10) || 0));
 }
 
-export const isFlagged = (r: MatchReport) => r.special.trim() !== "" && r.special !== NORMAL_STATUS && r.special !== "None";
+export const isFlagged = (r: MatchReport) =>
+  r.special.trim() !== "" && r.special !== NORMAL_STATUS && r.special !== "None" && r.special !== "Played Heavy Defense";
 
 export function reportMatchesQuery(r: MatchReport, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [r.matchNumber, r.robotNumber, r.scouterName, r.special, r.text].some((f) =>
-    f.toLowerCase().includes(needle),
-  );
+  return [r.matchNumber, r.robotNumber, r.scouterName, r.special, r.text].some((f) => f.toLowerCase().includes(needle));
 }
 
 export const filterReports = (reports: MatchReport[], query: string) =>
   query.trim() ? reports.filter((r) => reportMatchesQuery(r, query)) : reports;
 
-export const distinctMatchCount = (reports: MatchReport[]) =>
-  new Set(reports.map((r) => r.matchNumber.trim()).filter(Boolean)).size;
+export const distinctMatchCount = (reports: MatchReport[]) => new Set(reports.map((r) => r.matchNumber.trim()).filter(Boolean)).size;
 
-export const pluralize = (count: number, singular: string, plural = `${singular}s`) =>
-  `${count} ${count === 1 ? singular : plural}`;
+export const pluralize = (count: number, singular: string, plural = `${singular}s`) => `${count} ${count === 1 ? singular : plural}`;
 
 export const formatScore = (v: number) => v.toFixed(2);
 export const formatAverage = (v: number) => v.toFixed(1);
@@ -110,7 +122,8 @@ export interface TeamRow extends RobotStats {
   /** 1 = best composite. */
   rank: number;
   flagged: number;
-  /** Standard deviation of per-report composites; lower = more consistent. */
+  games: number;
+  /** Standard deviation of per-match composites; lower = more consistent. */
   spread: number;
   lastMatch: string;
   lastSeen: number;
@@ -118,13 +131,16 @@ export interface TeamRow extends RobotStats {
 
 export function teamRows(reports: MatchReport[]): TeamRow[] {
   return processRobotStats(reports).map((s, i) => {
-    const comps = s.matches.map(reportComposite).filter((c): c is number => c !== null);
+    const comps = perMatch(s.matches)
+      .map(reportComposite)
+      .filter((c): c is number => c !== null);
     const mean = comps.reduce((a, b) => a + b, 0) / (comps.length || 1);
     const spread = comps.length > 1 ? Math.sqrt(comps.reduce((a, c) => a + (c - mean) ** 2, 0) / (comps.length - 1)) : 0;
     const last = s.matches[s.matches.length - 1];
     return {
       ...s,
       rank: i + 1,
+      games: distinctMatchCount(s.matches),
       flagged: s.matches.filter(isFlagged).length,
       spread,
       lastMatch: last?.matchNumber ?? "",

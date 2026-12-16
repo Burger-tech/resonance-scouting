@@ -9,6 +9,7 @@ import {
   formatAverage,
   formatScore,
   issueBreakdown,
+  perMatch,
   MAX_COMPOSITE,
   pluralize,
   sortTeamRows,
@@ -87,7 +88,7 @@ function PeopleBoard({ feed, teams, toggle }: { feed: ReportFeed; teams: TeamRow
   const rows = useMemo(() => {
     const q = query.trim();
     const filtered = teams.filter(
-      (t) => (!q || t.robotNumber.includes(q)) && (!flaggedOnly || t.flagged > 0) && (!minReports || t.matches.length >= 3),
+      (t) => (!q || t.robotNumber.includes(q)) && (!flaggedOnly || t.flagged > 0) && (!minReports || t.games >= 3),
     );
     return sortTeamRows(filtered, sort.key, sort.dir);
   }, [teams, query, flaggedOnly, minReports, sort]);
@@ -112,7 +113,7 @@ function PeopleBoard({ feed, teams, toggle }: { feed: ReportFeed; teams: TeamRow
           <Icon name="flag" size={14} /> Has issues
         </Chip>
         <Chip pressed={minReports} onClick={() => setMinReports((v) => !v)}>
-          3+ reports
+          3+ matches
         </Chip>
         <span className="toolbar-spacer" />
         <span className="t-body-sm c-muted">
@@ -170,7 +171,7 @@ function PeopleBoard({ feed, teams, toggle }: { feed: ReportFeed; teams: TeamRow
                     <td style={{ width: 220 }}>
                       <Meter value={t.totalPerformance} max={MAX_COMPOSITE} label={formatScore(t.totalPerformance)} />
                     </td>
-                    <td className="num hide-sm c-silver">{t.matches.length > 1 ? `±${t.spread.toFixed(2)}` : "—"}</td>
+                    <td className="num hide-sm c-silver">{t.games > 1 ? `±${t.spread.toFixed(2)}` : "—"}</td>
                     <td className="num hide-sm">{t.flagged > 0 ? <span className="c-warning">{t.flagged}</span> : <span className="c-muted">0</span>}</td>
                   </tr>
                 ))}
@@ -401,7 +402,7 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
       <PageHeading
         title={`Team ${t.robotNumber}`}
         crumbs={crumbs}
-        subtitle={`${pluralize(t.matches.length, "report")} from ${pluralize(scouts, "scout")} · last seen in M${t.lastMatch}`}
+        subtitle={`${pluralize(t.matches.length, "report")} across ${pluralize(t.games,"match","matches")} from ${pluralize(scouts, "scout")} · last seen in M${t.lastMatch}`}
         trailing={
           <>
             <StatusPill text={`Rank ${t.rank} of ${teams.length}`} color="var(--accent)" />
@@ -439,8 +440,8 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
           { label: "Avg teleop", value: formatAverage(t.avgTeleop), note: "1–5 rating" },
           {
             label: "Consistency",
-            value: t.matches.length > 1 ? `±${t.spread.toFixed(2)}` : "—",
-            note: t.matches.length > 1 ? "spread of match composites" : "needs 2+ reports",
+            value: t.games > 1 ? `±${t.spread.toFixed(2)}` : "—",
+            note: t.games > 1 ? "spread of match composites" : "needs 2+ matches",
           },
           { label: "Issues", value: String(t.flagged), note: t.flagged ? `in ${pluralize(t.matches.length, "report")}` : "none reported" },
         ]}
@@ -452,7 +453,7 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
         <div className="card-body">
           <RatingChart
             title={`Team ${t.robotNumber} auto and teleop ratings by match`}
-            points={t.matches.map((m) => ({
+            points={perMatch(t.matches).map((m) => ({
               key: m.id,
               label: `M${m.matchNumber}`,
               auto: Number.isNaN(Number.parseFloat(m.autoPerformance)) ? null : Number.parseFloat(m.autoPerformance),
@@ -483,7 +484,7 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
               ))
             )}
           </Card>
-          <Card title="Issues" subtitle="Non-normal match status">
+          <Card title="Issues" subtitle="Breakdowns, disconnects and tips">
             {issues.length === 0 ? (
               <div className="empty-note">No issues reported.</div>
             ) : (

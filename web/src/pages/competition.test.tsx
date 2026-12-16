@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+import "fake-indexeddb/auto";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, it, expect, vi } from "vitest";
+import { App } from "../App";
+import { get, clear } from "idb-keyval";
+import type { ReportFeed } from "../lib/useReports";
+
+let root: Root;
+const config = { mode: "local" as const, couchUrl: "/couchdb", db: "test", authUrl: "", teamNumber: "9068" };
+const teams = ["1", "2", "3", "4", "5", "9068"];
+const docs = [
+  { _id: "team-settings", activeEvent: "2026test" },
+  {
+    _id: "event-2026test",
+    type: "event",
+    event: "2026test",
+    roster: teams,
+    schedule: [
+      { match: "1", teams },
+      { match: "2", teams: [...teams].reverse() },
+    ],
+    shifts: [{ from: 1, to: 2, names: ["Ana", "", "", "", "", ""] }],
+    fields: [{ form: "match", kind: "number", label: "Fuel" }],
+  },
+  {
+    _id: "m-10-7-1000-ab",
+    _rev: "1-a",
+    type: "match",
+    event: "2026test",
+    matchNumber: "10",
+    robotNumber: "7",
+    autoPerformance: "2",
+    pointScoring: "4",
+    scouterName: "Ana",
+    timestamp: 1000,
+  },
+  { _id: "event-2025old", type: "event", event: "2025old" },
+  { _id: "pick-2026test-1", type: "pick", team: "1", event: "2026test", favorite: true, note: "Reliable" },
+];
+const writes: Record<string, unknown>[] = [];
+async function go(name: string) {
+  await act(async () => {
+    history.replaceState(null, "", "#/" + name);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+}
+async function click(text: string) {
+  const button = Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === text);
+  expect(button, text).toBeDefined();
+  await act(async () => button!.click());
+}
+const input = (selector: string) => document.querySelector<HTMLInputElement>(selector)!;
+beforeEach(async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit) => {
+      if (url.includes("feed=longpoll")) return new Promise(() => {});
+      if (init.method === "PUT") {
+        writes.push(JSON.parse(String(init.body)));
+        return Response.json({ ok: true });
+      }
+      if (url.includes("_changes")) return Response.json({ last_seq: 5, results: docs.map((doc, i) => ({ id: doc._id, seq: i, doc })) });
+      return Response.json(docs.find((d) => url.endsWith(d._id)) ?? {});
+    }),
+  );
+  writes.length = 0;
+  localStorage.clear();
+  localStorage.setItem("resonance.scoutName", "Ana");
+  history.replaceState(null, "", "#/events");
+  document.body.innerHTML = '<div id="app"></div>';
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  await clear();
+  vi.unstubAllGlobals();
+});
+it("restores a draft, saves the assignment and advances to the next station", async () => {
+  await go("scout");
+  expect(input("#scout-robotNumber").value).toBe("1");
+  await act(async () => {
+    input("#scout-auto").click();
+    input("#scout-teleop").click();
+  });
+  await go("strategy");
+  await go("scout");
+  expect(input("#scout-auto").checked).toBe(true);
+  await click("Save report");
+  expect(writes[0]).toMatchObject({ type: "match", event: "2026test", robotNumber: "1" });
+  expect(input("#scout-robotNumber").value).toBe("9068");
+});
+it("shares strategy changes, keeps practice in memory and can present briefings", async () => {
+  await go("strategy");
+  await act(async () => input('[aria-label="Favorite 1"]').click());
+  expect(writes[0]).toMatchObject({ event: "2026test", favorite: false });
+  await go("events");
+  await click("Start practice");
+  await go("strategy");
+  await click("Match briefing");
+  expect(document.body.textContent).toContain("Autonomous compatibility");
+  await click("Present");
+  expect(document.body.classList.contains("projector")).toBe(true);
+  await click("Exit presentation");
+  await go("scout");
+  await act(async () => {
+    input("#scout-auto").click();
+    input("#scout-teleop").click();
+  });
+  await click("Save report");
+  expect(document.body.textContent).toContain("Saved");
+  expect(writes.length).toBe(1);
+});
+it("saves a scoped offline copy and restores it without connectivity", async () => {
+  await click("Download offline copy");
+  const scope = JSON.stringify(["couch", "/couchdb", "test", "", ""]);
+  await act(async () => {
+    expect((await get<ReportFeed>("snapshot:" + scope))?.picks?.[0]?.note).toBe("Reliable");
+  });
+  await act(async () => root.unmount());
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      throw Error("Offline");
+    }),
+  );
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => {
+    root.render(<App config={config} />);
+  });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 30));
+  });
+  await go("strategy");
+  expect(document.body.textContent).toContain("Offline copy");
+  expect(input('[aria-label="Notes 1"]').value).toBe("Reliable");
+  expect(input('[aria-label="Notes 1"]').readOnly).toBe(true);
+});
+
+it("stores the old report and revision when an admin corrects it", async () => {
+  await click("Reports");
+  const summary = Array.from(document.querySelectorAll("summary")).find((s) => s.textContent?.includes("M10"));
+  await act(async () => {
+    summary!.click();
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  input("[name=robotNumber]").value = "9068";
+  await click("Save correction");
+  expect(writes[0]).toMatchObject({
+    _rev: "1-a",
+    robotNumber: "9068",
+    event: "2026test",
+    history: [{ before: expect.stringContaining('"robotNumber":"7"') }],
+  });
+});
+it("writes shifts without overwriting the schedule, and reports missing coverage", async () => {
+  await click("Forms & shifts");
+  input("[name=from]").value = "3";
+  input("[name=to]").value = "12";
+  input("[name=B1]").value = "Kai";
+  await click("Add shift");
+  expect(writes[0]).toMatchObject({
+    schedule: docs[1]!.schedule,
+    shifts: [expect.anything(), { from: 3, to: 12, names: ["", "", "", "Kai", "", ""] }],
+  });
+  await click("Coordinator");
+  await act(async () => {
+    const select = document.querySelector("select")!;
+    select.value = "0";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Only gaps and reviews");
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
+  expect(document.body.textContent).toContain("Missing");
+});
+it("history browsing never changes the active event or enables new reports", async () => {
+  const old = Array.from(document.querySelectorAll(".work-row")).find((el) => el.textContent?.includes("2025old"));
+  await act(async () => old!.querySelector("button")!.click());
+  await go("scout");
+  expect(input("button[type=submit]").disabled).toBe(true);
+  expect(writes).toEqual([]);
+});
+
+it("uses the imported pit roster and preserves team preference order", async () => {
+  await go("pit");
+  expect(document.body.textContent).toContain("imported event roster");
+  await go("strategy");
+  await act(async () => input('[aria-label="Move down 1"]').click());
+  expect(writes.at(-1)).toMatchObject({ _id: "event-2026test", order: ["7", "2", "1", "3", "4", "5", "9068"] });
+});

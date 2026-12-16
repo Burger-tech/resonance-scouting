@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Events } from "./pages/Events";
+import { Strategy } from "./pages/Strategy";
+import { scopeFeed, readPick, type Write } from "./lib/events";
+import { usePractice } from "./lib/practice";
 import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/icons";
 import { AuthShell, Shell } from "./components/Shell";
@@ -46,10 +50,13 @@ export function App({ config }: { config: AppConfig }) {
   const liveSession = authOffline ? null : session;
   const teamDb = signedIn ? me.team?.db : undefined;
 
-  const getToken = useCallback((force: boolean) => {
-    if (!session) return Promise.reject(new Error("Signed out"));
-    return session.token(force);
-  }, [session]);
+  const getToken = useCallback(
+    (force: boolean) => {
+      if (!session) return Promise.reject(new Error("Signed out"));
+      return session.token(force);
+    },
+    [session],
+  );
 
   // Demo data is for looking around before signing in; a signed-in user always sees their team.
   const demo = settings.source === "demo" && !(hosted && signedIn);
@@ -60,7 +67,32 @@ export function App({ config }: { config: AppConfig }) {
         ? { kind: "couch", url: config.couchUrl, db: teamDb, username: "", password: "", getToken }
         : { kind: "none" }
       : { kind: "couch", url: settings.url, db: settings.db, username: settings.username, password: settings.password };
-  const feed = useReports(source);
+  const raw = useReports(source, me?.user.id);
+  const practice = usePractice();
+  const [view, setView] = useState<{ scope?: string; event?: string }>({});
+  const active = raw.settings?.activeEvent ?? "";
+  const event = (view.scope === raw.scope ? view.event : undefined) ?? active;
+  const feed = useMemo(() => practice.data ?? scopeFeed(raw, event), [practice.data, raw, event]);
+  const archive = !practice.data && event !== active;
+  const scope = JSON.stringify([feed.scope, feed.event]);
+  const [projector, project] = useState(false);
+  useEffect(() => {
+    const exit = (e: KeyboardEvent) => {
+      if (e.key === "Escape") project(false);
+    };
+    document.body.classList.toggle("projector", projector);
+    document.addEventListener("keydown", exit);
+    return () => {
+      document.body.classList.remove("projector");
+      document.removeEventListener("keydown", exit);
+    };
+  }, [projector]);
+  useEffect(() => {
+    if (raw.settings?.color) document.documentElement.style.setProperty("--brand", raw.settings.color);
+    return () => {
+      document.documentElement.style.removeProperty("--brand");
+    };
+  }, [raw.settings?.color]);
 
   // Reports scouted on the dashboard go to the same database the feed reads.
   const writeUrl = source.kind === "couch" ? source.url.trim() : "";
@@ -91,7 +123,22 @@ export function App({ config }: { config: AppConfig }) {
       upsert: async (id, patch) => void (await withAuth((c) => upsertDoc(c, id, patch))),
     };
   }, [writeUrl, writeDb, writeUser, writePass, writeToken, hosted]);
-  const outbox = useOutbox(demo ? null : writeTarget);
+  const queue = useOutbox(demo ? null : writeTarget);
+  const outbox = practice.data ? practice.outbox : { ...queue, pending: queue.pending.filter((d) => (d.event ?? "") === event) };
+  const canSave = !!practice.data || (!archive && !demo && !!writeTarget && feed.loaded && ![401, 403].includes(feed.errorStatus ?? 0));
+  const write: Write | undefined = practice.data
+    ? async (id, patch) => {
+        practice.set((d) => {
+          if (!d) return d;
+          if (id === "event-practice" && Array.isArray(patch.order) && d.plan) return { ...d, plan: { ...d.plan, order: patch.order } };
+          const picks = d.picks ?? [];
+          const p = readPick({ ...picks.find((p) => p.team === patch.team), ...patch });
+          return p ? { ...d, picks: [...picks.filter((x) => x.team !== p.team), p] } : d;
+        });
+      }
+    : raw.status === "live"
+      ? writeTarget?.upsert
+      : undefined;
   // Once signed in (or connected, self-hosted), keep the dashboard on this device so it opens offline.
   const offline = useOffline(!demo && !!writeTarget);
   const saveMode = useMemo(() => {
@@ -131,14 +178,22 @@ export function App({ config }: { config: AppConfig }) {
       },
     };
   }, [demo, hosted, signedIn, session, me, writeTarget]);
-  const cloud = useCloud(hosted, config.authUrl, liveSession, signedIn ? (me.team?.number ?? null) : null, signedIn && me.team?.role === "admin");
+  const cloud = useCloud(
+    hosted,
+    config.authUrl,
+    liveSession,
+    signedIn ? (me.team?.number ?? null) : null,
+    signedIn && me.team?.role === "admin",
+  );
   const cloudGpu = useMemo(() => {
     if (!hosted || demo || !cloud.info) return undefined;
     const no = (blocked: string): RunnerControl => ({ blocked, send: () => Promise.reject(new Error(blocked)) });
     let control: RunnerControl;
     if (!signedIn || !session || !me.team) control = no("Sign in to start cloud GPUs.");
-    else if (me.team.role !== "admin") control = no("Only team admins can start or stop cloud GPUs, since they're billed to the team's RunPod account.");
-    else if (cloud.keys && !cloud.keys.ready) control = no("Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings, under Cloud GPUs, first.");
+    else if (me.team.role !== "admin")
+      control = no("Only team admins can start or stop cloud GPUs, since they're billed to the team's RunPod account.");
+    else if (cloud.keys && !cloud.keys.ready)
+      control = no("Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings, under Cloud GPUs, first.");
     else {
       const n = me.team.number;
       control = { blocked: null, send: async (runner, command) => (await api.runnerCommand(session, n, runner, command)).command.id };
@@ -146,7 +201,7 @@ export function App({ config }: { config: AppConfig }) {
     return { info: cloud.info, control, prices: cloud.prices, pricesError: cloud.pricesError };
   }, [hosted, demo, cloud.info, cloud.keys, cloud.prices, cloud.pricesError, signedIn, session, me]);
   const requests = useJoinRequestCount(liveSession, signedIn && me.team?.role === "admin" ? me.team.number : null);
-  const sourceKey = source.kind === "couch" ? `${source.url}|${source.db}|${source.username}` : source.kind;
+  const sourceKey = scope;
   const { fresh, unseen, clearUnseen } = useFresh(feed.reports, sourceKey, feed.loaded && feed.status !== "connecting");
 
   const teams = useMemo(() => teamRows(feed.reports), [feed.reports]);
@@ -187,6 +242,7 @@ export function App({ config }: { config: AppConfig }) {
     navigate(invite ? { name: "invite", token: invite } : { name: "overview" }, { replace: true });
   };
   const signOut = () => {
+    practice.set(undefined);
     auth.signOut();
     navigate({ name: "login" });
   };
@@ -263,7 +319,7 @@ export function App({ config }: { config: AppConfig }) {
         </AuthShell>
       );
     }
-    if (signedIn && me.team && admin && route.name === "setup") {
+    if (!practice.data && signedIn && me.team && admin && route.name === "setup") {
       return (
         <AuthShell>
           <Setup
@@ -281,7 +337,7 @@ export function App({ config }: { config: AppConfig }) {
     }
   }
 
-  const banner = bannerFor({
+  const banner = practice.data ? null : bannerFor({
     route: route.name,
     hosted,
     demo,
@@ -330,22 +386,70 @@ export function App({ config }: { config: AppConfig }) {
         </div>
       )}
       <main>
-        {(route.name === "overview" || route.name === "login" || route.name === "signup" || route.name === "callback" || route.name === "setup" || route.name === "invite") && (
+        <div className="event-bar work">
+          <a href="#/events">
+            {raw.settings?.brand || "Events"} · {feed.plan?.title || feed.event || "Unassigned"}
+          </a>
+          <a href="#/strategy">Strategy</a>
+          {archive && <button onClick={() => setView({})}>History · Return to active</button>}
+          {practice.data && <button onClick={practice.toggle}>End practice · Local only</button>}
+          {feed.snapshotAt && <small>Offline copy · {new Date(feed.snapshotAt).toLocaleString()}</small>}
+          <button onClick={() => project(!projector)}>{projector ? "Exit presentation" : "Present"}</button>
+        </div>
+        {route.name === "events" && (
+          <Events
+            key={scope}
+            raw={raw}
+            feed={feed}
+            write={write}
+            admin={!hosted || !!admin}
+            view={(v) => setView({ scope: raw.scope, event: v })}
+            practice={!!practice.data}
+            toggle={practice.toggle}
+            now={now}
+            outbox={outbox}
+            by={me?.user.name || "Dashboard"}
+            team={team ?? ""}
+            correct={!archive && !practice.data && (!hosted || admin) ? write : undefined}
+          />
+        )}
+        {route.name === "strategy" && <Strategy key={scope} feed={feed} team={team ?? ""} write={archive ? undefined : write} />}
+        {(route.name === "overview" ||
+          route.name === "login" ||
+          route.name === "signup" ||
+          route.name === "callback" ||
+          route.name === "setup" ||
+          route.name === "invite") && (
           <Overview feed={feed} teams={teams} matches={matches} fresh={fresh} now={now} hosted={hosted} mode={mode} />
         )}
         {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} mode={mode} />}
         {route.name === "matches" && <Matches feed={feed} match={route.match} fresh={fresh} now={now} />}
         {route.name === "scout" && (
           <Scout
+            key={scope + JSON.stringify(route)}
             feed={feed}
             outbox={outbox}
-            canSave={!demo && !!writeTarget}
+            canSave={canSave}
             blocked={
-              demo ? (
+              archive ? (
+                "Viewing history. Return to the active event to scout."
+              ) : !feed.loaded ? (
+                "Loading event…"
+              ) : demo ? (
                 <>
                   <div className="t-title">Demo data is on, so reports aren't saved</div>
                   <div className="t-body-sm c-muted">
-                    {hosted ? "Sign in and join your team to save reports." : <>Connect your team’s database in <a className="text-link" href="#/settings">Settings</a> to save reports.</>}
+                    {hosted ? (
+                      "Sign in and join your team to save reports."
+                    ) : (
+                      <>
+                        Connect your team’s database in{" "}
+                        <a className="text-link" href="#/settings">
+                          Settings
+                        </a>{" "}
+                        to save reports.
+                      </>
+                    )}
                   </div>
                 </>
               ) : (
@@ -355,7 +459,13 @@ export function App({ config }: { config: AppConfig }) {
                 </>
               )
             }
-            destination={hosted && signedIn && me.team ? `team ${me.team.number}'s database` : `the "${writeDb}" database`}
+            destination={
+              practice.data
+                ? "this practice session"
+                : hosted && signedIn && me.team
+                  ? `team ${me.team.number}'s database`
+                  : `the "${writeDb}" database`
+            }
             scoutingTeam={team ?? ""}
             accountName={signedIn ? me.user.name : undefined}
             prefill={{ match: route.match, team: route.team }}
@@ -364,15 +474,28 @@ export function App({ config }: { config: AppConfig }) {
         )}
         {route.name === "pit" && (
           <Pit
+            key={scope + JSON.stringify(route)}
             feed={feed}
             outbox={outbox}
-            canSave={!demo && !!writeTarget}
+            canSave={canSave}
             blocked={
-              <div className="t-title">
-                {demo ? "Demo data is on, so pit reports aren't saved" : "Connect a database in Settings to save pit reports"}
-              </div>
+              archive ? (
+                "Viewing history. Return to the active event to scout."
+              ) : !feed.loaded ? (
+                "Loading event…"
+              ) : (
+                <div className="t-title">
+                  {demo ? "Demo data is on, so pit reports aren't saved" : "Connect a database in Settings to save pit reports"}
+                </div>
+              )
             }
-            destination={hosted && signedIn && me.team ? `team ${me.team.number}'s database` : `the "${writeDb}" database`}
+            destination={
+              practice.data
+                ? "this practice session"
+                : hosted && signedIn && me.team
+                  ? `team ${me.team.number}'s database`
+                  : `the "${writeDb}" database`
+            }
             scoutingTeam={team ?? ""}
             accountName={signedIn ? me.user.name : undefined}
             team={route.team}
@@ -380,8 +503,9 @@ export function App({ config }: { config: AppConfig }) {
             now={now}
           />
         )}
-        {route.name === "gpu" && <Gpu feed={feed} hosted={hosted} control={runnerControl} cloud={cloudGpu} />}
-        {route.name === "settings" &&
+        {practice.data && (route.name==="gpu"||route.name==="settings") && <div className="page"><Card>End practice to manage the live team or its GPUs.</Card></div>}
+        {!practice.data && route.name === "gpu" && <Gpu feed={raw} hosted={hosted} control={runnerControl} cloud={cloudGpu} />}
+        {!practice.data && route.name === "settings" &&
           (hosted ? (
             signedIn && me.team ? (
               <Account
@@ -427,7 +551,13 @@ export function App({ config }: { config: AppConfig }) {
           <a className="text-action" href="#/overview" onClick={clearUnseen}>
             View
           </a>
-          <button type="button" className="icon-btn" style={{ width: 28, height: 28, border: "none" }} aria-label="Dismiss" onClick={clearUnseen}>
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 28, height: 28, border: "none" }}
+            aria-label="Dismiss"
+            onClick={clearUnseen}
+          >
             <Icon name="close" size={14} />
           </button>
         </div>
@@ -440,7 +570,8 @@ export function App({ config }: { config: AppConfig }) {
 function writeError(err: CouchError, hosted: boolean): CouchError {
   let message = err.message || "Upload failed.";
   if (err.status === undefined) message = "Can't reach the database right now.";
-  else if (err.status === 401) message = hosted ? "Your sign-in expired. Sign out and back in." : "CouchDB rejected the username or password in Settings.";
+  else if (err.status === 401)
+    message = hosted ? "Your sign-in expired. Sign out and back in." : "CouchDB rejected the username or password in Settings.";
   else if (err.status === 403)
     message = hosted
       ? "Your account can't add reports to this team's database yet."
@@ -505,10 +636,7 @@ function bannerFor(o: {
   if (o.status === "unconfigured" || o.status === "error") {
     return {
       title: o.status === "unconfigured" ? "Connect the stands database" : "Can't reach the database",
-      body:
-        o.status === "unconfigured"
-          ? "Point the dashboard at the CouchDB server the tablets sync into, or load demo data."
-          : o.error,
+      body: o.status === "unconfigured" ? "Point the dashboard at the CouchDB server the tablets sync into, or load demo data." : o.error,
       action: <PrimaryButton href="#/settings">Settings</PrimaryButton>,
     };
   }

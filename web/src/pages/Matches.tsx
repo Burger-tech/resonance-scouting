@@ -4,7 +4,7 @@ import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction, Tiles } from "../components/ui";
 import { href } from "../lib/router";
-import { averageRating, formatAverage, formatReportTime, pluralize, summarizeMatches } from "../lib/stats";
+import { perMatch,averageRating, formatAverage, formatReportTime, pluralize, summarizeMatches } from "../lib/stats";
 import { currentAi } from "../lib/teamdocs";
 import type { AiMatchPaths, AiStats, MatchSummary } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
@@ -140,8 +140,8 @@ function MatchList({
                           <span className="t-body-sm c-muted"> · {s.reports.length ? pluralize(s.reports.length, "report") : "no reports"}</span>
                           {withPaths.has(s.matchNumber) && <span className="t-body-sm c-muted"> · robot paths</span>}
                         </td>
-                        <td className="num hide-sm">{s.reports.length ? rating(s.reports.map((r) => r.autoPerformance)) : "—"}</td>
-                        <td className="num hide-sm">{s.reports.length ? rating(s.reports.map((r) => r.pointScoring)) : "—"}</td>
+                        <td className="num hide-sm">{s.reports.length ? rating(perMatch(s.reports).map((r) => r.autoPerformance)) : "—"}</td>
+                        <td className="num hide-sm">{s.reports.length ? rating(perMatch(s.reports).map((r) => r.pointScoring)) : "—"}</td>
                         <td className="num hide-sm">{s.flagged ? <span className="c-warning">{s.flagged}</span> : <span className="c-muted">0</span>}</td>
                         <td className="num hide-sm c-muted">{formatReportTime(s.latest, now)}</td>
                       </tr>
@@ -290,8 +290,8 @@ function MatchDetail({
       <Tiles
         items={[
           { label: "Teams scouted", value: String(summary.robots.length), accent: true },
-          { label: "Avg auto", value: rating(summary.reports.map((r) => r.autoPerformance)) },
-          { label: "Avg teleop", value: rating(summary.reports.map((r) => r.pointScoring)) },
+          { label: "Avg auto", value: rating(perMatch(summary.reports).map((r) => r.autoPerformance)) },
+          { label: "Avg teleop", value: rating(perMatch(summary.reports).map((r) => r.pointScoring)) },
           { label: "Issues", value: String(summary.flagged) },
         ]}
       />

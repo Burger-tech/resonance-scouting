@@ -1,0 +1,179 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed } from "./events";
+import { TeamDocs } from "./useReports";
+import { simulation } from "./practice";
+import { autoRisks, candidates, starts, confidence, reviewIndex, prediction } from "./strategy";
+import { isFlagged, teamRows } from "./stats";
+import { buildDoc, blankForm } from "./scout";
+import { Assembly, decodeReport, frames } from "./transfer";
+import { upsertDoc } from "./couch";
+import type { AiMatchPaths } from "./types";
+
+const event = "2026test";
+const doc = { ...buildDoc({ ...blankForm("Ana", "1"), robotNumber: "7", auto: 5, teleop: 2 }, "9068", 10, "aaa"), event };
+const teams = ["7", "2", "3", "4", "5", "6"];
+const keys = teams.map((s) => "frc" + s);
+const game = {
+  key: event + "_qm1",
+  comp_level: "qm",
+  match_number: 1,
+  alliances: { red: { team_keys: keys.slice(0, 3) }, blue: { team_keys: keys.slice(3) } },
+};
+const plan = planSchema.parse({
+  type: "event",
+  event,
+  ...scheduleFromTba([game], keys),
+  shifts: [
+    { from: 1, to: 1, names: ["Ana", "", "", "Kai", "", ""] },
+    { from: 2, to: 3, names: ["Kai", "", "", "", "", ""] },
+  ],
+});
+const sample = simulation(1700000000000);
+afterEach(() => vi.unstubAllGlobals());
+describe("competition workflow", () => {
+  it("maps qualification and playoff lineups, handles shifts and breaks", () => {
+    expect(plan.schedule[0]?.teams).toEqual(teams);
+    expect(assigned(plan, "1", " kai ")).toMatchObject({ seat: "B1", team: "4" });
+    expect(assigned(plan, "2", "Ana").onBreak).toBe(true);
+    expect(scheduleFromTba([{ ...game, key: event + "_sf2m1", comp_level: "sf" }], keys).schedule[0]?.match).toBe("sf2m1");
+    expect(() => scheduleFromTba([{ ...game, alliances: { red: game.alliances.red, blue: game.alliances.red } }], keys)).toThrow();
+  });
+  it("imports both TBA resources without storing the read key", async () => {
+    const request = vi.fn(async (url: string) => Response.json(url.endsWith("keys") ? keys : [game]));
+    vi.stubGlobal("fetch", request);
+    const imported = await importEvent(event, "secret");
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(imported.schedule[0]?.teams).toEqual(teams);
+    expect(JSON.stringify(imported)).not.toContain("secret");
+  });
+  it("separates legacy, current and historical reports and keeps corrections", () => {
+    const docs = new TeamDocs();
+    const records = [
+      doc,
+      { ...doc, _id: "old", event: undefined },
+      { ...doc, _id: "other", event: "2025test" },
+      { _id: "team-settings", activeEvent: event },
+      { _id: "event-" + event, ...plan },
+      { _id: "p-1", type: "pit", event, team: "7", answers: { Fuel: "15" } },
+      { _id: "pick-test", type: "pick", team: "7", event, favorite: true },
+    ];
+    docs.apply(records.map((d) => ({ id: d._id, doc: d, seq: 1 })));
+    const raw = { ...sample, ...docs.snapshot(), status: "live" as const };
+    const scoped = scopeFeed(raw, event);
+    expect(scoped.reports.map((r) => r.id)).toEqual([doc._id]);
+    expect(scoped.plan).toEqual(plan);
+    expect(scoped.picks?.[0]?.favorite).toBe(true);
+    expect(scoped.pits[0]?.answers).toEqual({ Fuel: "15" });
+    expect(scopeFeed(raw, "").reports[0]?.id).toBe("old");
+    expect(scopeFeed(raw, "2025test").pits).toHaveLength(0);
+    docs.apply([{ id: doc._id, seq: 2, doc: { ...doc, robotNumber: "8", history: [{ at: 11, by: "A", before: "7" }] } }]);
+    expect(docs.snapshot().reports.find((r) => r.robotNumber === "8")?.history?.[0]?.before).toBe("7");
+  });
+  it("rejects stale edits before PUT", async () => {
+    const request = vi.fn(async () => Response.json({ _rev: "2-b" }));
+    vi.stubGlobal("fetch", request);
+    await expect(upsertDoc({ url: "/db", db: "test", username: "", password: "" }, doc._id, { _rev: "1-a" })).rejects.toThrow("changed");
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+  it("counts distinct matches, separates defense, and supports custom weights and recent form", () => {
+    const strong = { ...doc, id: "a", special: "Played Heavy Defense" };
+    const weak = { ...strong, matchNumber: "2", timestamp: 20, autoPerformance: "1" };
+    const reports = [strong, { ...strong, id: "b" }, weak];
+    expect(teamRows(reports)[0]?.avgAuto).toBe(3);
+    expect(isFlagged(strong)).toBe(false);
+    const [c] = candidates({ ...sample, plan: undefined, reports, pits: [], ai: [] }, 1, 100, 0);
+    expect(c?.score).toBe(1);
+    expect(c?.issues).toBe(0);
+    expect(c?.defense).toBe(true);
+    expect(confidence(2)).toBe("Low");
+    expect(confidence(5)).toBe("High");
+    expect(prediction([c!, c!, c!])).toContain("Low confidence");
+  });
+  it("asks for review when tracking is incomplete", () => {
+    const a = sample.ai[0]!,
+      row = a.matches[0]!;
+    expect(reviewIndex({ ...sample, ai: [{ ...a, matches: [{ ...row, counted: false }] }] })(row.match, a.team).review).toBe("Low tracking");
+  });
+  it("checks simultaneous paths in alliance coordinates and avoids reusing starts", () => {
+    const m: AiMatchPaths = {
+      ...sample.aiMatches[0]!,
+      field: [16, 8],
+      robots: [
+        {
+          team: "1",
+          alliance: "blue",
+          station: 1,
+          seenS: 2,
+          pieces: [
+            {
+              auto: true,
+              points: [
+                [1, 2],
+                [3, 2],
+              ],
+              times: [0, 2],
+            },
+          ],
+        },
+        {
+          team: "2",
+          alliance: "red",
+          station: 2,
+          seenS: 2,
+          pieces: [
+            {
+              auto: true,
+              points: [
+                [15, 6],
+                [13, 6],
+              ],
+              times: [0, 2],
+            },
+          ],
+        },
+      ],
+    };
+    expect(autoRisks(["1", "2"], [m])[0]).toContain("within 1 m");
+    m.robots[1]!.pieces[0]!.times = [3, 5];
+    expect(autoRisks(["1", "2"], [m])[0]).toContain("no overlapping");
+    const p = sample.pits[0]!;
+    expect(
+      starts([
+        { ...p, autoStarts: ["Left", "Right"] },
+        { ...p, autoStarts: ["Left"] },
+      ]),
+    ).toEqual(["Right", "Left"]);
+  });
+  it("round trips unordered UTF-8 QR frames, checks destination, and strips extra fields", () => {
+    const report = { ...doc, text: "🏁".repeat(600) };
+    const reader = new Assembly();
+    const parts = frames(report).reverse();
+    expect(parts.length).toBeGreaterThan(1);
+    const value = parts.map((s) => reader.add(s)).at(-1)!.value!;
+    expect(decodeReport(value, event, "9068")).toEqual(report);
+    expect(() => decodeReport(value, "other", "9068")).toThrow("event");
+    expect(() => decodeReport(value, event, "42")).toThrow("team");
+    expect(() => decodeReport(JSON.stringify({ ...doc, _id: "team-settings" }), event, "")).toThrow();
+    expect(decodeReport(JSON.stringify({ ...doc, _rev: "evil" }), event, "")).not.toHaveProperty("_rev");
+  });
+  it("quotes notes and escapes spreadsheet formulas", () => {
+    expect(csv([['x,"y"', " =danger"]])).toContain('"x,""y""","\' =danger"');
+  });
+});
+
+it("reads an encoded QR matrix using the dashboard scanner", async () => {
+  const qr = await import("qrcode");
+  const { default: scan } = await import("jsqr");
+  const frame = frames(doc)[0]!;
+  const { modules } = qr.create(frame);
+  const side = (modules.size + 8) * 4;
+  const pixels = new Uint8ClampedArray(side * side * 4).fill(255);
+  for (let y = 0; y < side; y++)
+    for (let x = 0; x < side; x++) {
+      const col = Math.floor(x / 4) - 4,
+        row = Math.floor(y / 4) - 4;
+      if (col >= 0 && row >= 0 && col < modules.size && row < modules.size && modules.get(row, col))
+        pixels.fill(0, 4 * (side * y + x), 4 * (side * y + x) + 3);
+    }
+  expect(scan(pixels, side, side)?.data).toBe(frame);
+});

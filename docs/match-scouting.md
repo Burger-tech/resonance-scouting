@@ -18,8 +18,9 @@ The tablet app and the dashboard's **Scout** page ask for the same things.
 | **Notes** | What the drive team should know. |
 | **Scout** | Your name. The app remembers it. |
 
-A saved report can't be changed, so check the match and team numbers before you
-save.
+Check the match and team numbers before saving. Drafts are saved on the
+device. If you spot an error after sync, ask the coordinator to correct the
+report under [Events → Reports](events.md#reports-and-transfers).
 
 ## Ratings
 
@@ -48,9 +49,8 @@ Pick one if something unusual happened:
 - Tipped Over
 - Played Heavy Defense
 
-Anything other than normal counts as a flag. Flags show up on the dashboard's
-Overview under **Needs attention** and on the team's page, so the drive team
-can see who has been breaking down.
+Breakdowns, disconnects and tips count as flags under **Needs attention**.
+Heavy defense appears separately in Strategy and the match history.
 
 ## Good notes
 
@@ -79,7 +79,7 @@ tablet.
 
 - Known teams are suggested as you type the team number.
 - **Ctrl + Enter** (**⌘ + Enter** on a Mac) saves.
-- After saving, the form keeps the match number for the next robot.
+- With a shift assignment, saving advances to the next match. Otherwise the form keeps the match number for the next robot.
 - The side panel shows who has already scouted that match, and **Your reports**
   lists what you've saved.
 - If a report can't upload (no connection, or you were signed out), it waits in

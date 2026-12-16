@@ -5,6 +5,7 @@ import { Card, EmptyStateCard, Meter, PrimaryButton, SecondaryButton, Skeleton, 
 import { href } from "../lib/router";
 import {
   summarizeMatches,
+  perMatch,
   averageRating,
   formatReportTime,
   formatScore,
@@ -166,7 +167,7 @@ export function Overview({
       <div className="grid-2-even" id="issues" tabIndex={-1}>
         <Card
           title="Needs attention"
-          subtitle="Breakdowns, disconnects, tips and heavy defense"
+          subtitle="Breakdowns, disconnects and tips"
           action={flagged.length > 6 && (
             <TextAction onClick={() => setAllIssues(!allIssues)}>{allIssues ? "Show less" : `Show all ${flagged.length}`}</TextAction>
           )}
@@ -240,8 +241,8 @@ function MatchPerformance({ matches }: { matches: MatchSummary[] }) {
   const points = useMemo(() => matches.slice(0, limit || matches.length).reverse().map((m) => ({
     key: m.matchNumber,
     label: `M${m.matchNumber}`,
-    auto: averageRating(m.reports.map((r) => r.autoPerformance)),
-    teleop: averageRating(m.reports.map((r) => r.pointScoring)),
+    auto: averageRating(perMatch(m.reports).map((r) => r.autoPerformance)),
+    teleop: averageRating(perMatch(m.reports).map((r) => r.pointScoring)),
     meta: pluralize(m.reports.length, "report"),
   })), [matches, limit]);
 

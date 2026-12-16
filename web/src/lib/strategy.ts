@@ -1,0 +1,173 @@
+import { FIELD_2026, poseAt, timeline, type Pt } from "../components/field";
+import { roster } from "./events";
+import { perMatch, isFlagged, processRobotStats } from "./stats";
+import { latestPits } from "./teamdocs";
+import type { AiMatchPaths, PitReport } from "./types";
+import type { ReportFeed } from "./useReports";
+
+export const confidence = (n: number) => (n >= 5 ? "High" : n >= 3 ? "Medium" : n ? "Low" : "No data");
+export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWeight = 100) {
+  const pits = latestPits(feed.pits);
+  const sequence = new Map(feed.plan?.schedule.map((m, i) => [m.match, i]));
+  const ordered = (a: string, b: string) => {
+    const left = sequence.get(a),
+      right = sequence.get(b);
+    return left !== undefined && right !== undefined ? left - right : a.localeCompare(b, undefined, { numeric: true });
+  };
+  return roster(feed)
+    .map((team) => {
+      const all = feed.reports.filter((r) => r.robotNumber === team);
+      const games = perMatch(all)
+        .sort((a, b) => ordered(a.matchNumber, b.matchNumber))
+        .slice(-recent);
+      const included = all.filter((r) => games.some((g) => g.matchNumber === r.matchNumber));
+      const stats = processRobotStats(games)[0];
+      const ai = feed.ai.find((a) => a.team === team);
+      const tracked =
+        ai?.matches
+          .filter((m) => m.counted && m.cyclesTeleop != null)
+          .sort((a, b) => ordered(a.match, b.match))
+          .slice(-recent) ?? [];
+      const cycles = recent
+        ? tracked.length
+          ? Number((tracked.reduce((sum, m) => sum + m.cyclesTeleop!, 0) / tracked.length).toFixed(2))
+          : undefined
+        : ai?.summary.cyclesTeleop;
+      const trackedCount = recent ? tracked.length : (ai?.summary.counted ?? tracked.length);
+      const issues = new Set(included.filter(isFlagged).map((r) => r.matchNumber)).size;
+      const defense = included.some((r) => r.special === "Played Heavy Defense");
+      const pick = feed.picks?.find((p) => p.team === team);
+      const score =
+        stats && autoWeight + teleWeight > 0 ? (stats.avgAuto * autoWeight + stats.avgTeleop * teleWeight) / (autoWeight + teleWeight) : null;
+      return {
+        team,
+        ai,
+        pit: pits.get(team),
+        pick,
+        cycles,
+        trackedCount,
+        issues,
+        defense,
+        stats,
+        games,
+        score,
+        notes: included.sort((a, b) => b.timestamp - a.timestamp).filter((r) => r.text || isFlagged(r)),
+      };
+    })
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.cycles ?? -1) - (a.cycles ?? -1));
+}
+export type Candidate = ReturnType<typeof candidates>[number];
+
+export function prediction(group: Candidate[]) {
+  if (group.length !== 3) return "Incomplete lineup";
+  if (group.every((c) => c.score !== null)) {
+    const score = group.reduce((n, c) => n + c.score!, 0) / 3;
+    return score.toFixed(2) + " / 5 · " + confidence(Math.min(...group.map((c) => c.games.length))) + " confidence";
+  }
+  if (group.every((c) => c.cycles != null)) {
+    return (
+      group.reduce((n, c) => n + c.cycles!, 0).toFixed(1) +
+      " teleop cycles · " +
+      confidence(Math.min(...group.map((c) => c.trackedCount))) +
+      " confidence"
+    );
+  }
+  return "Insufficient data";
+}
+
+// Normalize red paths to the same wall, then compare simultaneous samples only.
+export function autoRisks(teams: string[], paths: AiMatchPaths[]) {
+  const runs = teams.map((team) =>
+    paths.flatMap((m) => {
+      const robot = m.robots.find((r) => r.team === team);
+      if (!robot?.alliance) return [];
+      const [l, w] = m.field ?? FIELD_2026;
+      const parts = robot.pieces
+        .filter((p) => p.auto && p.points.length > 1)
+        .map((p) => ({ ...p, points: p.points.map(([x, y]): Pt => (robot.alliance === "red" ? [l - x, w - y] : [x, y])) }));
+      if (!parts.length) return [];
+      const path = timeline(parts, m.autoS ?? 20);
+      const samples = Array.from({ length: Math.min(151, Math.ceil((m.autoS ?? 20) * 5) + 1) }, (_, i) => {
+        const pose = poseAt(path.pieces, i / 5);
+        return pose?.seen ? pose.at : null;
+      });
+      return [{ match: m.match, samples, estimated: path.estimated }];
+    }),
+  );
+  const risks: string[] = [];
+  runs.forEach((left, i) =>
+    runs.forEach((right, j) => {
+      if (j <= i) return;
+      let close = 0,
+        compared = 0,
+        example = "";
+      for (const a of left)
+        for (const b of right) {
+          let overlap = false;
+          const hit = a.samples.findIndex((p, k) => {
+            const q = b.samples[k];
+            if (!p || !q) return false;
+            overlap = true;
+            return Math.hypot(p[0] - q[0], p[1] - q[1]) < 1;
+          });
+          if (overlap) compared++;
+          if (hit >= 0) {
+            close++;
+            example ||= "M" + a.match + " / M" + b.match + " at " + hit / 5 + "s" + (a.estimated || b.estimated ? " (estimated)" : "");
+          }
+        }
+      if (close) risks.push(teams[i] + " + " + teams[j] + " · " + close + "/" + compared + " path pairs within 1 m · " + example);
+      if (!compared) risks.push(teams[i] + " + " + teams[j] + " · no overlapping tracking");
+    }),
+  );
+  return risks;
+}
+
+// Maximize the number of robots assigned a distinct, pit-confirmed start.
+export function starts(pits: (PitReport | undefined)[]) {
+  let best: string[] = [];
+  function search(chosen: string[]) {
+    if (chosen.length === pits.length) {
+      if (!best.length || chosen.filter(Boolean).length > best.filter(Boolean).length) best = chosen;
+      return;
+    }
+    for (const pos of [...(pits[chosen.length]?.autoStarts ?? []), ""]) {
+      if (!pos || !chosen.includes(pos)) search([...chosen, pos]);
+    }
+  }
+  search([]);
+  return best;
+}
+
+export function reviewIndex(feed: ReportFeed) {
+  const values = feed.ai
+    .flatMap((a) => a.matches.filter((m) => m.counted && m.cyclesTeleop != null).map((m) => m.cyclesTeleop!))
+    .sort((a, b) => a - b);
+  const humans = new Map(perMatch(feed.reports).map((r) => [r.matchNumber + "/" + r.robotNumber, r]));
+  const rows = new Map(feed.ai.flatMap((a) => a.matches.map((m) => [m.match + "/" + a.team, m] as const)));
+  return (match: string, team: string) => {
+    const key = match + "/" + team;
+    const human = humans.get(key);
+    const row = rows.get(key);
+    const result = (review: string) => ({ team, done: !!human, review });
+    if (
+      feed.gpus.some((g) =>
+        g.parallax?.recent.some((j) => j.match?.split("_").pop()?.replace(/^qm/, "") === match && ["error", "failed"].includes(j.status ?? "")),
+      )
+    )
+      return result("AI failed");
+
+    if (row && !row.counted) return result("Low tracking");
+    if (!row && feed.settings?.matchScouting !== "people" && (feed.ai.length || feed.settings?.matchScouting === "ai"))
+      return result("Awaiting AI");
+    if (!row || !human || row.cyclesTeleop == null) return result("");
+    // Compare relative performance within this event. Never equate cycles with points.
+    if (values.length < 6) return result("");
+    if (
+      (+human.pointScoring >= 4 && row.cyclesTeleop < values[Math.floor(values.length * 0.25)]!) ||
+      (+human.pointScoring <= 2 && row.cyclesTeleop > values[Math.floor(values.length * 0.75)]!)
+    )
+      return result("Ratings differ");
+    return result("");
+  };
+}

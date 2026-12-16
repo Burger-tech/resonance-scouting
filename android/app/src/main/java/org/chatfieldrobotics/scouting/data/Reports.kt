@@ -57,6 +57,9 @@ object Reports {
             text = doc.optString("text", ""),
             timestamp = doc.optLong("timestamp", 0L),
             id = id,
+            event = doc.optString("event"),
+            answers = doc.answers(),
+            corrected = doc.has("history"),
         )
     }
 
@@ -64,7 +67,7 @@ object Reports {
     fun merge(local: List<MatchData>, remote: Collection<MatchData>): List<MatchData> {
         val byId = LinkedHashMap<String, MatchData>()
         remote.forEach { byId[it.id] = it }
-        local.forEach { byId[it.id] = it }
+        local.forEach { if (byId[it.id]?.corrected != true) byId[it.id] = it }
         return byId.values.sortedWith(compareBy({ it.matchNumber.toIntOrNull() ?: Int.MAX_VALUE }, { it.timestamp }))
     }
 }

@@ -166,6 +166,7 @@ const fmt = (v: number | null | undefined, digits: number) => (v == null ? "—"
 /** What a pit visit found, as key/value rows. */
 export function PitFacts({ pit, now }: { pit: PitReport; now: number }) {
   const rows: [string, string][] = [
+    ...Object.entries(pit.answers??{}),
     ["Drivetrain", pit.drivetrain || "—"],
     ["Weight", pit.weightLb !== null ? `${pit.weightLb} lb` : "—"],
     ["Auto starts", pit.autoStarts.length ? pit.autoStarts.join(", ") : "—"],
@@ -180,6 +181,7 @@ export function PitFacts({ pit, now }: { pit: PitReport; now: number }) {
           <span className="kv-value">{v}</span>
         </div>
       ))}
+      {pit.photo&&<img className="robot-photo" src={pit.photo} alt={"Robot "+pit.team}/>}
       {pit.scoring && (
         <div className="kv" style={{ alignItems: "flex-start" }}>
           <span className="kv-label">Scoring</span>

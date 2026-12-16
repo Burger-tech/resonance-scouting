@@ -10,6 +10,8 @@ const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
   { name: "teams", label: "Teams", icon: "teams" },
   { name: "matches", label: "Matches", icon: "matches" },
   { name: "pit", label: "Pit", icon: "pit" },
+  { name: "events", label: "Events", icon: "list" },
+  { name: "strategy", label: "Strategy", icon: "star" },
   { name: "gpu", label: "GPU", icon: "memory" },
 ];
 

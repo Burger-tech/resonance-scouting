@@ -7,7 +7,7 @@ each.
 ## The checklist
 
 The dashboard's **Pit** page and the app's **Pit** tab list the teams at the
-event. The list comes from Parallax's event roster when you use
+event. An imported event roster takes priority. Otherwise the list comes from Parallax's event roster when you use
 [AI scouting](ai-scouting.md), and otherwise from the match schedule and the
 reports so far.
 
@@ -35,6 +35,9 @@ scouts instead of visiting the same pit twice.
 | **Endgame** | None, Park, Low climb, Mid climb or High climb. |
 | **Notes** | Repairs, driver experience, anything the drive team should know. |
 | **Scout** | Your name. |
+
+You can add a robot photo and answer event-specific questions. Drafts are
+kept on the device. In the Android app reopen the same team to resume a draft.
 
 ## Visiting a team again
 

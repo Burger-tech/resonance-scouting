@@ -6,8 +6,9 @@ match everywhere.
 
 ## Composite score
 
-For each team, average all of its autonomous ratings and all of its teleop
-scoring ratings, then:
+For each team, first average the scouts' ratings for the same match.
+Each match then contributes equally to average auto and average teleop.
+Use those averages in this formula.
 
 ```
 composite = (average auto × 0.75 + average teleop) ÷ 2
@@ -26,7 +27,14 @@ Rank 1 is the highest composite.
 | **Auto** | Average autonomous rating, 1 to 5. |
 | **Teleop** | Average teleop scoring rating, 1 to 5. |
 | **Consistency** | How much the team's composite moves from match to match (the standard deviation). Lower is more consistent. |
-| **Flags** | Reports with a robot status other than normal. See [Match scouting](match-scouting.md#robot-status). |
+| **Flags** | Reports of a breakdown, disconnect or tip. See [Match scouting](match-scouting.md#robot-status). |
+
+## Strategy ratings
+
+[Strategy](events.md#alliance-selection) uses adjustable weights and divides by
+their sum for a five-point rating. Its confidence label counts distinct matches.
+One or two is low, three or four is medium, and five or more is high. The label
+describes sample size and makes no guarantee about the result.
 
 ## Reading it well
 

@@ -32,6 +32,19 @@ function agentScript(): Plugin {
 // (a laptop in the stands, a sub-folder, or CouchDB's own _utils-style hosting).
 export default defineConfig({
   base: "./",
+  // Keep shared runtime code cacheable across dashboard-only changes.
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "react", test: /node_modules[\/](react|react-dom|scheduler)[\/]/ },
+            { name: "validation", test: /node_modules[\/]zod[\/]/ },
+          ],
+        },
+      },
+    },
+  },
   plugins: [react(), agentScript(), docs({ dir: DOCS }), offline()],
   server: { host: true, port: 5173 },
   test: { environment: "node" },

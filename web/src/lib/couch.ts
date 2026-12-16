@@ -1,3 +1,4 @@
+import {metadata} from "./events";
 import type { MatchReport } from "./types";
 
 export interface Connection {
@@ -166,6 +167,7 @@ export async function getDoc<T extends object = Record<string, unknown>>(conn: C
 export async function upsertDoc(conn: Connection, id: string, patch: Record<string, unknown>) {
   for (let attempt = 0; ; attempt++) {
     const cur = await getDoc(conn, id);
+    if ("_rev" in patch && (!cur || patch._rev !== cur._rev)) throw new Error("Report changed. Review the latest values and try again.");
     try {
       return await putDoc(conn, { ...(cur ?? {}), ...patch, _id: id, ...(cur ? { _rev: cur._rev } : {}) });
     } catch (err) {
@@ -193,6 +195,7 @@ export function toMatchReport(doc: Record<string, unknown> | undefined): MatchRe
   if (doc.robotNumber === undefined || doc.matchNumber === undefined) return null;
   const ts = Number(doc.timestamp);
   return {
+    ...metadata(doc),
     id,
     matchNumber: canonicalNumber(str(doc.matchNumber, "N/A")),
     scouterName: str(doc.scouterName, "Unknown"),

@@ -1,0 +1,88 @@
+import { z } from "zod";
+import type { OutboxDoc } from "./scout";
+import { eventKey } from "./events";
+
+const team = z.string().regex(/^[1-9]\d{0,4}$/);
+const rating = z.string().regex(/^[1-5]$/);
+const shared = {
+  source: z.enum(["web", "android"]),
+  timestamp: z.number().int().positive(),
+  event: eventKey.optional(),
+  scoutingTeam: z.string(),
+  scouterName: z.string(),
+  answers: z.record(z.string(), z.string()).optional(),
+};
+const schema = z.discriminatedUnion("type", [
+  z.object({
+    ...shared,
+    type: z.literal("match"),
+    _id: z.string().regex(/^m-[\w-]+$/),
+    robotNumber: team,
+    matchNumber: z.string().min(1).max(12),
+    autoPerformance: rating,
+    pointScoring: rating,
+    special: z.string(),
+    text: z.string(),
+  }),
+  z.object({
+    ...shared,
+    type: z.literal("pit"),
+    _id: z.string().regex(/^p-[\w-]+$/),
+    team,
+    drivetrain: z.string(),
+    weightLb: z.number().nullable(),
+    autoStarts: z.array(z.string()),
+    autoRoutines: z.string(),
+    scoring: z.string(),
+    endgame: z.string(),
+    notes: z.string(),
+    photo: z
+      .string()
+      .max(220000)
+      .regex(/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/)
+      .optional(),
+  }),
+]);
+export function decodeReport(value: string, event: string, teamNumber: string): OutboxDoc {
+  const doc = schema.safeParse(JSON.parse(value)).data;
+  if (!doc) throw Error("Invalid Resonance report.");
+  if ((doc.event ?? "") !== event) throw Error("Report belongs to a different event.");
+  if (teamNumber && /^\d+$/.test(doc.scoutingTeam) && doc.scoutingTeam !== teamNumber) throw Error("Report belongs to another scouting team.");
+  return doc;
+}
+export function frames(doc: OutboxDoc) {
+  const bytes = new TextEncoder().encode(JSON.stringify(doc));
+  const count = Math.ceil(bytes.length / 720);
+  return Array.from({ length: count }, (_, i) =>
+    ["RS1", doc._id, i, count, btoa(String.fromCharCode(...bytes.slice(i * 720, (i + 1) * 720)))].join(":"),
+  );
+}
+export class Assembly {
+  private parts = new Map<number, string>();
+  private key = "";
+  add(input: string) {
+    const [prefix, id, n, total, data] = input.split(":");
+    if (
+      prefix !== "RS1" ||
+      !id ||
+      !n ||
+      !total ||
+      !data ||
+      !Number.isInteger(+n) ||
+      !Number.isInteger(+total) ||
+      +total > 512 ||
+      +n < 0 ||
+      +n >= +total ||
+      data.length > 1000
+    )
+      throw Error("Choose a Resonance QR code.");
+    if (this.key !== id + ":" + total) {
+      this.parts.clear();
+      this.key = id + ":" + total;
+    }
+    this.parts.set(+n, atob(data));
+    if (this.parts.size !== +total) return { progress: this.parts.size + " / " + total };
+    const bytes = Array.from({ length: +total }, (_, i) => this.parts.get(i)!).join("");
+    return { value: new TextDecoder().decode(Uint8Array.from(bytes, (c) => c.charCodeAt(0))) };
+  }
+}

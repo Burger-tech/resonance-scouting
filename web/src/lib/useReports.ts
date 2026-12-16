@@ -1,3 +1,5 @@
+import { get, set, del } from "idb-keyval";
+import { readPlan, readPick, readTablet, type Plan, type PickEntry, type Tablet } from "./events";
 import { useEffect, useRef, useState } from "react";
 import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
 import { demoAi, demoAiMatches, demoGpus, demoPits, demoReports } from "./demo";
@@ -7,6 +9,13 @@ import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSett
 export type FeedStatus = "unconfigured" | "connecting" | "live" | "reconnecting" | "error" | "demo";
 
 export interface ReportFeed {
+  event?: string;
+  plan?: Plan;
+  plans?: Plan[];
+  picks?: PickEntry[];
+  tablets?: Tablet[];
+  scope?: string;
+  snapshotAt?: number;
   status: FeedStatus;
   reports: MatchReport[];
   pits: PitReport[];
@@ -32,10 +41,7 @@ export interface ReportFeed {
  * nothing yet. A couch source may supply `getToken` instead of a password;
  * it's called before every request (`force` after the server rejects a token).
  */
-export type FeedSource =
-  | ({ kind: "couch"; getToken?: (force: boolean) => Promise<string> } & Connection)
-  | { kind: "demo" }
-  | { kind: "none" };
+export type FeedSource = ({ kind: "couch"; getToken?: (force: boolean) => Promise<string> } & Connection) | { kind: "demo" } | { kind: "none" };
 
 const RETRY_MS = 5_000;
 
@@ -63,12 +69,20 @@ const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
   lastSync: null,
 });
 
+export async function downloadSnapshot(feed: ReportFeed) {
+  if (!feed.scope || feed.status !== "live") throw Error("Connect before downloading.");
+  await set("snapshot:" + feed.scope, { ...feed, tablets: [], usb: null, gpus: [], snapshotAt: Date.now() });
+}
+export async function removeSnapshot(scope: string) {
+  await del("snapshot:" + scope);
+}
+
 /**
  * Loads every match report from CouchDB, then follows the changes feed with
  * long-polling so new tablet syncs appear without a refresh. On failure it
  * keeps the last good data on screen and retries.
  */
-export function useReports(source: FeedSource): ReportFeed {
+export function useReports(source: FeedSource, identity = ""): ReportFeed {
   const [feed, setFeed] = useState<ReportFeed>(blank("connecting", false));
 
   const kind = source.kind;
@@ -77,6 +91,7 @@ export function useReports(source: FeedSource): ReportFeed {
   const username = source.kind === "couch" ? source.username : "";
   const password = source.kind === "couch" ? source.password : "";
   const getToken = source.kind === "couch" ? source.getToken : undefined;
+  const scope = JSON.stringify([kind, url, db, username, identity]);
   const tokenRef = useRef(getToken);
   tokenRef.current = getToken;
   const usesToken = !!getToken;
@@ -84,18 +99,50 @@ export function useReports(source: FeedSource): ReportFeed {
   useEffect(() => {
     if (kind === "demo") {
       const now = Date.now();
-      setFeed({ ...blank("demo", true), reports: demoReports(now), pits: demoPits(now), ai: demoAi(now), aiMatches: demoAiMatches(now), gpus: demoGpus(now), lastSync: now });
+      setFeed({
+        scope,
+        ...blank("demo", true),
+        reports: demoReports(now),
+        pits: demoPits(now),
+        ai: demoAi(now),
+        aiMatches: demoAiMatches(now),
+        gpus: demoGpus(now),
+        lastSync: now,
+      });
       return;
     }
     if (kind === "none" || !url.trim() || !db.trim()) {
-      setFeed(blank("unconfigured", true));
+      setFeed({ ...blank("unconfigured", true), scope });
       return;
     }
 
     const conn = { url, db, username, password };
     const controller = new AbortController();
     const { signal } = controller;
-    setFeed(blank("connecting", false));
+    setFeed({ ...blank("connecting", false), scope });
+    // Save just the active plan automatically. A full snapshot requires explicit opt-in.
+    void Promise.all([get<ReportFeed>("snapshot:" + scope), get<Partial<ReportFeed>>("plan:" + scope)])
+      .then(([snapshot, plan]) => {
+        if (signal.aborted || (!snapshot && !plan)) return;
+        setFeed((prev) =>
+          prev.status === "live" || prev.lastSync || prev.errorStatus
+            ? prev
+            : {
+                ...prev,
+                settings: plan ? (plan.settings ?? null) : (snapshot?.settings ?? null),
+                plans: [...(plan?.plans ?? []), ...(snapshot?.plans ?? []).filter((p) => !plan?.plans?.some((a) => a.event === p.event))],
+                reports: snapshot?.reports ?? [],
+                pits: snapshot?.pits ?? [],
+                picks: snapshot?.picks,
+                ai: snapshot?.ai ?? [],
+                aiMatches: snapshot?.aiMatches ?? [],
+                snapshotAt: snapshot?.snapshotAt,
+                loaded: true,
+              },
+        );
+      })
+      .catch(() => {});
+    let lastPlan = "";
 
     (async () => {
       const docs = new TeamDocs();
@@ -106,16 +153,27 @@ export function useReports(source: FeedSource): ReportFeed {
           const token = usesToken ? await tokenRef.current?.(rejected) : undefined;
           if (signal.aborted) return;
           const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, signal });
+          if (signal.aborted) return;
           rejected = false;
           docs.apply(res.results);
           since = res.last_seq;
-          setFeed({ ...blank("live", true), ...docs.snapshot(), lastSync: Date.now() });
+          const data = docs.snapshot();
+          const minimal = { settings: data.settings, plans: data.plans?.filter((p) => p.event === data.settings?.activeEvent) };
+          const key = JSON.stringify(minimal);
+          if (key !== lastPlan) {
+            lastPlan = key;
+            void set("plan:" + scope, minimal).catch(() => {
+              lastPlan = "";
+            });
+          }
+          setFeed({ ...blank("live", true), ...data, scope, lastSync: Date.now() });
         } catch (err) {
           if (signal.aborted) return;
           const e = err as CouchError;
           rejected = e.status === 401 || e.status === 403;
           setFeed((prev) => ({
             ...prev,
+            ...(rejected ? { ...blank("error", true), plans: [], picks: [], tablets: [], snapshotAt: undefined } : {}),
             loaded: true,
             status: prev.lastSync ? "reconnecting" : "error",
             error: e.message || "Unknown error",
@@ -127,15 +185,18 @@ export function useReports(source: FeedSource): ReportFeed {
     })();
 
     return () => controller.abort();
-  }, [kind, url, db, username, password, usesToken]);
+  }, [kind, url, db, username, password, usesToken, scope]);
 
-  return feed;
+  return feed.scope === scope ? feed : { ...blank("connecting", false), scope };
 }
 
-type Kind = "reports" | "pits" | "ai" | "aiMatches" | "gpus" | "settings" | "usb";
+type Kind = "reports" | "pits" | "ai" | "aiMatches" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets";
 
 const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] = [
   ["settings", toTeamSettings],
+  ["plans", (d) => d?.type === "event" && readPlan(d)],
+  ["picks", (d) => d?.type === "pick" && readPick(d)],
+  ["tablets", (d) => d?.type === "tablet" && readTablet(d)],
   ["usb", toUsbSync],
   ["pits", toPitReport],
   ["ai", toAiStats],
@@ -151,6 +212,9 @@ const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] =
  */
 export class TeamDocs {
   private readonly maps: Record<Kind, Map<string, unknown>> = {
+    plans: new Map(),
+    picks: new Map(),
+    tablets: new Map(),
     reports: new Map(),
     pits: new Map(),
     ai: new Map(),
@@ -187,8 +251,11 @@ export class TeamDocs {
     return (this.cache[kind] ??= [...this.maps[kind].values()]) as T[];
   }
 
-  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "aiMatches" | "gpus" | "settings" | "usb"> {
+  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "aiMatches" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
     return {
+      plans: this.list<Plan>("plans"),
+      picks: this.list<PickEntry>("picks"),
+      tablets: this.list<Tablet>("tablets"),
       reports: this.list<MatchReport>("reports"),
       pits: this.list<PitReport>("pits"),
       ai: this.list<AiStats>("ai"),

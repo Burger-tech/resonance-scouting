@@ -89,6 +89,8 @@ fun Settings(
             Spacer(Modifier.height(14.dp))
 
             ScoutCard(documentsPath)
+            Spacer(Modifier.height(14.dp))
+            TransferCard()
 
             Spacer(Modifier.height(14.dp))
             UpdateCard(onUpdateSeen)

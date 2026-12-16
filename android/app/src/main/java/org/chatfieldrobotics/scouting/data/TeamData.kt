@@ -42,6 +42,10 @@ data class PitReport(
     val scoring: String,
     val endgame: String,
     val notes: String,
+    val event: String = "",
+    val answers: Map<String,String> = emptyMap(),
+    val photo: String = "",
+    val corrected: Boolean = false,
 ) {
     /** "Swerve · 118 lb · High climb" */
     fun summary(): String = listOfNotNull(
@@ -67,6 +71,11 @@ data class PitReport(
         .put("scoring", scoring)
         .put("endgame", endgame)
         .put("notes", notes)
+        .apply {
+            if (event.isNotEmpty()) put("event", event)
+            if (answers.isNotEmpty()) put("answers", JSONObject(answers))
+            if (photo.isNotEmpty()) put("photo", photo)
+        }
 
     companion object {
         /** `p-<team>-<timestamp>-<6 hex>`, the same scheme as the web dashboard. */
@@ -95,6 +104,10 @@ data class PitReport(
                 scoring = doc.optString("scoring"),
                 endgame = doc.optString("endgame"),
                 notes = doc.optString("notes"),
+                event = doc.optString("event"),
+                answers = doc.answers(),
+                photo = doc.optString("photo"),
+                corrected = doc.has("history"),
             )
         }
 

@@ -1,0 +1,140 @@
+# Running an event
+
+Use **Events** to set up a competition, coordinate scouts and check reports.
+Open **Strategy** to plan a match or run alliance selection. Both are also
+available from the bar above the dashboard on a phone.
+
+## Try it before the competition
+
+Choose **Events → Start practice**. The simulated regional has 14 matches of
+sample reports and a schedule through match 24. On **Scout** you're assigned
+Red 1 as Practice scout. Save a report, check **Coordinator**, then try
+drafting teams under **Strategy**. Practice reports and picks live only in
+this tab. Ending practice or reloading discards them. Real reports already
+waiting to upload continue to sync.
+
+## Set up the event
+
+1. Update the tablets and the dashboard together. Older clients can still
+   upload reports, but their reports go into **Unassigned**.
+2. On the hosted dashboard sign in as a team admin. On a self-hosted server
+   use a connection with write access.
+3. In **Events**, enter a [The Blue Alliance read key](https://www.thebluealliance.com/account),
+   pick a season and choose **Find events**. Select the competition or type
+   its key, such as `2026cocc`, then **Import and activate**. The browser sends
+   the key to [The Blue Alliance](https://www.thebluealliance.com/apidocs/v3)
+   for the lookup and import. It isn't saved in the team database.
+4. If the qualification schedule isn't published yet, import the roster now.
+   Repeat the import with the same key when matches are published, changed
+   or added for playoffs. Reimporting preserves reports and assignments.
+5. Without TBA, give the event a unique lowercase key and use **Enter schedule
+   manually**. Paste one row per match with the match number followed by
+   Red 1–3 and Blue 1–3. For example, `1,9068,254,1619,2102,111,222`.
+   Pasting replaces that event's schedule. You can also start without a schedule.
+6. For AI, use the same event key when starting Parallax. Activating an event
+   does not start or change a GPU rental.
+
+The active event applies to the whole team. Check each device has synced
+before leaving Wi-Fi. A report saved offline retains its event when it uploads.
+A tablet still on yesterday's schedule will keep reporting to yesterday's event.
+
+Use **View** to browse another competition on this dashboard. Scouting and
+pick edits are disabled while browsing history. **Return to active** brings
+you back. **Archive** marks an inactive event as finished. **Restore** makes it
+available for activation again. To compare a robot across events, enter its
+number under **Event history**. Old reports without an event key remain under
+**Unassigned**. They aren't automatically attributed to a competition.
+
+## Assign scouts and customize forms
+
+Under **Events → Forms & shifts**, enter a qualification range and a different
+scout name for each staffed seat. Match the names on the devices. Case doesn't
+matter. Add consecutive ranges to rotate scouts. A scout assigned in another
+range but omitted from the current one is on break. Ranges cannot overlap.
+A missing assignment leaves manual selection available.
+
+Add number, text or checkbox questions to the standard match or pit form.
+Copy questions from a previous event to reuse a season's form. Labels must
+be unique. Removing a question keeps earlier answers. Team branding changes
+the name in the dashboard event bar and the accent color.
+
+## Check coverage
+
+Open **Events → Coordinator** on a laptop. Android tablets report a device
+identifier, scout, seat, event, battery level, pending uploads and readiness
+on sync. **Ready** requires the correct event, a schedule, a named scout with
+a seat or shift, at least 25% battery and no pending uploads. After 150 seconds
+without an update the tablet shows offline. Battery and pending counts are
+from the last check-in. A tablet that has never connected won't appear.
+
+Each row shows all six stations. **Played through** lets you mark how far the
+event has progressed on this screen if an entire match was missed. **Only gaps
+and reviews** narrows the list. Select a team number to prefill Scout.
+
+- **Missing** means no human report has arrived for this robot. Check for
+  offline tablets before sending a second scout.
+- **AI failed** and **Low tracking** point to matches for human review.
+  **Awaiting AI** can also mean the video is still processing.
+- **Ratings differ** flags a human teleop rating of 4–5 with cycles below
+  the event's lower quartile, or 1–2 with cycles above the upper quartile.
+  This check needs at least six counted robot observations. Read the notes
+  and check video before changing a rating.
+
+## Reports and transfers
+
+Under **Events → Reports**, search by match or team, expand the report and
+read its history. On the active event an admin, or a self-hosted writer, can
+correct a synced report. The previous fields, editor and time are recorded.
+If someone edited it first, review the new version and try again. A fresh
+pit visit can also be saved as a separate report.
+
+Use **Export match CSV** and **Export pit CSV** for spreadsheets. These
+include custom answers. Photos and correction history stay in the dashboard.
+
+When a scouting device can't reach the network, open **Settings → QR transfer**
+in Android, or **Events → Reports** for a browser's queued reports. Display
+the report's QR code. On a second device in the same event, choose **Events →
+Reports → Scan code**, photograph each code in the set and confirm the scout
+and robot before importing. The receiving browser can queue the report while
+offline. The original ID prevents a later sync from counting it twice.
+Photos can require many codes, so prefer USB or normal sync for those reports.
+
+## Plan a match
+
+Open **Strategy → Match briefing**. The default is the first unreported match
+involving your team when available. Check the match selector against the field.
+Review both alliances' recent ratings, issues, pit capabilities and scout notes.
+
+The forecast averages the three robots' weighted ratings on a five-point
+scale. If those are incomplete and all three have AI data, it sums their
+average teleop cycles instead. A forecast is unavailable when neither set
+is complete. Compare only like units. These estimates don't predict official
+points or win probability. Confidence reflects the least observed robot.
+
+Suggested starts assign distinct left, center and right positions to as many
+partners as possible using their pit answers. The autonomous check rotates
+historical paths to a common wall and samples every 0.2 seconds. It flags
+pairs whose tracked centers come within one metre at the same time. Older
+paths may have estimated timing. A missing track cannot rule out a collision.
+Confirm actual routes and starts with the other drivers.
+
+## Alliance selection
+
+- In **Strategy**, adjust auto and teleop weights or use the last three or five
+  matches. These controls affect this view. The standard team board keeps
+  its usual formula. **Reliable** requires at least three observed matches
+  and zero reported issues in the selected window.
+- Use **Compare** to put team profiles side by side. On **Pick list**, star
+  favorites, choose first or second pick preferences and add shared notes.
+  Notes save when you leave the field.
+- Drag rows or use the arrow buttons to set a shared manual order. Return
+  to score order to follow rankings again. Check **Drafted** as robots are
+  taken and filter to **Available**. Export the visible list as CSV.
+- **Present** hides navigation and enlarges the dashboard. Use **Exit
+  presentation** or Escape to return.
+
+Before losing connectivity, check **Settings → Works offline**, then save
+**Events → Download offline copy** on a trusted device. This saves all loaded
+events, including team reports, pit photos, paths and picks. Download again
+to refresh it. Offline picks are read-only. Live data replaces the snapshot
+on reconnect. Use **Remove copy** before handing off a shared computer.

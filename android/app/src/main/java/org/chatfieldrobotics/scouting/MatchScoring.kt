@@ -50,6 +50,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.chatfieldrobotics.scouting.data.answers
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.SyncStatus
@@ -115,10 +116,15 @@ data class MatchData(
     val timestamp: Long = 0L,
     /** Document id on the server; see data/Reports.kt. */
     val id: String = "",
+    val event: String = "",
+    val answers: Map<String,String> = emptyMap(),
+    val corrected: Boolean = false,
 ) {
     fun toJsonString(): String {
         val json = JSONObject()
         if (id.isNotEmpty()) json.put("id", id)
+        if (event.isNotEmpty()) json.put("event", event)
+        if (answers.isNotEmpty()) json.put("answers", JSONObject(answers))
         json.put("matchNumber", matchNumber)
         json.put("scouterName", scouterName)
         json.put("scoutingTeam", scoutingTeam)
@@ -209,6 +215,13 @@ private data class SavedReport(val match: MatchData)
 
 @Composable
 fun MatchScoring(navController: NavController) {
+    val plan by SyncEngine.plan.collectAsState()
+    androidx.compose.runtime.key(plan.event) { MatchForm(plan) }
+}
+
+@Composable
+private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
+    var answers by rememberSaveable { mutableStateOf<Map<String,String>>(hashMapOf()) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -239,6 +252,8 @@ fun MatchScoring(navController: NavController) {
     val ratingArea = remember { BringIntoViewRequester() }
     val reportArea = remember { BringIntoViewRequester() }
 
+    val draft = remember(plan.event) { Draft(context, "match-" + plan.event) }
+    var ready by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val preferences = context.dataStore.data.first()
         // Pick up a name changed in Settings, unless the scout is typing one here.
@@ -250,20 +265,46 @@ fun MatchScoring(navController: NavController) {
         if (teamLabel.isNotBlank()) AppState.teamNumber = teamLabel
         if (scoutName.isBlank()) editingScout = true
         if (cachedRegistry == null) matchRegistry = ScoutingRepository.loadRegistry(context)
+        if (matchNumber.isBlank()) draft.read()?.let { d ->
+            matchNumber = d.optString("match")
+            robotNumber = d.optString("robot")
+            auto = d.optInt("auto").takeIf { it in 1..5 }
+            teleop = d.optInt("teleop").takeIf { it in 1..5 }
+            special = d.optString("special", specialOptions.first())
+            notes = d.optString("notes")
+            answers = HashMap(d.answers())
+            scoutName = d.optString("scout", scoutName)
+        }
         // Start on this scout's next match, with the robot in their seat filled in.
         if (matchNumber.isBlank()) {
             val next = suggestNextMatch(ScoutingRepository.loadMatches(context), scoutName, matchRegistry)
             matchNumber = next
             robotAt(matchRegistry[next], station)?.let { robotNumber = it }
         }
+        ready = true
     }
 
+    LaunchedEffect(ready, matchNumber, robotNumber, auto, teleop, special, notes, answers, scoutName, saving) {
+        if (!ready || saving) return@LaunchedEffect
+        val started = auto != null || teleop != null || special != specialOptions.first() || notes.isNotBlank() || answers.isNotEmpty()
+        draft.write(if (started) JSONObject().put("match", matchNumber).put("robot", robotNumber)
+            .put("auto", auto).put("teleop", teleop).put("notes", notes).put("special", special)
+            .put("answers", JSONObject(answers)).put("scout", scoutName) else null)
+    }
+
+    val assignment = plan.seat(matchNumber, scoutName)
+    LaunchedEffect(plan, assignment, matchNumber) {
+        if (plan.event.isNotBlank()) matchRegistry = plan.schedule
+        if (assignment != null && auto == null && teleop == null && notes.isBlank()) {
+            robotNumber = robotAt(matchRegistry[matchNumber], assignment).orEmpty()
+        }
+    }
     val schedule = matchRegistry[matchNumber.trim()]
 
     fun selectMatch(value: String) {
         matchNumber = value.filter(Char::isLetterOrDigit).take(8)
         val scheduled = matchRegistry[matchNumber]
-        robotNumber = robotAt(scheduled, station) ?: if (scheduled != null) "" else robotNumber
+        robotNumber = robotAt(scheduled, plan.seat(matchNumber, scoutName) ?: station) ?: if (scheduled != null) "" else robotNumber
         saved = null
     }
 
@@ -309,6 +350,8 @@ fun MatchScoring(navController: NavController) {
                 val matchKey = Reports.canonicalNumber(matchNumber)
                 val robotKey = Reports.canonicalNumber(robotNumber)
                 val match = MatchData(
+                    event = plan.event,
+                    answers = answers,
                     matchNumber = matchKey,
                     scouterName = scoutName.trim(),
                     scoutingTeam = teamLabel.ifBlank { AppState.teamNumber },
@@ -322,6 +365,7 @@ fun MatchScoring(navController: NavController) {
                 )
                 val filename = withContext(Dispatchers.IO) { saveMatchLocally(context, match) }
                 if (filename != null) {
+                    draft.write(null)
                     ScoutingRepository.onReportSaved(match)
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     saved = SavedReport(match)
@@ -336,6 +380,7 @@ fun MatchScoring(navController: NavController) {
                     teleop = null
                     special = specialOptions.first()
                     notes = ""
+                    answers = hashMapOf()
                     // Back to the top: the saved banner and the next robot are there.
                     scroll.animateScrollTo(0)
                 } else {
@@ -350,7 +395,13 @@ fun MatchScoring(navController: NavController) {
     ScoutingBackdrop {
         Column(Modifier.fillMaxSize()) {
             ScrollPage(modifier = Modifier.weight(1f), maxWidth = 1160.dp, scrollState = scroll) {
-                // No big page title while scouting; the nav already shows where you are.
+                if (plan.event.isNotBlank()) {
+                    Text(plan.event + when (assignment) {
+                        null -> ""
+                        "" -> " · Break"
+                        else -> " · Assigned $assignment"
+                    }, color = ResonanceText)
+                }
 
                 saved?.let { SavedBanner(it.match, sync, onUndoAdvance = { matchNumber = it.match.matchNumber; robotNumber = it.match.robotNumber; saved = null }) }
 
@@ -361,7 +412,7 @@ fun MatchScoring(navController: NavController) {
                             matchNumber = matchNumber,
                             robotNumber = robotNumber,
                             schedule = schedule,
-                            station = station,
+                            station = assignment ?: station,
                             showErrors = showErrors,
                             onMatchNumberChange = ::selectMatch,
                             onRobotNumberChange = {
@@ -379,6 +430,7 @@ fun MatchScoring(navController: NavController) {
                             RatingBlock("Autonomous", auto, { auto = it }, showErrors && auto == null)
                             Spacer(Modifier.height(14.dp))
                             RatingBlock("Teleop scoring", teleop, { teleop = it }, showErrors && teleop == null)
+                            ExtraFields(plan, "match", answers) { answers = HashMap(it) }
                         }
                     }
                     val reportPanel = @Composable { modifier: Modifier ->

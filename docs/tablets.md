@@ -62,6 +62,14 @@ the full board. Searching the **Teams** tab keeps each team’s event rank.
 The team chart shows auto and teleop ratings. Swipe across a long chart to
 see later matches. Scroll down to **Match history** for notes and robot status.
 
+## Event assignments
+
+After the coordinator [sets up an event](events.md), sync each tablet to get
+the schedule, rotations and custom questions. These stay on the tablet when
+it restarts offline. Check the event and assigned seat in Scout. The tablet
+reports its readiness, battery and upload queue to the coordinator on sync.
+Use **Settings → QR transfer** to copy a local report to another dashboard.
+
 ## Syncing
 
 Reports upload in the background: right after you save, every minute, whenever

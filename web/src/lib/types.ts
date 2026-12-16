@@ -1,10 +1,11 @@
+import type {Extra} from "./events";
 /**
  * A single match report, exactly as the tablet app writes it
  * (see android/app/src/main/java/.../MatchScoring.kt → MatchData.toJsonString).
  * Ratings are stored as strings ("1".."5") on the tablet, so they are kept as
  * strings here too and parsed when aggregated.
  */
-export interface MatchReport {
+export interface MatchReport extends Extra {
   id: string;
   matchNumber: string;
   scouterName: string;
@@ -40,6 +41,9 @@ export const NORMAL_STATUS = "None / Normal Operation";
 export type MatchScoutingMode = "people" | "ai" | "both";
 
 export interface TeamSettings {
+  activeEvent?: string;
+  brand?: string;
+  color?: string;
   matchScouting: MatchScoutingMode;
   /** When the match scouting mode was last chosen (0: never). */
   updatedAt: number;
@@ -53,7 +57,7 @@ export interface TeamSettings {
  * A pit report (doc `p-<team>-<timestamp>-<6 hex>`, `type: "pit"`), written by
  * the tablets (PitScouting.kt) and the dashboard's Pit page.
  */
-export interface PitReport {
+export interface PitReport extends Extra {
   id: string;
   team: string;
   scouterName: string;

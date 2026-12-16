@@ -102,6 +102,8 @@ fun PitFactsCard(pit: PitReport?, modifier: Modifier = Modifier, title: String =
         KeyValue("Auto routines", pit.autoRoutines.ifBlank { "—" })
         KeyValue("Endgame", pit.endgame.ifBlank { "—" })
         if (pit.scoring.isNotBlank()) KeyValue("Scoring", pit.scoring)
+        RobotPhoto(pit.photo)
+        pit.answers.forEach { (label, value) -> KeyValue(label, value) }
         if (pit.notes.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(pit.notes, color = ResonanceText, style = MaterialTheme.typography.bodyMedium)
