@@ -80,6 +80,27 @@ export class Couch {
     return res.docs;
   }
 
+  /** Deletes these documents (at the revisions given) in one request; says how many went. */
+  async bulkDelete(db: string, docs: { _id: string; _rev: string }[]): Promise<number> {
+    if (docs.length === 0) return 0;
+    const rows = await this.ok<{ ok?: boolean }[]>(
+      await this.request("POST", `/${enc(db)}/_bulk_docs`, { docs: docs.map((d) => ({ _id: d._id, _rev: d._rev, _deleted: true })) }),
+      `delete in ${db}`,
+    );
+    return rows.filter((r) => r.ok).length;
+  }
+
+  /** Deletes whichever of these ids exist: two requests however many there are. */
+  async removeAll(db: string, ids: string[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    const res = await this.ok<{ rows: { id?: string; value?: { rev: string; deleted?: boolean } }[] }>(
+      await this.request("POST", `/${enc(db)}/_all_docs`, { keys: ids }),
+      `list ${db}`,
+    );
+    const live = res.rows.filter((r) => r.id && r.value && !r.value.deleted).map((r) => ({ _id: r.id!, _rev: r.value!.rev }));
+    return this.bulkDelete(db, live);
+  }
+
   /** All docs whose id starts with `prefix`. */
   async byPrefix<T>(db: string, prefix: string): Promise<T[]> {
     const q = new URLSearchParams({
