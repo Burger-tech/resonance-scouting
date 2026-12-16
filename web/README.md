@@ -67,6 +67,15 @@ switches to a bottom tab bar with Scout in the middle.
 file, with a sidebar, an "on this page" list and search, in the dashboard's
 colors. `docs/SUMMARY.md` sets the order and groups; every page must be in it.
 
+- "On this page" lists `##` sections with their `###` subsections (the section
+  being read opens). Where the side column doesn't fit it folds up under the
+  page's first paragraph, so write that paragraph as the page's summary.
+- On phones, table rows show as cards with each cell labelled by its column
+  (two-column tables, a name and what it means, skip the labels).
+- Code blocks get a Copy button (it also works over a self-hosted server's
+  plain http). Search opens with `/` or `Ctrl K` / `⌘K`, as on the dashboard.
+- Printing leaves out the navigation and prints in black on white.
+
 - Link pages as `tablets.md` or `tablets.md#syncing`, and the dashboard as
   `https://scout.chatfieldrobotics.org/#/settings`. Both become relative links,
   so the copy on a self-hosted server links to itself, and the Markdown still
