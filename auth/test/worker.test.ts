@@ -275,8 +275,20 @@ describe("teams", () => {
     expect(sync.data.password).toMatch(/^[\w-]{20,}$/);
     expect(couch.doc("_users", "org.couchdb.user:team-1678-sync")).toMatchObject({ roles: ["team-1678"], password: sync.data.password });
 
+    // What deleting the team clears in one batch, next to another team's key that must stay.
+    const store = new Store(env);
+    for (const doc of [
+      { _id: "agent:a1678", type: "agent", team: 1678 },
+      { _id: "agent:a9999", type: "agent", team: 9999 },
+      { _id: "invite:i1678", type: "invite", team: 1678 },
+      { _id: "gpukeys:1678", type: "gpukeys" },
+      { _id: "invitequota:1678", type: "invitequota" },
+    ]) await store.couch.put(store.db, doc);
+
     const del = await call("DELETE", "/teams/1678", { token: t });
     expect(del.status).toBe(200);
+    for (const id of ["agent:a1678", "invite:i1678", "gpukeys:1678", "invitequota:1678"]) expect(couch.doc("resonance_auth", id)).toBeUndefined();
+    expect(couch.doc("resonance_auth", "agent:a9999")).toBeDefined();
     expect(del.data.me.team).toBeNull();
     expect(couch.dbs.has("team-1678")).toBe(false);
     expect(couch.doc("_users", "org.couchdb.user:team-1678-sync")).toBeUndefined();

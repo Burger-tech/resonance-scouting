@@ -1,6 +1,7 @@
 /**
  * Just enough of CouchDB's HTTP API, in memory, to exercise the Worker:
  * documents with revisions, databases, _security, equality-only Mango _find,
+ * _all_docs by keys, deletes through _bulk_docs,
  * and POST /_session password checks against _users.
  */
 type Doc = Record<string, unknown> & { _id: string; _rev: string };
@@ -108,6 +109,24 @@ export class FakeCouch {
         .sort((a, b) => a._id.localeCompare(b._id))
         .map((d) => ({ id: d._id, key: d._id, value: { rev: d._rev }, doc: d }));
       return res(200, { rows });
+    }
+    if (id === "_all_docs" && method === "POST") {
+      const keys = (body?.keys ?? []) as string[];
+      const rows = keys.map((k) => {
+        const d = db.docs.get(k);
+        return d ? { id: k, key: k, value: { rev: d._rev } } : { key: k, error: "not_found" };
+      });
+      return res(200, { rows });
+    }
+    if (id === "_bulk_docs" && method === "POST") {
+      const docs = (body?.docs ?? []) as (Doc & { _deleted?: boolean })[];
+      return res(201, docs.map((d) => {
+        const cur = db.docs.get(d._id);
+        if (!d._deleted) return { id: d._id, error: "not_implemented" };
+        if (!cur || cur._rev !== d._rev) return { id: d._id, error: "conflict", reason: "Document update conflict." };
+        db.docs.delete(d._id);
+        return { ok: true, id: d._id, rev: `${Number(cur._rev.split("-")[0]) + 1}-deleted` };
+      }));
     }
     if (id === "_find" && method === "POST") {
       const selector = (body?.selector ?? {}) as Record<string, unknown>;

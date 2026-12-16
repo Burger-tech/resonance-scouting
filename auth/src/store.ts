@@ -200,13 +200,16 @@ export class Store {
   async deleteTeam(n: number): Promise<void> {
     await this.couch.deleteDb(teamDb(n));
     await this.couch.remove("_users", couchUserId(syncUsername(n)));
-    for (const a of await this.agents(n)) await this.couch.remove(this.db, a._id);
-    // Cloud GPUs: the team's sealed keys and its run (cloud.ts).
-    await this.couch.remove(this.db, `gpukeys:${n}`);
-    await this.couch.remove(this.db, `cloudrun:${n}`);
-    // Invites (invites.ts) and their daily email count.
-    for (const d of await this.couch.find<{ _id: string }>(this.db, { type: "invite", team: n })) await this.couch.remove(this.db, d._id);
-    await this.couch.remove(this.db, `invitequota:${n}`);
+    // Agent keys, cloud GPUs (the team's sealed keys and its run, cloud.ts), invites (invites.ts) and their daily email count.
+    const agents = await this.agents(n);
+    const invites = await this.couch.find<{ _id: string }>(this.db, { type: "invite", team: n });
+    await this.couch.removeAll(this.db, [
+      ...agents.map((a) => a._id),
+      ...invites.map((d) => d._id),
+      `gpukeys:${n}`,
+      `cloudrun:${n}`,
+      `invitequota:${n}`,
+    ]);
     for (const u of await this.requests(n)) {
       await this.updateUser(u.uid, (doc) => (doc.request?.team === n ? { ...doc, request: null } : null));
     }
@@ -351,21 +354,20 @@ export class Store {
 
   /**
    * Sign-in codes and app claims nobody collected, and sessions that ran out
-   * without being used again (cron, see index.ts). At most `limit` go per run
-   * so one sweep stays inside the Worker's subrequest budget; the next run
-   * takes the rest.
+   * without being used again (cron, see index.ts): four requests a run (three
+   * listings, one bulk delete). At most `limit` go per run to keep that delete
+   * small; the next run takes the rest.
    */
-  async sweepExpiredSignIns(now = Date.now(), limit = 200): Promise<number> {
-    let removed = 0;
+  async sweepExpiredSignIns(now = Date.now(), limit = 1000): Promise<number> {
+    const expired: { _id: string; _rev: string }[] = [];
     for (const prefix of ["code:", "claim:", "session:"]) {
-      for (const doc of await this.couch.byPrefix<Expiring & { _id: string }>(this.db, prefix)) {
-        if (removed >= limit) return removed;
-        if (!(doc.expiresAt < now)) continue;
-        const del = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(doc._id)}?rev=${encodeURIComponent(doc._rev ?? "")}`);
-        if (del.ok) removed++;
+      for (const doc of await this.couch.byPrefix<Expiring & { _id: string; _rev: string }>(this.db, prefix)) {
+        if (expired.length >= limit) break;
+        if (doc.expiresAt < now) expired.push(doc);
       }
     }
-    return removed;
+    // One request for the lot; a document someone changed meanwhile stays for the next run.
+    return this.couch.bulkDelete(this.db, expired);
   }
 
   /**
