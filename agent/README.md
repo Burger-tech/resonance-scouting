@@ -7,7 +7,8 @@ on a rented GPU and it can scout the matches, so your people only have to cover
 the pits.
 
 `resonance_agent.py` is the glue. It runs next to Parallax and every 15 seconds
-it writes to your team's scouting database:
+it writes to your team's scouting database (once a minute while Parallax has no
+match to analyse, unless something changes; see `--idle-interval`):
 
 - **GPU status** (`gpu-<machine>`): load, VRAM, temperature, power, CPU, memory
   and disk, the last 30 minutes of readings, running cost, and what Parallax is
@@ -295,12 +296,13 @@ with your server's address filled in.
 | `--cost-per-hour` | $/hour, for the running cost |
 | `--gpu-cmd` | A command that prints `nvidia-smi` CSV, for a GPU on another machine (`$QUERY` becomes the field list) |
 | `--interval` | Seconds between updates (default 15) |
+| `--idle-interval` | While Parallax has no job running, seconds between updates unless something changes (default 60; `0` sends every `--interval`). The agent still takes a reading every `--interval`, so the charts keep their detail. Every update is downloaded by every open dashboard and tablet, so fewer of them while idle saves event Wi-Fi |
 | `--once` | Send one update and exit |
 
 ## What it writes
 
 ```jsonc
-// gpu-vast-5090: replaced every 15 s
+// gpu-vast-5090: replaced every 15 s (every 60 s while Parallax is idle; intervalS says which)
 {
   "type": "gpu", "name": "Vast 5090", "provider": "vast", "updatedAt": 1765500000000,
   "startedAt": 1765490000000, "costPerHour": 0.62,

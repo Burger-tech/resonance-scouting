@@ -83,7 +83,9 @@ The short version:
    commands to run. The key can only write GPU status and AI results; it can't
    read or change people's reports.
 3. Start the Resonance agent on the GPU machine. It sends the GPU's status every
-   15 seconds and copies Parallax's results into your team's database.
+   15 seconds while Parallax is analysing a match (once a minute while it waits,
+   or straight away when something changes) and copies Parallax's results into
+   your team's database.
 4. When the event is over, stop the GPU (it bills until you do) and revoke the
    key under **Settings → Parallax**.
 
