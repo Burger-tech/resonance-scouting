@@ -43,7 +43,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 USER_AGENT = f"resonance-agent/{VERSION}"
 DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
 DEFAULT_PARALLAX = "http://127.0.0.1:8004"
@@ -52,6 +52,10 @@ DEFAULT_PARALLAX = "http://127.0.0.1:8004"
 GPU_QUERY = "index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,fan.speed,clocks.sm"
 #: How much history the GPU doc keeps for the dashboard's charts.
 HISTORY_S = 30 * 60
+#: While Parallax isn't running a job, the GPU doc is rewritten at most this often (it still samples every
+#: --interval, so the charts keep their detail). Every write is a new revision that every dashboard and
+#: tablet downloads in full, history included.
+IDLE_WRITE_S = 60.0
 #: Parallax metrics we summarise, with the payload versions this agent understands.
 METRICS = {"cycles": 1, "movement": 1, "defense": 1, "auto_paths": 2, "shift_heatmap": 2}
 ENVELOPE_SCHEMA = ("frc-vision-scorer.scouting", 1)
@@ -828,8 +832,12 @@ class Agent:
     def __init__(self, db: Database, parallax: Optional[Parallax], machine: Machine, name: str,
                  cost_per_hour: Optional[float] = None, interval: float = 15.0,
                  log: Callable[[str], None] = print, clock: Callable[[], float] = time.time,
-                 role: Optional[str] = None):
+                 role: Optional[str] = None, idle_interval: Optional[float] = None):
         self.db, self.parallax, self.machine = db, parallax, machine
+        #: Seconds between writes while idle (see IDLE_WRITE_S); None writes at every heartbeat.
+        self.idle_interval = idle_interval if idle_interval and idle_interval > interval else None
+        self.last_write: Optional[float] = None
+        self.last_sig: Optional[str] = None
         self.name, self.cost_per_hour, self.interval = name, cost_per_hour, interval
         #: "coordinator" for a runner that rents GPUs rather than having one (parallax_runner.py).
         self.role = role
@@ -873,7 +881,9 @@ class Agent:
             block["lastImport"] = self.last_import_info
         return block, (status, replays)
 
-    def heartbeat(self) -> Tuple[Dict[str, Any], Any]:
+    def heartbeat(self, quiet_ok: bool = False) -> Tuple[Dict[str, Any], Any]:
+        """Samples the machine and writes the GPU doc. With `quiet_ok`, an idle machine whose
+        status hasn't changed skips the write until `idle_interval` has passed."""
         self._load_history()
         now = self.clock()
         gpus, gpu_error = self.machine.gpus()
@@ -913,7 +923,17 @@ class Agent:
             doc["role"] = self.role
         for key, fn in self.extras.items():
             doc[key] = fn()
+        idle = self.idle_interval is not None and not (block or {}).get("job")
+        if idle:
+            # The dashboard counts a machine as offline after 3 intervals without a write.
+            doc["intervalS"] = self.idle_interval
+        sig = json.dumps({"parallax": block, "gpuError": gpu_error, "gpus": [g.get("name") for g in gpus or []],
+                          "intervalS": doc["intervalS"]}, sort_keys=True, default=str)
+        due = self.last_write is None or now - self.last_write >= (self.idle_interval if idle else 0) - 0.5
+        if quiet_ok and idle and not due and sig == self.last_sig:
+            return doc, raw
         self.db.put(doc)
+        self.last_write, self.last_sig = now, sig
         return doc, raw
 
     def import_results(self, raw: Any, force: bool = False) -> Optional[Dict[str, Any]]:
@@ -995,7 +1015,7 @@ class Agent:
         while True:
             started = self.clock()
             try:
-                _, raw = self.heartbeat()
+                _, raw = self.heartbeat(quiet_ok=not once)
                 if failures:
                     self.log("connected again")
                 failures = 0
@@ -1028,6 +1048,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--cost-per-hour", type=float, help="what the machine costs in $/hour, to show running cost")
     p.add_argument("--gpu-cmd", help="command that prints nvidia-smi CSV, for a GPU on another machine ($QUERY is replaced with the field list)")
     p.add_argument("--interval", type=float, default=15.0, help="seconds between updates (default 15)")
+    p.add_argument("--idle-interval", type=float, default=IDLE_WRITE_S,
+                   help=f"while Parallax has no job running, seconds between updates unless something changes "
+                        f"(default {IDLE_WRITE_S:g}; 0 = same as --interval)")
     p.add_argument("--once", action="store_true", help="send one update and exit (a connection test)")
     p.add_argument("--version", action="version", version=VERSION)
     args = p.parse_args(argv)
@@ -1036,7 +1059,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.error("give either --key (hosted) or --couch (self-hosted)")
     db = Database(key=args.key, auth_url=args.auth_url, couch=args.couch, db=args.db, user=args.user, password=args.password)
     parallax = None if args.no_parallax else Parallax(args.parallax)
-    agent = Agent(db, parallax, Machine(args.gpu_cmd), args.name, args.cost_per_hour, max(5.0, args.interval))
+    agent = Agent(db, parallax, Machine(args.gpu_cmd), args.name, args.cost_per_hour, max(5.0, args.interval),
+                  idle_interval=args.idle_interval or None)
     stamp = lambda m: print(f"{datetime.now().strftime('%H:%M:%S')} {m}", flush=True)
     agent.log = stamp
     stamp(f"resonance-agent {VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}"

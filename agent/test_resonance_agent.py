@@ -365,6 +365,44 @@ class AgentLoop(unittest.TestCase):
         self.agent.heartbeat()
         self.assertEqual(len(self.servers.docs["gpu-vast-5090"]["history"]), 1)
 
+    def test_idle_machine_writes_less_often_but_keeps_sampling(self):
+        self.agent.idle_interval = 60.0
+        self.agent.run(once=True)
+        rev = self.servers.docs["gpu-vast-5090"]["_rev"]
+        self.assertEqual(self.servers.docs["gpu-vast-5090"]["intervalS"], 60.0)  # so the dashboard waits 3 minutes
+        for _ in range(3):  # 45 s of quiet heartbeats: sampled, not written
+            self.now[0] += 15
+            self.agent.heartbeat(quiet_ok=True)
+        self.assertEqual(self.servers.docs["gpu-vast-5090"]["_rev"], rev)
+        self.now[0] += 15
+        self.agent.heartbeat(quiet_ok=True)
+        gpu = self.servers.docs["gpu-vast-5090"]
+        self.assertNotEqual(gpu["_rev"], rev)
+        self.assertEqual(len(gpu["history"]), 6)  # every 15 s sample is in the next write
+
+    def test_idle_machine_writes_at_once_when_a_job_starts(self):
+        self.agent.idle_interval = 60.0
+        self.agent.run(once=True)
+        rev = self.servers.docs["gpu-vast-5090"]["_rev"]
+        servers = self.servers
+
+        def busy(method, url, body=None, headers=None, timeout=30):
+            if url.endswith("/api/job/active"):
+                return 200, {"job_id": "j1", "status": "running", "match_key": "2026test_qm2"}
+            return servers(method, url, body, headers, timeout)
+
+        self.agent.parallax.request = busy
+        self.now[0] += 15
+        self.agent.heartbeat(quiet_ok=True)
+        gpu = self.servers.docs["gpu-vast-5090"]
+        self.assertNotEqual(gpu["_rev"], rev)
+        self.assertEqual(gpu["parallax"]["job"]["id"], "j1")
+        self.assertEqual(gpu["intervalS"], 15.0)  # busy: every heartbeat goes out
+        rev = gpu["_rev"]
+        self.now[0] += 15
+        self.agent.heartbeat(quiet_ok=True)
+        self.assertNotEqual(self.servers.docs["gpu-vast-5090"]["_rev"], rev)
+
     def test_reports_a_revoked_key(self):
         db = ra.Database(key="rsa_revoked", auth_url="https://auth.test", request=self.servers)
         logged = []
