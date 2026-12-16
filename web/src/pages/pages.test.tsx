@@ -53,7 +53,10 @@ const none = new Set<string>();
 describe("pages render", () => {
   it("overview: tiles, top teams, feed, issues, scouts", () => {
     const html = render(<Overview feed={live} teams={teams} fresh={none} now={NOW} hosted={false} />);
-    for (const s of ["Overview", "Reports", "Top teams", "Live feed", "Needs attention", "Scouts", leader]) expect(html).toContain(s);
+    for (const s of ["Overview", "Reports", "Top teams", "Recent reports", "Needs attention", "Scouts", leader, "Match performance", "Match range", "Connect database"]) expect(html).toContain(s);
+    const connected = render(<Overview feed={{ ...live, status: "live" }} teams={teams} fresh={none} now={NOW} hosted={false} />);
+    expect(connected).toContain("Live feed");
+    expect(connected).not.toContain("Connect database");
   });
 
   it("overview: loading and empty states", () => {
@@ -540,6 +543,7 @@ describe("pages render", () => {
     const palette = render(<CommandPalette open onClose={() => {}} teams={teams} matches={summarizeMatches(reports)} />);
     expect(palette).toContain(`Team ${leader}`);
     expect(palette).toContain('href="docs/"');
+    for (const page of ["scout", "pit", "gpu"]) expect(palette).toContain(`href="#/${page}"`);
     expect(render(<CommandPalette open={false} onClose={() => {}} teams={teams} matches={[]} />)).toBe("");
   });
 });

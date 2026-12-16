@@ -9,6 +9,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
@@ -114,6 +119,9 @@ class ScreenshotsTest {
         RuntimeEnvironment.setQualifiers(size)
         compose.setContent { ScoutingTheme { SetupFlow(onDone = {}) } }
         shoot("$tag-setup-choose")
+        tap("Set up later")
+        compose.onNodeWithText("Who's scouting?").assertExists()
+        tap("← Back")
         tap("No account")
         shoot("$tag-setup-selfhosted")
     }
@@ -126,16 +134,30 @@ class ScreenshotsTest {
         )
         compose.setContent { ScoutingTheme { Shell(connection) } }
         shoot("$tag-home")
+        tap("1619")
+        compose.onNodeWithText("Team 1619").assertExists()
+        tap("← All teams")
+        compose.onNodeWithText("Team board").assertExists()
         tap("Scout")
         shoot("$tag-scout")
         tap("Save report")
         shoot("$tag-scout-missing")
+        compose.onAllNodesWithText("4")[0].assertIsDisplayed().performClick()
+        compose.onAllNodesWithText("5")[1].assertIsDisplayed().performClick()
+        compose.onNodeWithText("Ready to save").assertExists()
+        shoot("$tag-scout-ready")
         tap("Teams")
         shoot("$tag-teams")
         tap("1619")
         shoot("$tag-team-detail")
         tap("Pit")
         shoot("$tag-pit")
+        tap("All")
+        compose.onNodeWithContentDescription("Find a team").performTextInput("254")
+        tap("Not visited yet")
+        tap("← Checklist")
+        compose.onNodeWithText("All").assertIsSelected()
+        compose.onNodeWithContentDescription("Clear search").performClick()
         tap("254")
         shoot("$tag-pit-form")
         tap("Swerve")

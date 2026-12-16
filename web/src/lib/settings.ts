@@ -37,6 +37,9 @@ export function loadSettings(config?: AppConfig): DashboardSettings {
   const base = defaultSettings(config);
   const stored = safe(() => JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<DashboardSettings> | null, null);
   const password = safe(() => sessionStorage.getItem(PASSWORD_KEY) ?? "", "");
+  // A fresh local install can be explored before setup. Never override a saved
+  // choice, a configured server, or the hosted sign-in flow.
+  if (!stored && config?.mode === "local" && !base.url.trim()) base.source = "demo";
   return { ...base, ...(stored ?? {}), password };
 }
 

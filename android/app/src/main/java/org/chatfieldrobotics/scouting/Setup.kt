@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,7 +45,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,11 +76,12 @@ import org.chatfieldrobotics.scouting.ui.BrandTextField
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import org.chatfieldrobotics.scouting.ui.SecondaryButton
 import org.chatfieldrobotics.scouting.ui.TextAction
-import org.chatfieldrobotics.scouting.ui.theme.DisplayFont
+import org.chatfieldrobotics.scouting.ui.TintedIcon
+import org.chatfieldrobotics.scouting.ui.StatusPill
+import org.chatfieldrobotics.scouting.ui.theme.SeriesAuto
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlack
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlackSoft
-import org.chatfieldrobotics.scouting.ui.theme.ResonanceBrand
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceCard
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceError
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
@@ -152,7 +153,7 @@ private data class CloudSession(val authUrl: String, val couchUrl: String, val r
 fun SetupFlow(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
     val context = LocalContext.current
     var step by remember { mutableStateOf<Step>(if (OAuthReturn.inProgress(context)) Step.CloudSignIn else Step.Choose) }
-    val back: (() -> Unit)? = when (step) {
+    val back: (() -> Unit)? = when (val current = step) {
         Step.Choose -> onCancel
         Step.TabletLogin -> ({ step = Step.CloudSignIn })
         // Leaving the sign-in step abandons a browser sign-in, so a restart doesn't come back to it.
@@ -161,7 +162,7 @@ fun SetupFlow(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
             OAuthReturn.pending.value = null
             step = Step.Choose
         })
-        is Step.Identity -> null
+        is Step.Identity -> if (current.connection.mode == ServerMode.OFFLINE) ({ step = Step.Choose }) else null
         else -> ({ step = Step.Choose })
     }
     BackHandler(enabled = back != null) { back?.invoke() }
@@ -175,7 +176,7 @@ fun SetupFlow(onDone: () -> Unit, onCancel: (() -> Unit)? = null) {
     ) {
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
+                .align(if (step == Step.Choose) Alignment.Center else Alignment.TopCenter)
                 .widthIn(max = 560.dp)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
@@ -224,7 +225,7 @@ private fun CloudSession.toConnection() = Connection(
 
 @Composable
 private fun StepTitle(title: String, body: String) {
-    Text(title.uppercase(), color = ResonanceText, style = MaterialTheme.typography.headlineLarge)
+    Text(title, color = ResonanceText, style = MaterialTheme.typography.headlineLarge)
     Spacer(Modifier.height(6.dp))
     Text(body, color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium)
     Spacer(Modifier.height(20.dp))
@@ -239,60 +240,62 @@ private fun ErrorText(message: String?) {
 
 @Composable
 private fun ChooseStep(onCloud: () -> Unit, onSelfHosted: () -> Unit, onOffline: () -> Unit) {
-    StepTitle("Where do reports go?", "Reports always save on this tablet first, then sync when the server is reachable. You can change this later in Settings.")
+    StepTitle("Set up scouting", "Choose where to share reports. This tablet saves a copy first, even without Wi-Fi.")
     OptionCard(
         title = "Cloud",
-        detail = "scout.chatfieldrobotics.org. Sign in with your team account; the whole team sees reports live from anywhere.",
+        detail = "Sign in at scout.chatfieldrobotics.org to share reports with your team from anywhere.",
         badge = "Sign in",
+        icon = R.drawable.ic_cloud,
+        color = SeriesAuto,
         onClick = onCloud,
     )
     Spacer(Modifier.height(12.dp))
     OptionCard(
         title = "Self-hosted",
-        detail = "Your team's own server. No sign-in, just its address. Syncs over Wi-Fi, or over USB when plugged into the server computer.",
+        detail = "Enter your team’s server address. Sync over Wi-Fi or plug into the server computer by USB.",
         badge = "No account",
+        icon = R.drawable.ic_server,
+        color = ResonanceAccent,
         onClick = onSelfHosted,
     )
-    Spacer(Modifier.height(16.dp))
-    TextAction(text = "Set up later: keep reports on this tablet", onClick = onOffline, color = ResonanceSilver)
-    Spacer(Modifier.height(6.dp))
-    Text(
-        "No Wi-Fi to a server? Reports still get off the tablet: plug it into the computer running your self-hosted server by USB.",
-        color = ResonanceMuted,
-        style = MaterialTheme.typography.bodySmall,
+    Spacer(Modifier.height(12.dp))
+    OptionCard(
+        title = "Set up later",
+        detail = "Scout offline now. Connect a server later or copy reports to a self-hosted server by USB.",
+        badge = "Offline",
+        icon = R.drawable.ic_tablet,
+        color = ResonanceSuccess,
+        onClick = onOffline,
     )
+    Spacer(Modifier.height(18.dp))
+    Text("You can change this in Settings.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
-private fun OptionCard(title: String, detail: String, badge: String, onClick: () -> Unit) {
+private fun OptionCard(title: String, detail: String, badge: String, icon: Int, color: Color, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .background(ResonanceCard)
-            .border(1.dp, ResonanceLine, RoundedCornerShape(10.dp))
+            .border(1.dp, ResonanceLine, shape)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(16.dp),
+        verticalAlignment = Alignment.Top,
     ) {
+        TintedIcon(icon, color, 42.dp)
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title.uppercase(), color = ResonanceText, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = 0.6.sp)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    badge,
-                    color = ResonanceSilver,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier
-                        .border(1.dp, ResonanceLine, RoundedCornerShape(4.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, color = ResonanceText, style = MaterialTheme.typography.titleLarge)
+                StatusPill(text = badge, color = color)
             }
-            Spacer(Modifier.height(4.dp))
-            Text(detail, color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(6.dp))
+            Text(detail, color = ResonanceSilver, style = MaterialTheme.typography.bodyMedium)
         }
-        Spacer(Modifier.width(12.dp))
-        Text("→", color = ResonanceSilver, fontSize = 22.sp)
+        Spacer(Modifier.width(8.dp))
+        Text("›", color = ResonanceMuted, fontSize = 26.sp, modifier = Modifier.align(Alignment.CenterVertically))
     }
 }
 

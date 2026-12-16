@@ -167,7 +167,7 @@ export function Settings({
           subtitle="Try the dashboard with sample reports when no server is around."
           action={
             settings.source === "demo" ? (
-              <SecondaryButton onClick={() => onSave({ ...settings, source: "couch" })}>Use database</SecondaryButton>
+              <SecondaryButton onClick={() => onSave({ ...settings, source: "couch" })}>{settings.url.trim() ? "Use database" : "Exit demo"}</SecondaryButton>
             ) : (
               <SecondaryButton onClick={() => onSave({ ...settings, source: "demo" })}>Load demo</SecondaryButton>
             )

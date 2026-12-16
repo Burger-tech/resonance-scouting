@@ -8,9 +8,9 @@ const matchOrder = (m: MatchReport) => {
 export const sortByMatch = (reports: MatchReport[]) =>
   [...reports].sort((a, b) => matchOrder(a) - matchOrder(b) || a.timestamp - b.timestamp);
 
-const average = (values: string[]) => {
+export const averageRating = (values: string[]) => {
   const nums = values.map(Number.parseFloat).filter((n) => !Number.isNaN(n));
-  return nums.length === 0 ? 0 : nums.reduce((a, b) => a + b, 0) / nums.length;
+  return nums.length === 0 ? null : nums.reduce((a, b) => a + b, 0) / nums.length;
 };
 
 /** Mirrors processRobotStats() in the tablet app's Stats.kt so both rank identically. */
@@ -23,8 +23,8 @@ export function processRobotStats(reports: MatchReport[]): RobotStats[] {
   }
   return [...byRobot.entries()]
     .map(([robotNumber, matches]) => {
-      const avgAuto = average(matches.map((m) => m.autoPerformance));
-      const avgTeleop = average(matches.map((m) => m.pointScoring));
+      const avgAuto = averageRating(matches.map((m) => m.autoPerformance)) ?? 0;
+      const avgTeleop = averageRating(matches.map((m) => m.pointScoring)) ?? 0;
       return {
         robotNumber,
         matches: sortByMatch(matches),

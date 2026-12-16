@@ -30,13 +30,23 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Star
@@ -111,6 +121,8 @@ object ScoutingRoutes {
     const val HOME = "home"
     const val MATCH = "matchScoring"
     const val STATS = "stats"
+    const val TEAM = "team/{number}"
+    fun team(number: String) = "team/${android.net.Uri.encode(number)}"
     const val PIT = "pitScouting"
     const val SETTINGS = "settings"
 }
@@ -125,7 +137,8 @@ data class NavDestination(
 data class StatItem(
     val label: String,
     val value: String,
-    val accent: Color = ResonanceText,
+    val icon: Int,
+    val accent: Color,
 )
 
 val primaryDestinations = listOf(
@@ -186,29 +199,35 @@ fun ScoutingTopBar(
             },
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
-        // Narrow phones keep the name whole and show sync as a dot.
-        val roomForLabel = maxWidth >= 400.dp
-        val vertical by animateDpAsState(if (minimal) 2.dp else 10.dp, label = "topBarPadding")
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = vertical, bottom = vertical),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BrandLockup(modifier = Modifier.weight(1f), compact = minimal)
-            Spacer(Modifier.width(8.dp))
-            // Wide screens have room to say which team this tablet scouts for.
-            if (showTabs && teamNumber.isNotBlank()) {
-                TeamTag(teamNumber)
-                Spacer(Modifier.width(4.dp))
+            val inlineTabs = showTabs && maxWidth >= 1000.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val compactSync = maxWidth < 400.dp && !minimal
+            val vertical = if (minimal) 2.dp else 8.dp
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = vertical, bottom = vertical),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BrandLockup(
+                        modifier = if (inlineTabs) Modifier else Modifier.weight(1f),
+                        compact = minimal && !inlineTabs,
+                    )
+                    if (inlineTabs) {
+                        NavigationTabs(currentRoute, onNavigate, destinationsFor(mode), Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (showTabs && teamNumber.isNotBlank()) {
+                        TeamTag(teamNumber)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    SyncChip(sync, compact = compactSync, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
+                    SettingsLink(attention = updateAvailable, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
+                }
+                if (showTabs && !inlineTabs) {
+                    NavigationTabs(currentRoute, onNavigate, destinationsFor(mode))
+                }
             }
-            SyncChip(sync = sync, compact = !roomForLabel, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
-            SettingsLink(attention = updateAvailable, onClick = { onNavigate(ScoutingRoutes.SETTINGS) })
-        }
-        }
-        if (showTabs) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
-            NavigationTabs(currentRoute = currentRoute, onNavigate = onNavigate, destinations = destinationsFor(mode))
         }
     }
 }
@@ -294,14 +313,16 @@ fun ScoutingBottomBar(currentRoute: String, onNavigate: (String) -> Unit, mode: 
 private fun NavigationTabs(
     currentRoute: String,
     onNavigate: (String) -> Unit,
-    destinations: List<NavDestination> = primaryDestinations,
+    destinations: List<NavDestination>,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         destinations.forEach { destination ->
@@ -329,35 +350,19 @@ private fun NavTab(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    Column(
+    val color = if (selected) ResonanceAccent else ResonanceSilver
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) ResonanceCard else Color.Transparent)
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 11.dp, vertical = 7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) ResonanceAccentDark else Color.Transparent)
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) ResonanceText else ResonanceMuted,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                color = if (selected) ResonanceText else ResonanceMuted,
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        Box(
-            modifier = Modifier
-                .width(if (selected) 26.dp else 0.dp)
-                .height(2.dp)
-                .background(ResonanceBrand, RoundedCornerShape(1.dp)),
-        )
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(19.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = color, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -520,40 +525,22 @@ fun PageHeading(
     subtitle: String? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val compact = maxWidth < 700.dp
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title.uppercase(),
-                    color = ResonanceText,
-                    style = if (compact) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.displayMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-                Spacer(Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .width(46.dp)
-                        .height(3.dp)
-                        .background(ResonanceBrand, RoundedCornerShape(2.dp)),
-                )
-                if (subtitle != null) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = subtitle,
-                        color = ResonanceMuted,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.widthIn(max = 820.dp),
-                    )
-                }
-            }
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge,
+                color = ResonanceText,
+                modifier = Modifier.weight(1f).semantics { heading() },
+            )
             if (trailing != null) {
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(10.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, content = trailing)
             }
+        }
+        if (subtitle != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(subtitle, color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.widthIn(max = 820.dp))
         }
     }
 }
@@ -571,13 +558,13 @@ fun SectionHeading(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = title.uppercase(),
+                text = title,
                 color = ResonanceText,
-                fontFamily = DisplayFont,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
-                lineHeight = 21.sp,
-                letterSpacing = 0.6.sp,
+                lineHeight = 23.sp,
+                modifier = Modifier.semantics { heading() },
             )
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
@@ -615,7 +602,7 @@ fun BrandCard(
 ) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.dp, borderColor),
         colors = CardDefaults.cardColors(containerColor = background),
     ) {
@@ -637,7 +624,7 @@ fun PrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(44.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(8.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = ResonanceBrand,
@@ -669,7 +656,7 @@ fun SecondaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(44.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(8.dp),
         border = BorderStroke(1.dp, if (enabled) ResonanceLine else ResonanceLine.copy(alpha = 0.5f)),
         colors = ButtonDefaults.buttonColors(
@@ -777,101 +764,113 @@ fun ScoutingSearchField(
     modifier: Modifier = Modifier,
     placeholder: String = "Search reports and teams",
     trailingText: String? = null,
+    keyboardType: KeyboardType = KeyboardType.Text,
 ) {
-    Row(
+    val focus = LocalFocusManager.current
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium.copy(color = ResonanceText),
+        cursorBrush = SolidColor(ResonanceAccent),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(7.dp))
-            .background(ResonanceBlackSoft)
-            .border(1.dp, ResonanceLine, RoundedCornerShape(7.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Search,
-            contentDescription = null,
-            tint = ResonanceMuted,
-            modifier = Modifier.size(17.dp),
-        )
-        Spacer(Modifier.width(9.dp))
-        Box(modifier = Modifier.weight(1f)) {
-            if (value.isBlank()) {
-                Text(
-                    text = placeholder,
-                    color = ResonanceMuted,
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                )
+            .onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = placeholder }
+            .background(ResonanceBlackSoft, shape)
+            .border(1.dp, if (focused) ResonanceAccent else ResonanceLine, shape),
+        decorationBox = { input ->
+            Row(
+                Modifier.heightIn(min = 48.dp).padding(start = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.Search, contentDescription = null, tint = ResonanceMuted, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) {
+                        Text(placeholder, color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    input()
+                }
+                if (trailingText != null) {
+                    Text(
+                        trailingText, color = ResonanceMuted, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 8.dp, end = if (value.isEmpty()) 14.dp else 0.dp),
+                    )
+                }
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Clear search", tint = ResonanceSilver, modifier = Modifier.size(20.dp))
+                    }
+                }
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(color = ResonanceText),
-                cursorBrush = SolidColor(ResonanceAccent),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (trailingText != null) {
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = trailingText,
-                color = ResonanceMuted,
-                style = MaterialTheme.typography.labelSmall,
-            )
-        }
-    }
+        },
+    )
 }
 
 @Composable
 fun RatingSelector(
     value: Int?,
     onValueChange: (Int) -> Unit,
+    hints: List<String>,
     modifier: Modifier = Modifier,
     isError: Boolean = false,
 ) {
     val haptics = LocalHapticFeedback.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        (1..5).forEach { rating ->
-            val isSelected = rating == value
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(56.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) ResonanceBrand else ResonanceBlackSoft)
-                    .border(
-                        width = 1.dp,
-                        color = when {
-                            isSelected -> ResonanceBrand
-                            isError -> ResonanceError.copy(alpha = 0.6f)
-                            else -> ResonanceLine
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                    )
-                    .selectable(
-                        selected = isSelected,
-                        role = Role.RadioButton,
-                        onClick = {
-                            haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            onValueChange(rating)
-                        },
-                    )
-                    .semantics { selected = isSelected },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = rating.toString(),
-                    color = if (isSelected) Color.White else ResonanceSilver,
-                    fontFamily = DisplayFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 26.sp,
-                )
+    val focus = LocalFocusManager.current
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val showHints = maxWidth >= 370.dp * LocalDensity.current.fontScale
+        Row(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            (1..5).forEach { rating ->
+                val isSelected = rating == value
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = if (showHints) 66.dp else 56.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) ResonanceBrand else ResonanceBlackSoft)
+                        .border(
+                            width = 1.dp,
+                            color = when {
+                                isSelected -> ResonanceBrand
+                                isError -> ResonanceError.copy(alpha = 0.6f)
+                                else -> ResonanceLine
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                        )
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = {
+                                focus.clearFocus()
+                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                onValueChange(rating)
+                            },
+                        )
+                        .semantics { selected = isSelected },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = rating.toString(),
+                            color = if (isSelected) Color.White else ResonanceSilver,
+                            fontFamily = DisplayFont,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 26.sp,
+                            lineHeight = 30.sp,
+                        )
+                        if (showHints) {
+                            Text(hints[rating - 1], color = if (isSelected) Color.White else ResonanceMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
             }
         }
     }
@@ -900,61 +899,30 @@ fun StatusPill(
 }
 
 @Composable
-fun StatStrip(
-    items: List<StatItem>,
-    modifier: Modifier = Modifier,
-) {
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val compact = maxWidth < 680.dp
-        if (compact) {
-            Column {
-                items.chunked(2).forEachIndexed { rowIndex, rowItems ->
-                    if (rowIndex > 0) {
-                        Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
-                    }
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        rowItems.forEachIndexed { index, item ->
-                            if (index > 0) {
-                                Box(Modifier.width(1.dp).height(50.dp).background(ResonanceLine))
-                            }
-                            StatValue(item = item, modifier = Modifier.weight(1f))
-                        }
-                        if (rowItems.size == 1) {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-        } else {
-            Row(modifier = Modifier.fillMaxWidth()) {
-                items.forEachIndexed { index, item ->
-                    if (index > 0) {
-                        Box(Modifier.width(1.dp).height(50.dp).background(ResonanceLine))
-                    }
-                    StatValue(item = item, modifier = Modifier.weight(1f))
-                }
-            }
-        }
+fun TintedIcon(icon: Int, tint: Color, size: Dp = 38.dp) {
+    Box(
+        Modifier.size(size).background(tint.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.55f))
     }
 }
 
 @Composable
-private fun StatValue(item: StatItem, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-    ) {
-        Text(
-            text = item.label.uppercase(),
-            color = ResonanceMuted,
-            style = MaterialTheme.typography.labelSmall,
-        )
-        Spacer(Modifier.height(1.dp))
-        Text(
-            text = item.value,
-            color = item.accent,
-            style = MaterialTheme.typography.displayMedium,
-            maxLines = 1,
-        )
+fun RankBadge(rank: Int, modifier: Modifier = Modifier) {
+    val color = when (rank) {
+        1 -> ResonanceWarning
+        2 -> ResonanceSilver
+        3 -> Color(0xFFEFA676)
+        else -> ResonanceMuted
+    }
+    Box(modifier) {
+        Box(
+            Modifier.size(28.dp).background(color.copy(alpha = if (rank <= 3) 0.14f else 0f), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(rank.toString(), color = color, style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 

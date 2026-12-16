@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 export interface RatingPoint {
   key: string;
@@ -16,7 +16,7 @@ const SERIES = [
 ] as const;
 
 const H = 230;
-const M = { top: 14, right: 64, bottom: 30, left: 30 };
+const M = { top: 12, right: 20, bottom: 32, left: 24 };
 const MAX = 5;
 
 /**
@@ -25,6 +25,7 @@ const MAX = 5;
  * page carries every value without hovering.
  */
 export function RatingChart({ points, title }: { points: RatingPoint[]; title: string }) {
+  const gradient = useId();
   const wrapRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
   const [hover, setHover] = useState<number | null>(null);
@@ -44,34 +45,28 @@ export function RatingChart({ points, title }: { points: RatingPoint[]; title: s
   const x = (i: number) => (n <= 1 ? M.left + plotW / 2 : M.left + (i * plotW) / (n - 1));
   const y = (v: number) => M.top + plotH - (Math.max(0, Math.min(MAX, v)) / MAX) * plotH;
 
-  const path = (get: (p: RatingPoint) => number | null) => {
+  const path = (get: (p: RatingPoint) => number | null, area = false) => {
     let d = "";
     let pen = false;
+    const baseline = (i: number) => `${x(i).toFixed(1)},${y(0)}`;
     points.forEach((p, i) => {
       const v = get(p);
       if (v === null) {
+        if (area && pen) d += `L${baseline(i - 1)}Z`;
         pen = false;
         return;
+      }
+      if (area && !pen) {
+        d += `M${baseline(i)}`;
+        pen = true;
       }
       d += `${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`;
       pen = true;
     });
+    if (area && pen) d += `L${baseline(n - 1)}Z`;
     return d;
   };
   const getters = { auto: (p: RatingPoint) => p.auto, teleop: (p: RatingPoint) => p.teleop };
-
-  // End labels only when the two line ends sit well apart; the legend covers the rest.
-  const lastOf = (get: (p: RatingPoint) => number | null) => {
-    for (let i = n - 1; i >= 0; i--) {
-      const v = get(points[i]!);
-      if (v !== null) return { i, v };
-    }
-    return null;
-  };
-  const ends = SERIES.map((s) => ({ s, end: lastOf(getters[s.id]) }));
-  const endA = ends[0]!.end;
-  const endT = ends[1]!.end;
-  const showEndLabels = !!endA && !!endT && endA.i === endT.i && Math.abs(y(endA.v) - y(endT.v)) >= 14;
 
   const step = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / 46))));
 
@@ -95,7 +90,7 @@ export function RatingChart({ points, title }: { points: RatingPoint[]; title: s
   };
 
   const hp = hover !== null ? points[hover] : undefined;
-  const ttLeft = hover !== null ? (x(hover) + 180 > width ? x(hover) - 172 : x(hover) + 12) : 0;
+  const ttLeft = hover === null ? 0 : Math.max(0, x(hover) + 180 > width ? x(hover) - 172 : x(hover) + 12);
 
   return (
     <div className="chart-card" ref={wrapRef}>
@@ -114,26 +109,40 @@ export function RatingChart({ points, title }: { points: RatingPoint[]; title: s
         role="img"
         aria-label={`${title}. Use left and right arrow keys to read each match.`}
         tabIndex={0}
+        onPointerDown={onMove}
         onPointerMove={onMove}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={(e) => {
+          if (e.pointerType !== "touch") setHover(null);
+        }}
         onKeyDown={onKey}
         onBlur={() => setHover(null)}
       >
         {[0, 1, 2, 3, 4, 5].map((t) => (
           <g key={t}>
-            <line x1={M.left} x2={M.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--line-soft)" strokeWidth={1} />
+            <line x1={M.left} x2={M.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--line)" strokeWidth={1} strokeDasharray={t ? "4 4" : undefined} />
             <text x={M.left - 10} y={y(t)} dy="0.35em" textAnchor="end">
               {t}
             </text>
           </g>
         ))}
         {points.map((p, i) =>
-          i % step === 0 || i === n - 1 ? (
+          (i % step === 0 && n - 1 - i >= step) || i === n - 1 ? (
             <text key={p.key} x={x(i)} y={H - 8} textAnchor="middle">
               {p.label}
             </text>
           ) : null,
         )}
+        {SERIES.map((s) => (
+          <g key={s.id}>
+            <defs>
+              <linearGradient id={`${gradient}-${s.id}`} x1="0" y1="0" x2="0" y2="1">
+                <stop stopColor={s.color} stopOpacity=".22" />
+                <stop offset="1" stopColor={s.color} stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            <path d={path(getters[s.id], true)} fill={`url(#${gradient}-${s.id})`} />
+          </g>
+        ))}
         {hover !== null && (
           <line x1={x(hover)} x2={x(hover)} y1={M.top} y2={M.top + plotH} stroke="var(--muted)" strokeWidth={1} />
         )}
@@ -143,7 +152,7 @@ export function RatingChart({ points, title }: { points: RatingPoint[]; title: s
             d={path(getters[s.id])}
             fill="none"
             stroke={s.color}
-            strokeWidth={2}
+            strokeWidth={2.5}
             strokeLinejoin="round"
             strokeLinecap="round"
           />
@@ -153,27 +162,20 @@ export function RatingChart({ points, title }: { points: RatingPoint[]; title: s
             const v = getters[s.id](p);
             if (v === null) return null;
             const active = hover === i;
+            if (!active && n > plotW / 10 && points[i - 1]?.[s.id] != null && points[i + 1]?.[s.id] != null) return null;
             return (
               <circle
                 key={`${s.id}-${p.key}`}
                 cx={x(i)}
                 cy={y(v)}
-                r={active ? 5.5 : 4}
+                r={active ? 5.5 : 3.8}
                 fill={s.color}
                 stroke="var(--card)"
-                strokeWidth={2}
+                strokeWidth={1.5}
               />
             );
           }),
         )}
-        {showEndLabels &&
-          ends.map(({ s, end }) =>
-            end ? (
-              <text key={s.id} className="end-label" x={x(end.i) + 10} y={y(end.v)} dy="0.35em">
-                {s.name}
-              </text>
-            ) : null,
-          )}
       </svg>
       {hp && (
         <div className="chart-tooltip" style={{ left: ttLeft, top: 34 }} aria-live="polite">
@@ -184,7 +186,7 @@ export function RatingChart({ points, title }: { points: RatingPoint[]; title: s
             return (
               <div className="tt-row" key={s.id}>
                 <span className="legend-key" style={{ background: s.color }} />
-                <span className="tt-value">{v ?? "—"}</span>
+                <span className="tt-value">{v === null ? "—" : Number(v.toFixed(2))}</span>
                 <span className="tt-name">{s.name}</span>
               </div>
             );

@@ -23,6 +23,11 @@ feed of incoming reports, **Needs attention** (breakdowns, disconnects, tips
 and heavy defense), and how many reports each scout has made. With pit or AI
 scouting it also shows pit progress, Parallax's progress, and the AI leaders.
 
+Select **Flagged reports** to jump to the issues. **Show all** expands the
+full list. The **Match performance** chart shows the average auto and teleop
+ratings for each match. Choose a range to focus on recent matches, then tap a
+point or use the arrow keys to read its values.
+
 ### Scout
 
 Report a match from the browser. See

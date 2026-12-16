@@ -6,6 +6,12 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,12 +25,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import org.chatfieldrobotics.scouting.ui.RankBadge
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -53,7 +58,6 @@ import org.chatfieldrobotics.scouting.ui.ScoutingSearchField
 import org.chatfieldrobotics.scouting.ui.ScoutingRoutes
 import org.chatfieldrobotics.scouting.ui.SectionHeading
 import org.chatfieldrobotics.scouting.ui.TextAction
-import org.chatfieldrobotics.scouting.ui.theme.RedAlliance
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
@@ -66,7 +70,6 @@ import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.TeamData
 import org.json.JSONObject
-import java.io.File
 import java.util.Locale
 import org.chatfieldrobotics.scouting.ui.theme.SeriesAuto
 import org.chatfieldrobotics.scouting.ui.theme.SeriesTeleop
@@ -152,14 +155,14 @@ private fun filterRobotStats(stats: List<RobotStats>, query: String): List<Robot
 }
 
 @Composable
-fun Stats(navController: NavController) {
+fun Stats(navController: NavController, initialTeam: String? = null) {
     val context = LocalContext.current
     val cachedMatches = remember { ScoutingRepository.matchesSnapshot() }
     var leaderboardStats by remember {
         mutableStateOf(cachedMatches?.let(::processRobotStats).orEmpty())
     }
     // The team number, not its stats, so the detail stays current as reports sync in.
-    var selectedTeam by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedTeam by rememberSaveable { mutableStateOf(initialTeam) }
     var query by rememberSaveable { mutableStateOf("") }
     val boardState = rememberLazyListState()
     var loaded by remember { mutableStateOf(cachedMatches != null) }
@@ -189,13 +192,13 @@ fun Stats(navController: NavController) {
         { Segmented(listOf(PEOPLE, AI), view, onSelect = { picked = it }) }
     }
 
-    BackHandler(enabled = selectedTeam != null) {
+    BackHandler(enabled = initialTeam == null && selectedTeam != null) {
         selectedTeam = null
     }
 
     ScoutingBackdrop {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val contentWidth = minOf(maxWidth - 52.dp, 1160.dp)
+            val contentWidth = minOf(maxWidth - 32.dp, 1148.dp)
             val robot = selectedTeam?.let { team -> leaderboardStats.firstOrNull { it.robotNumber == team } }
             val selectedAi = selectedTeam?.let { ai[it] }
             val selectedPit = selectedTeam?.let { pits[it] }
@@ -210,7 +213,10 @@ fun Stats(navController: NavController) {
                     ai = selectedAi,
                     pit = selectedPit,
                     aiFirst = mode == MatchScoutingMode.AI,
-                    onBack = { selectedTeam = null },
+                    onBack = {
+                        if (initialTeam == null) selectedTeam = null
+                        else navController.navigateTopLevel(ScoutingRoutes.STATS)
+                    },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .width(contentWidth)
@@ -264,7 +270,9 @@ private fun Leaderboard(
 ) {
     val totalReports = allStats.sumOf { it.matches.size }
     val visibleReports = stats.sumOf { it.matches.size }
-    val topTeam = stats.firstOrNull()
+    val topTeam = allStats.firstOrNull()
+    // Searching narrows the rows but must not turn every exact match into #1.
+    val ranks = remember(allStats) { allStats.mapIndexed { i, team -> team.robotNumber to i + 1 }.toMap() }
 
     LazyColumn(
         state = listState,
@@ -280,7 +288,7 @@ private fun Leaderboard(
                     trailingText = if (query.isBlank()) {
                         pluralize(totalReports, "report")
                     } else {
-                        "${pluralize(visibleReports, "matching report")}"
+                        pluralize(stats.size, "team")
                     },
                 )
                 Spacer(Modifier.height(14.dp))
@@ -290,7 +298,7 @@ private fun Leaderboard(
                     subtitle = when {
                         !loaded -> "Reading reports."
                         allStats.isEmpty() -> "Rankings appear after the first match reports."
-                        query.isNotBlank() -> "${pluralize(visibleReports, "report")} matching this search across ${pluralize(stats.size, "team")}."
+                        query.isNotBlank() -> "${pluralize(stats.size, "team")} found · ${pluralize(visibleReports, "report")} total"
                         else -> "${pluralize(totalReports, "report")} · ${pluralize(allStats.size, "team")} · leader ${topTeam?.robotNumber ?: "—"} at ${topTeam?.let { formatScore(it.totalPerformance) } ?: "—"}"
                     },
                 )
@@ -325,6 +333,7 @@ private fun Leaderboard(
             item {
                 LeaderboardTable(
                     stats = stats,
+                    ranks = ranks,
                     onSelectRobot = onSelectRobot,
                 )
             }
@@ -335,6 +344,7 @@ private fun Leaderboard(
 @Composable
 private fun LeaderboardTable(
     stats: List<RobotStats>,
+    ranks: Map<String, Int>,
     onSelectRobot: (RobotStats) -> Unit,
 ) {
     BrandCard(contentPadding = 0.dp) {
@@ -347,7 +357,7 @@ private fun LeaderboardTable(
                 }
                 stats.forEachIndexed { index, robot ->
                     LeaderboardRow(
-                        rank = index + 1,
+                        rank = ranks.getValue(robot.robotNumber),
                         stats = robot,
                         wide = wide,
                         onClick = { onSelectRobot(robot) },
@@ -370,11 +380,11 @@ private fun LeaderboardHeader() {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TableLabel("#", Modifier.width(44.dp))
-        TableLabel("Team", Modifier.weight(1f))
+        TableLabel("Team", Modifier.width(92.dp))
         TableLabel("Reports", Modifier.width(86.dp))
         TableLabel("Auto", Modifier.width(76.dp))
         TableLabel("Teleop", Modifier.width(76.dp))
-        TableLabel("Composite", Modifier.width(76.dp))
+        TableLabel("Composite", Modifier.weight(1f))
         Spacer(Modifier.width(18.dp))
     }
 }
@@ -393,14 +403,8 @@ private fun LeaderboardRow(
             .padding(horizontal = 18.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = rank.toString().padStart(2, '0'),
-            color = if (rank == 1) ResonanceText else ResonanceMuted,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.width(44.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
+        RankBadge(rank, Modifier.width(44.dp))
+        Column(modifier = if (wide) Modifier.width(92.dp) else Modifier.weight(1f)) {
             Text(
                 text = stats.robotNumber,
                 color = ResonanceText,
@@ -434,12 +438,20 @@ private fun LeaderboardRow(
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.width(76.dp),
             )
+            // Same 0–4.375 scale as the dashboard, independent of search results.
+            Box(Modifier.weight(1f).height(7.dp).clip(RoundedCornerShape(4.dp)).background(ResonanceLine)) {
+                Box(
+                    Modifier.fillMaxWidth((stats.totalPerformance / 4.375f).coerceIn(0f, 1f))
+                        .height(7.dp).background(ResonanceAccent, RoundedCornerShape(4.dp)),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
             Text(
                 text = formatScore(stats.totalPerformance),
                 color = ResonanceText,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.width(76.dp),
+                modifier = Modifier.width(46.dp),
             )
         } else {
             Text(
@@ -541,9 +553,8 @@ private fun AiLeaderboard(
     modifier: Modifier = Modifier,
 ) {
     val needle = query.trim()
-    val rows = ai
-        .filter { needle.isEmpty() || it.team.contains(needle) }
-        .sortedWith(compareByDescending<AiStats> { it["cyclesTeleop"] ?: -1.0 }.thenBy { it.team.toIntOrNull() ?: Int.MAX_VALUE })
+    val sorted = ai.sortedWith(compareByDescending<AiStats> { it["cyclesTeleop"] ?: -1.0 }.thenBy { it.team.toIntOrNull() ?: Int.MAX_VALUE })
+    val rows = sorted.withIndex().filter { needle.isEmpty() || it.value.team.contains(needle) }
     val event = ai.firstOrNull()?.event
     LazyColumn(
         modifier = modifier.padding(vertical = 20.dp),
@@ -582,7 +593,7 @@ private fun AiLeaderboard(
                         if (rows.isEmpty()) {
                             Text("No teams match.", color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(18.dp))
                         }
-                        rows.forEachIndexed { i, a ->
+                        rows.forEachIndexed { i, (rankIndex, a) ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -590,13 +601,7 @@ private fun AiLeaderboard(
                                     .padding(horizontal = 18.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    (i + 1).toString().padStart(2, '0'),
-                                    color = if (i == 0) ResonanceText else ResonanceMuted,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.width(44.dp),
-                                )
+                                RankBadge(rankIndex + 1, Modifier.width(44.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(a.team, color = ResonanceText, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                                     if (!wide || a.lowData) {
@@ -675,7 +680,7 @@ private fun DetailMetric(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Column(modifier = modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
         Text(
             text = label,
             color = ResonanceMuted,
@@ -684,7 +689,7 @@ private fun DetailMetric(
         Text(
             text = value,
             color = color,
-            style = MaterialTheme.typography.headlineLarge,
+            style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
         )
     }
@@ -698,32 +703,37 @@ private fun PerformanceChart(matches: List<MatchData>) {
             LegendDot(label = "Teleop", color = SeriesTeleop)
         }
         Spacer(Modifier.height(14.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            matches.forEach { match ->
-                val auto = (match.autoPerformance.toFloatOrNull() ?: 0f).coerceIn(0f, 5f)
-                val teleop = (match.pointScoring.toFloatOrNull() ?: 0f).coerceIn(0f, 5f)
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Row(
-                        modifier = Modifier.height(116.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.Bottom,
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val groupWidth = maxOf(50.dp * LocalDensity.current.fontScale, maxWidth / matches.size.coerceAtLeast(1))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                matches.forEach { match ->
+                    val auto = (match.autoPerformance.toFloatOrNull() ?: 0f).coerceIn(0f, 5f)
+                    val teleop = (match.pointScoring.toFloatOrNull() ?: 0f).coerceIn(0f, 5f)
+                    Column(
+                        modifier = Modifier.width(groupWidth).semantics(mergeDescendants = true) {
+                            contentDescription = "Match ${match.matchNumber}, auto ${match.autoPerformance}, teleop ${match.pointScoring}"
+                        },
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        ChartBar(value = auto, color = SeriesAuto)
-                        ChartBar(value = teleop, color = SeriesTeleop)
+                        Row(
+                            modifier = Modifier.height(116.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            ChartBar(value = auto, color = SeriesAuto)
+                            ChartBar(value = teleop, color = SeriesTeleop)
+                        }
+                        Spacer(Modifier.height(7.dp))
+                        Text(
+                            text = "M${match.matchNumber}",
+                            color = ResonanceMuted,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
                     }
-                    Spacer(Modifier.height(7.dp))
-                    Text(
-                        text = "M${match.matchNumber}",
-                        color = ResonanceMuted,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
                 }
             }
         }
@@ -757,23 +767,46 @@ private fun LegendDot(label: String, color: Color) {
 @Composable
 private fun MatchHistoryTable(matches: List<MatchData>) {
     BrandCard(contentPadding = 0.dp) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
-        ) {
-            TableLabel("Match", Modifier.width(80.dp))
-            TableLabel("Auto", Modifier.width(70.dp))
-            TableLabel("Teleop", Modifier.width(70.dp))
-            TableLabel("Status", Modifier.weight(1.1f))
-            TableLabel("Notes", Modifier.weight(1.5f))
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
-        matches.forEachIndexed { index, match ->
-            MatchHistoryRow(match)
-            if (index < matches.lastIndex) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compact = maxWidth < 580.dp * LocalDensity.current.fontScale
+            Column {
+                if (!compact) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 8.dp),
+                    ) {
+                        TableLabel("Match", Modifier.width(80.dp))
+                        TableLabel("Auto", Modifier.width(70.dp))
+                        TableLabel("Teleop", Modifier.width(70.dp))
+                        TableLabel("Status", Modifier.weight(1.1f))
+                        TableLabel("Notes", Modifier.weight(1.5f))
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
+                }
+                matches.forEachIndexed { index, match ->
+                    if (compact) CompactHistoryRow(match) else MatchHistoryRow(match)
+                    if (index < matches.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactHistoryRow(match: MatchData) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("M${match.matchNumber}", color = ResonanceText, style = MaterialTheme.typography.labelLarge)
+            Text("Auto ${match.autoPerformance}", color = SeriesAuto, style = MaterialTheme.typography.labelMedium)
+            Text("Teleop ${match.pointScoring}", color = SeriesTeleop, style = MaterialTheme.typography.labelMedium)
+        }
+        if (match.special != specialOptions.first()) {
+            Text(match.special, color = ResonanceWarning, style = MaterialTheme.typography.bodySmall)
+        }
+        if (match.text.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(match.text, color = ResonanceSilver, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -809,16 +842,12 @@ private fun MatchHistoryRow(match: MatchData) {
             text = if (match.special == specialOptions.first()) "Normal" else shortStatus(match.special),
             color = if (match.special == specialOptions.first()) ResonanceMuted else ResonanceWarning,
             style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1.1f),
         )
         Text(
             text = match.text.ifBlank { "—" },
             color = ResonanceMuted,
             style = MaterialTheme.typography.bodySmall,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1.5f),
         )
     }

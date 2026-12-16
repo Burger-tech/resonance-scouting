@@ -5,11 +5,11 @@ import type { FeedStatus } from "../lib/useReports";
 import { BrandLogo, Icon, type IconName } from "./icons";
 
 const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
-  { name: "overview", label: "Overview", icon: "home" },
-  { name: "scout", label: "Scout", icon: "scout" },
-  { name: "teams", label: "Teams", icon: "star" },
-  { name: "matches", label: "Matches", icon: "list" },
-  { name: "pit", label: "Pit", icon: "build" },
+  { name: "overview", label: "Overview", icon: "overview" },
+  { name: "scout", label: "Scout", icon: "edit" },
+  { name: "teams", label: "Teams", icon: "teams" },
+  { name: "matches", label: "Matches", icon: "matches" },
+  { name: "pit", label: "Pit", icon: "pit" },
   { name: "gpu", label: "GPU", icon: "memory" },
 ];
 
@@ -22,7 +22,7 @@ export const statusLook: Record<FeedStatus, { text: string; color: string; pulse
   reconnecting: { text: "Reconnecting…", color: "var(--warning)" },
   error: { text: "Offline", color: "var(--red)" },
   unconfigured: { text: "Not connected", color: "var(--warning)" },
-  demo: { text: "Demo data", color: "var(--accent)" },
+  demo: { text: "Demo data", color: "var(--warning)" },
 };
 
 function Brand() {
@@ -44,7 +44,7 @@ function NavLinks({ route, counts }: { route: Route; counts?: Partial<Record<Rou
         const count = counts?.[n.name];
         return (
           <a key={n.name} className={`nav-item ${active ? "active" : ""}`} href={href({ name: n.name } as Route)} aria-current={active ? "page" : undefined}>
-            <Icon name={n.icon} />
+            <Icon name={n.icon} size={19} />
             <span>{n.label}</span>
             {count !== undefined && <span className="nav-count">{count}</span>}
           </a>
@@ -94,28 +94,17 @@ export function Shell({
           <span>Search</span>
           <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
-        <nav className="nav">
+        <nav className="nav" aria-label="Main">
+          <div className="nav-heading">Scouting</div>
           <NavLinks route={route} counts={counts} />
         </nav>
         <div className="sidebar-foot">
-          <a className="status-chip" href="#/settings" title="Database connection">
-            <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} />
-            <div>
-              <div className="t-label">
-                {look.text}
-                {team && <span className="c-muted"> · FRC {team}</span>}
-              </div>
-              <div className="t-body-sm c-muted ellipsis">
-                {lastSync ? `Updated ${formatReportTime(lastSync, now)}` : "No data yet"}
-              </div>
-            </div>
-          </a>
           <a className="nav-item" href={docsUrl()} target="_blank" rel="noreferrer">
-            <Icon name="help" />
+            <Icon name="book" size={18} />
             <span>Docs</span>
           </a>
           <a className={`nav-item ${route.name === "settings" ? "active" : ""}`} href="#/settings">
-            <Icon name="settings" />
+            <Icon name="settings" size={18} />
             <span>Settings</span>
             {!!settingsBadge && (
               <span className="nav-count nav-count-alert" aria-label={`${settingsBadge} pending`}>
@@ -129,6 +118,18 @@ export function Shell({
               <span className="ellipsis">Sign out · {account.label}</span>
             </button>
           )}
+          <a className="status-chip" href="#/settings" title="Database connection">
+            <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} />
+            <div>
+              <div className="t-label">
+                {look.text}
+                {team && status !== "demo" && <span className="c-muted"> · FRC {team}</span>}
+              </div>
+              <div className="t-body-sm c-muted ellipsis">
+                {status === "demo" ? "Sample reports only" : lastSync ? `Updated ${formatReportTime(lastSync, now)}` : "No data yet"}
+              </div>
+            </div>
+          </a>
         </div>
       </aside>
 
@@ -136,12 +137,15 @@ export function Shell({
         <header className={`mobilebar ${quietHeader ? "compact" : ""}`}>
           <div className="mobilebar-row">
             <Brand />
-            <span className={`dot ${look.pulse ? "pulse" : ""}`} style={{ background: look.color }} title={look.text} />
+            <a className="mobile-status" href="#/settings" aria-label={look.text} style={{ color: look.color }}>
+              <span className="dot" style={{ background: "currentColor" }} />
+              {status === "demo" && "Demo"}
+            </a>
             <button type="button" className="icon-btn" onClick={onSearch} aria-label="Search">
               <Icon name="search" />
             </button>
             <a className="icon-btn" href="#/settings" aria-label={settingsBadge ? `Settings, ${settingsBadge} pending` : "Settings"} style={{ position: "relative" }}>
-              <Icon name="settings" />
+              <Icon name="settings" size={18} />
               {!!settingsBadge && <span className="badge-dot" />}
             </a>
           </div>

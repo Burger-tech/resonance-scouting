@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { docsUrl, href, navigate, type Route } from "../lib/router";
 import { formatScore, pluralize, type TeamRow } from "../lib/stats";
 import type { MatchSummary } from "../lib/types";
@@ -18,6 +18,9 @@ const pages: Item[] = [
   { key: "p-overview", group: "Pages", title: "Overview", detail: "Event summary", route: { name: "overview" } },
   { key: "p-teams", group: "Pages", title: "Teams", detail: "Rankings", route: { name: "teams" } },
   { key: "p-matches", group: "Pages", title: "Matches", detail: "Reports by match", route: { name: "matches" } },
+  { key: "p-scout", group: "Pages", title: "Scout", detail: "Report a match", route: { name: "scout" } },
+  { key: "p-pit", group: "Pages", title: "Pit", detail: "Visit checklist", route: { name: "pit" } },
+  { key: "p-gpu", group: "Pages", title: "GPU", detail: "Parallax and cloud GPUs", route: { name: "gpu" } },
   { key: "p-settings", group: "Pages", title: "Settings", detail: "Connection & account", route: { name: "settings" } },
   { key: "p-docs", group: "Pages", title: "Docs", detail: "Help and how-to guides", route: { name: "overview" }, url: docsUrl() },
 ];
@@ -36,20 +39,27 @@ export function CommandPalette({
 }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
 
-  useEffect(() => {
-    if (open) {
-      setQuery("");
-      setIndex(0);
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    setQuery("");
+    setIndex(0);
+    dialog.showModal();
+    return () => dialog.close();
   }, [open]);
 
   const items = useMemo(() => {
-    const q = query.trim().toLowerCase().replace(/^(frc|team|m|match)\s*/, "");
-    const teamItems: Item[] = teams
+    if (!open) return [];
+    const raw = query.trim().toLowerCase();
+    const prefix = /^(team|frc|match|m)\s*#?\s*(\d+)$/.exec(raw);
+    const q = prefix?.[2] ?? raw;
+    const matchOnly = prefix?.[1] === "match" || prefix?.[1] === "m";
+    const teamOnly = prefix?.[1] === "team" || prefix?.[1] === "frc";
+    const teamItems: Item[] = matchOnly ? [] : teams
       .filter((t) => !q || t.robotNumber.includes(q))
+      .sort((a, b) => Number(b.robotNumber === q) - Number(a.robotNumber === q))
       .slice(0, q ? 8 : 5)
       .map((t) => ({
         key: `t-${t.robotNumber}`,
@@ -58,8 +68,9 @@ export function CommandPalette({
         detail: `#${t.rank} · composite ${formatScore(t.totalPerformance)} · ${pluralize(t.matches.length, "report")}`,
         route: { name: "teams", team: t.robotNumber },
       }));
-    const matchItems: Item[] = matches
-      .filter((m) => !q || m.matchNumber.startsWith(q) || m.robots.some((r) => r.includes(q)))
+    const matchItems: Item[] = teamOnly ? [] : matches
+      .filter((m) => !q || m.matchNumber.startsWith(q) || (!matchOnly && m.robots.some((r) => r.includes(q))))
+      .sort((a, b) => Number(b.matchNumber === q) - Number(a.matchNumber === q))
       .slice(0, q ? 6 : 3)
       .map((m) => ({
         key: `m-${m.matchNumber}`,
@@ -70,49 +81,63 @@ export function CommandPalette({
       }));
     const pageItems = pages.filter((p) => !q || `${p.title} ${p.detail}`.toLowerCase().includes(q));
     return [...teamItems, ...matchItems, ...pageItems];
-  }, [query, teams, matches]);
+  }, [open, query, teams, matches]);
 
-  useEffect(() => setIndex(0), [query]);
+  useEffect(() => {
+    if (!open) return;
+    dialogRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [open, index, query]);
 
   if (!open) return null;
+
+  // Close before React removes the dialog so the browser restores focus.
+  const close = () => {
+    dialogRef.current?.close();
+    onClose();
+  };
 
   const go = (item: Item | undefined) => {
     if (!item) return;
     if (item.url) window.open(item.url, "_blank", "noopener");
     else navigate(item.route);
-    onClose();
+    close();
   };
 
   let lastGroup = "";
   return (
-    <div className="palette-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Search">
+    <dialog ref={dialogRef} className="palette-backdrop" aria-label="Search" onCancel={close} onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="palette">
         <div className="palette-input">
           <Icon name="search" size={18} />
           <input
-            ref={inputRef}
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
             value={query}
             placeholder="Team number, match number, or page"
             aria-label="Search"
             aria-controls="palette-list"
             aria-activedescendant={items[index] ? `pi-${items[index]!.key}` : undefined}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setIndex(0);
+            }}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setIndex((i) => Math.min(items.length - 1, i + 1));
+                setIndex((i) => Math.max(0, Math.min(items.length - 1, i + 1)));
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setIndex((i) => Math.max(0, i - 1));
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 go(items[index]);
-              } else if (e.key === "Escape") {
-                onClose();
               }
             }}
           />
-          <kbd>Esc</kbd>
+          <button type="button" className="icon-btn" aria-label="Close search" onClick={close}>
+            <Icon name="close" />
+          </button>
         </div>
         <ul className="palette-list" id="palette-list" role="listbox">
           {items.length === 0 && <li className="empty-note">Nothing matches “{query}”.</li>}
@@ -125,6 +150,7 @@ export function CommandPalette({
                 <a
                   id={`pi-${item.key}`}
                   role="option"
+                  tabIndex={-1}
                   aria-selected={i === index}
                   className="palette-item"
                   href={item.url ?? href(item.route)}
@@ -149,6 +175,7 @@ export function CommandPalette({
           })}
         </ul>
         <div className="palette-foot">
+          <span><kbd>Esc</kbd> close</span>
           <span>
             <kbd>↑</kbd> <kbd>↓</kbd> move
           </span>
@@ -157,6 +184,6 @@ export function CommandPalette({
           </span>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

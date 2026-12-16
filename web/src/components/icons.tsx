@@ -27,12 +27,26 @@ const paths = {
     "M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z",
 } as const;
 
-export type IconName = keyof typeof paths;
+const outlines = {
+  overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+  teams: "M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M2 20v-1a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v1 M17 4.4a4 4 0 0 1 0 7.2 M19 15.5q3 1 3 4.5",
+  reports: "M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3 M9 3h6v4H9z M8 12h8 M8 16h5",
+  matches: "M12 21V3 M3 5h18v14H3z M3 9h3v6H3 M21 9h-3v6h3 M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  flagged: "M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0",
+  database: "M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0 M4 6v12a8 3 0 0 0 16 0V6 M4 12a8 3 0 0 0 16 0",
+  edit: "M14 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8 M10 14l.5-3.5L19 2l3 3-8.5 8.5z",
+  pit: "M21 5.5a6 6 0 0 1-7.5 8L6.2 21a2.3 2.3 0 0 1-3.3-3.3l7.5-7.3a6 6 0 0 1 8-7.5L14 7l3 3z",
+  book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+} as const;
+
+export type IconName = keyof typeof paths | keyof typeof outlines;
 
 export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" style={{ flex: "none" }}>
-      <path d={paths[name]} />
+      {name in outlines ? (
+        <path d={outlines[name as keyof typeof outlines]} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      ) : <path d={paths[name as keyof typeof paths]} />}
     </svg>
   );
 }

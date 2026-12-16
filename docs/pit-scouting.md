@@ -12,8 +12,9 @@ event. The list comes from Parallax's event roster when you use
 reports so far.
 
 - Teams you've visited get a check, with who visited and when.
-- On the dashboard, a progress bar counts visits, and **To visit** and
-  **Visited** filter the list.
+- A progress bar tracks visits. Use **To visit** or **Visited** to filter the list.
+- On Android, returning to **Checklist** without saving keeps your search,
+  filter and scroll position. Tap **All** if a filter hides the team you need.
 - A team that isn't on the list yet can still be scouted: search for its number
   and choose **Not on the list. Scout it anyway** on the dashboard, or tap
   **New report** in the app.

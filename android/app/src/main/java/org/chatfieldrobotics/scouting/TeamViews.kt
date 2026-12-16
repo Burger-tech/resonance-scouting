@@ -35,6 +35,7 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlackSoft
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceCardHover
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceSuccess
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
@@ -135,7 +136,7 @@ fun ProgressTrack(value: Int, total: Int, modifier: Modifier = Modifier) {
             .background(ResonanceSilver.copy(alpha = 0.12f))
             .semantics { contentDescription = "$value of $total" },
     ) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(RoundedCornerShape(3.dp)).background(ResonanceSilver))
+        Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).clip(RoundedCornerShape(3.dp)).background(ResonanceSuccess))
     }
 }
 

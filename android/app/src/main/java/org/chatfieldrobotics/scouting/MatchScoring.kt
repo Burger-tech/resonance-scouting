@@ -59,16 +59,12 @@ import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import org.chatfieldrobotics.scouting.ui.RatingSelector
 import org.chatfieldrobotics.scouting.ui.ScoutingBackdrop
 import org.chatfieldrobotics.scouting.ui.ScrollPage
-import org.chatfieldrobotics.scouting.ui.SecondaryButton
 import org.chatfieldrobotics.scouting.ui.SectionHeading
-import org.chatfieldrobotics.scouting.ui.StatusPill
 import org.chatfieldrobotics.scouting.ui.theme.BlueAlliance
 import org.chatfieldrobotics.scouting.ui.theme.DisplayFont
 import org.chatfieldrobotics.scouting.ui.theme.RedAlliance
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
-import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccentDark
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlackSoft
-import org.chatfieldrobotics.scouting.ui.theme.ResonanceBrand
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceError
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
@@ -89,6 +85,13 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -208,6 +211,7 @@ private data class SavedReport(val match: MatchData)
 fun MatchScoring(navController: NavController) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
     val cachedRegistry = remember { ScoutingRepository.registrySnapshot() }
     var matchRegistry by remember { mutableStateOf(cachedRegistry.orEmpty()) }
     val sync by SyncEngine.status.collectAsState()
@@ -279,6 +283,7 @@ fun MatchScoring(navController: NavController) {
 
     fun submit() {
         if (saving) return
+        focus.clearFocus()
         if (missing.isNotEmpty()) {
             showErrors = true
             saveError = null
@@ -369,10 +374,10 @@ fun MatchScoring(navController: NavController) {
                     }
                     val ratingPanel = @Composable { modifier: Modifier ->
                         BrandCard(modifier = modifier.bringIntoViewRequester(ratingArea)) {
-                            SectionHeading(title = "Performance", subtitle = "Tap 1 to 5. 3 is a typical robot at this event.")
-                            Spacer(Modifier.height(16.dp))
+                            SectionHeading(title = "Performance", subtitle = "1 is poor, 3 is typical at this event, 5 is elite.")
+                            Spacer(Modifier.height(12.dp))
                             RatingBlock("Autonomous", auto, { auto = it }, showErrors && auto == null)
-                            Spacer(Modifier.height(18.dp))
+                            Spacer(Modifier.height(14.dp))
                             RatingBlock("Teleop scoring", teleop, { teleop = it }, showErrors && teleop == null)
                         }
                     }
@@ -436,7 +441,7 @@ private fun SaveBar(
     val (hint, hintColor) = when {
         saveError != null -> saveError to ResonanceError
         missing.isEmpty() -> "Ready to save" to ResonanceSuccess
-        else -> "Still needed: ${missing.joinToString(", ")}" to (if (showErrors) ResonanceError else ResonanceMuted)
+        else -> "Missing ${missing.joinToString(", ")}" to (if (showErrors) ResonanceError else ResonanceMuted)
     }
     Box(
         Modifier
@@ -465,14 +470,17 @@ private fun SaveBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(hint, color = hintColor, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    hint, color = hintColor, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             Spacer(Modifier.width(12.dp))
             PrimaryButton(
                 text = if (saving) "Saving…" else "Save report",
                 onClick = onSave,
                 enabled = !saving,
-                modifier = Modifier.widthIn(min = 150.dp).height(52.dp),
+                modifier = Modifier.heightIn(min = 52.dp),
             )
         }
     }
@@ -532,11 +540,6 @@ private fun MatchPanel(
     modifier: Modifier = Modifier,
 ) {
     BrandCard(modifier = modifier) {
-        SectionHeading(
-            title = "Robot",
-            subtitle = if (schedule != null) "Pick the robot you're watching." else "Type the match and team numbers.",
-        )
-        Spacer(Modifier.height(14.dp))
         val bigNumber = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 28.sp)
         val matchField = @Composable { fieldModifier: Modifier ->
             Column(fieldModifier) {
@@ -555,7 +558,7 @@ private fun MatchPanel(
                         textStyle = bigNumber.copy(textAlign = TextAlign.Center),
                         keyboardType = KeyboardType.Number,
                         isError = showErrors && matchNumber.isBlank(),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).semantics { contentDescription = "Match number" },
                     )
                     Spacer(Modifier.width(8.dp))
                     StepButton("+") { onMatchNumberChange(nextMatchNumber(matchNumber.ifBlank { "0" })) }
@@ -570,22 +573,23 @@ private fun MatchPanel(
                     value = robotNumber,
                     onValueChange = onRobotNumberChange,
                     label = null,
-                    placeholder = "Team #",
-                    textStyle = bigNumber,
+                    placeholder = "#",
+                    modifier = Modifier.semantics { contentDescription = "Team number" },
+                    textStyle = bigNumber.copy(textAlign = TextAlign.Center),
                     keyboardType = KeyboardType.Number,
                     isError = showErrors && robotNumber.isBlank(),
                 )
             }
         }
         BoxWithConstraints {
-            if (maxWidth < 520.dp) {
+            if (maxWidth < 310.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     matchField(Modifier.fillMaxWidth())
                     teamField(Modifier.fillMaxWidth())
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                    matchField(Modifier.weight(1f))
+                    matchField(Modifier.weight(if (this@BoxWithConstraints.maxWidth < 460.dp) 1.65f else 1f))
                     teamField(Modifier.weight(1f))
                 }
             }
@@ -598,18 +602,35 @@ private fun MatchPanel(
             AllianceRow("Blue", schedule.blueTeams, BlueAlliance, robotNumber, onRobotNumberChange)
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
         Text(
-            "MY SEAT" + if (station != null) " · robot fills in for each match" else " · optional",
-            color = ResonanceMuted,
-            style = MaterialTheme.typography.labelSmall,
+            when {
+                station == null -> "Choose a seat to fill in the team from the schedule."
+                schedule == null -> "Seat $station · No schedule for this match. Enter a team above."
+                robotAt(schedule, station) != robotNumber -> "Seat $station · Team changed for this match."
+                else -> "Seat $station · Team fills in automatically"
+            },
+            color = ResonanceSilver,
+            style = MaterialTheme.typography.bodySmall,
         )
         Spacer(Modifier.height(6.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            stations.forEach { s ->
-                val selected = s == station
-                val color = if (s.startsWith("R")) RedAlliance else BlueAlliance
-                ChoiceChip(text = s, selected = selected, color = color, onClick = { onStationChange(if (selected) null else s) })
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val seatsPerRow = if (maxWidth >= 318.dp) 6 else 3
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                stations.chunked(seatsPerRow).forEach { group ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        group.forEach { s ->
+                            val selected = s == station
+                            ChoiceChip(
+                                text = s,
+                                selected = selected,
+                                color = if (s.startsWith("R")) RedAlliance else BlueAlliance,
+                                onClick = { onStationChange(if (selected) null else s) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -619,12 +640,13 @@ private fun MatchPanel(
 private fun StepButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .width(56.dp)
+            .width(48.dp)
             .fillMaxHeight()
             .clip(RoundedCornerShape(8.dp))
             .background(ResonanceBlackSoft)
             .border(1.dp, ResonanceLine, RoundedCornerShape(8.dp))
-            .selectable(selected = false, enabled = enabled, role = Role.Button, onClick = onClick),
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (label == "+") "Next match" else "Previous match" },
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = if (enabled) ResonanceText else ResonanceMuted, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
@@ -659,19 +681,20 @@ private fun AllianceRow(label: String, teams: List<String>, color: Color, select
 
 /** A pill choice: radio by default, or a checkbox for multi-select groups. */
 @Composable
-internal fun ChoiceChip(text: String, selected: Boolean, color: Color, onClick: () -> Unit, role: Role = Role.RadioButton) {
+internal fun ChoiceChip(text: String, selected: Boolean, color: Color, onClick: () -> Unit, role: Role = Role.RadioButton, modifier: Modifier = Modifier) {
     val haptics = LocalHapticFeedback.current
     Box(
-        modifier = Modifier
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(22.dp))
+        modifier = modifier
+            .widthIn(min = 48.dp)
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(if (selected) color.copy(alpha = 0.18f) else Color.Transparent)
-            .border(1.dp, if (selected) color else ResonanceLine, RoundedCornerShape(22.dp))
+            .border(1.dp, if (selected) color else ResonanceLine, RoundedCornerShape(12.dp))
             .selectable(selected = selected, role = role, onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onClick()
             })
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = if (selected) ResonanceText else ResonanceSilver, style = MaterialTheme.typography.labelLarge)
@@ -694,12 +717,7 @@ private fun RatingBlock(title: String, value: Int?, onValueChange: (Int) -> Unit
             )
         }
         Spacer(Modifier.height(8.dp))
-        RatingSelector(value = value, onValueChange = onValueChange, isError = isError)
-        Spacer(Modifier.height(4.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("1 poor", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
-            Text("5 elite", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
-        }
+        RatingSelector(value = value, onValueChange = onValueChange, isError = isError, hints = ratingHints)
     }
 }
 
@@ -719,16 +737,14 @@ private fun ReportPanel(
     modifier: Modifier = Modifier,
 ) {
     BrandCard(modifier = modifier) {
-        SectionHeading(title = "Report", subtitle = "Anything unusual, plus notes for the drive team.")
-        Spacer(Modifier.height(14.dp))
-        Text("ROBOT STATUS", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
-        Spacer(Modifier.height(6.dp))
+        SectionHeading(title = "Robot status")
+        Spacer(Modifier.height(12.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             specialOptions.forEachIndexed { i, option ->
                 ChoiceChip(
                     text = if (i == 0) "Normal" else option,
                     selected = option == special,
-                    color = if (i == 0) ResonanceSilver else ResonanceWarning,
+                    color = if (i == 0) ResonanceSuccess else ResonanceWarning,
                     onClick = { onSpecialChange(option) },
                 )
             }

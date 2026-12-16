@@ -137,7 +137,10 @@ fun Shell(connection: Connection) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: ScoutingRoutes.HOME
+    val currentRoute = when (val route = backStackEntry?.destination?.route) {
+        ScoutingRoutes.TEAM -> ScoutingRoutes.STATS
+        else -> route ?: ScoutingRoutes.HOME
+    }
     val sync by SyncEngine.status.collectAsState()
     val mode by SyncEngine.mode.collectAsState()
     var updateAvailable by remember { mutableStateOf(false) }
@@ -196,6 +199,9 @@ fun Shell(connection: Connection) {
             ) {
                 composable(ScoutingRoutes.HOME) { Homepage(navController) }
                 composable(ScoutingRoutes.STATS) { Stats(navController) }
+                composable(ScoutingRoutes.TEAM) { entry ->
+                    Stats(navController, initialTeam = entry.arguments?.getString("number"))
+                }
                 composable(ScoutingRoutes.MATCH) { MatchScoring(navController) }
                 composable(ScoutingRoutes.SETTINGS) {
                     Settings(

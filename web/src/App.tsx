@@ -331,7 +331,7 @@ export function App({ config }: { config: AppConfig }) {
       )}
       <main>
         {(route.name === "overview" || route.name === "login" || route.name === "signup" || route.name === "callback" || route.name === "setup" || route.name === "invite") && (
-          <Overview feed={feed} teams={teams} fresh={fresh} now={now} hosted={hosted} mode={mode} />
+          <Overview feed={feed} teams={teams} matches={matches} fresh={fresh} now={now} hosted={hosted} mode={mode} />
         )}
         {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} mode={mode} />}
         {route.name === "matches" && <Matches feed={feed} match={route.match} fresh={fresh} now={now} />}
@@ -345,7 +345,7 @@ export function App({ config }: { config: AppConfig }) {
                 <>
                   <div className="t-title">Demo data is on, so reports aren't saved</div>
                   <div className="t-body-sm c-muted">
-                    {hosted ? "Sign in and join your team to save reports." : "Turn off demo data and connect the stands database in Settings."}
+                    {hosted ? "Sign in and join your team to save reports." : <>Connect your team’s database in <a className="text-link" href="#/settings">Settings</a> to save reports.</>}
                   </div>
                 </>
               ) : (
@@ -467,7 +467,7 @@ function bannerFor(o: {
   signUp: () => void;
   signOut: () => void;
 }): { title: string; body: ReactNode; action: ReactNode } | null {
-  if (o.route === "settings") return null;
+  if (o.route === "settings" || (o.route === "overview" && o.status === "unconfigured")) return null;
   if (o.offline && !o.demo) {
     return {
       title: "You're offline",

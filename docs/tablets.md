@@ -53,6 +53,15 @@ Reports carry the scout's name. Set it under **Settings → This tablet**, or ta
 **Change** next to the name at the bottom of the match form. The app remembers
 it for the next report.
 
+## Find a team during a match
+
+On **Overview**, tap a team in the rankings or a recent report to open that
+team’s details. Use Android Back to return to your search. **All teams** opens
+the full board. Searching the **Teams** tab keeps each team’s event rank.
+
+The team chart shows auto and teleop ratings. Swipe across a long chart to
+see later matches. Scroll down to **Match history** for notes and robot status.
+
 ## Syncing
 
 Reports upload in the background: right after you save, every minute, whenever

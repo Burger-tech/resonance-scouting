@@ -5,7 +5,7 @@ export function feedPill(status: FeedStatus): { text: string; color: string } {
     case "live":
       return { text: "Live sync", color: "var(--success)" };
     case "demo":
-      return { text: "Demo data", color: "var(--accent)" };
+      return { text: "Demo data", color: "var(--warning)" };
     case "connecting":
       return { text: "Connecting", color: "var(--warning)" };
     case "reconnecting":

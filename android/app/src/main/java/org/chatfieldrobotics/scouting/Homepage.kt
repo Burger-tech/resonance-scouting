@@ -1,7 +1,6 @@
 package org.chatfieldrobotics.scouting
 
 import android.content.Context
-import android.os.Environment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,8 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,24 +22,20 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.navigation.NavController
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import org.chatfieldrobotics.scouting.ui.BrandCard
-import org.chatfieldrobotics.scouting.ui.BrandTextField
 import org.chatfieldrobotics.scouting.ui.PageHeading
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import org.chatfieldrobotics.scouting.ui.ScoutingBackdrop
@@ -50,19 +43,20 @@ import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.ui.ScoutingRoutes
-import org.chatfieldrobotics.scouting.ui.syncLabel
 import org.chatfieldrobotics.scouting.ui.ScrollPage
-import org.chatfieldrobotics.scouting.ui.SecondaryButton
 import org.chatfieldrobotics.scouting.ui.SectionHeading
 import org.chatfieldrobotics.scouting.ui.ScoutingSearchField
 import org.chatfieldrobotics.scouting.ui.StatItem
-import org.chatfieldrobotics.scouting.ui.StatStrip
+import org.chatfieldrobotics.scouting.ui.RankBadge
+import org.chatfieldrobotics.scouting.ui.TintedIcon
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceAccent
+import org.chatfieldrobotics.scouting.ui.theme.SeriesAuto
+import androidx.compose.runtime.saveable.rememberSaveable
 import org.chatfieldrobotics.scouting.ui.StatusPill
 import org.chatfieldrobotics.scouting.ui.TextAction
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
-import org.chatfieldrobotics.scouting.ui.theme.ResonanceSuccess
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
 import java.text.SimpleDateFormat
@@ -87,7 +81,7 @@ fun Homepage(navController: NavController) {
     val cachedRegistry = remember { ScoutingRepository.registrySnapshot() }
     var matches by remember { mutableStateOf(cachedMatches.orEmpty()) }
     var registry by remember { mutableStateOf(cachedRegistry.orEmpty()) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var loaded by remember { mutableStateOf(cachedMatches != null) }
     var scoutName by remember { mutableStateOf(AppState.scouterName.takeUnless { it == "Unknown Scouter" }.orEmpty()) }
     var teamNumber by remember { mutableStateOf(AppState.teamNumber.takeUnless { it == "Unknown Team" }.orEmpty()) }
@@ -141,76 +135,58 @@ fun Homepage(navController: NavController) {
         if (mode != MatchScoutingMode.AI) emptyList()
         else pitData?.ai?.values.orEmpty().sortedWith(compareByDescending<AiStats> { it["cyclesTeleop"] ?: -1.0 }.thenBy { it.team.toIntOrNull() ?: Int.MAX_VALUE })
     }
-    val filteredAi = remember(aiBoard, query) { query.trim().let { q -> if (q.isEmpty()) aiBoard else aiBoard.filter { it.team.contains(q) } } }
-    val searchTrailing = if (query.isBlank()) {
-        pluralize(matches.size, "report")
-    } else {
-        pluralize(filteredMatches.size, "result")
+    val filteredAi = remember(aiBoard, query) {
+        val needle = query.trim()
+        aiBoard.withIndex().filter { needle.isEmpty() || it.value.team.contains(needle) }
     }
+    val searchTrailing = when {
+        aiBoard.isNotEmpty() -> pluralize(filteredAi.size, "team")
+        query.isNotBlank() -> pluralize(filteredMatches.size, "result")
+        else -> null
+    }
+    val openTeam: (String) -> Unit = { team -> navController.navigate(ScoutingRoutes.team(team)) }
 
     ScoutingBackdrop {
         ScrollPage(maxWidth = 1180.dp) {
             PageHeading(
                 title = "Overview",
                 subtitle = when {
-                    !loaded -> "Reading match reports."
-                    matches.isEmpty() && mode == MatchScoutingMode.AI -> "Parallax scouts the matches; pit reports come from this tablet."
-                    matches.isEmpty() -> "No reports yet. Scout a match to get started."
-                    else -> "${pluralize(matchCount, "match")} covered · ${pluralize(allStats.size, "team")} · ${pluralize(matches.size, "report")} from the whole team."
+                    !loaded -> "Reading match reports…"
+                    matches.isEmpty() && mode != MatchScoutingMode.AI -> "Scout your first match to start the team board."
+                    else -> null
                 },
             )
-
-            Spacer(Modifier.height(16.dp))
-
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val wide = maxWidth >= 900.dp
-                val next = @Composable { modifier: Modifier ->
-                    if (mode == MatchScoutingMode.AI) {
-                        PitNextPanel(
-                            data = pitData,
-                            scoutName = scoutName,
-                            onOpenPits = { navController.navigateTopLevel(ScoutingRoutes.PIT) },
-                            onScoutMatch = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
-                            modifier = modifier,
-                        )
-                    } else {
-                        NextUpPanel(
-                            matchNumber = nextMatch,
-                            station = station,
-                            robot = robotAt(registry[nextMatch], station),
-                            hasSchedule = registry.isNotEmpty(),
-                            scoutName = scoutName,
-                            teamNumber = teamNumber,
-                            onScout = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
-                            onChangeScout = { navController.navigate(ScoutingRoutes.SETTINGS) },
-                            modifier = modifier,
-                        )
-                    }
-                }
-                val event = @Composable { modifier: Modifier ->
-                    EventPanel(
-                        reportCount = matches.size,
-                        teamCount = allStats.size,
-                        matchCount = matchCount,
-                        topTeam = (aiBoard.firstOrNull()?.team ?: allStats.firstOrNull()?.robotNumber) ?: "—",
-                        leaderLabel = if (aiBoard.isNotEmpty()) "Most cycles" else "Leader",
-                        modifier = modifier,
-                    )
-                }
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top) {
-                        next(Modifier.weight(1.1f))
-                        event(Modifier.weight(0.9f))
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        next(Modifier)
-                        event(Modifier)
-                    }
-                }
+            Spacer(Modifier.height(14.dp))
+            if (mode == MatchScoutingMode.AI) {
+                PitNextPanel(
+                    data = pitData,
+                    scoutName = scoutName,
+                    onOpenPits = { navController.navigateTopLevel(ScoutingRoutes.PIT) },
+                    onScoutMatch = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
+                )
+            } else {
+                NextUpPanel(
+                    matchNumber = nextMatch,
+                    station = station,
+                    robot = robotAt(registry[nextMatch], station),
+                    hasSchedule = registry.isNotEmpty(),
+                    scoutName = scoutName,
+                    teamNumber = teamNumber,
+                    onScout = { navController.navigateTopLevel(ScoutingRoutes.MATCH) },
+                    onChangeScout = { navController.navigate(ScoutingRoutes.SETTINGS) },
+                )
             }
-
-            Spacer(Modifier.height(22.dp))
+            if (matches.isNotEmpty() || aiBoard.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                EventPanel(
+                    reportCount = matches.size,
+                    teamCount = aiBoard.size.takeIf { it > 0 } ?: allStats.size,
+                    matchCount = matchCount,
+                    topTeam = aiBoard.firstOrNull()?.team ?: allStats.firstOrNull()?.robotNumber ?: "—",
+                    ai = aiBoard.isNotEmpty(),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
 
             ScoutingSearchField(
                 value = query,
@@ -226,6 +202,7 @@ fun Homepage(navController: NavController) {
                     AiBoardPanel(
                         ai = filteredAi,
                         query = query,
+                        onOpenTeam = openTeam,
                         onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
                         modifier = modifier,
                     )
@@ -234,6 +211,7 @@ fun Homepage(navController: NavController) {
                         stats = filteredStats,
                         query = query,
                         loaded = loaded,
+                        onOpenTeam = openTeam,
                         onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
                         modifier = modifier,
                     )
@@ -250,6 +228,7 @@ fun Homepage(navController: NavController) {
                     ) {
                         board(Modifier.weight(1.42f))
                         RecentReportsPanel(
+                            onOpenTeam = openTeam,
                             matches = filteredMatches,
                             query = query,
                             loaded = loaded,
@@ -260,6 +239,7 @@ fun Homepage(navController: NavController) {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         board(Modifier)
                         RecentReportsPanel(
+                            onOpenTeam = openTeam,
                             matches = filteredMatches,
                             query = query,
                             loaded = loaded,
@@ -334,47 +314,70 @@ private fun NextUpPanel(
     onChangeScout: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BrandCard(modifier = modifier) {
-        SectionHeading(
-            title = "Next up",
-            subtitle = when {
-                scoutName.isBlank() -> "Add your name in Settings so reports say who scouted them."
-                teamNumber.isBlank() -> "Scouting as $scoutName"
-                else -> "Scouting as $scoutName for FRC $teamNumber"
-            },
-            action = { TextAction(text = "Change", onClick = onChangeScout, color = ResonanceSilver) },
-        )
-        Spacer(Modifier.height(16.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            NextUpValue(label = "Match", value = matchNumber, modifier = Modifier.weight(1f))
-            NextUpValue(
-                label = station?.let { "Seat $it" } ?: "Seat",
-                value = robot ?: "—",
-                color = when (station?.firstOrNull()) {
-                    'R' -> RedAlliance
-                    'B' -> BlueAlliance
-                    else -> ResonanceText
-                },
-                modifier = Modifier.weight(1f),
-            )
+    val seatColor = when (station?.firstOrNull()) {
+        'R' -> RedAlliance
+        'B' -> BlueAlliance
+        else -> ResonanceSilver
+    }
+    BrandCard(modifier = modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val wide = maxWidth >= 700.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            val identity = @Composable { mod: Modifier ->
+                Column(mod) {
+                    Text("Next up", style = MaterialTheme.typography.titleLarge, color = ResonanceText)
+                    Text(
+                        when {
+                            scoutName.isBlank() -> "Add your name in Settings"
+                            teamNumber.isBlank() -> scoutName
+                            else -> "$scoutName · FRC $teamNumber"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ResonanceMuted,
+                    )
+                }
+            }
+            val assignment = @Composable { mod: Modifier ->
+                Row(mod, verticalAlignment = Alignment.CenterVertically) {
+                    NextUpValue("Match", matchNumber, Modifier.weight(1f))
+                    NextUpValue("Team", robot ?: "—", Modifier.weight(1f), seatColor)
+                    StatusPill(station?.let { "Seat $it" } ?: "No seat", color = seatColor)
+                }
+            }
+            Column {
+                if (wide) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        identity(Modifier.weight(1f))
+                        TextAction("Change scout", onChangeScout, color = ResonanceSilver)
+                        Spacer(Modifier.width(28.dp))
+                        assignment(Modifier.weight(1.5f))
+                        Spacer(Modifier.width(28.dp))
+                        PrimaryButton("Scout match $matchNumber", onScout)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        identity(Modifier.weight(1f))
+                        TextAction("Change scout", onChangeScout, color = ResonanceSilver)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    assignment(Modifier.fillMaxWidth())
+                }
+                if (robot == null) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        when {
+                            !hasSchedule -> "No schedule on this tablet. Enter the team number in Scout."
+                            station == null -> "Choose your seat in Scout to fill in the team automatically."
+                            else -> "Match $matchNumber is missing from the schedule. Enter the team number in Scout."
+                        },
+                        color = ResonanceMuted, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (!wide) {
+                    Spacer(Modifier.height(14.dp))
+                    PrimaryButton("Scout match $matchNumber", onScout, Modifier.fillMaxWidth())
+                }
+            }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = when {
-                station == null -> "Pick your seat on the Scout screen and the robot fills in for every match."
-                !hasSchedule -> "No match schedule on this tablet, so you'll type the team number."
-                robot == null -> "Match $matchNumber isn't on the schedule; you'll type the team number."
-                else -> "From the match schedule."
-            },
-            color = ResonanceMuted,
-            style = MaterialTheme.typography.bodySmall,
-        )
-        Spacer(Modifier.height(16.dp))
-        PrimaryButton(
-            text = "Scout match $matchNumber",
-            onClick = onScout,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }
 
@@ -398,20 +401,33 @@ private fun EventPanel(
     teamCount: Int,
     matchCount: Int,
     topTeam: String,
-    leaderLabel: String,
-    modifier: Modifier = Modifier,
+    ai: Boolean,
 ) {
-    BrandCard(modifier = modifier) {
-        SectionHeading(title = "This event", subtitle = "Every report from the team, synced and local.")
-        Spacer(Modifier.height(6.dp))
-        StatStrip(
-            items = listOf(
-                StatItem("Reports", reportCount.toString()),
-                StatItem("Teams", teamCount.toString()),
-                StatItem("Matches", matchCount.toString()),
-                StatItem(leaderLabel, topTeam),
-            ),
-        )
+    val items = listOf(
+        StatItem("Reports", reportCount.toString(), R.drawable.ic_reports, ResonanceAccent),
+        StatItem(if (ai) "AI teams" else "Teams", teamCount.toString(), R.drawable.ic_teams, SeriesAuto),
+        StatItem("Matches", matchCount.toString(), R.drawable.ic_matches, Color(0xFFAC94FC)),
+        StatItem(if (ai) "Most cycles" else "Leader", topTeam, R.drawable.ic_trophy, ResonanceWarning),
+    )
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (maxWidth >= 640.dp) 4 else 2
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items.chunked(columns).forEach { group ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    group.forEach { item ->
+                        BrandCard(Modifier.weight(1f), contentPadding = 12.dp) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.label, color = ResonanceSilver, style = MaterialTheme.typography.labelMedium)
+                                    Text(item.value, color = ResonanceText, style = MaterialTheme.typography.headlineMedium)
+                                }
+                                TintedIcon(item.icon, item.accent, 34.dp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -420,6 +436,7 @@ private fun TeamBoardPanel(
     stats: List<RobotStats>,
     query: String,
     loaded: Boolean,
+    onOpenTeam: (String) -> Unit,
     onOpenTeamBoard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -444,7 +461,7 @@ private fun TeamBoardPanel(
         Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
         if (stats.isEmpty()) {
             Text(
-                text = if (loaded) "No teams match this search." else "Loading reports.",
+                text = if (!loaded) "Loading reports…" else if (query.isBlank()) "Rankings appear after the first report." else "No teams match this search.",
                 color = ResonanceMuted,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 22.dp),
@@ -462,7 +479,7 @@ private fun TeamBoardPanel(
                             rank = index + 1,
                             stats = robot,
                             wide = wide,
-                            onClick = onOpenTeamBoard,
+                            onClick = { onOpenTeam(robot.robotNumber) },
                         )
                         if (index < minOf(stats.size, 6) - 1) {
                             Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
@@ -477,8 +494,9 @@ private fun TeamBoardPanel(
 /** The board's top six by Parallax's teleop cycles, for teams that let the AI scout matches. */
 @Composable
 private fun AiBoardPanel(
-    ai: List<AiStats>,
+    ai: List<IndexedValue<AiStats>>,
     query: String,
+    onOpenTeam: (String) -> Unit,
     onOpenTeamBoard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -520,20 +538,15 @@ private fun AiBoardPanel(
                         Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
                     }
                     val shown = ai.take(6)
-                    shown.forEachIndexed { index, a ->
+                    shown.forEachIndexed { index, (rankIndex, a) ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(role = Role.Button, onClick = onOpenTeamBoard)
+                                .clickable(role = Role.Button, onClick = { onOpenTeam(a.team) })
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = (index + 1).toString().padStart(2, '0'),
-                                color = if (index == 0) ResonanceText else ResonanceMuted,
-                                style = MaterialTheme.typography.labelLarge,
-                                modifier = Modifier.width(38.dp),
-                            )
+                            RankBadge(rankIndex + 1, Modifier.width(38.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(text = a.team, color = ResonanceText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 if (!wide) {
@@ -594,12 +607,7 @@ private fun TeamBoardRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = rank.toString().padStart(2, '0'),
-            color = if (rank == 1) ResonanceText else ResonanceMuted,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.width(38.dp),
-        )
+        RankBadge(rank, Modifier.width(38.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = stats.robotNumber,
@@ -664,6 +672,7 @@ private fun TeamBoardLabel(text: String, modifier: Modifier = Modifier) {
 
 @Composable
 private fun RecentReportsPanel(
+    onOpenTeam: (String) -> Unit,
     matches: List<MatchData>,
     query: String,
     loaded: Boolean,
@@ -693,14 +702,14 @@ private fun RecentReportsPanel(
         Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
         if (recent.isEmpty()) {
             Text(
-                text = if (loaded) "No reports match this search." else "Loading reports.",
+                text = if (!loaded) "Loading reports…" else if (query.isBlank()) "No match reports yet." else "No reports match this search.",
                 color = ResonanceMuted,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 22.dp),
             )
         } else {
             recent.forEachIndexed { index, match ->
-                RecentReportRow(match)
+                RecentReportRow(match) { onOpenTeam(match.robotNumber) }
                 if (index < recent.lastIndex) {
                     Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
                 }
@@ -710,10 +719,11 @@ private fun RecentReportsPanel(
 }
 
 @Composable
-private fun RecentReportRow(match: MatchData) {
+private fun RecentReportRow(match: MatchData, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

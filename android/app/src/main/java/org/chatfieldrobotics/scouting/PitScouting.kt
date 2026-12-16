@@ -36,6 +36,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,7 +81,6 @@ import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import org.chatfieldrobotics.scouting.ui.ScoutingBackdrop
 import org.chatfieldrobotics.scouting.ui.ScoutingSearchField
 import org.chatfieldrobotics.scouting.ui.ScrollPage
-import org.chatfieldrobotics.scouting.ui.SectionHeading
 import org.chatfieldrobotics.scouting.ui.TextAction
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlack
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceError
@@ -128,15 +134,20 @@ fun PitScouting(navController: NavController) {
 
     BackHandler(enabled = team != null) { team = null }
 
+    // Keep search, filter, and scroll position on Back. After a save start at
+    // the confirmation and the next unvisited team.
+    val checklistState = rememberSaveableStateHolder()
     val current = team
     if (current == null) {
-        PitChecklist(
-            data = data,
-            loaded = loaded,
-            savedTeam = savedTeam,
-            onOpen = { team = it; savedTeam = null },
-            onScoutMatch = { navController.navigateTopLevel(org.chatfieldrobotics.scouting.ui.ScoutingRoutes.MATCH) },
-        )
+        checklistState.SaveableStateProvider("checklist") {
+            PitChecklist(
+                data = data,
+                loaded = loaded,
+                savedTeam = savedTeam,
+                onOpen = { team = it; savedTeam = null },
+                onScoutMatch = { navController.navigateTopLevel(org.chatfieldrobotics.scouting.ui.ScoutingRoutes.MATCH) },
+            )
+        }
     } else {
         PitReportForm(
             initialTeam = current,
@@ -144,6 +155,7 @@ fun PitScouting(navController: NavController) {
             onBack = { team = null },
             onSaved = { report ->
                 data = data.copy(pits = data.pits + (report.team to report))
+                checklistState.removeState("checklist")
                 savedTeam = report.team
                 team = null
             },
@@ -199,12 +211,13 @@ private fun PitChecklist(
                 value = query,
                 onValueChange = { query = it.filter(Char::isDigit).take(5) },
                 placeholder = "Find a team",
-                trailingText = if (needle.isEmpty()) pluralize(data.checklist.size, "team") else pluralize(rows.size, "match"),
+                keyboardType = KeyboardType.Number,
+                trailingText = pluralize(rows.size, "team"),
             )
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 PitFilter.entries.forEach { f ->
-                    ChoiceChip(text = f.label, selected = filter == f, color = ResonanceSilver, onClick = { filter = f })
+                    ChoiceChip(text = f.label, selected = filter == f, color = ResonanceSuccess, onClick = { filter = f })
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -216,13 +229,14 @@ private fun PitChecklist(
                 )
             } else {
                 BrandCard(contentPadding = 0.dp) {
-                    if (offerNew) {
-                        PitRow(team = needle, pit = null, note = "Not on the list. Scout it anyway", onClick = { onOpen(needle) })
-                        if (rows.isNotEmpty()) RowDivider()
-                    }
                     if (rows.isEmpty() && !offerNew) {
                         Text(
-                            if (filter == PitFilter.TODO && needle.isEmpty()) "Every team on the list has been visited." else "No teams match.",
+                            when {
+                                filter == PitFilter.TODO && needle.isEmpty() -> "Every team on the list has been visited."
+                                filter == PitFilter.DONE && needle.isEmpty() -> "No visits recorded yet."
+                                needle in data.checklist -> "Team $needle is hidden by this filter. Select All to see it."
+                                else -> "No teams match."
+                            },
                             color = ResonanceMuted,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.padding(18.dp),
@@ -230,7 +244,10 @@ private fun PitChecklist(
                     }
                     rows.forEachIndexed { i, t ->
                         PitRow(team = t, pit = data.pits[t], onClick = { onOpen(t) })
-                        if (i < rows.lastIndex) RowDivider()
+                        if (i < rows.lastIndex || offerNew) RowDivider()
+                    }
+                    if (offerNew) {
+                        PitRow(team = needle, pit = null, note = "Not on the list. Scout it anyway", onClick = { onOpen(needle) })
                     }
                 }
             }
@@ -324,6 +341,9 @@ private fun PitReportForm(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val focus = LocalFocusManager.current
+    val robotFields = remember { BringIntoViewRequester() }
+    val scoutField = remember { BringIntoViewRequester() }
 
     // Saveable fields, so a half-done report survives a tab switch or rotation.
     var teamNumber by rememberSaveable(initialTeam) { mutableStateOf(initialTeam) }
@@ -373,10 +393,14 @@ private fun PitReportForm(
 
     fun submit() {
         if (saving) return
+        focus.clearFocus()
         if (problems.isNotEmpty()) {
             showErrors = true
             saveError = null
             haptics.performHapticFeedback(HapticFeedbackType.Reject)
+            scope.launch {
+                if (problems.first() == "scout") scoutField.bringIntoView() else robotFields.bringIntoView()
+            }
             return
         }
         saving = true
@@ -415,7 +439,10 @@ private fun PitReportForm(
                         val wide = maxWidth >= 900.dp
                         val formPanel = @Composable { modifier: Modifier ->
                             BrandCard(modifier = modifier) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier.bringIntoViewRequester(robotFields),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
                                     BrandTextField(
                                         value = teamNumber,
                                         onValueChange = { teamNumber = it.filter(Char::isDigit).trimStart('0').take(5) },
@@ -432,6 +459,7 @@ private fun PitReportForm(
                                         placeholder = "e.g. 115",
                                         keyboardType = KeyboardType.Decimal,
                                         isError = showErrors && "weight" in problems,
+                                        supportingText = if (showErrors && "weight" in problems) "Enter a weight above 0 and below 1,000 lb." else null,
                                         modifier = Modifier.weight(1f),
                                     )
                                 }
@@ -475,6 +503,7 @@ private fun PitReportForm(
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 BrandTextField(
+                                    modifier = Modifier.bringIntoViewRequester(scoutField),
                                     value = scoutName,
                                     onValueChange = { scoutName = it.take(40) },
                                     label = "Scout",
@@ -598,14 +627,17 @@ private fun PitSaveBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(hint, color = color, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    hint, color = color, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             Spacer(Modifier.width(12.dp))
             PrimaryButton(
                 text = if (saving) "Saving…" else "Save pit report",
                 onClick = onSave,
                 enabled = !saving,
-                modifier = Modifier.widthIn(min = 170.dp).height(52.dp),
+                modifier = Modifier.heightIn(min = 52.dp),
             )
         }
     }
