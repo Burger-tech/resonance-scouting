@@ -7,13 +7,13 @@
   font-family: "Barlow Condensed";
   font-weight: 600;
   font-display: swap;
-  src: url("__FONT_SEMIBOLD__") format("truetype");
+  src: url("__FONT_SEMIBOLD__") format("woff2");
 }
 @font-face {
   font-family: "Barlow Condensed";
   font-weight: 700;
   font-display: swap;
-  src: url("__FONT_BOLD__") format("truetype");
+  src: url("__FONT_BOLD__") format("woff2");
 }
 
 :root {
