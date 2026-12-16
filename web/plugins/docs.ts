@@ -174,7 +174,16 @@ export function renderPage(file: string, src: string, files: ReadonlySet<string>
         return `<a href="${esc(out.href)}"${title ? ` title="${esc(title)}"` : ""}>${this.parser.parseInline(tokens)}</a>`;
       },
       table(this: Renderer, token: Tokens.Table) {
-        return `<div class="table-wrap">${Renderer.prototype.table.call(this, token)}</div>\n`;
+        // Each cell carries its column's name, so on a phone a row can show as a card.
+        const labels = token.header.map((h) => textOf(this.parser.parseInline(h.tokens)));
+        const cell = (tag: "th" | "td", c: Tokens.TableCell, i: number) => {
+          const align = token.align[i];
+          const label = tag === "td" ? ` data-label="${esc(labels[i] ?? "")}"` : "";
+          return `<${tag}${label}${align ? ` align="${align}"` : ""}>${this.parser.parseInline(c.tokens)}</${tag}>`;
+        };
+        const head = `<tr>${token.header.map((h, i) => cell("th", h, i)).join("")}</tr>`;
+        const rows = token.rows.map((r) => `<tr>${r.map((c, i) => cell("td", c, i)).join("")}</tr>`).join("\n");
+        return `<div class="table-wrap"><table>\n<thead>\n${head}\n</thead>\n${rows ? `<tbody>\n${rows}\n</tbody>\n` : ""}</table></div>\n`;
       },
     },
   });
@@ -295,6 +304,22 @@ function library(lib: Library, root: string): string {
     .join("");
 }
 
+/** "On this page": each ## section, with its ### subsections under it. */
+export function tocLinks(headings: Heading[]): string {
+  let out = "";
+  let open = false;
+  for (const h of headings) {
+    if (h.depth === 2) {
+      if (open) out += "</div></div>";
+      out += `<div class="toc-group"><a href="#${h.id}">${esc(h.text)}</a><div class="toc-sub">`;
+      open = true;
+    } else if (h.depth === 3 && open) {
+      out += `<a class="toc-h3" href="#${h.id}">${esc(h.text)}</a>`;
+    }
+  }
+  return open ? `${out}</div></div>` : out;
+}
+
 const SEARCH_ICON =
   '<svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14"/></svg>';
 
@@ -307,7 +332,12 @@ export function pageHtml(lib: Library, page: DocPage): string {
   const next = flat[at + 1];
   const link = (i: { slug: string; label: string }, dir: "prev" | "next") =>
     `<a class="pager-${dir}" href="${i.slug ? `${root}${i.slug}/` : root}" rel="${dir}"><span class="pager-label">${dir === "prev" ? "Previous" : "Next"}</span><span class="pager-title">${esc(i.label)}</span></a>`;
-  const toc = page.headings.filter((h) => h.depth === 2);
+  const sections = page.headings.filter((h) => h.depth === 2).length;
+  const toc = sections > 1 ? tocLinks(page.headings) : "";
+  // Narrow screens have no room for the side list: the same links fold up under the introduction.
+  const article = toc
+    ? page.html.replace(/<\/h1>\n?(?:<p>[\s\S]*?<\/p>\n?)?/, (m) => `${m}<details class="toc-inline"><summary>On this page</summary><div class="toc-inline-links">${toc}</div></details>\n`)
+    : page.html;
   const title = page.slug ? `${page.title} · Resonance Scouting docs` : page.title;
   return `<!doctype html>
 <html lang="en">
@@ -334,13 +364,13 @@ export function pageHtml(lib: Library, page: DocPage): string {
 <nav class="nav" id="nav" aria-label="Docs">${sidebar(lib, page.slug, root, site)}</nav>
 <main class="main" id="main">
 <article class="doc">
-${page.html}</article>
+${article}</article>
 ${page.slug ? "" : library(lib, root)}<footer class="doc-foot">
 <div class="pager">${prev ? link(prev, "prev") : "<span></span>"}${next ? link(next, "next") : ""}</div>
 <a class="edit" href="${REPO}/blob/main/docs/${page.file}">Edit this page on GitHub</a>
 </footer>
 </main>
-${toc.length > 1 ? `<aside class="toc" aria-label="On this page"><div class="toc-title">On this page</div>${toc.map((h) => `<a href="#${h.id}">${esc(h.text)}</a>`).join("")}</aside>` : ""}
+${toc ? `<aside class="toc" aria-label="On this page"><div class="toc-title">On this page</div>${toc}</aside>` : ""}
 </div>
 </body>
 </html>

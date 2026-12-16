@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { alerts, buildLibrary, libraryFiles, loadLibrary, pageHtml, parseSummary, resolveHref, searchIndex, slugify, textOf } from "./docs";
+import { alerts, buildLibrary, libraryFiles, loadLibrary, pageHtml, parseSummary, renderPage, resolveHref, searchIndex, slugify, textOf } from "./docs";
 
 const DOCS = fileURLToPath(new URL("../../docs/", import.meta.url));
 const fonts = { semibold: "../assets/a.ttf", bold: "../assets/b.ttf" };
@@ -119,6 +119,28 @@ describe("rendering", () => {
       { p: "Page A", s: "First", u: "a/#first", x: "x y 1 2" },
       { p: "Page A", s: "Second", u: "a/#second", x: "See B." },
     ]);
+  });
+
+  it("labels table cells with their column, for the phone layout", () => {
+    const { html } = renderPage("t.md", "# T\n\nIntro.\n\n| Field | What |\n| :- | -: |\n| Event key | `2026cocc` |\n", new Set(["t.md"]));
+    expect(html).toContain('<div class="table-wrap"><table>');
+    expect(html).toContain('<th align="left">Field</th><th align="right">What</th>');
+    expect(html).toContain('<td data-label="Field" align="left">Event key</td><td data-label="What" align="right"><code>2026cocc</code></td>');
+  });
+
+  it("lists subsections on this page, and folds the list under the introduction", () => {
+    const lib = buildLibrary({
+      "SUMMARY.md": summary("a.md"),
+      "README.md": "# Home\n\nHi.\n",
+      "a.md": "# A\n\nThe intro.\n\nMore.\n\n## One\n\n### Sub & more\n\nx\n\n## Two\n\ny\n",
+    });
+    const html = pageHtml(lib, lib.pages.find((p) => p.slug === "a")!);
+    const toc = '<div class="toc-group"><a href="#one">One</a><div class="toc-sub"><a class="toc-h3" href="#sub--more">Sub &amp; more</a></div></div>';
+    expect(html).toContain(`<aside class="toc" aria-label="On this page"><div class="toc-title">On this page</div>${toc}`);
+    expect(html).toContain(`<p>The intro.</p>\n<details class="toc-inline"><summary>On this page</summary><div class="toc-inline-links">${toc}`);
+    // One section is no list at all.
+    const short = buildLibrary({ "SUMMARY.md": summary("a.md"), "README.md": "# Home\n\nHi.\n", "a.md": "# A\n\nIntro.\n\n## Only\n" });
+    expect(pageHtml(short, short.pages[1]!)).not.toContain('class="toc');
   });
 
   it("gets plain text out of HTML", () => {

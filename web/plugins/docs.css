@@ -194,7 +194,7 @@ kbd {
   letter-spacing: 0.6px;
   text-transform: uppercase;
 }
-.doc h1 { margin: 0 0 18px; font-size: 44px; line-height: 1.05; }
+.doc h1 { margin: 0 0 18px; font-size: 44px; line-height: 1.05; overflow-wrap: break-word; }
 .doc h1::after { content: ""; display: block; width: 46px; height: 3px; margin-top: 14px; border-radius: 2px; background: var(--brand); }
 .doc h1 + p { font-size: 18px; line-height: 1.6; color: var(--silver); }
 .doc h2,
@@ -237,6 +237,38 @@ kbd {
   line-height: 1.55;
 }
 .doc pre code { padding: 0; border: 0; background: none; color: var(--text); font-size: 14px; white-space: pre; }
+/* Code with a copy button: the button sits on a wrapper, so it stays put while the code scrolls sideways. */
+.doc .code { position: relative; margin: 0 0 18px; }
+.doc .code pre { margin: 0; }
+.copy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--silver);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.copy:hover { color: var(--text); border-color: #3a3f45; }
+.copy.done { color: var(--success); border-color: var(--success); }
+@media (hover: hover) {
+  .doc .code .copy { opacity: 0; transition: opacity 0.12s; }
+  .doc .code:hover .copy,
+  .doc .code .copy:focus-visible,
+  .doc .code .copy.done { opacity: 1; }
+}
+/* Touch screens: the button is always there, so give it a strip of its own above the code. */
+@media (hover: none) {
+  .doc .code pre { padding-top: 44px; }
+}
+/* Links that leave the docs (GitHub, RunPod, ...). */
+.doc a[href^="http"]::after { content: "\2197"; margin-left: 2px; font-size: 0.8em; font-weight: 400; color: var(--muted); }
 .doc blockquote { margin: 0 0 18px; padding-left: 16px; border-left: 3px solid var(--line); color: var(--silver); }
 .doc hr { margin: 36px 0; border: 0; border-top: 1px solid var(--line); }
 .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
@@ -296,15 +328,40 @@ kbd {
 .edit:hover { color: var(--text); }
 
 /* On this page */
-.toc { position: sticky; top: var(--top); align-self: start; padding: 48px 0 24px; }
+.toc { position: sticky; top: var(--top); align-self: start; max-height: calc(100vh - var(--top)); overflow-y: auto; padding: 48px 0 24px; scrollbar-width: thin; }
 .toc-title { margin-bottom: 8px; color: var(--muted); font-family: var(--display); font-size: 14px; font-weight: 600; letter-spacing: 0.8px; text-transform: uppercase; }
 .toc a { display: block; padding: 4px 0 4px 12px; border-left: 1px solid var(--line); color: var(--muted); font-size: 14px; font-weight: 500; line-height: 1.4; }
 .toc a:hover { color: var(--text); text-decoration: none; }
 .toc a.active { border-left: 2px solid var(--brand); padding-left: 11px; color: var(--text); }
+.toc a.toc-h3 { padding-left: 24px; font-size: 13px; }
+.toc a.toc-h3.active { padding-left: 23px; }
+.toc .toc-group.current > a { color: var(--silver); }
+/* With the script, only the section being read shows its subsections. */
+.toc.js .toc-sub { display: none; }
+.toc.js .toc-group.current .toc-sub { display: block; }
+
+/* The same list, folded under the introduction where the side column doesn't fit. */
+.toc-inline { display: none; margin: 0 0 24px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.toc-inline summary {
+  padding: 10px 16px;
+  color: var(--silver);
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.toc-inline[open] summary { border-bottom: 1px solid var(--line-soft); }
+.toc-inline-links { padding: 8px 8px 10px; }
+.toc-inline-links a { display: block; padding: 5px 8px; border-radius: 6px; color: var(--text); font-size: 15px; font-weight: 500; line-height: 1.4; }
+.toc-inline-links a.toc-h3 { padding-left: 22px; color: var(--muted); font-size: 14px; }
+.toc-inline-links a:hover { background: var(--card-hover); text-decoration: none; }
 
 @media (max-width: 1180px) {
   .layout { grid-template-columns: 228px minmax(0, 1fr); gap: 48px; }
   .toc { display: none; }
+  .toc-inline { display: block; }
 }
 
 @media (max-width: 860px) {
@@ -340,8 +397,71 @@ kbd {
   .doc td:first-child { white-space: normal; }
 }
 
+/* Phones: each table row is a card, cells labelled with their column. */
+@media (max-width: 560px) {
+  .table-wrap { overflow: visible; border: 0; border-radius: 0; }
+  .doc table,
+  .doc tbody,
+  .doc tr,
+  .doc td { display: block; width: 100%; }
+  .doc thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .doc tr { margin-bottom: 10px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .doc td { padding: 4px 0; border: 0; }
+  .doc td:empty { display: none; }
+  .doc td:first-child { padding-top: 0; font-weight: 650; }
+  .doc td code { white-space: normal; overflow-wrap: anywhere; }
+  .doc td:not(:first-child)[data-label]:not([data-label=""])::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-family: var(--display);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+  }
+  /* Two columns (a name and what it means): the card says enough without labels. */
+  .doc tr:has(> td:nth-child(2):last-child) td::before { content: none !important; }
+}
+
 @media (max-width: 480px) {
   .brand-name span { display: none; }
   .pager { grid-template-columns: 1fr; }
   .pager-next { grid-column: auto; }
+}
+
+@media print {
+  :root {
+    --black: #fff;
+    --black-soft: #fff;
+    --sidebar: #f6f6f6;
+    --card: #fff;
+    --card-hover: #fff;
+    --line: #bbb;
+    --line-soft: #ddd;
+    --accent: #9b0f17;
+    --accent-dark: #fde2e3;
+    --silver: #222;
+    --text: #000;
+    --muted: #555;
+    color-scheme: light;
+  }
+  body { font-size: 12pt; }
+  .top,
+  .nav,
+  .toc,
+  .toc-inline,
+  .doc-foot,
+  .lib-group,
+  .anchor,
+  .copy,
+  .skip { display: none !important; }
+  .layout { display: block; max-width: none; padding: 0; }
+  .main { max-width: none; padding: 0; }
+  .doc h1 { font-size: 30pt; }
+  .doc h2 { break-after: avoid; }
+  .doc pre,
+  .callout,
+  .doc tr { break-inside: avoid; }
+  .doc a[href^="http"]::after { content: " (" attr(href) ")"; font-size: 0.8em; color: var(--muted); }
 }
