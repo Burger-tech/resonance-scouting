@@ -228,6 +228,32 @@ export interface Timed {
 
 export const timed = <T extends { points: Pt[]; times?: number[] }>(p: T): p is T & Timed => !!p.times && p.times.length === p.points.length;
 
+/**
+ * Each piece with its match times. Paths imported before agents saved times
+ * get estimated ones: a second per point (the agent keeps about one a second),
+ * autos from the start of the match, teleop from the end of auto, and a gap
+ * between pieces of the time to cover it at 1.5 m/s (at least a second).
+ */
+export function timeline(pieces: { auto: boolean; points: Pt[]; times?: number[] }[], autoS = 20): { pieces: Timed[]; estimated: boolean } {
+  const usable = pieces.filter((p) => p.points.length >= 2);
+  if (usable.every(timed)) return { pieces: usable as Timed[], estimated: false };
+  let clock = 0;
+  let prev: Pt | null = null;
+  let teleop = false;
+  const out = usable.map((p) => {
+    let start = prev ? clock + Math.max(1, Math.hypot(p.points[0]![0] - prev[0], p.points[0]![1] - prev[1]) / 1.5) : 0;
+    if (!p.auto && !teleop) {
+      start = Math.max(start, autoS);
+      teleop = true;
+    }
+    const times = p.points.map((_, i) => start + i);
+    clock = times[times.length - 1]!;
+    prev = p.points[p.points.length - 1]!;
+    return { points: p.points, times };
+  });
+  return { pieces: out, estimated: true };
+}
+
 /** The point at time t along one piece, or null outside it. */
 function along(pts: Pt[], times: number[], t: number): Pt | null {
   if (t < times[0]! || t > times[times.length - 1]!) return null;

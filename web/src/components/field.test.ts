@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { drivenBy, poseAt, type Timed } from "./field";
+import { drivenBy, poseAt, timeline, type Timed } from "./field";
 
 const pieces: Timed[] = [
   { points: [[0, 0], [2, 0], [2, 2]], times: [0, 2, 4] },
@@ -24,5 +24,18 @@ describe("replay positions", () => {
   it("cuts the driven path at the replay time", () => {
     expect(drivenBy(pieces, 3)).toEqual([[[0, 0], [2, 0], [2, 1]]]);
     expect(drivenBy(pieces, 20)).toEqual([pieces[0]!.points, pieces[1]!.points]);
+  });
+
+  it("estimates times for paths imported without them", () => {
+    const { pieces: out, estimated } = timeline([
+      { auto: true, points: [[0, 0], [1, 0], [2, 0]] },
+      { auto: true, points: [[5, 4], [5, 5]] },
+      { auto: false, points: [[5, 5], [6, 5]] },
+    ]);
+    expect(estimated).toBe(true);
+    expect(out[0]!.times).toEqual([0, 1, 2]);
+    expect(out[1]!.times[0]).toBeCloseTo(2 + 5 / 1.5); // a 5 m gap at 1.5 m/s
+    expect(out[2]!.times).toEqual([20, 21]); // teleop from the end of auto
+    expect(timeline(pieces.map((p) => ({ auto: false, ...p }))).estimated).toBe(false);
   });
 });

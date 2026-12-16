@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Chevrons, FIELD_2026, FieldFrame, ReplayBar, RobotMarker, TimeTicks, Trail, drivenBy, poseAt, svgLine, timed, useReplay, type Pt, type Timed } from "./field";
+import { Chevrons, FIELD_2026, FieldFrame, ReplayBar, RobotMarker, TimeTicks, Trail, drivenBy, poseAt, svgLine, timeline, useReplay, type Pt, type Timed } from "./field";
 import { matchName } from "../lib/teamdocs";
 import { formatReportTime } from "../lib/stats";
 import type { AiMatchPaths, AiMatchRobot, AiStats, AiSummary, PitReport } from "../lib/types";
@@ -265,7 +265,7 @@ function ModeSwitch({ mode, setMode, canReplay }: { mode: Mode; setMode: (m: Mod
         aria-pressed={mode === "replay"}
         disabled={!canReplay}
         onClick={() => setMode("replay")}
-        title={canReplay ? "Watch the robots drive, in match time" : "These paths were imported before replays: the agent refreshes them on its next import"}
+        title={canReplay ? "Watch the robots drive, in match time" : "No path long enough to replay"}
       >
         ▶ Replay
       </button>
@@ -285,7 +285,8 @@ export function MatchPaths({ paths, highlight }: { paths: AiMatchPaths; highligh
   const field = paths.field ?? FIELD_2026;
   const W = field[1];
   const robots = paths.robots;
-  const timedRobots = useMemo(() => robots.map((r) => ({ r, pieces: r.pieces.filter(timed) })).filter((x) => x.pieces.length > 0), [robots]);
+  const timedRobots = useMemo(() => robots.map((r) => ({ r, ...timeline(r.pieces, paths.autoS ?? undefined) })).filter((x) => x.pieces.length > 0), [robots, paths.autoS]);
+  const estimated = timedRobots.some((x) => x.estimated);
   const end = useMemo(() => Math.ceil(Math.max(0, ...timedRobots.map((x) => lastTime(x.pieces)))), [timedRobots]);
   const replay = useReplay(end);
   const canReplay = end > 0;
@@ -387,7 +388,7 @@ export function MatchPaths({ paths, highlight }: { paths: AiMatchPaths; highligh
       {replaying && <ReplayBar replay={replay} autoS={paths.autoS ?? null} />}
       <p className="t-body-sm c-muted match-paths-note">
         {replaying
-          ? "Each square is a robot, its arrow the way it's driving; a faded, dashed square is where Parallax last saw a robot it lost. Pick a team to pick it out."
+          ? `Each square is a robot, its arrow the way it's driving; a faded, dashed square is where Parallax last saw a robot it lost. Pick a team to pick it out.${estimated ? " Timing is estimated: this match was imported before Parallax paths carried times, and gets exact timing when the agent next imports it." : ""}`
           : "Blue alliance wall on the left. The ring is where each robot was first seen, the square where it was last seen; gaps are where Parallax lost it. Line style shows the driver station: solid 1, dashed 2, dotted 3."}
       </p>
     </div>
@@ -439,7 +440,9 @@ interface AutoRun {
   match: string;
   name: string;
   parts: Pt[][];
+  raw: { auto: boolean; points: Pt[]; times?: number[] }[];
   timed: Timed[];
+  estimated: boolean;
   start: Pt;
   end: Pt;
 }
@@ -458,13 +461,14 @@ export function AutoMap({ team, paths, field, compact = false }: { team: string;
     const byMatch = new Map<string, AutoRun>();
     for (const p of teamPieces(paths, team)) {
       if (!p.auto) continue;
-      const run = byMatch.get(p.match) ?? { match: p.match, name: matchName(p.key), parts: [], timed: [], start: p.points[0]!, end: p.points[0]! };
+      const run = byMatch.get(p.match) ?? { match: p.match, name: matchName(p.key), parts: [], raw: [], timed: [], estimated: false, start: p.points[0]!, end: p.points[0]! };
       run.parts.push(p.points);
-      if (timed(p)) run.timed.push(p);
+      run.raw.push(p);
       run.end = p.points[p.points.length - 1]!;
       byMatch.set(p.match, run);
     }
-    return [...byMatch.values()];
+    // Autos run from the start of the match, so estimated times line up well.
+    return [...byMatch.values()].map((r) => ({ ...r, ...(({ pieces, estimated }) => ({ timed: pieces, estimated }))(timeline(r.raw)) }));
   }, [paths, team]);
   const end = useMemo(() => Math.ceil(Math.max(0, ...runs.map((r) => lastTime(r.timed)))), [runs]);
   const replay = useReplay(end);
@@ -529,6 +533,9 @@ export function AutoMap({ team, paths, field, compact = false }: { team: string;
           })}
       </FieldFrame>
       {replaying && <ReplayBar replay={replay} />}
+      {replaying && runs.some((r) => r.estimated) && (
+        <p className="t-body-sm c-muted match-paths-note">Some autos have estimated timing: they were imported before Parallax paths carried times, and get exact timing when the agent next imports them.</p>
+      )}
       {!compact && runs.length > 1 && (
         <div className="path-legend run-picker" role="group" aria-label="Pick out one auto">
           {runs.map((r) => {

@@ -56,8 +56,10 @@ the next.
 Replays need each path point's match time, which agents from this release on
 save. Cloud GPUs need nothing from you. If you run the agent yourself, update
 it (`git pull` where it runs, then restart it). On its next import it fetches
-the paths it already stored again, a dozen matches per import, so older matches get **Replay** within a
-few imports. Until then their **Replay** button stays greyed out.
+the paths it already stored again, a dozen matches per import, so older matches get exact timing within a
+few imports. Until then **Replay** still plays them with estimated timing (about
+a second per path point, autos from the start of the match, teleop from the end
+of auto), and says so under the field.
 
 ## Ways to run it
 
