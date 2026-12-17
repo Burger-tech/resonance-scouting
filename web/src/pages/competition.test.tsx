@@ -293,3 +293,60 @@ it("prevents pit submission while a photo is decoding and recovers after a bad i
   expect(document.body.textContent).toContain("Could not load this image");
   expect(writes).toHaveLength(0);
 });
+
+
+it("includes queued robot coverage when opening a fresh scouting form", async () => {
+  await go("scout?match=1&team=1");
+  vi.mocked(fetch).mockRejectedValue(new TypeError("Offline"));
+  await act(async () => {
+    input("#scout-auto").click();
+    input("#scout-teleop").click();
+  });
+  await click("Save report");
+  await go("scout");
+  expect(input("#scout-matchNumber").value).toBe("2");
+  expect(input("#scout-robotNumber").value).toBe("9068");
+  await go("scout?team=2");
+  expect(input("#scout-matchNumber").value).toBe("1");
+  expect(input("#scout-robotNumber").value).toBe("2");
+  const field = input("#scout-matchNumber");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "2");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(field.value).toBe("2");
+  expect(input("#scout-robotNumber").value).toBe("2");
+  expect(document.body.textContent).toContain("Manual override");
+});
+
+it("undoes a clear, persists the restored match draft and expires undo on edit", async () => {
+  await go("scout");
+  await click("B3 · 9068");
+  await act(async () => input("#scout-auto").click());
+  await click("Clear");
+  expect(input("#scout-auto").checked).toBe(false);
+  await click("Undo");
+  await go("events");
+  await go("scout");
+  expect(input("#scout-auto").checked).toBe(true);
+  expect(input("#scout-robotNumber").value).toBe("9068");
+  await click("Clear");
+  await act(async () => input("#scout-teleop").click());
+  expect(document.querySelector(".scout-actions")?.textContent).not.toContain("Undo");
+  expect(writes).toHaveLength(0);
+});
+
+it("can undo loading a previous pit visit and clearing the draft", async () => {
+  await go("pit/9068");
+  await act(async () => input("#pit-drivetrain").click());
+  vi.mocked(fetch).mockRejectedValue(new TypeError("Offline"));
+  await click("Save pit report");
+  await click("Start from it");
+  expect(input("#pit-drivetrain").checked).toBe(true);
+  await click("Undo");
+  expect(input("#pit-drivetrain").checked).toBe(false);
+  await act(async () => input("#pit-drivetrain").click());
+  await click("Clear");
+  await click("Undo");
+  expect(input("#pit-drivetrain").checked).toBe(true);
+});

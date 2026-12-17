@@ -77,7 +77,12 @@ Reports save on the tablet first, so you can keep scouting with no Wi-Fi. See
 The dashboard's **Scout** page works on a laptop or phone, for scouts without a
 tablet.
 
-- Known teams are suggested as you type the team number.
+- A fresh form suggests the first match where your assigned robot still needs
+  a report. Without an assignment, it looks for an incomplete lineup. Opening
+  **Scout** from a team page limits suggestions to that team's matches.
+- Pick a scheduled match or type its number or playoff ID (such as `sf2m1`).
+  Known teams are suggested as you type the team number.
+- If you tap **Clear** by mistake, tap **Undo** before editing or leaving the form.
 - **Ctrl + Enter** (**⌘ + Enter** on a Mac) saves.
 - With a shift assignment, saving advances to the next match. Otherwise the form keeps the match number for the next robot.
 - The side panel shows who has already scouted that match, and **Your reports**

@@ -45,6 +45,9 @@ Robots change during an event. If a team already has a pit report, the form
 shows the last visit, and **Start from it** fills the form with those answers
 so you only change what's new. The newest visit is what the team's page shows.
 
+In a browser, **Undo** restores your draft after **Clear** or **Start from it**,
+including the photo. Use it before editing, saving, or leaving the form.
+
 ## After saving
 
 The form offers the next team on the list, so you can walk the pits in order.

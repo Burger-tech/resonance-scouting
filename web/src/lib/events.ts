@@ -81,7 +81,10 @@ export function metadata(d: Record<string, unknown>): Extra {
 }
 
 export function assigned(plan: Plan | undefined, match: string, name: string) {
-  const row = plan?.schedule.find((s) => s.match === match);
+  return stationFor(plan, match, name, plan?.schedule.find((s) => s.match === match));
+}
+
+function stationFor(plan: Plan | undefined, match: string, name: string, row?: Lineup) {
   const shift = plan?.shifts.find((s) => +match >= s.from && +match <= s.to);
   const index = shift?.names.findIndex((n) => n && n.toLowerCase() === name.trim().toLowerCase()) ?? -1;
   return {
@@ -90,6 +93,32 @@ export function assigned(plan: Plan | undefined, match: string, name: string) {
     onBreak:
       !!shift && index === -1 && !!name.trim() && !!plan?.shifts.some((s) => s.names.some((n) => n.toLowerCase() === name.trim().toLowerCase())),
   };
+}
+
+/** Pick an uncovered robot, not just a match with no reports at all. */
+export function suggestedMatch(
+  plan: Plan | undefined,
+  reports: readonly { matchNumber: string; robotNumber: string }[],
+  name: string,
+  team?: string,
+): string {
+  if (!plan) return "";
+  const covered = new Set(reports.map((r) => `${r.matchNumber}:${r.robotNumber}`));
+  let fallback = "";
+  for (const row of plan.schedule) {
+    const missing = (robot: string) => !covered.has(`${row.match}:${robot}`);
+    if (team) {
+      if (row.teams.includes(team) && missing(team)) return row.match;
+      continue;
+    }
+    const station = stationFor(plan, row.match, name, row);
+    if (station.team) {
+      if (missing(station.team)) return row.match;
+    } else if (!station.onBreak && !fallback && row.teams.some(missing)) {
+      fallback = row.match;
+    }
+  }
+  return fallback;
 }
 
 export function scopeFeed(raw: ReportFeed, event: string): ReportFeed {

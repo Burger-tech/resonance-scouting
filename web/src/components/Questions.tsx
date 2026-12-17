@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type SetStateAction } from "react";
 import type { ReportFeed } from "../lib/useReports";
 
 export function useDraft<T>(feed: ReportFeed, key: string, initial: () => T) {
   const id = "draft:" + JSON.stringify([feed.scope, feed.event, key]);
   const persist = !!feed.scope && feed.status !== "demo";
-  const [form, set] = useState<T>(() => {
+  const [form, setForm] = useState<T>(() => {
     try {
       if (persist) return JSON.parse(localStorage.getItem(id) ?? "null") ?? initial();
     } catch {
@@ -22,7 +22,18 @@ export function useDraft<T>(feed: ReportFeed, key: string, initial: () => T) {
       setError("Draft could not be saved on this device.");
     }
   }, [form, persist, id]);
-  return [form, set, error] as const;
+  // Keep one in-memory undo point only until the next edit or successful save.
+  const [previous, setPrevious] = useState<{ form: T }>();
+  const set = useCallback((next: SetStateAction<T>) => {
+    setPrevious(undefined);
+    setForm(next);
+  }, []);
+  const replace = (next: T) => {
+    setPrevious({ form });
+    setForm(next);
+  };
+  const undo = previous && (() => set(previous.form));
+  return [form, set, error, replace, undo] as const;
 }
 
 export function Questions({

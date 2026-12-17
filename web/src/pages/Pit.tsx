@@ -215,7 +215,9 @@ function PitReportForm({
   checklist,
 }: Props & { pits: Map<string, PitReport>; checklist: string[] }) {
   const startTeam = routeTeam && routeTeam !== "new" ? routeTeam : "";
-  const [form, setForm, draftError] = useDraft<PitForm>(feed, "pit-" + startTeam, () => blankPitForm(startTeam, loadName() || accountName || ""));
+  const [form, setForm, draftError, replaceDraft, undo] = useDraft<PitForm>(feed, "pit-" + startTeam, () =>
+    blankPitForm(startTeam, loadName() || accountName || ""),
+  );
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<PitDoc | null>(null);
@@ -355,7 +357,11 @@ function PitReportForm({
               <span style={{ flex: 1 }}>
                 {previous.scouterName || "Someone"} visited {formatReportTime(previous.timestamp, now)}. Saving adds a newer report.
               </span>
-              <TextAction onClick={() => setForm((f) => pitFormFrom(previous, f.scouterName))}>Start from it</TextAction>
+              {undo ? (
+                <TextAction onClick={undo}>Undo</TextAction>
+              ) : (
+                <TextAction onClick={() => replaceDraft(pitFormFrom(previous, form.scouterName))}>Start from it</TextAction>
+              )}
             </div>
           )}
 
@@ -441,15 +447,18 @@ function PitReportForm({
             </div>
             <div className="scout-actions">
               <SecondaryButton
-                disabled={processingPhoto}
-                onClick={() => {
-                  setSaved(null);
-                  setShowErrors(false);
-                  setError("");
-                  setForm((f) => blankPitForm(f.team, f.scouterName));
-                }}
+                disabled={processingPhoto || saving}
+                onClick={
+                  undo ??
+                  (() => {
+                    setSaved(null);
+                    setShowErrors(false);
+                    setError("");
+                    replaceDraft(blankPitForm(form.team, form.scouterName));
+                  })
+                }
               >
-                Clear
+                {undo ? "Undo" : "Clear"}
               </SecondaryButton>
               <PrimaryButton type="submit" disabled={!canSave || saving || processingPhoto}>
                 {processingPhoto ? "Processing photo…" : saving ? "Saving…" : "Save pit report"}

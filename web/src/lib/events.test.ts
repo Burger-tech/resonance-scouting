@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed } from "./events";
+import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed, suggestedMatch } from "./events";
 import { TeamDocs } from "./useReports";
 import { simulation } from "./practice";
 import { autoRisks, candidates, starts, confidence, reviewIndex, prediction } from "./strategy";
@@ -186,4 +186,19 @@ it("keeps partial QR progress across duplicates and unrelated scans", () => {
   expect(() => reader.add(frames({ ...doc, _id: "m-other" })[0]!)).toThrow("Different report");
   expect(parts.slice(1).map((part) => reader.add(part)).at(-1)?.value).toContain(doc._id);
   expect(() => reader.add(frames(doc)[0]!.replace(doc._id, "m-other"))).toThrow("ID");
+});
+
+
+it("suggests uncovered assignments across breaks, partial matches and team links", () => {
+  const schedule = ["1", "2", "3", "sf2m1"].map((match) => ({ match, teams }));
+  const eventPlan = { ...plan, schedule };
+  const reports = [{ matchNumber: "1", robotNumber: "7" }];
+  expect(suggestedMatch(eventPlan, reports, "Kai")).toBe("1");
+  expect(suggestedMatch(eventPlan, reports, "Ana")).toBe("sf2m1");
+  expect(suggestedMatch(eventPlan, reports, "New scout")).toBe("1");
+  expect(suggestedMatch(eventPlan, reports, "Kai", "7")).toBe("2");
+  expect(suggestedMatch(eventPlan, reports, "Kai", "999")).toBe("");
+  const complete = teams.map((robotNumber) => ({ matchNumber: "1", robotNumber }));
+  expect(suggestedMatch(eventPlan, complete, "Kai")).toBe("2");
+  expect(suggestedMatch(eventPlan, complete, "New scout")).toBe("2");
 });

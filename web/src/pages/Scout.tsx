@@ -1,5 +1,5 @@
 import { canonicalNumber } from "../lib/couch";
-import { assigned, roster } from "../lib/events";
+import { assigned, roster, suggestedMatch } from "../lib/events";
 import { Questions, useDraft } from "../components/Questions";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Icon } from "../components/icons";
@@ -67,13 +67,18 @@ export function Scout({
   prefill: { match?: string; team?: string };
   now: number;
 }) {
-  const [form, setForm, draftError] = useDraft<ScoutForm>(feed, "match-" + JSON.stringify(prefill), () => ({
-    ...blankForm(
-      feed.scope === "practice" ? "Practice scout" : loadName() || accountName || "",
-      prefill.match ?? feed.plan?.schedule.find((m) => !feed.reports.some((r) => r.matchNumber === m.match))?.match ?? "",
-    ),
-    robotNumber: prefill.team ?? "",
-  }));
+  const reports = useMemo(() => {
+    const pending = outbox.pending.filter((d): d is MatchDoc => d.type === "match");
+    const ids = new Set(pending.map((d) => d._id));
+    return [...pending.map((d) => ({ ...d, id: d._id, waiting: true })), ...feed.reports.filter((r) => !ids.has(r.id))].sort(
+      (a, b) => b.timestamp - a.timestamp,
+    );
+  }, [feed.reports, outbox.pending]);
+  const [form, setForm, draftError, replaceDraft, undo] = useDraft<ScoutForm>(feed, "match-" + JSON.stringify(prefill), () => {
+    const name = feed.scope === "practice" ? "Practice scout" : loadName() || accountName || "";
+    const match = prefill.match ?? suggestedMatch(feed.plan, reports, name, prefill.team);
+    return { ...blankForm(name, match), robotNumber: prefill.team ?? "" };
+  });
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<MatchDoc | null>(null);
@@ -87,13 +92,6 @@ export function Scout({
   const knownTeams = useMemo(() => roster(feed), [feed]);
   const match = canonicalNumber(form.matchNumber.trim());
   const robot = canonicalNumber(form.robotNumber.trim());
-  const reports = useMemo(() => {
-    const pending = outbox.pending.filter((d): d is MatchDoc => d.type === "match");
-    const ids = new Set(pending.map((d) => d._id));
-    return [...pending.map((d) => ({ ...d, id: d._id, waiting: true })), ...feed.reports.filter((r) => !ids.has(r.id))].sort(
-      (a, b) => b.timestamp - a.timestamp,
-    );
-  }, [feed.reports, outbox.pending]);
   const inMatch = match ? reports.filter((r) => r.matchNumber === match) : [];
   const uploaded = !outbox.pending.some((d) => d._id === saved?._id);
   const lineup = feed.plan?.schedule.find((row) => row.match === match);
@@ -223,18 +221,27 @@ export function Scout({
               id="scout-matchNumber"
               label="Match"
               value={form.matchNumber}
-              onChange={(v) =>
+              onChange={(v) => {
+                const id = canonicalNumber(v.trim().toLowerCase());
+                const scheduled = feed.plan?.schedule.some((row) => row.match === id);
+                const nextTeam = assigned(feed.plan, id, name).team;
                 setForm((f) => ({
                   ...f,
-                  matchNumber: v,
-                  robotNumber: assigned(feed.plan, canonicalNumber(v.trim()), name).team ?? (assignment.seat ? "" : f.robotNumber),
-                }))
-              }
+                  matchNumber: scheduled ? v.toLowerCase() : v,
+                  robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat ? "" : f.robotNumber)),
+                }));
+              }}
               error={errors.matchNumber}
               placeholder="Match #"
               inputRef={matchInput}
-              inputMode="numeric"
+              inputMode={feed.plan?.schedule.some((row) => /[a-z]/.test(row.match)) ? "text" : "numeric"}
+              list="scout-schedule"
             />
+            <datalist id="scout-schedule">
+              {feed.plan?.schedule.map(({ match }) => (
+                <option key={match} value={match} />
+              ))}
+            </datalist>
             <BigInput
               id="scout-robotNumber"
               label="Team"
@@ -339,14 +346,18 @@ export function Scout({
             </div>
             <div className="scout-actions">
               <SecondaryButton
-                onClick={() => {
-                  setSaved(null);
-                  setShowErrors(false);
-                  setError("");
-                  setForm((f) => ({ ...blankForm(f.scouterName, f.matchNumber), robotNumber: assignment.team ?? "" }));
-                }}
+                disabled={saving}
+                onClick={
+                  undo ??
+                  (() => {
+                    setSaved(null);
+                    setShowErrors(false);
+                    setError("");
+                    replaceDraft({ ...blankForm(form.scouterName, form.matchNumber), robotNumber: assignment.team ?? "" });
+                  })
+                }
               >
-                Clear
+                {undo ? "Undo" : "Clear"}
               </SecondaryButton>
               <PrimaryButton type="submit" disabled={!canSave || saving}>
                 {saving ? "Saving…" : "Save report"}
