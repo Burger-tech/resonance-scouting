@@ -4,7 +4,7 @@ import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction, Tiles } from "../components/ui";
 import { href } from "../lib/router";
-import { perMatch,averageRating, formatAverage, formatReportTime, pluralize, summarizeMatches } from "../lib/stats";
+import { perMatch, averageRating, formatAverage, formatReportTime, pluralize, summarizeMatches } from "../lib/stats";
 import { currentAi } from "../lib/teamdocs";
 import type { AiMatchPaths, AiStats, MatchSummary } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
@@ -31,7 +31,44 @@ export function Matches({ feed, match, fresh, now }: { feed: ReportFeed; match?:
   if (match !== undefined) {
     return <MatchDetail match={match} summary={summaries.find((s) => s.matchNumber === match)} feed={feed} fresh={fresh} now={now} />;
   }
+  if (feed.settings?.matchScouting === "ai") return <AiMatches loaded={feed.loaded} rows={rows} now={now} />;
   return <MatchList feed={feed} summaries={rows} withPaths={aiMatches} fresh={fresh} now={now} />;
+}
+
+function AiMatches({ loaded, rows, now }: { loaded: boolean; rows: MatchSummary[]; now: number }) {
+  const [query, setQuery] = useState("");
+  const visible = filterMatches(rows, query);
+  return (
+    <div className="page">
+      <PageHeading title="Matches" subtitle={rows.length ? `${pluralize(rows.length, "match", "matches")} from Parallax` : undefined} />
+      {rows.length > 0 && <div className="toolbar"><Filter value={query} onChange={setQuery} placeholder="Filter by match or team number" /></div>}
+      {!loaded ? (
+        <Skeleton height={360} />
+      ) : !rows.length ? (
+        <EmptyStateCard title="Waiting for Parallax" body="Matches appear when robot paths sync." />
+      ) : !visible.length ? (
+        <EmptyStateCard title="No matching results" body="Try a different match or team number." />
+      ) : (
+        <Card flush>
+          {visible.map((row) => (
+            <a className="ai-match-link" key={row.matchNumber} href={href({ name: "matches", match: row.matchNumber })}>
+              <strong className="team-num">M{row.matchNumber}</strong>
+              <span className="c-silver">{row.robots.join(" · ")}</span>
+              <span className="c-muted hide-sm">{formatReportTime(row.latest, now)}</span>
+              <Icon name="chevronRight" size={16} />
+            </a>
+          ))}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function filterMatches(rows: MatchSummary[], query: string, flaggedOnly = false) {
+  const q = query.trim().toLowerCase().replace(/^m/, "");
+  return rows.filter((s) =>
+    (!q || s.matchNumber.startsWith(q) || s.robots.some((r) => r.includes(q))) && (!flaggedOnly || s.flagged > 0),
+  );
 }
 
 function MatchList({
@@ -51,12 +88,7 @@ function MatchList({
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase().replace(/^m/, "");
-    return summaries.filter(
-      (s) => (!q || s.matchNumber.startsWith(q) || s.robots.some((r) => r.includes(q))) && (!flaggedOnly || s.flagged > 0),
-    );
-  }, [summaries, query, flaggedOnly]);
+  const rows = useMemo(() => filterMatches(summaries, query, flaggedOnly), [summaries, query, flaggedOnly]);
 
   const toggle = (m: string) =>
     setOpen((prev) => {
@@ -70,7 +102,7 @@ function MatchList({
     <div className="page">
       <PageHeading
         title="Matches"
-        subtitle={feed.loaded ? `${pluralize(summaries.length, "match", "matches")} scouted, newest first. Click a row to see its reports.` : "Loading reports…"}
+        subtitle={feed.loaded ? `${pluralize(summaries.length, "match", "matches")} scouted · newest first` : "Loading reports…"}
       />
       <div className="toolbar">
         <Filter value={query} onChange={setQuery} placeholder="Filter by match or team number" />
@@ -261,7 +293,8 @@ function MatchDetail({
       <span>M{match}</span>
     </>
   );
-  const scoutButton = (
+  const aiOnly = feed.settings?.matchScouting === "ai";
+  const scoutButton = !aiOnly && (
     <PrimaryButton href={href({ name: "scout", match })}>
       <Icon name="scout" size={16} /> Scout this match
     </PrimaryButton>
@@ -270,10 +303,12 @@ function MatchDetail({
     return (
       <div className="page">
         <PageHeading title={`Match ${match}`} crumbs={crumbs} trailing={scoutButton} />
-        {feed.loaded ? (
-          <EmptyStateCard title="No reports for this match" body="No tablet has synced a report for this match yet." />
-        ) : (
+        {!feed.loaded ? (
           <Skeleton height={240} />
+        ) : aiOnly ? (
+          !ai.paths && <EmptyStateCard title="No AI results for this match" body="Robot paths appear when Parallax syncs." />
+        ) : (
+          <EmptyStateCard title="No reports for this match" body="No tablet has synced a report for this match yet." />
         )}
         <MatchAi {...ai} />
       </div>

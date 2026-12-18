@@ -142,7 +142,7 @@ fun Homepage(navController: NavController) {
         aiBoard.withIndex().filter { needle.isEmpty() || it.value.team.contains(needle) }
     }
     val searchTrailing = when {
-        aiBoard.isNotEmpty() -> pluralize(filteredAi.size, "team")
+        mode == MatchScoutingMode.AI -> pluralize(filteredAi.size, "team")
         query.isNotBlank() -> pluralize(filteredMatches.size, "result")
         else -> null
     }
@@ -178,14 +178,13 @@ fun Homepage(navController: NavController) {
                     onChangeScout = { navController.navigate(ScoutingRoutes.SETTINGS) },
                 )
             }
-            if (matches.isNotEmpty() || aiBoard.isNotEmpty()) {
+            if (mode != MatchScoutingMode.AI && matches.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 EventPanel(
                     reportCount = matches.size,
-                    teamCount = aiBoard.size.takeIf { it > 0 } ?: allStats.size,
+                    teamCount = allStats.size,
                     matchCount = matchCount,
-                    topTeam = aiBoard.firstOrNull()?.team ?: allStats.firstOrNull()?.robotNumber ?: "—",
-                    ai = aiBoard.isNotEmpty(),
+                    topTeam = allStats.firstOrNull()?.robotNumber ?: "—",
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -193,36 +192,34 @@ fun Homepage(navController: NavController) {
             ScoutingSearchField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "Search teams, matches, notes",
+                placeholder = if (mode == MatchScoutingMode.AI) "Find a team" else "Search teams, matches, notes",
                 trailingText = searchTrailing,
             )
 
             Spacer(Modifier.height(14.dp))
 
             val board = @Composable { modifier: Modifier ->
-                if (aiBoard.isNotEmpty()) {
+                TeamBoardPanel(
+                    stats = filteredStats,
+                    query = query,
+                    loaded = loaded,
+                    onOpenTeam = openTeam,
+                    onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
+                    modifier = modifier,
+                )
+            }
+
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= 980.dp
+                if (mode == MatchScoutingMode.AI) {
                     AiBoardPanel(
                         ai = filteredAi,
                         query = query,
                         onOpenTeam = openTeam,
                         onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
-                        modifier = modifier,
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                } else {
-                    TeamBoardPanel(
-                        stats = filteredStats,
-                        query = query,
-                        loaded = loaded,
-                        onOpenTeam = openTeam,
-                        onOpenTeamBoard = { navController.navigateTopLevel(ScoutingRoutes.STATS) },
-                        modifier = modifier,
-                    )
-                }
-            }
-
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val wide = maxWidth >= 980.dp
-                if (wide) {
+                } else if (wide) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -403,13 +400,12 @@ private fun EventPanel(
     teamCount: Int,
     matchCount: Int,
     topTeam: String,
-    ai: Boolean,
 ) {
     val items = listOf(
         StatItem("Reports", reportCount.toString(), R.drawable.ic_reports, ResonanceAccent),
-        StatItem(if (ai) "AI teams" else "Teams", teamCount.toString(), R.drawable.ic_teams, SeriesAuto),
+        StatItem("Teams", teamCount.toString(), R.drawable.ic_teams, SeriesAuto),
         StatItem("Matches", matchCount.toString(), R.drawable.ic_matches, Color(0xFFAC94FC)),
-        StatItem(if (ai) "Most cycles" else "Leader", topTeam, R.drawable.ic_trophy, ResonanceWarning),
+        StatItem("Leader", topTeam, R.drawable.ic_trophy, ResonanceWarning),
     )
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val columns = if (maxWidth >= 640.dp) 4 else 2
@@ -519,7 +515,7 @@ private fun AiBoardPanel(
         Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
         if (ai.isEmpty()) {
             Text(
-                text = "No teams match this search.",
+                text = if (query.isBlank()) "Waiting for Parallax results." else "No teams match this search.",
                 color = ResonanceMuted,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 22.dp),

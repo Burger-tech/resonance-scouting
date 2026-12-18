@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed, suggestedMatch } from "./events";
+import { toTeamSettings } from "./teamdocs";
 import { TeamDocs } from "./useReports";
 import { simulation } from "./practice";
 import { autoRisks, candidates, starts, confidence, reviewIndex, prediction } from "./strategy";
@@ -88,6 +89,14 @@ describe("competition workflow", () => {
     expect(confidence(2)).toBe("Low");
     expect(confidence(5)).toBe("High");
     expect(prediction([c!, c!, c!])).toContain("Low confidence");
+  });
+  it("counts tracked robots as covered without manual ratings in AI mode", () => {
+    const team = sample.ai[0]!;
+    const row = { ...team.matches[0]!, counted: true };
+    const settings = toTeamSettings({ _id: "team-settings", matchScouting: "ai" });
+    const review = reviewIndex({ ...sample, settings, reports: [], ai: [{ ...team, matches: [row] }] });
+    expect(review(row.match, team.team).done).toBe(true);
+    expect(review("9999", team.team).done).toBe(false);
   });
   it("asks for review when tracking is incomplete", () => {
     const a = sample.ai[0]!,

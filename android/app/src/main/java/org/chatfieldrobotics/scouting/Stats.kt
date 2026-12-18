@@ -187,12 +187,13 @@ fun Stats(navController: NavController, initialTeam: String? = null) {
 
     // AI first when Parallax scouts matches, or when it's all there is.
     val view = when {
+        mode == MatchScoutingMode.AI -> AI
         ai.isEmpty() -> PEOPLE
         picked != null -> picked!!
-        mode == MatchScoutingMode.AI || (loaded && leaderboardStats.isEmpty()) -> AI
+        loaded && leaderboardStats.isEmpty() -> AI
         else -> PEOPLE
     }
-    val toggle: (@Composable () -> Unit)? = if (ai.isEmpty()) null else {
+    val toggle: (@Composable () -> Unit)? = if (mode == MatchScoutingMode.AI || ai.isEmpty()) null else {
         { Segmented(listOf(PEOPLE, AI), view, onSelect = { picked = it }) }
     }
 
@@ -203,7 +204,7 @@ fun Stats(navController: NavController, initialTeam: String? = null) {
     ScoutingBackdrop {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val contentWidth = minOf(maxWidth - 32.dp, 1148.dp)
-            val robot = selectedTeam?.let { team -> leaderboardStats.firstOrNull { it.robotNumber == team } }
+            val robot = if (mode == MatchScoutingMode.AI) null else selectedTeam?.let { team -> leaderboardStats.firstOrNull { it.robotNumber == team } }
             val selectedAi = selectedTeam?.let { ai[it] }
             val selectedPit = selectedTeam?.let { pits[it] }
             val visibleStats = remember(leaderboardStats, query) {
@@ -595,7 +596,7 @@ private fun AiLeaderboard(
                             Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine))
                         }
                         if (rows.isEmpty()) {
-                            Text("No teams match.", color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(18.dp))
+                            Text(if (ai.isEmpty()) "Waiting for Parallax results." else "No teams match.", color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(18.dp))
                         }
                         rows.forEachIndexed { i, (rankIndex, a) ->
                             Row(

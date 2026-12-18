@@ -63,9 +63,8 @@ function TeamTable({ feed, teams, mode }: { feed: ReportFeed; teams: TeamRow[]; 
   const ai = useMemo(() => currentAi(feed.ai), [feed.ai]);
   const [picked, setPicked] = useState<"people" | "ai" | null>(null);
   const hasAi = ai.byTeam.size > 0;
-  // AI first when the team lets Parallax do match scouting, or when it's all there is.
-  const view = !hasAi ? "people" : (picked ?? (mode === "ai" || teams.length === 0 ? "ai" : "people"));
-  const toggle = hasAi ? (
+  const view = mode === "ai" ? "ai" : !hasAi ? "people" : (picked ?? (teams.length ? "people" : "ai"));
+  const toggle = hasAi && mode !== "ai" ? (
     <div className="seg" role="group" aria-label="Board">
       <button type="button" aria-pressed={view === "people"} onClick={() => setPicked("people")}>
         People
@@ -75,6 +74,14 @@ function TeamTable({ feed, teams, mode }: { feed: ReportFeed; teams: TeamRow[]; 
       </button>
     </div>
   ) : undefined;
+  if (mode === "ai" && !hasAi) {
+    return (
+      <div className="page">
+        <PageHeading title="Teams" />
+        {feed.loaded ? <EmptyStateCard title="Waiting for Parallax" body="Team rankings appear after the first AI results sync." /> : <Skeleton height={300} />}
+      </div>
+    );
+  }
   if (view === "ai") return <AiBoard feed={feed} ai={[...ai.byTeam.values()]} event={ai.event} toggle={toggle} />;
   return <PeopleBoard feed={feed} teams={teams} toggle={toggle} />;
 }
@@ -224,7 +231,7 @@ function AiBoard({ feed, ai, event, toggle }: { feed: ReportFeed; ai: AiStats[];
     <div className="page">
       <PageHeading
         title="Teams"
-        subtitle={`${pluralize(ai.length, "team")} from Parallax${event ? ` at ${event}` : ""}, sorted by ${sortedBy}. Click a heading to sort.`}
+        subtitle={`${pluralize(ai.length, "team")} from Parallax${event ? ` at ${event}` : ""}, sorted by ${sortedBy}.`}
         trailing={toggle}
       />
       <div className="toolbar">
@@ -372,7 +379,7 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
         <PageHeading
           title={`Team ${team}`}
           crumbs={crumbs}
-          subtitle={known ? "No match reports from scouts yet." : undefined}
+          subtitle={known && mode !== "ai" ? "No match reports from scouts yet." : undefined}
           trailing={
             <SecondaryButton small href={href({ name: "pit", team })}>
               <Icon name="build" size={14} /> Pit report

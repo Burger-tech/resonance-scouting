@@ -90,7 +90,7 @@ export function Overview({
   const eventDay = <EventDay feed={feed} now={now} mode={mode} />;
   const hasAi = feed.ai.length > 0;
 
-  if (reports.length === 0 && (hasAi || feed.pits.length > 0 || feed.gpus.length > 0)) {
+  if (reports.length === 0 && (mode === "ai" || hasAi || feed.pits.length > 0 || feed.gpus.length > 0)) {
     return (
       <div className="page">
         {heading}

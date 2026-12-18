@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Card, PageHeading } from "../components/ui";
-import { download, type Write, eventKey, fieldSchema, importEvent, planSchema, seats, shiftSchema, type Plan } from "../lib/events";
+import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, seats, shiftSchema, type Plan } from "../lib/events";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
 
 import { distinctMatchCount, formatReportTime, processRobotStats } from "../lib/stats";
@@ -289,7 +289,9 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
       <Card>
         <h2>Match coverage</h2>
         <p>
-          Choose an uncovered robot to scout it. AI review compares strong and weak ratings against opposite event quartiles of tracked cycles.
+          {feed.settings?.matchScouting === "ai"
+            ? "Coverage is based on Parallax tracking."
+            : "Choose an uncovered robot to scout it. AI review compares strong and weak ratings against opposite event quartiles of tracked cycles."}
         </p>
         {games.length > 0 && (
           <label>
@@ -387,13 +389,14 @@ export function Events({
       setMessage(String(e));
     }
   };
+  const reports = visibleReports(raw);
   const active = raw.settings?.activeEvent ?? "";
   const keys = [
     ...new Set([
       active,
       "",
       ...(raw.plans ?? []).map((p) => p.event),
-      ...raw.reports.map((r) => r.event ?? ""),
+      ...reports.map((r) => r.event ?? ""),
       ...raw.pits.map((p) => p.event ?? ""),
       ...raw.ai.map((a) => a.event),
     ]),
@@ -432,7 +435,7 @@ export function Events({
               <h2>Event history</h2>
               {keys.map((k) => {
                 const p = raw.plans?.find((x) => x.event === k);
-                const stats = processRobotStats(raw.reports.filter((r) => (r.event ?? "") === k && r.robotNumber === robot))[0];
+                const stats = processRobotStats(reports.filter((r) => (r.event ?? "") === k && r.robotNumber === robot))[0];
                 const ai = raw.ai.find((a) => a.event === k && a.team === robot);
                 return (
                   <div className="work-row" key={k}>
@@ -447,7 +450,9 @@ export function Events({
                       </span>
                     ) : (
                       <small>
-                        {raw.reports.filter((r) => (r.event ?? "") === k).length} reports · {p?.schedule.length ?? 0} scheduled
+                        {raw.settings?.matchScouting === "ai"
+                          ? `${raw.aiMatches.filter((m) => m.event === k).length} AI matches`
+                          : `${reports.filter((r) => (r.event ?? "") === k).length} reports`} · {p?.schedule.length ?? 0} scheduled
                       </small>
                     )}
                     <button aria-pressed={k === (feed.event ?? "")} onClick={() => view(k === active ? undefined : k)}>
@@ -512,7 +517,7 @@ export function Events({
       {tab === "Reports" && (
         <>
           <div className="work-row">
-            {["match", "pit"].map((type) => (
+            {(feed.settings?.matchScouting === "ai" ? ["pit"] : ["match", "pit"]).map((type) => (
               <button
                 key={type}
                 onClick={() => {

@@ -149,7 +149,7 @@ export function reviewIndex(feed: ReportFeed) {
     const key = match + "/" + team;
     const human = humans.get(key);
     const row = rows.get(key);
-    const result = (review: string) => ({ team, done: !!human, review });
+    const result = (review: string) => ({ team, done: feed.settings?.matchScouting === "ai" ? !!row?.counted : !!human, review });
     if (
       feed.gpus.some((g) =>
         g.parallax?.recent.some((j) => j.match?.split("_").pop()?.replace(/^qm/, "") === match && ["error", "failed"].includes(j.status ?? "")),

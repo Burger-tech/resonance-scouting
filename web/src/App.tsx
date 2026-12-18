@@ -370,7 +370,8 @@ export function App({ config }: { config: AppConfig }) {
       lastSync={feed.lastSync}
       now={now}
       team={team}
-      counts={feed.loaded ? { teams: teams.length, matches: matches.length } : undefined}
+      aiOnly={mode === "ai"}
+      counts={feed.loaded && mode !== "ai" ? { teams: teams.length, matches: matches.length } : undefined}
       account={hosted && signedIn ? { label: me.user.name, onSignOut: signOut } : undefined}
       settingsBadge={requests ?? undefined}
       onSearch={() => setPaletteOpen(true)}
@@ -391,7 +392,7 @@ export function App({ config }: { config: AppConfig }) {
           <a href="#/events">
             {raw.settings?.brand || "Events"} · {feed.plan?.title || feed.event || "Unassigned"}
           </a>
-          <a href="#/strategy">Strategy</a>
+          <a className="mobile-strategy" href="#/strategy">Strategy</a>
           {archive && <button onClick={() => setView({})}>History · Return to active</button>}
           {practice.data && <button onClick={practice.toggle}>End practice · Local only</button>}
           {feed.snapshotAt && <small>Offline copy · {new Date(feed.snapshotAt).toLocaleString()}</small>}

@@ -15,8 +15,9 @@ const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
   { name: "gpu", label: "GPU", icon: "memory" },
 ];
 
-/** Phone tab bar order: Scout sits in the middle, under the thumb. */
-const bottomItems = ["overview", "teams", "scout", "matches", "pit"].map((n) => navItems.find((i) => i.name === n)!);
+/** Phone tab bar order: The primary scouting action sits in the middle, under the thumb. */
+const bottomItems = (aiOnly: boolean) => ["overview", "teams", aiOnly ? "pit" : "scout", "matches", aiOnly ? "scout" : "pit"]
+  .map((n) => navItems.find((i) => i.name === n)!);
 
 export const statusLook: Record<FeedStatus, { text: string; color: string; pulse?: boolean }> = {
   live: { text: "Live", color: "var(--success)", pulse: true },
@@ -63,6 +64,7 @@ export function Shell({
   now,
   team,
   counts,
+  aiOnly = false,
   account,
   settingsBadge,
   onSearch,
@@ -74,6 +76,7 @@ export function Shell({
   now: number;
   team?: string;
   counts?: Partial<Record<Route["name"], number>>;
+  aiOnly?: boolean;
   /** Signed-in team on the public site. */
   account?: { label: string; onSignOut: () => void };
   /** Count shown next to Settings (pending join requests). */
@@ -154,10 +157,10 @@ export function Shell({
         </header>
         {children}
         <nav className="bottom-nav" aria-label="Main">
-          {bottomItems.map((n) => {
+          {bottomItems(aiOnly).map((n) => {
             const active = route.name === n.name;
             return (
-              <a key={n.name} className={`${active ? "active" : ""} ${n.name === "scout" ? "scout-tab" : ""}`} href={href({ name: n.name } as Route)} aria-current={active ? "page" : undefined}>
+              <a key={n.name} className={`${active ? "active" : ""} ${n.name === (aiOnly ? "pit" : "scout") ? "scout-tab" : ""}`} href={href({ name: n.name } as Route)} aria-current={active ? "page" : undefined}>
                 <span className="tab-icon">
                   <Icon name={n.icon} size={20} />
                 </span>

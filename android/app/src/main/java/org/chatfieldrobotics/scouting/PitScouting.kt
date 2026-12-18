@@ -67,6 +67,7 @@ import org.chatfieldrobotics.scouting.data.AUTO_ROUTINES
 import org.chatfieldrobotics.scouting.data.AUTO_STARTS
 import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.DRIVETRAINS
+import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.ENDGAMES
 import org.chatfieldrobotics.scouting.data.PitForm
 import org.chatfieldrobotics.scouting.data.answers
@@ -105,7 +106,7 @@ internal data class PitData(
 
 internal suspend fun loadPitData(context: android.content.Context): PitData {
     val pits = TeamData.latestPits(ScoutingRepository.loadPits(context))
-    val matches = ScoutingRepository.loadMatches(context)
+    val matches = if (SyncEngine.mode.value == MatchScoutingMode.AI) emptyList() else ScoutingRepository.loadMatches(context)
     val registry = ScoutingRepository.loadRegistry(context)
     val ai = TeamData.currentAi(SyncEngine.aiStats())
     val rosters = SyncEngine.rosters()
@@ -265,7 +266,7 @@ private fun PitChecklist(
                 color = ResonanceMuted,
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (mode == org.chatfieldrobotics.scouting.data.MatchScoutingMode.AI) {
+            if (mode == MatchScoutingMode.AI) {
                 Spacer(Modifier.height(6.dp))
                 TextAction(text = "Parallax missed a match? Scout it by hand", onClick = onScoutMatch, color = ResonanceSilver)
             }

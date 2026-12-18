@@ -8,7 +8,8 @@ import { AuthShell, Shell } from "../components/Shell";
 import { demoAi, demoAiMatches, demoGpus, demoPits, demoReports } from "../lib/demo";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
-import { blankPitForm, buildPitDoc, toGpuStatus } from "../lib/teamdocs";
+import { scopeFeed } from "../lib/events";
+import { toTeamSettings, blankPitForm, buildPitDoc, toGpuStatus } from "../lib/teamdocs";
 import type { ReportFeed } from "../lib/useReports";
 import { Account } from "./Account";
 import { AuthClient, Session, type Me } from "../lib/session";
@@ -88,17 +89,41 @@ describe("pages render", () => {
 
   it("teams: AI board and AI-only team pages", () => {
     const board = render(<Teams feed={live} teams={teams} now={NOW} mode="ai" />);
-    for (const s of ["from Parallax at 2026demo", "Teleop cyc.", "Speed", 'aria-pressed="true">AI']) expect(board).toContain(s);
+    expect(board).not.toContain('aria-label="Board"');
+    for (const s of ["from Parallax at 2026demo", "Teleop cyc.", "Speed"]) expect(board).toContain(s);
     expect(render(<Teams feed={live} teams={teams} now={NOW} />)).toContain('aria-pressed="true">People');
     // No scout reports at all: the AI board is all there is.
     const aiOnly = { ...live, reports: [] };
     expect(render(<Teams feed={aiOnly} teams={[]} now={NOW} />)).toContain("from Parallax");
     const team = render(<Teams feed={aiOnly} teams={[]} team="9068" now={NOW} mode="ai" />);
-    for (const s of ["No match reports from scouts yet", "AI match stats", "Auto routines", "AI match by match", "Pit report", "Where it drives", "Typical paths", "Own zone 62%", "Every auto it ran", "autos overlaid"]) expect(team).toContain(s);
+    expect(team).not.toContain("No match reports from scouts yet");
+    for (const s of ["AI match stats", "Auto routines", "AI match by match", "Pit report", "Where it drives", "Typical paths", "Own zone 62%", "Every auto it ran", "autos overlaid"]) expect(team).toContain(s);
     const played = live.aiMatches.filter((m) => m.robots.some((r) => r.team === "9068")).length;
     expect(team).toContain(`${played} matches overlaid`);
     // No Parallax data: no toggle.
     expect(render(<Teams feed={{ ...live, ai: [] }} teams={teams} now={NOW} mode="ai" />)).not.toContain('role="group"');
+  });
+
+  it("AI mode hides manual matches without deleting them, even before Parallax syncs", () => {
+    const paths = live.aiMatches[0]!;
+    const raw = {
+      ...live, status: "live" as const,
+      reports: ["9999", paths.match].map((matchNumber) => ({ ...reports[0]!, event: paths.event, matchNumber })),
+      settings: toTeamSettings({ _id: "team-settings", matchScouting: "ai" }),
+    };
+    const feed = scopeFeed(raw, paths.event);
+    expect(feed.reports).toEqual([]);
+    expect(feed.pits).toEqual(raw.pits.filter((p) => p.event === paths.event));
+    const list = render(<Matches feed={feed} fresh={none} now={NOW} />);
+    expect(list).toContain(`M${paths.match}`);
+    for (const text of ["M9999", "Has issues", "Avg auto", "no reports"]) expect(list).not.toContain(text);
+    const detail = render(<Matches feed={feed} match={paths.match} fresh={none} now={NOW} />);
+    expect(detail).toContain("Robot paths");
+    expect(detail).not.toContain("No reports for this match");
+    const waiting = scopeFeed({ ...raw, ai: [], aiMatches: [] }, paths.event);
+    expect(waiting.reports).toEqual([]);
+    expect(render(<Matches feed={waiting} fresh={none} now={NOW} />)).toContain("Waiting for Parallax");
+    expect(scopeFeed({ ...raw, settings: null }, paths.event).reports).toHaveLength(2);
   });
 
   it("matches: list and detail", () => {

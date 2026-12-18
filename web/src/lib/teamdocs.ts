@@ -32,7 +32,7 @@ export const ENDGAMES = ["None", "Park", "Low climb", "Mid climb", "High climb"]
 
 export const MODES: { id: MatchScoutingMode; label: string; detail: string }[] = [
   { id: "both", label: "People and AI", detail: "Scouts cover matches and pits; Parallax adds its numbers alongside." },
-  { id: "ai", label: "AI does matches", detail: "Parallax scouts matches. People do pit scouting; match scouting stays available as a backup." },
+  { id: "ai", label: "AI does matches", detail: "Show only Parallax match results and pit reports. Manual matches stay saved but hidden." },
   { id: "people", label: "People only", detail: "No AI. Scouts cover every match." },
 ];
 

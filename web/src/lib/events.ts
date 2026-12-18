@@ -121,8 +121,14 @@ export function suggestedMatch(
   return fallback;
 }
 
+// Filter only the read model. Sync, backups and mode changes need the original reports.
+export function visibleReports(raw: ReportFeed) {
+  return raw.settings?.matchScouting === "ai" ? [] : raw.reports;
+}
+
 export function scopeFeed(raw: ReportFeed, event: string): ReportFeed {
-  if (raw.status === "demo") return raw;
+  const reports = visibleReports(raw);
+  if (raw.status === "demo") return { ...raw, reports };
   const active = raw.settings?.activeEvent;
   // Keep the existing newest-AI-event behavior until a coordinator selects an event.
   const latest = event || (!active ? [...raw.ai, ...raw.aiMatches].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.event : undefined);
@@ -132,7 +138,7 @@ export function scopeFeed(raw: ReportFeed, event: string): ReportFeed {
     event,
     plan: raw.plans?.find((p) => p.event === event),
     picks: raw.picks?.filter((p) => p.event === event),
-    reports: raw.reports.filter((r) => (r.event ?? "") === event),
+    reports: reports.filter((r) => (r.event ?? "") === event),
     pits: raw.pits.filter((r) => (r.event ?? "") === event),
     ai: raw.ai.filter(keepAi),
     aiMatches: raw.aiMatches.filter(keepAi),

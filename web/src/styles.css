@@ -935,9 +935,18 @@ a.pit-row:hover { background: var(--card-hover); }
 .copy-box pre { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* Event tools */
+.ai-match-link { display:grid; grid-template-columns: minmax(4ch,auto) 1fr auto auto; align-items:center; gap:16px; padding:16px 20px; color:var(--muted); }
+.ai-match-link + .ai-match-link { border-top:1px solid var(--line); }
+.ai-match-link:hover, .ai-match-link:focus-visible { background:var(--card-hover); }
+@media (max-width:640px) { .ai-match-link { grid-template-columns:auto 1fr auto; padding:14px; gap:12px; } }
+
 .event-bar, .work-row { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px; }
-.event-bar { padding:12px clamp(14px,3vw,40px); background:var(--sidebar); border-bottom:1px solid var(--line); font-size:14px; }
-.event-bar > button:last-child { margin-left:auto; }
+.event-bar { padding:6px clamp(14px,3vw,40px); border-bottom:1px solid var(--line); font-size:13px; }
+.event-bar.work a { color:var(--silver); text-decoration:none; }
+.event-bar.work a:hover { color:var(--text); text-decoration:underline; }
+.event-bar.work > button:last-child { margin-left:auto; background:transparent; border-color:transparent; color:var(--silver); padding:7px 10px; }
+.event-bar.work > button:last-child:hover { background:var(--card-hover); color:var(--text); }
+@media (min-width:1024px) { .mobile-strategy { display:none; } }
 .work a {color:var(--text); text-decoration:underline; text-decoration-color:var(--brand); text-underline-offset:4px}
 .work .work-row {margin:12px 0}
 .work h2 {font-size:21px; margin:0 0 10px}

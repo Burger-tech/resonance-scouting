@@ -17,13 +17,13 @@ With **AI does matches**:
 - On tablets, the **Pit** tab takes the **Scout** tab's place, and Home points
   to the next pit to visit.
 - Scouting a match by hand is still one tap away, for a match Parallax missed.
-- The team board opens on Parallax's numbers. You can still switch to what
-  people reported.
+- The dashboard and tablets hide manual match reports, including earlier test
+  matches. Pit reports stay visible. Until Parallax syncs, the team board waits
+  for AI results instead of showing manual rankings.
+- Manual reports stay saved. Switch to **People and AI** to see them again
+  and compare the **People** and **AI** boards.
 
-In both AI modes, once Parallax's results arrive, the dashboard's team board
-gets a **People** / **AI** toggle, and each team's page adds the AI numbers
-next to the scouts' ratings. Nothing appears until Parallax is running for your
-event. See [AI scouting with Parallax](ai-scouting.md).
+See [AI scouting with Parallax](ai-scouting.md).
 
 ## Which to choose
 
