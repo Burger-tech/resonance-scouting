@@ -15,7 +15,7 @@ import {
   Tiles,
   type TileItem,
 } from "../components/ui";
-import { gpuOnline, matchName, sessionCost } from "../lib/teamdocs";
+import { gpuOnline, matchName, sessionCost, sessionDuration } from "../lib/teamdocs";
 import type { CloudInfo } from "../lib/session";
 import type { GpuOption, GpuPrices, GpuStatus, ParallaxStatus, RunnerCommand, RunnerLimits, RunnerState, RunnerStatus } from "../lib/types";
 import { useNow } from "../lib/useNow";
@@ -185,6 +185,8 @@ export function Gpu({
       title="Cloud GPUs"
       subtitle={cloud.info.online ? "Rented on your team's RunPod account" : "Rented on your team's RunPod account · the cloud runner is offline"}
       live={cloud.info.online}
+      observedAt={cloudDoc?.updatedAt ?? now}
+      fresh={!!cloudDoc && gpuOnline(cloudDoc, now)}
       liveText={cloud.info.online ? "Runner online" : "Runner offline"}
       r={{ ...(cloudDoc?.runner ?? cloudPlaceholder(cloud.info)), limits: cloudPlaceholder(cloud.info, cloud.prices, cloud.pricesError).limits }}
       parallax={cloudDoc?.parallax ?? null}
@@ -236,6 +238,8 @@ export function Gpu({
             title={g.name}
             subtitle={["Runner · rents GPUs on RunPod", g.host, g.agentVersion ? `agent ${g.agentVersion}` : null].filter(Boolean).join(" · ")}
             live={gpuOnline(g, now)}
+            observedAt={g.updatedAt}
+            fresh={gpuOnline(g, now)}
             liveText={gpuOnline(g, now) ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
             r={g.runner}
             parallax={g.parallax}
@@ -253,6 +257,7 @@ export function Gpu({
 function Machine({ g, now }: { g: GpuStatus; now: number }) {
   const live = gpuOnline(g, now);
   const cost = sessionCost(g, now);
+  const elapsed = sessionDuration(g, now);
   const end = live ? now : g.updatedAt;
   const gapMs = Math.max(45_000, g.intervalS * 3_000);
 
@@ -312,7 +317,7 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
     {
       label: "This session",
       value: cost === null ? "—" : `$${cost.toFixed(2)}`,
-      note: g.startedAt ? `${g.costPerHour !== null ? `$${g.costPerHour.toFixed(2)}/h · ` : ""}${duration(end - g.startedAt)}` : undefined,
+      note: elapsed !== null ? `${g.costPerHour !== null ? `$${g.costPerHour.toFixed(2)}/h · ` : ""}${duration(elapsed)}` : undefined,
     },
   ];
 
@@ -379,7 +384,7 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
             ))}
             <div className="kv">
               <span className="kv-label">{rented ? "Rented for" : "Agent running for"}</span>
-              <span className="kv-value tabular">{g.startedAt ? duration(end - g.startedAt) : "—"}</span>
+              <span className="kv-value tabular">{elapsed !== null ? duration(elapsed) : "—"}</span>
             </div>
           </div>
         </Card>
@@ -486,6 +491,8 @@ function RunnerSection({
   title,
   subtitle,
   live,
+  observedAt,
+  fresh,
   liveText,
   r,
   parallax,
@@ -495,6 +502,8 @@ function RunnerSection({
   title: string;
   subtitle: string;
   live: boolean;
+  observedAt: number;
+  fresh: boolean;
   liveText: string;
   r: RunnerStatus;
   parallax: ParallaxStatus | null;
@@ -505,7 +514,7 @@ function RunnerSection({
     <section className="stack" style={{ gap: 16 }} aria-label={title}>
       <SectionHeading title={title} subtitle={subtitle} action={<StatusPill text={liveText} color={live ? "var(--success)" : "var(--muted)"} />} />
       <div className="grid-2">
-        <RunnerCard r={r} live={live} now={now} control={control} suggestedEvent={parallax?.event ?? null} />
+        <RunnerCard r={r} live={live} observedAt={observedAt} fresh={live && fresh} now={now} control={control} suggestedEvent={parallax?.event ?? null} />
         <ParallaxCard p={parallax} now={now} title={r.id === CLOUD ? "Results" : "Results on this machine"} collector />
       </div>
     </section>
@@ -515,12 +524,16 @@ function RunnerSection({
 function RunnerCard({
   r,
   live,
+  observedAt,
+  fresh,
   now,
   control,
   suggestedEvent,
 }: {
   r: RunnerStatus;
   live: boolean;
+  observedAt: number;
+  fresh: boolean;
   now: number;
   control?: RunnerControl;
   suggestedEvent: string | null;
@@ -535,7 +548,13 @@ function RunnerCard({
   const billing = r.pods.filter((p) => BILLING.has(p.status ?? ""));
   const burn = billing.reduce((a, p) => a + (p.costPerHour ?? 0), 0);
   const until = r.startedAt && r.hours ? r.startedAt + r.hours * 3_600_000 : null;
-  const ran = r.startedAt ? (active || winding ? now : (r.endedAt ?? now)) - r.startedAt : null;
+  // The cloud service can be online while this team's run document is stale.
+  // Only extrapolate a current rental. Keep the safety deadline on wall time.
+  const current = fresh && (active || winding) && r.endedAt === null;
+  const tail = current && billing.length ? Math.max(0, now - observedAt) : 0;
+  const ran = r.runtimeMs != null ? r.runtimeMs + tail
+    : r.startedAt !== null ? (r.endedAt ?? observedAt) - r.startedAt + tail : null;
+  const liveCost = (cost: number | null, rate: number) => money(cost === null ? null : cost + rate * tail / 3_600_000);
   // The sign-in service can give a cloud run's GPUs back itself, so Stop still works while the cloud runner is down.
   const stopOffline = !live && r.id === CLOUD && active;
   const why = !control
@@ -571,7 +590,7 @@ function RunnerCard({
               </span>
             </div>
             <div className="kv">
-              <span className="kv-label">{active || winding ? "Running for" : "Ran for"}</span>
+              <span className="kv-label">{current ? "Running for" : "Ran for"}</span>
               <span className="kv-value tabular">{ran !== null ? duration(ran) : "—"}</span>
             </div>
             {active && until !== null && (
@@ -583,8 +602,8 @@ function RunnerCard({
             <div className="kv">
               <span className="kv-label">GPU cost</span>
               <span className="kv-value tabular">
-                {money(r.cost)}
-                {burn > 0 && <span className="c-muted t-body-sm"> · ${burn.toFixed(2)}/h now</span>}
+                {liveCost(r.cost, burn)}
+                {current && burn > 0 && <span className="c-muted t-body-sm"> · ${burn.toFixed(2)}/h now</span>}
               </span>
             </div>
           </>
@@ -592,10 +611,14 @@ function RunnerCard({
           <div className="kv">
             <span className="kv-label">Last run</span>
             <span className="kv-value">
-              {r.event ?? "—"} <span className="c-muted t-body-sm">· {ago(r.endedAt, now)}</span>
+              {r.event ?? "—"} {ran !== null && `· ${duration(ran)} `}
+              <span className="c-muted t-body-sm">· {ago(r.endedAt, now)}</span>
             </span>
           </div>
         ) : null}
+        {!fresh && (active || winding) && (
+          <div className="t-body-sm c-warning">Last update {ago(observedAt, now)}. RunPod may still be billing.</div>
+        )}
         {r.message && (
           <div className={`t-body-sm ${r.state === "error" || r.alert ? "c-warning" : "c-muted"}`} style={{ padding: "8px 0", overflowWrap: "anywhere" }} role="status">
             {r.message}
@@ -624,7 +647,7 @@ function RunnerCard({
                   <td className={p.status === "ready" ? "c-silver" : "c-muted"}>{(p.status ?? "—").replace("_", " ")}</td>
                   <td>{p.match ? matchName(p.match) : <span className="c-muted">—</span>}</td>
                   <td className="num">{p.costPerHour != null ? `$${p.costPerHour.toFixed(2)}/h` : "—"}</td>
-                  <td className="num">{money(p.cost)}</td>
+                  <td className="num">{liveCost(p.cost, BILLING.has(p.status ?? "") ? (p.costPerHour ?? 0) : 0)}</td>
                 </tr>
               ))}
             </tbody>

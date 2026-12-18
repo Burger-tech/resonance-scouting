@@ -305,7 +305,7 @@ with your server's address filled in.
 // gpu-vast-5090: replaced every 15 s (every 60 s while Parallax is idle; intervalS says which)
 {
   "type": "gpu", "name": "Vast 5090", "provider": "vast", "updatedAt": 1765500000000,
-  "startedAt": 1765490000000, "costPerHour": 0.62,
+  "startedAt": 1765490000000, "uptimeMs": 10000000, "costPerHour": 0.62,
   "gpus": [{ "name": "NVIDIA GeForce RTX 5090", "util": 31, "memUsedMb": 12900, "memTotalMb": 32607, "tempC": 61, "powerW": 212 }],
   "cpu": { "util": 88, "cores": 32 }, "memory": { … }, "disk": { … },
   "parallax": { "reachable": true, "event": "2026cocc", "teams": ["118", "254", …], "job": { "match": "2026cocc_qm42", "progress": 0.4, … },

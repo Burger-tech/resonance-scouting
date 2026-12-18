@@ -365,6 +365,12 @@ class AgentLoop(unittest.TestCase):
         self.agent.heartbeat()
         self.assertEqual(len(self.servers.docs["gpu-vast-5090"]["history"]), 1)
 
+    def test_uptime_excludes_offline_gaps_even_after_history_rolls_over(self):
+        for seconds, uptime in [(0, 0), (15, 15), (7200, 15), (15, 30), (45, 30)]:
+            self.now[0] += seconds
+            doc, _ = self.agent.heartbeat()
+            self.assertEqual(doc["uptimeMs"], uptime * 1000)
+
     def test_idle_machine_writes_less_often_but_keeps_sampling(self):
         self.agent.idle_interval = 60.0
         self.agent.run(once=True)
@@ -378,6 +384,7 @@ class AgentLoop(unittest.TestCase):
         self.agent.heartbeat(quiet_ok=True)
         gpu = self.servers.docs["gpu-vast-5090"]
         self.assertNotEqual(gpu["_rev"], rev)
+        self.assertEqual(gpu["uptimeMs"], 60000)
         self.assertEqual(len(gpu["history"]), 6)  # every 15 s sample is in the next write
 
     def test_idle_machine_writes_at_once_when_a_job_starts(self):

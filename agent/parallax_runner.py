@@ -231,12 +231,31 @@ def _ms(seconds: Any) -> Optional[int]:
     return int(v * 1000) if v else None
 
 
-def member_cost(m: Dict[str, Any], now: float) -> float:
-    """GPU dollars since the pod was created (until terminated), as Parallax counts them."""
-    rate = float(m.get("cost_per_hr") or 0)
-    t0 = now if m.get("created_at") is None else m["created_at"]
-    t1 = now if m.get("terminated_at") is None else m["terminated_at"]
-    return max(0.0, float(t1) - float(t0)) / 3600 * rate
+def rental_seconds(periods: List[Tuple[float, float]]) -> float:
+    """Elapsed time with at least one GPU rented. Concurrent pods bill separately."""
+    total = end = 0.0
+    for start, stop in sorted(periods):
+        total += max(0.0, stop - max(start, end))
+        end = max(stop, end)
+    return total
+
+
+def member_periods(m: Dict[str, Any], now: float, pauses=()) -> List[Tuple[float, float]]:
+    start = ra._num(m.get("created_at"))
+    if start is None:
+        return []
+    terminated = ra._num(m.get("terminated_at"))
+    end = min(now, terminated) if terminated is not None else now
+    periods = []
+    for stopped, resumed in pauses:
+        periods.append((start, min(stopped, end)))
+        start = max(start, resumed if resumed is not None else end)
+    periods.append((start, end))
+    return periods
+
+
+def member_cost(m: Dict[str, Any], now: float, pauses=()) -> float:
+    return rental_seconds(member_periods(m, now, pauses)) / 3600 * float(m.get("cost_per_hr") or 0)
 
 
 def pod_parallax(pod_id: str, member: Dict[str, Any], swarm: Dict[str, Any]) -> Dict[str, Any]:
@@ -471,6 +490,7 @@ class Runner:
         self.state.update({
             "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
             "swarm": self.swarm_for(event), "startedAt": int(self.clock() * 1000), "endedAt": None,
+            "pauses": {}, "cost": None,
             "next": self.first_step, "current": None, "failed": None, "message": f"Started by {by}.", "alert": False,
         })
         self.log(f"start {event}: {count} x {gpu} GPU for up to {hours:g} h ({by})")
@@ -695,9 +715,10 @@ class Runner:
 
     def _done(self) -> None:
         s = self.state
-        cost = sum(member_cost(m, self.clock()) for m in self._members())
+        now = self.clock()
+        s["endedAt"] = int(now * 1000)
+        cost = sum(member_cost(m, now, self._pauses(m, now)) for m in self._members())
         s["cost"] = round(cost, 2)
-        s["endedAt"] = int(self.clock() * 1000)
         s["next"] = None
         s["current"] = None
         s["alert"] = False  # a failed run shows as an error anyway
@@ -777,7 +798,7 @@ class Runner:
 
     def _members(self, sw: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """This run's pods (a swarm is reused when an event runs again the next day)."""
-        since = (self.state.get("startedAt") or 0) / 1000 - 120
+        since = (self.state.get("startedAt") or 0) / 1000
         sw = self.swarm() if sw is None else sw
         return [m for m in sw.get("members") or [] if isinstance(m, dict) and m.get("pod_id")
                 and (m.get("backend") or "pod") == "pod"
@@ -787,6 +808,24 @@ class Runner:
         """Anything `swarm terminate` would still act on (stopped pods keep a billed volume)."""
         return [m for m in self._members() if m.get("status") != "terminated"]
 
+    def _pauses(self, m: Dict[str, Any], now: float) -> list:
+        """Store stop/resume transitions across restarts. Lost SSH alone still bills."""
+        pauses = self.state.setdefault("pauses", {}).setdefault(m["pod_id"], [])
+        paused = bool(pauses and pauses[-1][1] is None)
+        if not paused and m.get("status") == "stopped":
+            stopped = ra._num(m.get("stopped_at"))
+            pauses.append([min(now, stopped) if stopped is not None else now, None])
+            self._save()
+        elif paused and m.get("status") in BILLING:
+            pauses[-1][1] = now
+            self._save()
+        return pauses
+
+    def _rental_periods(self, m: Dict[str, Any], now: float) -> List[Tuple[float, float]]:
+        if self.state.get("endedAt") is not None:
+            now = min(now, self.state["endedAt"] / 1000)
+        return member_periods(m, now, self._pauses(m, now))
+
     def block(self) -> Dict[str, Any]:
         """The `runner` field of the coordinator's status doc."""
         s, now = self.state, self.clock()
@@ -794,12 +833,18 @@ class Runner:
         run = sw.get("run") or {}
         items = run.get("items") or {}
         pods = []
+        periods = []
+        total = 0.0
         for m in self._members(sw) if sw else []:
+            spans = self._rental_periods(m, now)
+            periods.extend(spans)
+            cost = rental_seconds(spans) / 3600 * float(m.get("cost_per_hr") or 0)
+            total += cost
             cur = (run.get("current") or {}).get(m["pod_id"])
             pods.append({
                 "id": m["pod_id"], "status": m.get("status"),
                 "gpu": m.get("gpu_name") or (m.get("gpu_priority") or [None])[0],
-                "costPerHour": ra._num(m.get("cost_per_hr")), "cost": round(member_cost(m, now), 2),
+                "costPerHour": ra._num(m.get("cost_per_hr")), "cost": round(cost, 2),
                 "match": (items.get(cur) or {}).get("match_key") if cur else None,
                 "doc": f"gpu-{self.slug}-{ra.slug(m['pod_id'], 24)}",
             })
@@ -810,7 +855,7 @@ class Runner:
             "startedAt": s.get("startedAt"), "endedAt": s.get("endedAt"), "handled": s.get("handled"),
             "message": s.get("message"), "alert": bool(s.get("alert")), "log": list(self.tail)[-10:],
             "limits": self.limits(),
-            "pods": pods, "cost": round(sum(p["cost"] for p in pods), 2),
+            "pods": pods, "cost": round(total, 2), "runtimeMs": round(rental_seconds(periods) * 1000),
         }
 
     def _ssh_run(self, argv: List[str]) -> Tuple[int, str, str]:
@@ -855,6 +900,7 @@ class Runner:
             "name": f"{short_gpu(gpu)} · {pod_id[:8]}", "host": pod_id, "provider": "runpod",
             "role": "rented", "rentedBy": self.slug,
             "updatedAt": int(now * 1000), "startedAt": _ms(m.get("created_at")), "intervalS": self.interval,
+            "uptimeMs": round(rental_seconds(self._rental_periods(m, now)) * 1000),
             "costPerHour": ra._num(m.get("cost_per_hr")),
             "gpus": gpus, "gpuError": error, "cpu": None, "memory": None, "disk": None,
             "parallax": pod_parallax(pod_id, m, sw),

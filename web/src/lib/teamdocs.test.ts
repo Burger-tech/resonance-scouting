@@ -13,6 +13,7 @@ import {
   pitSummary,
   scoutingMode,
   sessionCost,
+  sessionDuration,
   toAiMatch,
   toAiStats,
   toGpuStatus,
@@ -190,6 +191,21 @@ describe("GPU helpers", () => {
     expect(gpuOnline(g, NOW)).toBe(true);
     expect(gpuOnline(g, NOW + 44_000)).toBe(false);
     expect(gpuOnline({ ...g, intervalS: 60 }, NOW + 100_000)).toBe(true);
+  });
+
+  it("uses confirmed uptime for both duration and cost, including when updates resume", () => {
+    const resumed = toGpuStatus(gpuDoc({ uptimeMs: 3_595_000 }))!;
+    expect(sessionDuration(resumed, NOW)).toBe(3_600_000);
+    expect(sessionCost(resumed, NOW)).toBe(0.75);
+    expect(sessionDuration(resumed, NOW + 86_400_000)).toBe(3_595_000);
+    expect(sessionCost(resumed, NOW + 86_400_000)).toBeCloseTo(0.749, 3);
+    expect(sessionDuration({ ...resumed, uptimeMs: 0 }, resumed.updatedAt)).toBe(0);
+  });
+
+  it("subtracts visible heartbeat gaps from legacy sessions, not rented pod SSH gaps", () => {
+    const old = toGpuStatus(gpuDoc({ history: [[NOW / 1000 - 120], [NOW / 1000 - 20], [NOW / 1000 - 5]] }))!;
+    expect(sessionDuration(old, NOW)).toBe(7_100_000);
+    expect(sessionDuration({ ...old, role: "rented" }, NOW)).toBe(7_200_000);
   });
 
   it("adds up the session's cost, stopping when the machine went quiet", () => {

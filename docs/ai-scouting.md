@@ -41,7 +41,12 @@ run Parallax yourself, any copy of it works.
   **Matches** too.
 - **The event's team list** for the [pit checklist](pit-scouting.md).
 - **The GPU page:** how hard the GPUs are working, what they cost so far, and
-  what Parallax is working on.
+  what Parallax is working on. A standalone agent excludes long gaps between
+  updates from its session time and estimated cost. For RunPod, time counts
+  while at least one GPU is rented, and costs add up across all rented GPUs.
+  Stopped GPUs don't count toward compute costs, but storage may still cost
+  money. If updates stop, the page freezes its estimates. Check RunPod for
+  actual charges: losing contact with the runner doesn't stop a rental.
 
 Results come in as matches finish: Parallax follows the event on The Blue
 Alliance and starts on each match as soon as its video is posted. One L40S takes

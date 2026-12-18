@@ -588,7 +588,8 @@ class Reporting(unittest.TestCase):
         h = Harness(self)
         old = h.pod("pod-old", status="terminated", created_at=h.now - 90000, terminated_at=h.now - 80000)
         h.command("start", event="2026cocc", count=1, hours=4)
-        h.swarm([old, h.pod("pod-a", created_at=h.now)])
+        recent = h.pod("previous", status="terminated", terminated_at=h.now - 30)
+        h.swarm([old, recent, h.pod("pod-a", created_at=h.now)])
         h.now += 1800
         self.assertEqual([p["id"] for p in h.runner.block()["pods"]], ["pod-a"])
         self.assertEqual(h.runner.block()["cost"], 0.45)
@@ -605,6 +606,36 @@ class Reporting(unittest.TestCase):
         self.assertIsNone(doc["gpuError"])
         self.assertEqual(doc["runner"]["state"], "idle")
         self.assertEqual(doc["runner"]["limits"]["gpus"][0], "NVIDIA GeForce RTX 5090")
+
+    def test_stopped_pod_does_not_bill_until_resumed(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=1, hours=4)
+        pod = h.pod("pod-a", status="stopped", cost_per_hr=2)
+        h.swarm([pod])
+        self.assertEqual(h.runner.block()["cost"], 2)
+        h.now += 7200
+        self.assertEqual(h.runner.block()["runtimeMs"], 3600000)
+        pod["status"] = "ready"
+        h.swarm([pod])
+        self.assertEqual(h.runner.block()["cost"], 2)
+        h.now += 900
+        self.assertEqual(h.runner.block()["cost"], 2.5)
+        self.assertEqual(h.runner.pod_doc(pod, {}, h.now)["uptimeMs"], 4500000)
+
+    def test_parallel_rentals_overlap_in_time_not_cost_and_exclude_empty_gaps(self):
+        h = Harness(self)
+        h.command("start", event="2026cocc", count=2, hours=4)
+        start = h.now
+        h.now += 7200
+        h.swarm([h.pod("a", status="terminated", created_at=start, terminated_at=start + 1800, cost_per_hr=1),
+                 h.pod("b", created_at=start + 3600, cost_per_hr=1),
+                 h.pod("c", created_at=start + 5400, cost_per_hr=1)])
+        self.assertEqual(h.runner.block()["runtimeMs"], 5400000)
+        self.assertEqual(h.runner.block()["cost"], 2)
+        h.runner._done()
+        h.now += 7200
+        self.assertEqual(h.runner.block()["cost"], 2)
+        self.assertEqual(h.runner.block()["runtimeMs"], 5400000)
 
     def test_member_cost_stops_at_termination(self):
         m = {"cost_per_hr": 2.0, "created_at": 0, "terminated_at": 1800}

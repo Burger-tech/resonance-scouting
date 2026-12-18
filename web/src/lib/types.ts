@@ -218,6 +218,7 @@ export interface RunnerStatus {
   hours: number | null;
   startedAt: number | null;
   endedAt: number | null;
+  runtimeMs?: number | null;
   /** Id of the last command it acted on. */
   handled: string | null;
   message: string | null;
@@ -274,6 +275,8 @@ export interface GpuStatus {
   agentVersion: string | null;
   updatedAt: number;
   startedAt: number | null;
+  /** Time confirmed by the agent at updatedAt, excluding missed heartbeat gaps. */
+  uptimeMs?: number | null;
   intervalS: number;
   costPerHour: number | null;
   gpus: GpuReading[];

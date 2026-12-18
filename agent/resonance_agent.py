@@ -838,6 +838,8 @@ class Agent:
         self.idle_interval = idle_interval if idle_interval and idle_interval > interval else None
         self.last_write: Optional[float] = None
         self.last_sig: Optional[str] = None
+        self.uptime_ms = 0
+        self.last_interval = interval
         self.name, self.cost_per_hour, self.interval = name, cost_per_hour, interval
         #: "coordinator" for a runner that rents GPUs rather than having one (parallax_runner.py).
         self.role = role
@@ -927,12 +929,17 @@ class Agent:
         if idle:
             # The dashboard counts a machine as offline after 3 intervals without a write.
             doc["intervalS"] = self.idle_interval
+        # Count intervals between successful writes, not wall time across sleep or
+        # a lost connection. Use the previous advertised cadence, including idle mode.
+        gap_ms = doc["updatedAt"] - (int(self.last_write * 1000) if self.last_write is not None else self.started_at)
+        doc["uptimeMs"] = self.uptime_ms + (gap_ms if 0 < gap_ms < max(45000, self.last_interval * 3000) else 0)
         sig = json.dumps({"parallax": block, "gpuError": gpu_error, "gpus": [g.get("name") for g in gpus or []],
                           "intervalS": doc["intervalS"]}, sort_keys=True, default=str)
         due = self.last_write is None or now - self.last_write >= (self.idle_interval if idle else 0) - 0.5
         if quiet_ok and idle and not due and sig == self.last_sig:
             return doc, raw
         self.db.put(doc)
+        self.uptime_ms, self.last_interval = doc["uptimeMs"], doc["intervalS"]
         self.last_write, self.last_sig = now, sig
         return doc, raw
 

@@ -265,6 +265,14 @@ describe("pages render", () => {
     expect(busy.indexOf("Home server")).toBeLessThan(busy.indexOf("RTX 5090 · pod-b"));
     expect(busy).not.toContain("Event key");
 
+    const stale = render(<Gpu feed={feed(running)} hosted now={NOW + 3_600_000} control={admin} />);
+    expect(stale).toContain("1 h 30 min");
+    expect(stale).toContain("$2.67");
+    expect(stale).not.toContain("/h now");
+    expect(stale).toContain("RunPod may still be billing");
+    const resumed = runnerDoc({ ...running.runner, runtimeMs: 600_000 });
+    expect(render(<Gpu feed={feed(resumed)} hosted now={NOW} control={admin} />)).toContain("10 min");
+
     const member = render(<Gpu feed={feed(running)} hosted now={NOW} control={{ blocked: "Only team admins can start or stop the runner, since it rents GPUs.", send }} />);
     expect(member).toContain("Only team admins");
     expect(member).not.toContain("Stop and give the GPUs back");
@@ -357,6 +365,12 @@ describe("pages render", () => {
     for (const s of ["Cloud GPUs", "Running", "1 of 1 × A40", "Stop and give the GPUs back", "Results", "4", "Vast RTX 5090"]) expect(running).toContain(s);
     expect(running.indexOf("Cloud GPUs")).toBeLessThan(running.indexOf("Vast RTX 5090"));
     expect(running.match(/Event run/g)).toHaveLength(1);
+
+    const stale = render(<Gpu feed={{ ...empty, gpus: [doc] }} hosted now={NOW + 3_600_000} cloud={{ info, control: admin }} />);
+    expect(stale).toContain("10 min");
+    expect(stale).toContain("$0.10");
+    expect(stale).not.toContain("/h now");
+    expect(stale).toContain("RunPod may still be billing");
 
     // Runner down mid-run: Stop still works, since the sign-in service gives the GPUs back itself.
     const down = render(<Gpu feed={{ ...live, gpus: [doc, ...live.gpus] }} hosted now={NOW} cloud={{ info: { ...info, online: false }, control: admin }} />);

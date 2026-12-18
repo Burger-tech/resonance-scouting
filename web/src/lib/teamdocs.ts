@@ -251,6 +251,7 @@ function runnerBlock(v: unknown): RunnerStatus | null {
     hours: num(r.hours),
     startedAt: num(r.startedAt),
     endedAt: num(r.endedAt),
+    runtimeMs: num(r.runtimeMs),
     handled: strOrNull(r.handled),
     message: strOrNull(r.message),
     alert: r.alert === true,
@@ -284,6 +285,7 @@ export function toGpuStatus(doc: Record<string, unknown> | undefined): GpuStatus
     agentVersion: typeof doc.agentVersion === "string" ? doc.agentVersion : null,
     updatedAt,
     startedAt: num(doc.startedAt),
+    uptimeMs: num(doc.uptimeMs),
     intervalS: num(doc.intervalS) ?? 15,
     costPerHour: num(doc.costPerHour),
     gpus: (Array.isArray(doc.gpus) ? doc.gpus : []).map(gpuReading).filter((g): g is GpuReading => !!g),
@@ -390,11 +392,30 @@ export function gpuOnline(g: GpuStatus, now: number): boolean {
   return now - g.updatedAt < Math.max(45_000, g.intervalS * 3_000);
 }
 
-/** Dollars spent since the agent started, at the rate it was given. */
+/** Agent uptime, or the rental duration for a pod (SSH outages don't stop billing). */
+export function sessionDuration(g: GpuStatus, now: number): number | null {
+  if (g.startedAt === null) return null;
+  const elapsed = Math.max(0, g.updatedAt - g.startedAt);
+  let confirmed = g.uptimeMs ?? elapsed;
+  if (g.uptimeMs == null && g.role !== "rented") {
+    // Older agents only retain a rolling window. Subtract gaps between samples
+    // we can see, never the unknown time before the oldest retained sample.
+    let previous: number | undefined;
+    for (const [seconds] of g.history) {
+      if (seconds == null) continue;
+      const t = seconds * 1000;
+      if (t < g.startedAt || t > g.updatedAt || (previous !== undefined && t <= previous)) continue;
+      if (previous !== undefined && t - previous >= Math.max(45_000, g.intervalS * 3_000)) confirmed -= t - previous;
+      previous = t;
+    }
+  }
+  const tail = gpuOnline(g, now) ? Math.max(0, now - g.updatedAt) : 0;
+  return Math.max(0, Math.min(elapsed, confirmed)) + tail;
+}
+
 export function sessionCost(g: GpuStatus, now: number): number | null {
-  if (g.costPerHour === null || g.startedAt === null) return null;
-  const end = gpuOnline(g, now) ? now : g.updatedAt;
-  return Math.max(0, ((end - g.startedAt) / 3_600_000) * g.costPerHour);
+  const ms = sessionDuration(g, now);
+  return g.costPerHour === null || ms === null ? null : (ms / 3_600_000) * g.costPerHour;
 }
 
 /** Readable match label from a TBA match key or our own label: "2026cur_qm12" → "Q12", "sf4m1" → "SF4-1". */
