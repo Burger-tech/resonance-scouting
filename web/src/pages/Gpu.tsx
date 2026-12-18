@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import { TimeChart, type TimePoint } from "../components/charts";
 import {
   Card,
@@ -159,14 +159,24 @@ export function Gpu({
     [feed.gpus, cloudDoc, now],
   );
   const online = machines.filter((g) => gpuOnline(g, now) && !g.runner).length;
+  // Is anything working right now: a run with fresh status, or a machine of the team's own analysing a match.
+  // (A run's rented GPUs have their own docs; they're counted through the run.)
+  const runs = [cloudDoc, ...machines.filter((g) => g.runner)].filter((g): g is GpuStatus => !!g?.runner);
+  const liveRuns = runs.filter((g) => runNow(g.runner!, gpuOnline(g, now)).kind !== "idle");
+  const busyMachines = machines.filter((g) => !g.runner && g.role !== "rented" && gpuOnline(g, now) && g.parallax?.job);
+  const runningGpus = liveRuns.reduce((a, g) => a + billingPods(g.runner!).length, 0) + busyMachines.length;
+  const unsure = liveRuns.some((g) => ["unknown", "leftover"].includes(runNow(g.runner!, gpuOnline(g, now)).kind));
+  const headPill = unsure
+    ? { text: "Check the runs below", color: "var(--warning)", pulse: false }
+    : liveRuns.length || busyMachines.length
+      ? { text: runningGpus ? `Running · ${runningGpus} GPU${runningGpus === 1 ? "" : "s"}` : "Running", color: "var(--success)", pulse: true }
+      : { text: online ? `Nothing running · ${online} online` : "Nothing running", color: "var(--muted)", pulse: false };
 
   const heading = (
     <PageHeading
       title="GPU"
       subtitle="The machines running Parallax for AI match scouting. Readings update every 15 seconds."
-      trailing={
-        machines.length > 0 ? <StatusPill text={online ? `${online} online` : "Offline"} color={online ? "var(--success)" : "var(--muted)"} /> : undefined
-      }
+      trailing={machines.length > 0 || cloudDoc ? <StatusPill text={headPill.text} color={headPill.color} icon={<Dot color={headPill.color} pulse={headPill.pulse} />} /> : undefined}
     />
   );
 
@@ -338,10 +348,19 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
         title={g.name}
         subtitle={where || undefined}
         action={
-          <StatusPill
-            text={live ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
-            color={live ? "var(--success)" : "var(--muted)"}
-          />
+          <span className="toolbar" style={{ gap: 6 }}>
+            {live && g.parallax?.reachable && (
+              g.parallax.job ? (
+                <StatusPill text={`Analysing ${matchName(g.parallax.job.match)}`} color="var(--success)" icon={<Dot color="var(--success)" pulse />} />
+              ) : (
+                <StatusPill text="No match to analyse" color="var(--muted)" />
+              )
+            )}
+            <StatusPill
+              text={live ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
+              color={live ? "var(--success)" : "var(--muted)"}
+            />
+          </span>
         }
       />
       {g.gpuError && (
@@ -545,7 +564,7 @@ function RunnerCard({
   const winding = r.state === "stopping" || r.state === "finishing";
   const waiting = sent !== null && r.handled !== sent;
   const pill = RUNNER_PILL[r.state];
-  const billing = r.pods.filter((p) => BILLING.has(p.status ?? ""));
+  const billing = billingPods(r);
   const burn = billing.reduce((a, p) => a + (p.costPerHour ?? 0), 0);
   const until = r.startedAt && r.hours ? r.startedAt + r.hours * 3_600_000 : null;
   // The cloud service can be online while this team's run document is stale.
@@ -581,6 +600,7 @@ function RunnerCard({
   return (
     <Card title="Event run" subtitle={r.event ?? "RunPod GPUs for one event"} action={<StatusPill text={pill.text} color={pill.color} />}>
       <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
+        <NowLine r={r} fresh={fresh} observedAt={observedAt} now={now} burn={burn} />
         {r.startedAt !== null && r.state !== "idle" ? (
           <>
             <div className="kv">
@@ -612,13 +632,11 @@ function RunnerCard({
             <span className="kv-label">Last run</span>
             <span className="kv-value">
               {r.event ?? "—"} {ran !== null && `· ${duration(ran)} `}
-              <span className="c-muted t-body-sm">· {ago(r.endedAt, now)}</span>
+              {r.cost != null && `· ${money(r.cost)} `}
+              <span className="c-muted t-body-sm">· ended {ago(r.endedAt, now)}</span>
             </span>
           </div>
         ) : null}
-        {!fresh && (active || winding) && (
-          <div className="t-body-sm c-warning">Last update {ago(observedAt, now)}. RunPod may still be billing.</div>
-        )}
         {r.message && (
           <div className={`t-body-sm ${r.state === "error" || r.alert ? "c-warning" : "c-muted"}`} style={{ padding: "8px 0", overflowWrap: "anywhere" }} role="status">
             {r.message}
@@ -703,6 +721,55 @@ function RunnerCard({
         </details>
       )}
     </Card>
+  );
+}
+
+function Dot({ color, pulse = false }: { color: string; pulse?: boolean }) {
+  return <span className={`dot${pulse ? " pulse" : ""}`} style={{ background: color }} aria-hidden />;
+}
+
+/** Pods RunPod is (or may be) charging for. */
+function billingPods(r: RunnerStatus) {
+  return r.pods.filter((p) => BILLING.has(p.status ?? ""));
+}
+
+type NowKind = "running" | "starting" | "stopping" | "unknown" | "leftover" | "idle";
+
+/** What a run is doing right now. `fresh`: its status is recent enough to trust. */
+export function runNow(r: RunnerStatus, fresh: boolean): { kind: NowKind; billing: number } {
+  const billing = billingPods(r).length;
+  const active = r.state === "starting" || r.state === "running" || r.state === "stopping" || r.state === "finishing";
+  if (active && r.endedAt === null) {
+    if (!fresh) return { kind: "unknown", billing };
+    return { kind: r.state === "running" ? "running" : r.state === "starting" ? "starting" : "stopping", billing };
+  }
+  // Ended, but Parallax still lists GPUs as up: the runner couldn't confirm RunPod let them go.
+  return { kind: billing ? "leftover" : "idle", billing };
+}
+
+function NowLine({ r, fresh, observedAt, now, burn }: { r: RunnerStatus; fresh: boolean; observedAt: number; now: number; burn: number }) {
+  const { kind, billing } = runNow(r, fresh);
+  const gpus = (n: number) => `${n} GPU${n === 1 ? "" : "s"}`;
+  const rate = burn > 0 ? ` · ${perHour(burn)}` : "";
+  const matches = r.pods.map((p) => p.match).filter((m): m is string => !!m).map(matchName);
+  const [color, title, detail] = (
+    {
+      running: ["var(--success)", "Running now", `${gpus(billing)} rented${matches.length ? ` · analysing ${matches.join(", ")}` : " · waiting for match videos"}${rate}`],
+      starting: ["var(--accent)", "Starting", `Renting GPUs: ${billing} of ${r.count ?? billing} up${rate}`],
+      stopping: ["var(--warning)", "Stopping", `Collecting the last results and giving ${billing ? gpus(billing) : "the GPUs"} back${rate}`],
+      unknown: ["var(--warning)", "Status unknown", `No update for ${duration(now - observedAt)}. The run may still be going, and RunPod may still be billing.`],
+      leftover: ["var(--warning)", "Not running, but GPUs may still be billing", `${gpus(billing)} not confirmed given back. Check RunPod's console.`],
+      idle: ["var(--muted)", "Not running", "No GPUs rented, nothing billing."],
+    } as const
+  )[kind];
+  return (
+    <div className="now-line" style={{ "--now": color } as CSSProperties} role="status">
+      <Dot color={color} pulse={kind === "running" || kind === "starting" || kind === "stopping"} />
+      <div>
+        <div className="t-title">{title}</div>
+        <div className="t-body-sm c-muted">{detail}</div>
+      </div>
+    </div>
   );
 }
 

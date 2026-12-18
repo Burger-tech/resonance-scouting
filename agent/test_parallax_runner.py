@@ -84,6 +84,8 @@ class Harness:
         self.requests = []
         self.load_status = 200
         self.catalog_status = 200
+        #: Pods RunPod answers 404 for (deleted, whatever the swarm file says).
+        self.deleted = set()
         self.app_event = None
         self.ssh_calls = []
         self.db = FakeDb()
@@ -115,6 +117,9 @@ class Harness:
             if (headers or {}).get("Authorization") != "Bearer rpa_test":
                 return 401, {"error": "unauthorized"}
             return self.catalog_status, {"gpus": CATALOG}
+        if "/v2/pods/" in url:
+            pod = url.rsplit("/", 1)[-1]
+            return (404, {"detail": "pod not found"}) if pod in self.deleted else (200, {"id": pod})
         return 404, None
 
     def ssh(self, argv):
@@ -228,6 +233,47 @@ class StartAndStop(unittest.TestCase):
         h.swarm([h.pod("pod-a", status="terminated", terminated_at=h.now)])
         h.finish(0)
         self.assertEqual(h.runner.state["phase"], "idle")
+
+    def leftover_run(self):
+        """A forced terminate that leaves Parallax's swarm file listing a pod as ready."""
+        h = Harness(self)
+        (h.parallax / ".env").write_text("RUNPOD_API='rpa_test'\n")
+        h.command("start", event="2026cocc", count=1, hours=4)
+        h.swarm([h.pod("pod-a", created_at=h.now, cost_per_hr=1.0)])
+        h.finish(0)
+        h.now += 3600
+        h.command("stop", cid="c2")
+        h.finish(130)
+        h.finish(0)  # pull
+        h.finish(1)  # terminate refused
+        return h
+
+    def test_a_pod_runpod_already_deleted_isnt_billing(self):
+        h = self.leftover_run()
+        h.deleted.add("pod-a")
+        h.finish(1)  # terminate-force: RunPod says the pod doesn't exist
+        self.assertEqual(h.runner.state["phase"], "idle")
+        self.assertEqual(h.runner.state["cost"], 1.0)
+        h.now += 4 * 86400
+        b = h.runner.block()
+        self.assertEqual((b["cost"], b["pods"][0]["status"]), (1.0, "terminated"))
+        h.runner.report_pods()
+        self.assertFalse([k for k in h.db.docs if k.startswith("gpu-home-server-")])
+
+    def test_a_leftover_gpu_clears_once_runpod_confirms_it_is_gone(self):
+        h = self.leftover_run()
+        h.finish(1)  # RunPod still has it
+        self.assertEqual(h.runner.state["phase"], "error")
+        self.assertIn("may still be running", h.runner.state["message"])
+        h.deleted.add("pod-a")
+        h.now += 60
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "error")  # not asked again yet
+        h.now += pr.GONE_CHECK_S
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "idle")
+        self.assertIn("RunPod confirmed", h.runner.state["message"])
+        self.assertEqual(h.runner.block()["cost"], 1.0)
 
     def test_the_default_gpu_leaves_the_choice_to_parallax(self):
         h = Harness(self, gpus=[])

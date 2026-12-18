@@ -68,6 +68,10 @@ PARALLAX_DEFAULT_GPUS = ("NVIDIA L40S", "NVIDIA RTX A6000", "NVIDIA A40", "NVIDI
 GPU_MEMORY = (32, 48)
 #: RunPod's GPU catalog (REST v2): prices per GPU-hour and stock.
 RUNPOD_CATALOG = "https://api.runpod.io/v2/catalog/gpus?include=AVAILABILITY&product=POD&cloud={cloud}"
+#: One pod. A 404 means RunPod has deleted it, whatever Parallax's swarm file still says.
+RUNPOD_POD = "https://api.runpod.io/v2/pods/{id}"
+#: How often a run that ended with GPUs maybe left running asks RunPod again.
+GONE_CHECK_S = 300.0
 #: Runs Parallax's live mode with the match videos downloaded on the GPUs, through this machine.
 POD_VIDEOS = Path(__file__).resolve().parent / "pod_videos.py"
 #: How long RunPod's prices are reused.
@@ -91,6 +95,7 @@ BILLING = ("created", "ssh_wait", "pushing", "secrets", "bootstrapping", "ready"
 COMMAND_TTL_S = 15 * 60
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
 ACTIVE = ("starting", "running", "stopping", "finishing")
+LEFTOVER = "Some GPUs may still be running. Check RunPod's console."
 
 
 def swarm_name(event: str) -> str:
@@ -386,6 +391,7 @@ class Runner:
         self.pod_docs: set = set()
         self.cleaned = False
         self.event_checked = 0.0
+        self.gone_checked = 0.0
         # Back after a restart in the middle of a run: re-run the step that was going
         # (Parallax's swarm commands resume and re-attach).
         if self.state.get("phase") in ACTIVE and self.state.get("current"):
@@ -418,6 +424,7 @@ class Runner:
     def tick(self) -> None:
         self._check_command()
         self._advance()
+        self._recheck_leftovers()
 
     def read_control(self) -> Optional[Dict[str, Any]]:
         """The control document (`runner-<name>`): the dashboard's last Start or Stop."""
@@ -490,7 +497,7 @@ class Runner:
         self.state.update({
             "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
             "swarm": self.swarm_for(event), "startedAt": int(self.clock() * 1000), "endedAt": None,
-            "pauses": {}, "cost": None,
+            "pauses": {}, "gone": {}, "cost": None,
             "next": self.first_step, "current": None, "failed": None, "message": f"Started by {by}.", "alert": False,
         })
         self.log(f"start {event}: {count} x {gpu} GPU for up to {hours:g} h ({by})")
@@ -710,7 +717,9 @@ class Runner:
                 self._done()
         elif name == "terminate-force":
             if self._billing_members():
-                s["failed"] = "Some GPUs may still be running. Check RunPod's console."
+                self._check_gone()
+            if self._billing_members():
+                s["failed"] = LEFTOVER
             self._done()
 
     def _done(self) -> None:
@@ -729,6 +738,54 @@ class Runner:
             s["phase"] = "idle"
             s["message"] = f"Finished {s.get('event')}. GPU time: about ${cost:.2f}."
         self.log(s["message"])
+
+    def _check_gone(self) -> bool:
+        """Ask RunPod about the pods Parallax still counts as rented. One RunPod no longer has
+        (404) isn't billing: Parallax's swarm file can miss a deletion. True if any were gone."""
+        self.gone_checked = now = self.clock()
+        try:
+            key = self.runpod_key()
+        except Exception as e:  # the cloud service fetches the key; it may be unreachable
+            self.log(f"couldn't get the RunPod key to check the GPUs: {e}")
+            return False
+        if not key:
+            return False
+        ended = self.state.get("endedAt")
+        at = min(now, ended / 1000) if ended else now
+        gone = self.state.setdefault("gone", {})
+        found = False
+        for m in self._billing_members():
+            try:
+                code, _ = self.request("GET", RUNPOD_POD.format(id=m["pod_id"]), None, {"Authorization": f"Bearer {key}"}, 15)
+            except ra.HttpError:
+                continue
+            if code == 404:
+                gone[m["pod_id"]] = at
+                found = True
+                self.log(f"RunPod no longer has {m['pod_id']}; it isn't billing")
+        if found:
+            self._save()
+        return found
+
+    def _recheck_leftovers(self) -> None:
+        """A run that ended unsure whether its GPUs were given back: once RunPod confirms
+        they're all gone, it's a finished run, not an error."""
+        s = self.state
+        if s.get("phase") != "error" or s.get("failed") != LEFTOVER or self.step:
+            return
+        if self.clock() - self.gone_checked < GONE_CHECK_S:
+            return
+        if self._billing_members() and not self._check_gone():
+            return
+        if self._billing_members():
+            return
+        cost = s.get("cost")
+        s["failed"] = None
+        s["phase"] = "idle"
+        s["message"] = f"Finished {s.get('event')}. RunPod confirmed the GPUs are gone." + (
+            f" GPU time: about ${cost:.2f}." if isinstance(cost, (int, float)) else "")
+        self.log(s["message"])
+        self._save()
 
     def _load_event(self) -> bool:
         """The local app has to know the event: the live mode imports into it, and the results come from it."""
@@ -800,9 +857,16 @@ class Runner:
         """This run's pods (a swarm is reused when an event runs again the next day)."""
         since = (self.state.get("startedAt") or 0) / 1000
         sw = self.swarm() if sw is None else sw
-        return [m for m in sw.get("members") or [] if isinstance(m, dict) and m.get("pod_id")
-                and (m.get("backend") or "pod") == "pod"
-                and (m.get("status") != "terminated" or float(m.get("terminated_at") or 0) >= since)]
+        gone = self.state.get("gone") or {}
+        out = []
+        for m in sw.get("members") or []:
+            if not (isinstance(m, dict) and m.get("pod_id") and (m.get("backend") or "pod") == "pod"):
+                continue
+            if m["pod_id"] in gone and m.get("status") != "terminated":
+                m = dict(m, status="terminated", terminated_at=gone[m["pod_id"]])
+            if m.get("status") != "terminated" or float(m.get("terminated_at") or 0) >= since:
+                out.append(m)
+        return out
 
     def _billing_members(self) -> List[Dict[str, Any]]:
         """Anything `swarm terminate` would still act on (stopped pods keep a billed volume)."""

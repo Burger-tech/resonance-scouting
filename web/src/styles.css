@@ -482,6 +482,19 @@ a.list-row:hover { background: var(--card-hover); }
 }
 .banner-main { flex: 1; min-width: 220px; }
 
+/* A run's state right now: running, stopping, not running. */
+.now-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 8px 0 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--now) 35%, transparent);
+  background: color-mix(in srgb, var(--now) 8%, var(--card));
+}
+.now-line .dot { margin-top: 7px; }
+
 .skeleton { border-radius: 6px; background: var(--card-hover); animation: pulse-fade 1.4s ease-in-out infinite; }
 @keyframes pulse-fade { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 

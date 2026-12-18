@@ -195,7 +195,9 @@ describe("pages render", () => {
     const html = render(<Gpu feed={live} hosted now={NOW} />);
     for (const s of ["Vast RTX 5090", "Online", "GPU load", "VRAM in use", "Temperature", "Power draw", "Parallax", "Q15", "14 / 72", "Rest of the schedule", "Readings table", "Vast.ai"])
       expect(html).toContain(s);
+    for (const s of ["Analysing Q15", "Running · 1 GPU"]) expect(html).toContain(s);
     expect(render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />)).toContain("Offline · last seen 10 min ago");
+    expect(render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />)).toContain("Nothing running");
     expect(render(<Gpu feed={empty} hosted now={NOW} />)).toContain("No GPU machine connected");
     expect(render(<Gpu feed={loading} hosted now={NOW} />)).not.toContain("No GPU machine connected");
   });
@@ -228,6 +230,7 @@ describe("pages render", () => {
     for (const s of ["Home server", "Runner · rents GPUs on RunPod", "Event run", "Idle", "Event key", "2026cocc", "48 GB card (Parallax picks)", "RTX PRO 4500 Blackwell", "3 GPUs", "Start", "Results on this machine"])
       expect(idle).toContain(s);
     expect(idle).not.toContain("Working on");
+    for (const s of ["Not running", "No GPUs rented, nothing billing.", "Nothing running"]) expect(idle).toContain(s);
 
     const running = runnerDoc({
       state: "running",
@@ -263,6 +266,8 @@ describe("pages render", () => {
     for (const s of ["Running", "2 of 2 × RTX 5090", "1 h 30 min", "$2.67", "$1.78/h now", "pod-a1b2", "Q7", "Stop and give the GPUs back", "Started by Ada.", "Parallax output", "rented by home-server", "Setting up (bootstrapping)", "Rented for"])
       expect(busy).toContain(s);
     expect(busy.indexOf("Home server")).toBeLessThan(busy.indexOf("RTX 5090 · pod-b"));
+    for (const s of ["Running now", "2 GPUs rented · analysing Q7 · $1.78/h", "Running · 2 GPUs"]) expect(busy).toContain(s);
+    expect(busy).not.toContain("Nothing running");
     expect(busy).not.toContain("Event key");
 
     const stale = render(<Gpu feed={feed(running)} hosted now={NOW + 3_600_000} control={admin} />);
@@ -270,6 +275,8 @@ describe("pages render", () => {
     expect(stale).toContain("$2.67");
     expect(stale).not.toContain("/h now");
     expect(stale).toContain("RunPod may still be billing");
+    expect(stale).toContain("Status unknown");
+    expect(stale).not.toContain("Running now");
     const resumed = runnerDoc({ ...running.runner, runtimeMs: 600_000 });
     expect(render(<Gpu feed={feed(resumed)} hosted now={NOW} control={admin} />)).toContain("10 min");
 
@@ -281,7 +288,23 @@ describe("pages render", () => {
     const failed = render(
       <Gpu feed={feed(runnerDoc({ state: "error", event: "2026cocc", startedAt: NOW - 600_000, endedAt: NOW - 300_000, message: "No GPU came up." }))} hosted now={NOW} control={admin} />,
     );
-    for (const s of ["Needs a look", "No GPU came up.", "Ran for", "Event key"]) expect(failed).toContain(s);
+    for (const s of ["Needs a look", "No GPU came up.", "Ran for", "Event key", "Not running"]) expect(failed).toContain(s);
+
+    // Ended, but a GPU was never confirmed given back: say so, and don't call the run current.
+    const leftover = render(
+      <Gpu
+        feed={feed(runnerDoc({ ...running.runner, state: "error", endedAt: NOW - 300_000, cost: 3.65, message: "Some GPUs may still be running. Check RunPod's console." }))}
+        hosted
+        now={NOW}
+        control={admin}
+      />,
+    );
+    for (const s of ["Not running, but GPUs may still be billing", "2 GPUs not confirmed given back", "Ran for", "$3.65", "Check the runs below"]) expect(leftover).toContain(s);
+    expect(leftover).not.toContain("Running now");
+    expect(leftover).not.toContain("/h now");
+
+    const finished = render(<Gpu feed={feed(runnerDoc({ state: "idle", event: "2026cocc", startedAt: NOW - 4 * 3_600_000, endedAt: NOW - 3_600_000, runtimeMs: 3 * 3_600_000, cost: 3.65 }))} hosted now={NOW} control={admin} />);
+    for (const s of ["Not running", "2026cocc · 3 h · $3.65", "ended 1 h ago"]) expect(finished).toContain(s);
   });
 
   it("gpu: cloud GPUs for a team, before and during a run", () => {
