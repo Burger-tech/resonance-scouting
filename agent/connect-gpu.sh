@@ -65,21 +65,27 @@ note() { printf '    %s\n' "$*"; }
 die() { printf '\n\033[31mStopped: %s\033[0m\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 # Reads from the terminal even when this script itself arrives on stdin (curl | bash).
+# Someone can answer questions: output goes to a terminal and /dev/tty opens. Run remotely (wsl.exe
+# from a program, ssh without -t), bash can still have a terminal while nobody watches it, so its
+# output being a pipe is what counts. RESONANCE_NONINTERACTIVE=1 says so outright.
+interactive() {
+  [ -z "${RESONANCE_NONINTERACTIVE:-}" ] && { [ -t 1 ] || [ -t 2 ]; } && { [ -r /dev/tty ] && : </dev/tty; } 2>/dev/null
+}
 ask() {  # ask VAR "prompt" [secret]
   local __v=""
-  { [ -r /dev/tty ] && : </dev/tty; } 2>/dev/null || die "$2: no terminal to ask on. Set it in the environment and run again."
+  interactive || die "$2: no one to ask (no terminal). Set it in the environment and run again."
   if [ "${3:-}" = secret ]; then read -r -s -p "    $2: " __v </dev/tty; echo; else read -r -p "    $2: " __v </dev/tty; fi
   printf -v "$1" '%s' "$__v"
 }
-# With no terminal (run remotely), sudo asks the SUDO_ASKPASS program for the password.
+# With SUDO_ASKPASS set (a remote run), sudo asks that program for the password.
 sudo_() {
   if [ "$(id -u)" = 0 ]; then "$@"
-  elif [ -n "${SUDO_ASKPASS:-}" ] && ! [ -r /dev/tty ]; then sudo -A "$@"
+  elif [ -n "${SUDO_ASKPASS:-}" ]; then sudo -A "$@"
   else sudo "$@"; fi
 }
 # A question that can be skipped: unanswered (empty) when there's no terminal to ask on.
 ask_optional() {
-  if [ -r /dev/tty ] && : </dev/tty 2>/dev/null; then ask "$@"; else printf -v "$1" '%s' ""; fi
+  if interactive; then ask "$@"; else printf -v "$1" '%s' ""; fi
 }
 
 [ "$(uname -s)" = Linux ] || die "this script is for Linux (on Windows, use connect-gpu.ps1, which sets up WSL)."
