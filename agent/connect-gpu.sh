@@ -199,6 +199,13 @@ small=$(git lfs ls-files -X "$ex" -I 'runs/train/**,data/teacher/models/**' 2>/d
 [ -z "$small" ] || die "some model files are still Git LFS pointers ($small). Run 'git lfs pull' in $PARALLAX_DIR and try again."
 
 PY="$PARALLAX_DIR/.venv/bin/python"
+# AMD's WSL guide: PyTorch's bundled HSA runtime can't reach the GPU through WSL; use ROCm's.
+use_rocm_hsa() {  # use_rocm_hsa PYTHON
+  local lib f
+  lib=$("$1" -c 'import torch, os; print(os.path.join(os.path.dirname(torch.__file__), "lib"))')
+  for f in "$lib"/libhsa-runtime64.so*; do [ -e "$f" ] && mv -f "$f" "$f.bundled"; done
+  cp -f /opt/rocm/lib/libhsa-runtime64.so* "$lib/"
+}
 gpu_ok() { "$PY" -c 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)' 2>/dev/null; }
 if [ -x "$PY" ] && gpu_ok; then
   note "Python env already works with the GPU"
@@ -218,12 +225,7 @@ else
   uv pip uninstall --python "$PY" opencv-python >/dev/null 2>&1 || true
   uv pip install --python "$PY" --reinstall --no-deps opencv-python-headless==4.10.0.84
   SAM2_BUILD_CUDA=0 uv pip install --python "$PY" --no-deps --no-build-isolation -r "$R/requirements-runpod-git.txt"
-  if [ "$VENDOR" = amd ] && [ "$WSL" = 1 ] && ! gpu_ok; then
-    # AMD's WSL guide: PyTorch's bundled HSA runtime can't reach the GPU through WSL; use ROCm's.
-    lib=$("$PY" -c 'import torch, os; print(os.path.join(os.path.dirname(torch.__file__), "lib"))')
-    for f in "$lib"/libhsa-runtime64.so*; do [ -e "$f" ] && mv -f "$f" "$f.bundled"; done
-    cp -f /opt/rocm/lib/libhsa-runtime64.so* "$lib/"
-  fi
+  if [ "$VENDOR" = amd ] && [ "$WSL" = 1 ] && ! gpu_ok; then use_rocm_hsa "$PY"; fi
 fi
 if ! gpu_ok && [ "$VENDOR" = amd ] && HSA_OVERRIDE_GFX_VERSION=11.0.0 gpu_ok; then
   GFX_OVERRIDE=11.0.0
@@ -234,6 +236,42 @@ fi
 [ -z "${GFX_OVERRIDE:-}" ] || export HSA_OVERRIDE_GFX_VERSION="$GFX_OVERRIDE"
 gpu_ok || die "PyTorch in $PARALLAX_DIR/.venv can't use the GPU. Check the driver (nvidia-smi or rocminfo), then run this again."
 note "$("$PY" -c 'import torch; print("PyTorch", torch.__version__, "sees", torch.cuda.get_device_name(0))' 2>/dev/null)"
+
+# Parallax's own bumper reader ("FRC Judge": Gemma 4 E4B with its LoRA, served on :8105 in the
+# Jev format), for teams without a Jev token. Its own venv, since it needs transformers 5 while
+# Parallax pins 4.x. Same pins as Parallax's deploy/runpod/requirements-gemma-judge.txt, with ROCm
+# PyTorch on AMD. Models go to the default Hugging Face cache, where the judge looks when it starts.
+setup_judge() {
+  local jpy="$PARALLAX_DIR/.venv-gemma4/bin/python" req="$PARALLAX_DIR/deploy/runpod/requirements-gemma-judge.txt"
+  local judge_ok='import torch, transformers, peft, sys; sys.exit(0 if torch.cuda.is_available() else 1)'
+  say "Parallax's own bumper reader (FRC Judge; about 10 GB the first time)"
+  [ -f "$req" ] || { note "this Parallax has no $req"; return 1; }
+  if ! [ -x "$jpy" ] || ! "$jpy" -c "$judge_ok" 2>/dev/null; then
+    [ -x "$jpy" ] || uv venv --managed-python --python 3.12 "$PARALLAX_DIR/.venv-gemma4" || return 1
+    if [ "$VENDOR" = amd ]; then
+      uv pip install --python "$jpy" --index-url https://download.pytorch.org/whl/rocm7.1 \
+        torch==2.10.0+rocm7.1 torchvision==0.25.0+rocm7.1 || return 1
+      grep -vE '^(--extra-index-url|torch==|torchvision==|bitsandbytes)' "$req" > "$PARALLAX_DIR/.venv-gemma4/req-rocm.txt"
+      uv pip install --python "$jpy" -r "$PARALLAX_DIR/.venv-gemma4/req-rocm.txt" || return 1
+      if [ "$WSL" = 1 ] && ! "$jpy" -c "$judge_ok" 2>/dev/null; then use_rocm_hsa "$jpy"; fi
+    else
+      uv pip install --python "$jpy" --index-strategy unsafe-best-match -r "$req" || return 1
+    fi
+    "$jpy" -c "$judge_ok" || { note "the reader's PyTorch can't use the GPU"; return 1; }
+  fi
+  # Base model, the speech model its /v1/transcribe loads, and the LoRA adapter (unpacked from the repo).
+  HF_TOKEN="$(envget HF_TOKEN || true)" "$jpy" - "$PARALLAX_DIR" <<'PYEOF' || return 1
+import os, sys
+sys.path.insert(0, sys.argv[1])
+os.chdir(sys.argv[1])
+from huggingface_hub import snapshot_download
+from web.frc_judge.server import resolve_adapter_dir
+for repo in (os.environ.get("FRC_JUDGE_MODEL") or "google/gemma-4-E4B-it",
+             os.environ.get("FRC_JUDGE_ASR_MODEL") or "openai/whisper-large-v3-turbo"):
+    print("    model", repo, "->", snapshot_download(repo, token=os.environ.get("HF_TOKEN") or None))
+print("    adapter ->", resolve_adapter_dir(os.environ.get("FRC_JUDGE_ADAPTER") or None))
+PYEOF
+}
 
 # -- 4. keys ----------------------------------------------------------------------------------
 say "Parallax's keys (.env)"
@@ -257,17 +295,21 @@ fi
 v="$(envget JEV_TYPESAFE_API_TOKEN || true)"
 if [ -z "$v" ]; then
   note "Robots are named by reading bumper numbers. With a Jev token (TypeSafe, hosted) that's quick;"
-  note "without one, Parallax runs its own reader on this GPU$([ "$VENDOR" = amd ] && echo ' (NVIDIA only for now, so robots stay unnamed on this AMD card)')."
+  note "without one, Parallax runs its own reader on this GPU (set up next; it takes a few more minutes a match)."
   ask_optional v "Jev token (Enter to skip)" secret; [ -z "$v" ] || envset JEV_TYPESAFE_API_TOKEN "$v"
 fi
 JEV="$(envget JEV_TYPESAFE_API_TOKEN || true)"
 READER_ENV=""
-if [ -z "$JEV" ] && [ "$VENDOR" = nvidia ]; then
-  say "Setting up Parallax's own bumper reader (FRC Judge, ~10 GB download)"
-  FRC_WS="$(dirname "$PARALLAX_DIR")" FRC_APP="$PARALLAX_DIR" bash deploy/runpod/setup_gemma_judge.sh \
-    || note "the reader didn't set up; robots stay unnamed until it does (run this script again)"
-  READER_ENV="TEAM_READER=jev JEV_URL=http://127.0.0.1:8105/v1/systemone JUDGE_PHASE_EXCLUSIVE=1"
-  [ "$VRAM_GB" -ge 24 ] || READER_ENV="$READER_ENV FRC_JUDGE_4BIT=1"
+if [ -z "$JEV" ]; then
+  if setup_judge; then
+    # The app starts the judge for bumper reads and stops it before SAM3 tracking (phase-exclusive),
+    # so the two never share the GPU's memory.
+    READER_ENV="TEAM_READER=jev JEV_URL=http://127.0.0.1:8105/v1/systemone JUDGE_PHASE_EXCLUSIVE=1"
+    # 4-bit (8.8 GB instead of 14.8) needs bitsandbytes, which is NVIDIA-only here.
+    if [ "$VENDOR" = nvidia ] && [ "$VRAM_GB" -lt 24 ]; then READER_ENV="$READER_ENV FRC_JUDGE_4BIT=1"; fi
+  else
+    note "the reader didn't set up; robots stay unnamed until it does (run this script again)"
+  fi
 fi
 
 # -- 5. the runner ----------------------------------------------------------------------------

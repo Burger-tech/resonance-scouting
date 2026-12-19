@@ -201,7 +201,7 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(h.runner.state["phase"], "running")
         argv = h.proc.argv
         self.assertEqual(argv[1], "deploy/runpod/runpod_cli.py")  # no pod_videos: the videos download here
-        self.assertEqual(argv[argv.index("--name") + 1], "rs-2026cocc-local")
+        self.assertRegex(argv[argv.index("--name") + 1], r"^rs-2026cocc-local-\d{8}$")
         self.assertEqual(argv[argv.index("--local-url") + 1], "http://127.0.0.1:8004")
         self.assertEqual(argv[argv.index("--hours") + 1], "6")
         for flag in ("--local", "--no-restart-each", "--config-json"):
@@ -228,7 +228,10 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(h.runner.state["message"], "Finished 2026cocc on this computer.")
         self.assertIsNone(h.runner.state["cost"])
 
+        first = h.runner.state["swarm"]
+        h.now += 3600
         h.command("start", cid="c3", event="2026cocc", hours=4)
+        self.assertNotEqual(h.runner.state["swarm"], first)  # a fresh live run, with this Start's settings
         h.calibrate()  # already confirmed: straight on
         h.finish(0)  # live mode reached --hours and drained
         self.assertEqual(len(h.procs), 2)

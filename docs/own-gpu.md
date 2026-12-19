@@ -37,8 +37,9 @@ The first run takes 20 to 40 minutes and downloads about 20 GB. It asks for:
 - a [The Blue Alliance](https://www.thebluealliance.com/account) read key,
 - a Hugging Face token from an account with access to `facebook/sam3`,
 - a Jev token, optionally. Jev reads the robots' bumper numbers. Without it,
-  Parallax uses its own reader on NVIDIA cards. On AMD cards there's no local
-  reader yet, so robots stay unnamed without a Jev token.
+  the script sets up Parallax's own reader (the FRC Judge, about 10 GB more to
+  download), which runs on the same GPU between tracking passes. That adds a
+  few minutes to each match.
 
 When it finishes, the computer shows up on the **GPU** page within a minute,
 with its GPU readings and an **Event run** card.

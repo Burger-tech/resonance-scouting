@@ -480,8 +480,13 @@ class Runner:
         return self.db.get(self.control_id)
 
     def swarm_for(self, event: str) -> str:
-        # Its own swarm, so a local run never sees pods a rented run of the same event left behind.
-        return swarm_name(event) + ("-local" if self.local else "")
+        """The Parallax swarm a Start uses. A run here gets a new one each Start: live mode resumes an
+        unfinished run of the same swarm with that run's old job settings and its failed matches, and
+        a fresh one still skips matches already in the local database. Its own name also keeps it
+        apart from pods a rented run of the same event left behind."""
+        if not self.local:
+            return swarm_name(event)
+        return f"{swarm_name(event)}-local-{time.strftime('%m%d%H%M', time.gmtime(self.clock()))}"
 
     def _check_command(self) -> None:
         try:
