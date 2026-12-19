@@ -67,11 +67,20 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # Reads from the terminal even when this script itself arrives on stdin (curl | bash).
 ask() {  # ask VAR "prompt" [secret]
   local __v=""
-  [ -r /dev/tty ] || die "$2: no terminal to ask on. Set it in the environment and run again."
+  { [ -r /dev/tty ] && : </dev/tty; } 2>/dev/null || die "$2: no terminal to ask on. Set it in the environment and run again."
   if [ "${3:-}" = secret ]; then read -r -s -p "    $2: " __v </dev/tty; echo; else read -r -p "    $2: " __v </dev/tty; fi
   printf -v "$1" '%s' "$__v"
 }
-sudo_() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+# With no terminal (run remotely), sudo asks the SUDO_ASKPASS program for the password.
+sudo_() {
+  if [ "$(id -u)" = 0 ]; then "$@"
+  elif [ -n "${SUDO_ASKPASS:-}" ] && ! [ -r /dev/tty ]; then sudo -A "$@"
+  else sudo "$@"; fi
+}
+# A question that can be skipped: unanswered (empty) when there's no terminal to ask on.
+ask_optional() {
+  if [ -r /dev/tty ] && : </dev/tty 2>/dev/null; then ask "$@"; else printf -v "$1" '%s' ""; fi
+}
 
 [ "$(uname -s)" = Linux ] || die "this script is for Linux (on Windows, use connect-gpu.ps1, which sets up WSL)."
 [ "$(id -u)" != 0 ] || die "run it as your normal user, not root. It asks for sudo when it needs it."
@@ -232,7 +241,7 @@ v="$(envget JEV_TYPESAFE_API_TOKEN || true)"
 if [ -z "$v" ]; then
   note "Robots are named by reading bumper numbers. With a Jev token (TypeSafe, hosted) that's quick;"
   note "without one, Parallax runs its own reader on this GPU$([ "$VENDOR" = amd ] && echo ' (NVIDIA only for now, so robots stay unnamed on this AMD card)')."
-  ask v "Jev token (Enter to skip)" secret; [ -z "$v" ] || envset JEV_TYPESAFE_API_TOKEN "$v"
+  ask_optional v "Jev token (Enter to skip)" secret; [ -z "$v" ] || envset JEV_TYPESAFE_API_TOKEN "$v"
 fi
 JEV="$(envget JEV_TYPESAFE_API_TOKEN || true)"
 READER_ENV=""
