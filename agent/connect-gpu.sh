@@ -186,7 +186,11 @@ else
 fi
 cd "$PARALLAX_DIR"
 git lfs pull
-small=$(find runs/train data/teacher/models -name '*.pt' -size -10k 2>/dev/null | head -3 || true)
+# Models the app loads must be real files. Parallax's .lfsconfig leaves its archival models as
+# pointers on purpose (lfs.fetchexclude), so those don't count; `git config` only reads that file
+# with -f.
+ex="$(git config -f .lfsconfig --get lfs.fetchexclude || true)"
+small=$(git lfs ls-files -X "$ex" -I 'runs/train/**,data/teacher/models/**' 2>/dev/null | awk '$2=="-"{print $3}' | head -3 || true)
 [ -z "$small" ] || die "some model files are still Git LFS pointers ($small). Run 'git lfs pull' in $PARALLAX_DIR and try again."
 
 PY="$PARALLAX_DIR/.venv/bin/python"
