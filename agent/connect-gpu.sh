@@ -27,6 +27,10 @@
 #   --no-services        set everything up but don't install or start the services
 set -euo pipefail
 
+# Everything runs from main(), called on the last line: under `curl | bash`, bash then has the whole
+# script before any step runs, so a command that reads stdin can't swallow the steps after it.
+main() {
+
 NAME="${RESONANCE_AGENT_NAME:-}"
 KEY="${RESONANCE_AGENT_KEY:-}"
 AUTH_URL="${RESONANCE_AUTH_URL:-}"
@@ -312,18 +316,18 @@ EOF
   {
     echo '#!/usr/bin/env bash'
     echo '# GPU readings for the Resonance runner under WSL (written by connect-gpu.sh): one nvidia-smi CSV row.'
-    printf 'name=%q\n' "$(printf '%s' "${name:-AMD GPU}" | tr -d ',')"
+    printf 'name=%q\n' "$(printf '%s' "${name:-AMD GPU}" | tr -d ',' | sed 's/ *$//')"
     printf 'ps1=%q\n' "$(wslpath -w "$RUNNER_DIR/wsl-gpu.ps1")"
     cat <<'EOF'
 ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
-out=$("$ps" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1" 2>/dev/null | tr -d '\r' | tail -1)
+out=$("$ps" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1" </dev/null 2>/dev/null | tr -d '\r' | tail -1)
 IFS=, read -r util used total <<<"$out"
 if [ -z "$used" ]; then echo "Windows didn't give GPU readings (powershell.exe from WSL: ${out:-no output})" >&2; exit 1; fi
 echo "0, $name, $util, $used, ${total:-}, , , , , "
 EOF
   } > "$RUNNER_DIR/wsl-gpu-stats.sh"
   chmod 755 "$RUNNER_DIR/wsl-gpu-stats.sh"
-  if row="$("$RUNNER_DIR/wsl-gpu-stats.sh" 2>&1)"; then note "GPU readings from Windows: $row"; else note "GPU readings: $row"; fi
+  if row="$("$RUNNER_DIR/wsl-gpu-stats.sh" </dev/null 2>&1)"; then note "GPU readings from Windows: $row"; else note "GPU readings: $row"; fi
   GPU_CMD=(--gpu-cmd "$RUNNER_DIR/wsl-gpu-stats.sh")
 fi
 # A launcher, so names with spaces or quotes survive (systemd's own quoting differs from the shell's).
@@ -408,3 +412,6 @@ $(printf '\033[32m')Connected.$(printf '\033[0m') "$NAME" shows up on the dashbo
   Disconnect:  revoke the key in Settings → Parallax, then
                systemctl --user disable --now resonance-runner parallax-app
 EOF
+}
+
+main "$@"
