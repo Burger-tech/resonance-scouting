@@ -85,8 +85,8 @@ function Connect-ResonanceGpu {
     }
 
     # -- 4. Parallax and the runner, inside Ubuntu -----------------------------------------------
-    Say "Setting up Parallax inside '$distro' (asks for your Linux password for sudo)"
-    $pass = 'RESONANCE_AGENT_KEY/u:RESONANCE_AGENT_NAME/u:RESONANCE_AUTH_URL/u:RESONANCE_SITE/u:RESONANCE_GPU_VENDOR/u'
+    Say "Setting up Parallax inside '$distro' (sudo may ask for your Linux password)"
+    $pass = 'RESONANCE_AGENT_KEY/u:RESONANCE_AGENT_NAME/u:RESONANCE_AUTH_URL/u:RESONANCE_SITE/u:RESONANCE_GPU_VENDOR/u:RESONANCE_NONINTERACTIVE/u:SUDO_ASKPASS/u'
     $oldWslEnv = $env:WSLENV
     $env:WSLENV = if ($oldWslEnv) { "${oldWslEnv}:$pass" } else { $pass }
     $env:RESONANCE_SITE = $site
@@ -111,8 +111,8 @@ function Connect-ResonanceGpu {
     if (-not $running) { Start-Process -FilePath 'wscript.exe' -ArgumentList "`"$launcher`"" }
     Note "Launcher: $launcher (delete it to stop keeping WSL running)"
 
-    Write-Host "`nConnected. '$($env:RESONANCE_AGENT_NAME)' shows up on the dashboard's GPU page within a minute, with a Start button." -ForegroundColor Green
-    Note "Parallax only runs when someone presses Start there. Logs:  wsl -d $distro -- journalctl --user -u resonance-runner -f"
+    Write-Host "`nAll set: WSL keeps the runner going while you're signed in to Windows." -ForegroundColor Green
+    Note "Logs from Windows:  wsl -d $distro -- journalctl --user -u resonance-runner -f"
 }
 
 Connect-ResonanceGpu

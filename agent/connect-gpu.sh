@@ -152,7 +152,8 @@ if [ "$VENDOR" = amd ]; then
     note "(on WSL: 'wsl --terminate <distro>' in Windows), then run this again."
   fi
   VRAM_GB=$(( $(rocm-smi --showmeminfo vram --json 2>/dev/null | grep -oE '"VRAM Total Memory \(B\)": *"[0-9]+"' | head -1 | grep -oE '[0-9]+"$' | tr -d '"' || echo 0) / 1073741824 ))
-  note "${name:-AMD GPU} ($arch)${VRAM_GB:+, ${VRAM_GB} GB}"
+  # rocm-smi has no memory figure under WSL (0): leave it out rather than say "0 GB".
+  if [ "$VRAM_GB" -gt 0 ]; then note "${name:-AMD GPU} ($arch), ${VRAM_GB} GB"; else note "${name:-AMD GPU} ($arch)"; fi
   [[ "$arch" == gfx11* || "$arch" == gfx12* ]] || note "Parallax is only tested on RDNA3 (gfx11) AMD cards; this one may not work."
 fi
 if [ "$VRAM_GB" -gt 0 ] && [ "$VRAM_GB" -lt 15 ]; then
@@ -286,11 +287,50 @@ umask 077
 umask 022
 WHERE=()
 if [ -n "$COUCH" ]; then WHERE=(--couch "$COUCH" --db "$DB"); [ -z "$COUCH_USER" ] || WHERE+=(--user "$COUCH_USER"); fi
+GPU_CMD=()
+if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ]; then
+  # rocm-smi can't reach the GPU under WSL, but Windows' own GPU counters can: the GPU page gets
+  # load and memory from them (no temperature or power). Printed as one nvidia-smi CSV row.
+  cat > "$RUNNER_DIR/wsl-gpu.ps1" <<'EOF'
+# GPU load and dedicated memory from Windows' performance counters, for the Resonance runner in WSL.
+$ErrorActionPreference = 'SilentlyContinue'
+$samples = (Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage', '\GPU Adapter Memory(*)\Dedicated Usage').CounterSamples
+$util = @{}; $mem = @{}
+foreach ($c in $samples) {
+  if ($c.InstanceName -match 'luid_(0x[0-9a-f]+_0x[0-9a-f]+)') {
+    $l = $Matches[1]
+    if ($c.Path -like '*utilization percentage') { $util[$l] += $c.CookedValue } else { $mem[$l] += $c.CookedValue }
+  }
+}
+# The GPU doing the work is the adapter with the most dedicated memory in use.
+$l = ($mem.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
+if (-not $l) { exit 1 }
+$total = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' |
+  ForEach-Object { $_.'HardwareInformation.qwMemorySize' } | Measure-Object -Maximum).Maximum
+'{0},{1},{2}' -f [math]::Min(100, [math]::Round([double]$util[$l])), [math]::Round($mem[$l] / 1MB), [math]::Round([double]$total / 1MB)
+EOF
+  {
+    echo '#!/usr/bin/env bash'
+    echo '# GPU readings for the Resonance runner under WSL (written by connect-gpu.sh): one nvidia-smi CSV row.'
+    printf 'name=%q\n' "$(printf '%s' "${name:-AMD GPU}" | tr -d ',')"
+    printf 'ps1=%q\n' "$(wslpath -w "$RUNNER_DIR/wsl-gpu.ps1")"
+    cat <<'EOF'
+ps=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
+out=$("$ps" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$ps1" 2>/dev/null | tr -d '\r' | tail -1)
+IFS=, read -r util used total <<<"$out"
+if [ -z "$used" ]; then echo "Windows didn't give GPU readings (powershell.exe from WSL: ${out:-no output})" >&2; exit 1; fi
+echo "0, $name, $util, $used, ${total:-}, , , , , "
+EOF
+  } > "$RUNNER_DIR/wsl-gpu-stats.sh"
+  chmod 755 "$RUNNER_DIR/wsl-gpu-stats.sh"
+  if row="$("$RUNNER_DIR/wsl-gpu-stats.sh" 2>&1)"; then note "GPU readings from Windows: $row"; else note "GPU readings: $row"; fi
+  GPU_CMD=(--gpu-cmd "$RUNNER_DIR/wsl-gpu-stats.sh")
+fi
 # A launcher, so names with spaces or quotes survive (systemd's own quoting differs from the shell's).
 {
   echo '#!/usr/bin/env bash'
   printf 'exec python3 %s\n' "$(printf '%q ' "$RUNNER_DIR/parallax_runner.py" --parallax-dir "$PARALLAX_DIR" --name "$NAME" \
-    --local-gpu --max-hours "$MAX_HOURS" ${WHERE[@]+"${WHERE[@]}"})"
+    --local-gpu --max-hours "$MAX_HOURS" ${WHERE[@]+"${WHERE[@]}"} ${GPU_CMD[@]+"${GPU_CMD[@]}"})"
 } > "$RUNNER_DIR/run-runner.sh"
 chmod 755 "$RUNNER_DIR/run-runner.sh"
 
