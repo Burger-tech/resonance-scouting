@@ -39,6 +39,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+# The same calibration decisions as the runner's own-GPU runs.
+from parallax_runner import CALIB_TRIES, SETTLED, calibration_step  # noqa: E402,F401
+
 #: Local note standing in for a video the GPU downloads itself.
 STUB_SUFFIX = ".remote"
 #: The SOCKS proxy's port on the GPU's loopback (the next few are tried if it's taken).
@@ -53,14 +57,11 @@ POD_FOOTAGE = f"{POD_FRC}/data/videos"
 POD_APP = "http://127.0.0.1:8004"
 #: The event's first qualification videos each GPU gets for calibration.
 CALIB_REFERENCE = 4
-#: Each camera's calibration is started at most this many times by us.
-CALIB_TRIES = 2
 #: Longest wait for calibration before a match runs anyway.
 CALIB_WAIT_S = 45 * 60
 CALIB_POLL_S = 20.0
 #: What we've tried for calibration, kept on the GPU so a runner restart doesn't redo it.
 CALIB_STATE = "/workspace/batch/resonance-calibration.json"
-SETTLED = ("ready", "verified", "confirmed")
 MATCH_RE = re.compile(r"^(20\d\d[a-z0-9]{2,16})_(qm|ef|qf|sf|f)(\d+)(m\d+)?$")
 #: Downloads with Parallax's own recipe (yt-dlp with its JS runtime, <=1080p H.264 mp4).
 DOWNLOAD_PY = ("import sys; sys.path.insert(0, '.'); "
@@ -168,33 +169,6 @@ def download_command(video_key: str, dest: str, port: Optional[int], link: Optio
     if link and link != dest:
         cmd += f" && mkdir -p {q(link.rsplit('/', 1)[0])} && ln -sfn {q(dest)} {q(link)}"
     return cmd
-
-
-def calibration_step(statuses: Dict[str, str], tries: Dict[str, int]) -> Tuple[str, Optional[str]]:
-    """What to do about an event's calibration on a GPU before a match. A match needs the main
-    camera; the others only add views. A calibration run locks Parallax's database, so a match
-    never starts while one is going.
-
-    A "ready" calibration waits for someone to confirm it on Parallax's /calibrate page, and
-    jobs ignore it until then. Nobody is at a rented GPU's app, so it's confirmed here.
-
-    ("start", "main") when nothing ever ran; ("wait", None) while a camera calibrates;
-    ("confirm", cam) for a ready one; ("redo", cam) to retry a camera that failed; ("done", None)
-    when there's nothing left worth trying."""
-    if not statuses:
-        return ("start", "main") if tries.get("main", 0) < CALIB_TRIES else ("done", None)
-    if any(s == "running" for s in statuses.values()):
-        return ("wait", None)
-    for cam in sorted(statuses, key=lambda c: (c != "main", c)):
-        if statuses[cam] == "ready" and not tries.get("confirm:" + cam):
-            return ("confirm", cam)
-    # A layout without a main camera has nothing to wait for.
-    if statuses.get("main", SETTLED[0]) not in SETTLED:
-        return ("redo", "main") if tries.get("main", 0) < CALIB_TRIES else ("done", None)
-    for cam in sorted(statuses):
-        if statuses[cam] not in SETTLED and tries.get(cam, 0) < CALIB_TRIES:
-            return ("redo", cam)
-    return ("done", None)
 
 
 # -- the GPUs ---------------------------------------------------------------------------------

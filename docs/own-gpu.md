@@ -46,7 +46,10 @@ with its GPU readings and an **Event run** card.
 ## Running an event
 
 On the GPU page, type the event key (such as `2026cocc`) and the hours to follow
-it, then press **Start**. Parallax follows the event on The Blue Alliance,
+it, then press **Start**. First Parallax calibrates the event's cameras from its match
+videos and confirms the result, which takes a few minutes. If the event has no
+videos yet, it tries again every 10 minutes, and matches start once the main
+camera is calibrated. Parallax follows the event on The Blue Alliance,
 downloads each match video as it's posted, analyses it on the computer's GPU, and
 sends the results to the team board. **Stop** ends the run; a match that's still
 being analysed is lost.

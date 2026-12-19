@@ -101,7 +101,43 @@ BILLING = ("created", "ssh_wait", "pushing", "secrets", "bootstrapping", "ready"
 COMMAND_TTL_S = 15 * 60
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
 ACTIVE = ("starting", "running", "stopping", "finishing")
+#: Each camera's calibration is started at most this many times in a row.
+CALIB_TRIES = 2
+SETTLED = ("ready", "verified", "confirmed")
+#: How often a run on this machine's GPU checks its calibration while it waits for one.
+CALIB_POLL_S = 20.0
+#: Its main camera couldn't be calibrated (often: no match videos yet): it tries again after this.
+CALIB_RETRY_S = 600.0
+#: Job settings for AMD GPUs (--no-sam3-compile): compiling SAM3 with torch.compile is very slow on ROCm.
+NO_COMPILE = {"sam3_compile": False}
 LEFTOVER = "Some GPUs may still be running. Check RunPod's console."
+
+
+def calibration_step(statuses: Dict[str, str], tries: Dict[str, int]) -> Tuple[str, Optional[str]]:
+    """What to do about an event's calibration before its first match (on a rented GPU, or here). A match needs the main
+    camera; the others only add views. A calibration run locks Parallax's database, so a match
+    never starts while one is going.
+
+    A "ready" calibration waits for someone to confirm it on Parallax's /calibrate page, and
+    jobs ignore it until then. Nobody is at the app during a run, so it's confirmed for them.
+
+    ("start", "main") when nothing ever ran; ("wait", None) while a camera calibrates;
+    ("confirm", cam) for a ready one; ("redo", cam) to retry a camera that failed; ("done", None)
+    when there's nothing left worth trying."""
+    if not statuses:
+        return ("start", "main") if tries.get("main", 0) < CALIB_TRIES else ("done", None)
+    if any(s == "running" for s in statuses.values()):
+        return ("wait", None)
+    for cam in sorted(statuses, key=lambda c: (c != "main", c)):
+        if statuses[cam] == "ready" and not tries.get("confirm:" + cam):
+            return ("confirm", cam)
+    # A layout without a main camera has nothing to wait for.
+    if statuses.get("main", SETTLED[0]) not in SETTLED:
+        return ("redo", "main") if tries.get("main", 0) < CALIB_TRIES else ("done", None)
+    for cam in sorted(statuses):
+        if statuses[cam] not in SETTLED and tries.get(cam, 0) < CALIB_TRIES:
+            return ("redo", cam)
+    return ("done", None)
 
 
 def swarm_name(event: str) -> str:
@@ -374,10 +410,12 @@ class Runner:
                  popen: Callable[..., Any] = subprocess.Popen, killpg: Callable[[int, int], None] = os.killpg,
                  request: Callable[..., Tuple[int, Any]] = ra.http,
                  ssh_run: Optional[Callable[[List[str]], Tuple[int, str, str]]] = None, slug: Optional[str] = None,
-                 gpu_memory: Optional[Tuple[int, int]] = None, local: bool = False):
+                 gpu_memory: Optional[Tuple[int, int]] = None, local: bool = False, compile_sam3: bool = True):
         self.db, self.name, self.dir = db, name, Path(parallax_dir)
         #: Runs on this machine's GPU instead of renting (--local-gpu).
         self.local = local
+        #: The settings each match runs with here (SAM3 isn't compiled on AMD GPUs).
+        self.job_knobs = dict(JOB_KNOBS, **({} if compile_sam3 else NO_COMPILE))
         if local:
             gpus, max_pods, gpu_memory = [], 1, None
         self.slug = slug or ra.slug(name)
@@ -667,7 +705,11 @@ class Runner:
         swarm = s.get("swarm") or ""
         if name == "load":
             if self._load_event():
-                s["next"] = "live" if self.local else "up"
+                s["next"] = "calibrate" if self.local else "up"
+            return
+        if name == "calibrate" and self.local:
+            s["phase"] = "running"
+            self._calibrate()
             return
         if name == "live" and self.local:
             s["phase"] = "running"
@@ -675,7 +717,7 @@ class Runner:
             # The app is the parallax-app service's, so live mode mustn't restart it.
             self._spawn("live", self._rp("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
                                          "--local", "--local-url", self.app_url, "--no-restart-each",
-                                         "--config-json", json.dumps(JOB_KNOBS, sort_keys=True),
+                                         "--config-json", json.dumps(self.job_knobs, sort_keys=True),
                                          "--hours", f"{float(s.get('hours') or self.max_hours):g}"))
             return
         if name == "up":
@@ -707,6 +749,68 @@ class Runner:
         elif not self._begin_extra(name):
             self._note(f"Unknown step {name}.")
             s["next"] = None
+
+    def _calibrate(self) -> None:
+        """Before a run here goes live: the event's cameras calibrated by Parallax's app (it fetches
+        the footage itself) and confirmed, since nobody is at the app to confirm them. Rented GPUs
+        do the same in pod_videos.py. Without a main camera every match would fail at once, so
+        until there is one (a new event has no match videos yet) it tries again every 10 minutes."""
+        s, now = self.state, self.clock()
+        c = s.setdefault("calib", {})
+        tries = c.setdefault("tries", {})
+        if now - float(c.get("polled") or 0) < CALIB_POLL_S:
+            return
+        c["polled"] = now
+        if c.get("retryAt"):
+            if now < c["retryAt"]:
+                return
+            c["retryAt"] = None
+            for cam in [k for k in tries if not k.startswith("confirm:")]:
+                tries.pop(cam)
+        event = s.get("event") or ""
+        try:
+            code, res = self.request("GET", f"{self.app_url}/api/calibration/auto/status?event={event}", None, None, 30)
+        except ra.HttpError as e:
+            code, res = 0, str(e)
+        if code != 200 or not isinstance(res, dict):
+            self.log(f"couldn't check {event}'s calibration ({code or res})")
+            return
+        cams = {k: v for k, v in (res.get("cameras") or {}).items() if isinstance(v, dict)}
+        statuses = {k: str(v.get("status") or "") for k, v in cams.items()}
+        what, cam = calibration_step(statuses, tries)
+        if what in ("start", "redo") and cam:
+            tries[cam] = tries.get(cam, 0) + 1
+            self._note(f"Calibrating {event}'s {cam} camera from its match videos (try {tries[cam]}).")
+            self._app_post("/api/calibration/auto/run", {"event": event, "camera": cam, "force": True})
+        elif what == "confirm" and cam:
+            tries["confirm:" + cam] = 1
+            said = self._app_post("/api/calibration/auto/confirm", {"event": event, "camera": cam})
+            self.log(f"confirmed {event} {cam} camera calibration: {said[:160]}")
+        elif what == "wait":
+            busy = ", ".join(f"{k} {v}" for k, v in sorted(statuses.items()))
+            msg = f"Calibrating {event}'s cameras ({busy}). Matches start once the main camera is done."
+            if msg != s.get("message"):
+                self._note(msg)
+        elif what == "done":
+            main = statuses.get("main")
+            if main in ("verified", "confirmed") or (statuses and "main" not in statuses):
+                bad = sorted(k for k, v in statuses.items() if v not in SETTLED)
+                self._note(f"Cameras calibrated" + (f" (not {', '.join(bad)}; matches run without them)" if bad else "") +
+                           f". Following {event} for match videos.")
+                s["next"] = "live"
+            else:
+                why = (cams.get("main") or {}).get("reason") or (f"it's {main}" if main else "no result")
+                c["retryAt"] = now + CALIB_RETRY_S
+                self._note(f"{event}'s main camera isn't calibrated yet ({str(why)[:160]}). Trying again in "
+                           f"{CALIB_RETRY_S / 60:.0f} minutes; matches start once it is.")
+
+    def _app_post(self, path: str, body: Dict[str, Any]) -> str:
+        """POST to the Parallax app here; what it said back, for the log."""
+        try:
+            code, res = self.request("POST", f"{self.app_url}{path}", body, None, 60)
+        except ra.HttpError as e:
+            return str(e)
+        return json.dumps(res)[:300] if code == 200 else f"HTTP {code}: {json.dumps(res)[:200]}"
 
     def _begin_extra(self, name: str) -> bool:
         """Steps a subclass adds (the service's setup). True if it handled `name`."""
@@ -1052,6 +1156,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--app", default="http://127.0.0.1:8004", help="the local Parallax app (default http://127.0.0.1:8004)")
     p.add_argument("--ssh-key", type=Path, help="private key Parallax uses for the pods (sets RUNPOD_SSH_KEY)")
     p.add_argument("--local-gpu", action="store_true", help="rent nothing: run events on this machine's own GPU")
+    p.add_argument("--no-sam3-compile", action="store_true",
+                   help="with --local-gpu: don't compile SAM3 (torch.compile is very slow on AMD GPUs)")
     p.add_argument("--gpu-cmd", help="command printing this machine's GPU stats, as resonance_agent.py's --gpu-cmd "
                    "(with --local-gpu; default nvidia-smi, else rocm-smi)")
     p.add_argument("--state-dir", type=Path, default=Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "resonance-runner")
@@ -1076,7 +1182,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     runner = Runner(db, args.name, args.parallax_dir, gpus=args.gpu or [DEFAULT_GPU],
                     max_pods=max(1, args.max_pods), max_hours=max(0.5, args.max_hours), cloud=args.cloud,
                     app_url=args.app, ssh_key=args.ssh_key, state_dir=args.state_dir, interval=interval, log=stamp,
-                    gpu_memory=gpu_memory, local=args.local_gpu)
+                    gpu_memory=gpu_memory, local=args.local_gpu, compile_sam3=not args.no_sam3_compile)
     machine = ra.Machine(gpu_cmd=args.gpu_cmd, has_gpu=args.local_gpu)
     agent = ra.Agent(db, ra.Parallax(args.app), machine, args.name, None, interval, log=stamp, role="coordinator")
     agent.extras["runner"] = runner.block

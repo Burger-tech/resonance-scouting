@@ -87,6 +87,11 @@ class Harness:
         #: Pods RunPod answers 404 for (deleted, whatever the swarm file says).
         self.deleted = set()
         self.app_event = None
+        #: Parallax's auto-calibration records: camera -> status (a run finishes on the next poll).
+        self.calib = {}
+        #: What a calibration run ends as, per camera (default: ready).
+        self.calib_result = {}
+        self.calib_reason = None
         self.ssh_calls = []
         self.db = FakeDb()
         self.messages = []
@@ -113,6 +118,21 @@ class Harness:
             return self.load_status, {"error": "TBA_API_KEY isn't set"}
         if url.endswith("/api/status"):
             return 200, {"event_key": self.app_event}
+        if "/api/calibration/auto/status?" in url:
+            for cam, st in list(self.calib.items()):
+                if st == "running":
+                    self.calib[cam] = self.calib_result.get(cam, "ready")
+            return 200, {"event": self.app_event, "running": False,
+                         "cameras": {c: {"status": st, "reason": self.calib_reason if st == "failed" else None}
+                                     for c, st in self.calib.items()}}
+        if url.endswith("/api/calibration/auto/run"):
+            self.calib[body["camera"]] = "running"
+            return 200, {"status": "started"}
+        if url.endswith("/api/calibration/auto/confirm"):
+            if self.calib.get(body["camera"]) != "ready":
+                return 400, {"error": "only a ready auto-calibration can be confirmed"}
+            self.calib[body["camera"]] = "confirmed"
+            return 200, {"status": "ok"}
         if "/v2/catalog/gpus?" in url:
             if (headers or {}).get("Authorization") != "Bearer rpa_test":
                 return 401, {"error": "unauthorized"}
@@ -138,6 +158,14 @@ class Harness:
         self.proc.code = code
         self.runner.tick()
 
+    def calibrate(self, polls=6):
+        """Ticks (each past the poll interval) until a local run leaves its calibration step."""
+        for _ in range(polls):
+            if self.runner.state.get("next") != "calibrate":
+                return
+            self.now += pr.CALIB_POLL_S
+            self.runner.tick()
+
     def command(self, action, cid="c1", **fields):
         self.db.put({"_id": "runner-home-server", "type": "runner",
                      "command": {"id": cid, "action": action, "requestedBy": "Coach",
@@ -158,11 +186,17 @@ class Harness:
 class LocalGpu(unittest.TestCase):
     """--local-gpu: events run on this machine's GPU; nothing is rented."""
 
-    def test_start_goes_straight_to_local_live_mode(self):
+    def test_start_calibrates_then_goes_live_here(self):
         h = Harness(self, local=True)
         h.swarm([h.pod("pod-a")])  # a rented run of the same event: never touched
         h.command("start", event="2026cocc", gpu="NVIDIA A40", count=3, hours=6)
         self.assertEqual(h.app_event, "2026cocc")
+        self.assertEqual(h.procs, [])  # no matches until the main camera is calibrated
+        self.assertEqual(h.runner.state["phase"], "running")
+        self.assertIn("Calibrating 2026cocc's main camera", h.runner.state["message"])
+        h.calibrate()
+        self.assertEqual(h.calib, {"main": "confirmed"})
+        self.assertIn("Cameras calibrated", h.runner.state["message"])
         self.assertEqual(h.step(), "live")
         self.assertEqual(h.runner.state["phase"], "running")
         argv = h.proc.argv
@@ -185,6 +219,7 @@ class LocalGpu(unittest.TestCase):
     def test_stop_and_finish_without_pull_or_terminate(self):
         h = Harness(self, local=True)
         h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
         h.command("stop", cid="c2")
         self.assertEqual(h.signals, [signal.SIGINT])
         h.finish(130)
@@ -194,6 +229,7 @@ class LocalGpu(unittest.TestCase):
         self.assertIsNone(h.runner.state["cost"])
 
         h.command("start", cid="c3", event="2026cocc", hours=4)
+        h.calibrate()  # already confirmed: straight on
         h.finish(0)  # live mode reached --hours and drained
         self.assertEqual(len(h.procs), 2)
         self.assertEqual(h.runner.state["phase"], "idle")
@@ -201,9 +237,57 @@ class LocalGpu(unittest.TestCase):
     def test_a_crashed_live_mode_is_an_error(self):
         h = Harness(self, local=True)
         h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
         h.finish(1)
         self.assertEqual(h.runner.state["phase"], "error")
         self.assertIn("exited (code 1)", h.runner.state["message"])
+
+    def test_extra_cameras_are_confirmed_and_failures_dont_block(self):
+        h = Harness(self, local=True)
+        h.calib = {"main": "ready", "corner_left": "running", "corner_right": "failed"}
+        h.calib_result = {"corner_left": "ready"}
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate(polls=10)
+        self.assertEqual(h.calib["main"], "confirmed")
+        self.assertEqual(h.calib["corner_left"], "confirmed")
+        self.assertEqual(h.step(), "live")
+
+    def test_no_main_camera_yet_waits_and_tries_again(self):
+        h = Harness(self, local=True)
+        h.calib_result = {"main": "failed"}
+        h.calib_reason = "no match videos on The Blue Alliance yet"
+        h.command("start", event="2026cocc", hours=8)
+        h.calibrate(polls=8)
+        self.assertEqual(h.procs, [])
+        self.assertEqual(h.runner.state["next"], "calibrate")
+        self.assertIn("no match videos on The Blue Alliance yet", h.runner.state["message"])
+        self.assertIn("Trying again in 10 minutes", h.runner.state["message"])
+        h.calib_result = {}  # the first videos are out
+        h.now += pr.CALIB_RETRY_S
+        h.runner.tick()
+        h.calibrate()
+        self.assertEqual(h.calib["main"], "confirmed")
+        self.assertEqual(h.step(), "live")
+
+    def test_amd_runs_dont_compile_sam3(self):
+        h = Harness(self, local=True, compile_sam3=False)
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
+        knobs = json.loads(h.proc.argv[h.proc.argv.index("--config-json") + 1])
+        self.assertIs(knobs["sam3_compile"], False)
+        nvidia = Harness(self, local=True)
+        nvidia.command("start", event="2026cocc", hours=4)
+        nvidia.calibrate()
+        self.assertIs(json.loads(nvidia.proc.argv[nvidia.proc.argv.index("--config-json") + 1])["sam3_compile"], True)
+
+    def test_stop_while_calibrating(self):
+        h = Harness(self, local=True)
+        h.calib_result = {"main": "failed"}
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
+        h.command("stop", cid="c2")
+        self.assertEqual(h.procs, [])
+        self.assertEqual(h.runner.state["phase"], "idle")
 
     def test_still_refuses_too_many_hours(self):
         h = Harness(self, local=True)

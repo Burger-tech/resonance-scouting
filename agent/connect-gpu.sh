@@ -292,6 +292,8 @@ umask 022
 WHERE=()
 if [ -n "$COUCH" ]; then WHERE=(--couch "$COUCH" --db "$DB"); [ -z "$COUCH_USER" ] || WHERE+=(--user "$COUCH_USER"); fi
 GPU_CMD=()
+# Compiling SAM3 (torch.compile) is very slow on AMD GPUs; NVIDIA cards keep it, it's faster there.
+[ "$VENDOR" != amd ] || GPU_CMD+=(--no-sam3-compile)
 if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ]; then
   # rocm-smi can't reach the GPU under WSL, but Windows' own GPU counters can: the GPU page gets
   # load and memory from them (no temperature or power). Printed as one nvidia-smi CSV row.
@@ -328,7 +330,7 @@ EOF
   } > "$RUNNER_DIR/wsl-gpu-stats.sh"
   chmod 755 "$RUNNER_DIR/wsl-gpu-stats.sh"
   if row="$("$RUNNER_DIR/wsl-gpu-stats.sh" </dev/null 2>&1)"; then note "GPU readings from Windows: $row"; else note "GPU readings: $row"; fi
-  GPU_CMD=(--gpu-cmd "$RUNNER_DIR/wsl-gpu-stats.sh")
+  GPU_CMD+=(--gpu-cmd "$RUNNER_DIR/wsl-gpu-stats.sh")
 fi
 # A launcher, so names with spaces or quotes survive (systemd's own quoting differs from the shell's).
 {

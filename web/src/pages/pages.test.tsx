@@ -340,6 +340,9 @@ describe("pages render", () => {
     const busy = render(<Gpu feed={{ ...live, settings: own, gpus: [running] }} hosted now={NOW} control={admin} />);
     for (const s of ["Running now", "On this computer&#x27;s GPU", "Stops following the event at", ">Stop<"]) expect(busy).toContain(s);
     for (const s of ["give the GPUs back", "GPU cost"]) expect(busy).not.toContain(s);
+    const calibrating = toGpuStatus({ ...(pc as unknown as Record<string, unknown>), _id: "gpu-team-pc", type: "gpu",
+      runner: { id: "team-pc", mode: "local", state: "running", step: "calibrate", event: "2026cocc", startedAt: NOW - 60_000, endedAt: null, hours: 8, limits: { maxPods: 1, maxHours: 12, local: true }, pods: [] } })!;
+    expect(render(<Gpu feed={{ ...live, settings: own, gpus: [calibrating] }} hosted now={NOW} control={admin} />)).toContain("Calibrating the event&#x27;s cameras");
   });
 
   it("gpu: cloud GPUs for a team, before and during a run", () => {

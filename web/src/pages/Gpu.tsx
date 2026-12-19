@@ -827,7 +827,9 @@ function NowLine({ r, fresh, observedAt, now, burn }: { r: RunnerStatus; fresh: 
   const matches = r.pods.map((p) => p.match).filter((m): m is string => !!m).map(matchName);
   const [color, title, detail] = r.mode === "local" ? (
     {
-      running: ["var(--success)", "Running now", "On this computer's GPU · following the event for match videos"],
+      running: ["var(--success)", "Running now", r.step === "calibrate"
+        ? "Calibrating the event's cameras · matches start once the main camera is done"
+        : "On this computer's GPU · following the event for match videos"],
       starting: ["var(--accent)", "Starting", "Loading the event into Parallax"],
       stopping: ["var(--warning)", "Stopping", "Finishing up"],
       unknown: ["var(--warning)", "Status unknown", `No update for ${duration(now - observedAt)}. The computer may be off or asleep.`],
