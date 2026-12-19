@@ -13,6 +13,9 @@ on:
       - "web/**"
       - "docs/**"
       - "agent/resonance_agent.py"
+      - "agent/parallax_runner.py"
+      - "agent/connect-gpu.sh"
+      - "agent/connect-gpu.ps1"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   pull_request:
@@ -20,6 +23,9 @@ on:
       - "web/**"
       - "docs/**"
       - "agent/resonance_agent.py"
+      - "agent/parallax_runner.py"
+      - "agent/connect-gpu.sh"
+      - "agent/connect-gpu.ps1"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   workflow_dispatch:
