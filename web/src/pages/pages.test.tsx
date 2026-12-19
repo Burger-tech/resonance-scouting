@@ -307,6 +307,41 @@ describe("pages render", () => {
     for (const s of ["Not running", "2026cocc · 3 h · $3.65", "ended 1 h ago"]) expect(finished).toContain(s);
   });
 
+  it("gpu: a team's own computer runs events without renting", () => {
+    const own = { matchScouting: "ai" as const, gpuSource: "own" as const, updatedAt: 0, updatedBy: "", setupAt: null, setupBy: "" };
+    const info = { online: true, gpus: ["default"], maxPods: 2, maxHours: 10 };
+    const admin = { blocked: null, send: async () => "c1" };
+    // Own computer picked, none connected yet: no RunPod card, a pointer to the connect command.
+    const waiting = render(<Gpu feed={{ ...empty, settings: own }} hosted now={NOW} cloud={{ info, control: admin }} />);
+    expect(waiting).toContain("Connect your computer");
+    expect(waiting).toContain("Get the connect command");
+    expect(waiting).not.toContain("Cloud GPUs");
+
+    const pc = toGpuStatus({
+      _id: "gpu-team-pc",
+      type: "gpu",
+      name: "Team PC",
+      role: "coordinator",
+      host: "burgerpc",
+      updatedAt: NOW - 5_000,
+      intervalS: 15,
+      gpus: [{ index: 0, name: "AMD Radeon RX 7800 XT", util: 41, memUsedMb: 10240, memTotalMb: 16368, tempC: 61, powerW: 187 }],
+      parallax: { url: "http://127.0.0.1:8004", reachable: true, event: "2026cocc", analysed: 3, teams: [] },
+      runner: { id: "team-pc", mode: "local", state: "idle", limits: { gpus: [], maxPods: 1, maxHours: 12, local: true }, pods: [] },
+    })!;
+    expect(pc.runner?.mode).toBe("local");
+    const idle = render(<Gpu feed={{ ...live, settings: own, gpus: [pc] }} hosted now={NOW} control={admin} cloud={{ info, control: admin }} />);
+    for (const s of ["Team PC", "Runner · runs Parallax on this computer&#x27;s GPU", "Event run", "Event key", "Start", "analyses them on this computer", "RX 7800 XT", "10.0 GB"])
+      expect(idle).toContain(s);
+    for (const s of ["How many", "RunPod", "Connect your computer", "Cloud GPUs"]) expect(idle).not.toContain(s);
+
+    const running = toGpuStatus({ ...(pc as unknown as Record<string, unknown>), _id: "gpu-team-pc", type: "gpu",
+      runner: { id: "team-pc", mode: "local", state: "running", event: "2026cocc", startedAt: NOW - 3_600_000, endedAt: null, hours: 8, limits: { maxPods: 1, maxHours: 12, local: true }, pods: [] } })!;
+    const busy = render(<Gpu feed={{ ...live, settings: own, gpus: [running] }} hosted now={NOW} control={admin} />);
+    for (const s of ["Running now", "On this computer&#x27;s GPU", "Stops following the event at", ">Stop<"]) expect(busy).toContain(s);
+    for (const s of ["give the GPUs back", "GPU cost"]) expect(busy).not.toContain(s);
+  });
+
   it("gpu: cloud GPUs for a team, before and during a run", () => {
     const info = { online: true, gpus: ["default", "NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10 };
     const admin = { blocked: null, send: async () => "c1" };

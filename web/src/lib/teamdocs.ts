@@ -12,6 +12,7 @@ import type {
   PitReport,
   RunnerState,
   RunnerStatus,
+  GpuSource,
   TeamSettings,
   UsbSync,
   UsbTablet,
@@ -242,6 +243,7 @@ function runnerBlock(v: unknown): RunnerStatus | null {
   const state = RUNNER_STATES.includes(r.state as RunnerState) ? (r.state as RunnerState) : "idle";
   return {
     id: r.id,
+    mode: r.mode === "local" ? "local" : "runpod",
     controlId: text(r.controlId, `runner-${r.id}`),
     state,
     step: strOrNull(r.step),
@@ -260,6 +262,7 @@ function runnerBlock(v: unknown): RunnerStatus | null {
       gpus: (Array.isArray(limits?.gpus) ? limits.gpus : []).filter((g): g is string => typeof g === "string" && !!g),
       maxPods: Math.max(1, Math.floor(num(limits?.maxPods) ?? 1)),
       maxHours: Math.max(0.5, num(limits?.maxHours) ?? 10),
+      ...(limits?.local === true ? { local: true } : {}),
     },
     pods: (Array.isArray(r.pods) ? r.pods : []).flatMap((v) => {
       const p = obj(v);
@@ -375,6 +378,9 @@ export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSe
     ...(typeof doc.brand==="string"?{brand:doc.brand.slice(0,32)}:{}),
     ...(typeof doc.color==="string"&&/^#[0-9a-f]{6}$/i.test(doc.color)?{color:doc.color}:{}),
     matchScouting: isMode(doc.matchScouting) ? doc.matchScouting : "both",
+    gpuSource: doc.gpuSource === "own" ? "own" : "cloud",
+    gpuSourceAt: num(doc.gpuSourceAt),
+    gpuSourceBy: text(doc.gpuSourceBy),
     updatedAt: num(doc.updatedAt) ?? 0,
     updatedBy: text(doc.updatedBy),
     setupAt: num(doc.setupAt),
@@ -384,6 +390,9 @@ export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSe
 
 /** The mode in force: "both" until someone picks one. */
 export const scoutingMode = (s: TeamSettings | null): MatchScoutingMode => s?.matchScouting ?? "both";
+
+/** Where Parallax runs: rented cloud GPUs until someone picks the team's own computer. */
+export const gpuSource = (s: TeamSettings | null): GpuSource => s?.gpuSource ?? "cloud";
 
 // GPU status ------------------------------------------------------------------
 

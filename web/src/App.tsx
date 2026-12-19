@@ -21,7 +21,7 @@ import { useOffline } from "./lib/offline";
 import { useOutbox, type WriteTarget } from "./lib/useOutbox";
 import { useReports, type FeedSource } from "./lib/useReports";
 import { scoutingMode, SETTINGS_ID } from "./lib/teamdocs";
-import type { MatchScoutingMode, RunnerCommand } from "./lib/types";
+import type { GpuSource, MatchScoutingMode, RunnerCommand } from "./lib/types";
 import { Account } from "./pages/Account";
 import { AuthCallback, Login, SignUp } from "./pages/Auth";
 import { Gpu, type RunnerControl } from "./pages/Gpu";
@@ -146,6 +146,11 @@ export function App({ config }: { config: AppConfig }) {
     if (demo || !writeTarget) return undefined;
     const by = hosted && signedIn ? me.user.name : "Dashboard";
     return (mode: MatchScoutingMode) => writeTarget.upsert(SETTINGS_ID, { matchScouting: mode, updatedAt: Date.now(), updatedBy: by });
+  }, [demo, writeTarget, hosted, signedIn, me]);
+  const saveGpuSource = useMemo(() => {
+    if (demo || !writeTarget) return undefined;
+    const by = hosted && signedIn ? me.user.name : "Dashboard";
+    return (source: GpuSource) => writeTarget.upsert(SETTINGS_ID, { gpuSource: source, gpuSourceAt: Date.now(), gpuSourceBy: by });
   }, [demo, writeTarget, hosted, signedIn, me]);
   const admin = hosted && signedIn && me.team?.role === "admin";
   // The setup guide: finished (or dismissed) once for the whole team.
@@ -518,6 +523,7 @@ export function App({ config }: { config: AppConfig }) {
                 authUrl={config.authUrl}
                 onSignOut={signOut}
                 onSaveMode={saveMode}
+                onSaveGpuSource={saveGpuSource}
                 cloud={cloud}
                 offline={offline}
               />

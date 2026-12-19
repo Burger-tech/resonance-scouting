@@ -432,3 +432,22 @@ class AgentLoop(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RocmSmi(unittest.TestCase):
+    def test_parses_rocm_smi_json(self):
+        text = json.dumps({
+            "card0": {"Card Series": "AMD Radeon RX 7800 XT", "GPU use (%)": "37", "VRAM Total Memory (B)": "17163091968",
+                      "VRAM Total Used Memory (B)": "10737418240", "Temperature (Sensor edge) (C)": "61.0",
+                      "Average Graphics Package Power (W)": "187.0"},
+            "card1": {"Device Name": "Navi 32", "GPU use (%)": "N/A"},
+            "system": {"Driver version": "6.8"},
+        })
+        gpus = ra.parse_rocm_smi(text)
+        self.assertEqual(len(gpus), 2)
+        self.assertEqual(gpus[0], {"index": 0, "name": "AMD Radeon RX 7800 XT", "util": 37, "memUsedMb": 10240,
+                                   "memTotalMb": 16368, "tempC": 61, "powerW": 187, "powerLimitW": None,
+                                   "fanPct": None, "clockMhz": None})
+        self.assertEqual(gpus[1]["name"], "Navi 32")
+        self.assertIsNone(gpus[1]["util"])
+        self.assertEqual(ra.parse_rocm_smi("not json"), [])

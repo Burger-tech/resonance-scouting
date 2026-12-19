@@ -1,7 +1,8 @@
 import { OfflineCard } from "../components/offline";
 import type { OfflineSupport } from "../lib/offline";
 import { useState, type FormEvent } from "react";
-import { AgentKeys, CloudGpuKeys, ModeCard } from "../components/parallax";
+import { AgentKeys, CloudGpuKeys, GpuSourceCard, ModeCard, OwnGpuConnect } from "../components/parallax";
+import { gpuSource } from "../lib/teamdocs";
 import { Avatar, InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
 import { serverUrl } from "../lib/couch";
@@ -10,7 +11,7 @@ import { api, type Me, type Session } from "../lib/session";
 import { pluralize } from "../lib/stats";
 import type { Cloud } from "../lib/useCloud";
 import { useNow } from "../lib/useNow";
-import type { MatchScoutingMode } from "../lib/types";
+import type { GpuSource, MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 import { feedPill } from "./feedPill";
 
@@ -25,6 +26,7 @@ export function Account({
   authUrl,
   onSignOut,
   onSaveMode,
+  onSaveGpuSource,
   cloud,
   offline,
 }: {
@@ -36,6 +38,8 @@ export function Account({
   onSignOut: () => void;
   /** Saves who scouts matches into the team settings document. */
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
+  /** Saves where Parallax runs (RunPod or the team's own computer). */
+  onSaveGpuSource?: (source: GpuSource) => Promise<void>;
   /** Cloud GPUs, when the site offers them. */
   cloud?: Cloud;
   /** Whether this browser keeps the dashboard for offline scouting. */
@@ -69,8 +73,11 @@ export function Account({
       <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
       <Tablets session={session} me={me} couchUrl={couchUrl} />
       {offline && <OfflineCard state={offline} hosted />}
-      {cloud?.info && (
-        <CloudGpuKeys session={session} team={me.team.number} admin={admin} info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
+      <GpuSourceCard settings={feed.settings} canEdit={admin && !!onSaveGpuSource && feed.loaded} onSave={onSaveGpuSource ?? (async () => {})} now={now} />
+      {gpuSource(feed.settings) === "own" ? (
+        <OwnGpuConnect session={session} team={me.team.number} admin={admin} authUrl={authUrl} />
+      ) : (
+        cloud?.info && <CloudGpuKeys session={session} team={me.team.number} admin={admin} info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
       )}
       <AgentKeys session={session} team={me.team.number} admin={admin} authUrl={authUrl} now={now} />
       <Profile session={session} me={me} />

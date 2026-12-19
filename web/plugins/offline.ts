@@ -5,7 +5,7 @@ import type { Plugin } from "vite";
 
 const TEMPLATE = new URL("./sw-template.js", import.meta.url);
 /** Not saved for offline use (the service worker passes these straight to the network too). */
-const SKIP = [/^resonance-agent\.py$/, /^config\.json$/, /^sw\.js$/, /\.map$/];
+const SKIP = [/^resonance-agent\.py$/, /^parallax-runner\.py$/, /^connect-gpu\.(sh|ps1)$/, /^config\.json$/, /^sw\.js$/, /\.map$/];
 
 function walk(dir: string): string[] {
   let out: string[] = [];

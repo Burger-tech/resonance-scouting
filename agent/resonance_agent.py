@@ -127,6 +127,46 @@ def parse_nvidia_smi(text: str) -> List[Dict[str, Any]]:
     return gpus
 
 
+#: AMD's counterpart of nvidia-smi (ROCm), read when there's no nvidia-smi.
+ROCM_SMI = ["rocm-smi", "--showproductname", "--showuse", "--showmeminfo", "vram", "--showtemp", "--showpower", "--json"]
+
+
+def parse_rocm_smi(text: str) -> List[Dict[str, Any]]:
+    """GPUs from `rocm-smi ... --json` ({"card0": {"GPU use (%)": "12", ...}}), in the same shape as
+    parse_nvidia_smi. Its key names vary between ROCm versions, so they're matched loosely."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return []
+    if not isinstance(data, dict):
+        return []
+
+    def pick(card: Dict[str, Any], *needles: str) -> Optional[str]:
+        for needle in needles:
+            for k, v in card.items():
+                if needle.lower() in k.lower() and isinstance(v, (str, int, float)) and str(v).strip() not in ("", "N/A"):
+                    return str(v)
+        return None
+
+    gpus = []
+    for key in sorted((k for k in data if re.match(r"^card\d+$", k)), key=lambda k: int(k[4:])):
+        card = data[key]
+        if not isinstance(card, dict):
+            continue
+        used, total = _num(pick(card, "VRAM Total Used Memory")), _num(pick(card, "VRAM Total Memory"))
+        gpus.append({
+            "index": int(key[4:]),
+            "name": pick(card, "Card Series", "Card SKU", "Device Name", "Card model") or "AMD GPU",
+            "util": _round(_num(pick(card, "GPU use (%)")), 0),
+            "memUsedMb": _round(used / 2**20, 0) if used is not None else None,
+            "memTotalMb": _round(total / 2**20, 0) if total is not None else None,
+            "tempC": _round(_num(pick(card, "Temperature (Sensor edge)", "Temperature (Sensor junction)", "Temperature")), 0),
+            "powerW": _round(_num(pick(card, "Graphics Package Power (W)", "Package Power", "Power (W)")), 0),
+            "powerLimitW": None, "fanPct": None, "clockMhz": None,
+        })
+    return gpus
+
+
 def cpu_times(proc_stat: str) -> Optional[Tuple[float, float]]:
     """(idle, total) jiffies from the first line of /proc/stat."""
     for line in proc_stat.splitlines():
@@ -792,8 +832,15 @@ class Machine:
             argv, shell = cmd, True
         elif shutil.which("nvidia-smi"):
             argv, shell = ["nvidia-smi", f"--query-gpu={GPU_QUERY}", "--format=csv,noheader,nounits"], False
+        elif shutil.which("rocm-smi"):
+            try:
+                out = subprocess.run(ROCM_SMI, capture_output=True, text=True, timeout=20)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                return [], f"rocm-smi failed: {e}"
+            gpus = parse_rocm_smi(out.stdout)
+            return (gpus, None) if gpus else ([], (out.stderr.strip() or out.stdout.strip() or "rocm-smi printed nothing")[:200])
         else:
-            return [], "nvidia-smi isn't installed on this machine"
+            return [], "neither nvidia-smi nor rocm-smi is installed on this machine"
         try:
             out = subprocess.run(argv, shell=shell, capture_output=True, text=True, timeout=20)
         except (OSError, subprocess.TimeoutExpired) as e:

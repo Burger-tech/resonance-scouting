@@ -155,6 +155,63 @@ class Harness:
                 "gpu_name": "NVIDIA GeForce RTX 5090", "ssh_host": "1.2.3.4", "ssh_port": 22001, **kw}
 
 
+class LocalGpu(unittest.TestCase):
+    """--local-gpu: events run on this machine's GPU; nothing is rented."""
+
+    def test_start_goes_straight_to_local_live_mode(self):
+        h = Harness(self, local=True)
+        h.swarm([h.pod("pod-a")])  # a rented run of the same event: never touched
+        h.command("start", event="2026cocc", gpu="NVIDIA A40", count=3, hours=6)
+        self.assertEqual(h.app_event, "2026cocc")
+        self.assertEqual(h.step(), "live")
+        self.assertEqual(h.runner.state["phase"], "running")
+        argv = h.proc.argv
+        self.assertEqual(argv[1], "deploy/runpod/runpod_cli.py")  # no pod_videos: the videos download here
+        self.assertEqual(argv[argv.index("--name") + 1], "rs-2026cocc-local")
+        self.assertEqual(argv[argv.index("--local-url") + 1], "http://127.0.0.1:8004")
+        self.assertEqual(argv[argv.index("--hours") + 1], "6")
+        for flag in ("--local", "--no-restart-each", "--config-json"):
+            self.assertIn(flag, argv)
+        for flag in ("--terminate-when-done", "--auto-import"):
+            self.assertNotIn(flag, argv)
+        self.assertFalse(any("/v2/catalog" in r[1] for r in h.requests))  # no RunPod prices
+        block = h.runner.block()
+        self.assertEqual(block["mode"], "local")
+        self.assertEqual(block["count"], 1)
+        self.assertEqual(block["pods"], [])
+        self.assertEqual(block["limits"], {"gpus": [], "maxPods": 1, "maxHours": 10, "memory": None, "cloud": None,
+                                           "options": [], "parallaxPrice": None, "optionsError": None, "local": True})
+
+    def test_stop_and_finish_without_pull_or_terminate(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.command("stop", cid="c2")
+        self.assertEqual(h.signals, [signal.SIGINT])
+        h.finish(130)
+        self.assertEqual(len(h.procs), 1)
+        self.assertEqual(h.runner.state["phase"], "idle")
+        self.assertEqual(h.runner.state["message"], "Finished 2026cocc on this computer.")
+        self.assertIsNone(h.runner.state["cost"])
+
+        h.command("start", cid="c3", event="2026cocc", hours=4)
+        h.finish(0)  # live mode reached --hours and drained
+        self.assertEqual(len(h.procs), 2)
+        self.assertEqual(h.runner.state["phase"], "idle")
+
+    def test_a_crashed_live_mode_is_an_error(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.finish(1)
+        self.assertEqual(h.runner.state["phase"], "error")
+        self.assertIn("exited (code 1)", h.runner.state["message"])
+
+    def test_still_refuses_too_many_hours(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=11)
+        self.assertEqual(h.procs, [])
+        self.assertIn("at most 10 hours", h.runner.state["message"])
+
+
 class StartAndStop(unittest.TestCase):
     def test_start_loads_the_event_rents_gpus_then_goes_live(self):
         h = Harness(self)

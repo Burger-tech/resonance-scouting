@@ -19,6 +19,12 @@ imports the results into its local Parallax app. On top of that the runner:
     python3 parallax_runner.py --parallax-dir ~/parallax/frc-vision-scorer \\
         --name "Home server" --max-pods 2 --max-hours 10
 
+With --local-gpu it rents nothing: Start runs the event on this machine's own GPU
+(Parallax's live mode with --local, which sends each match to the Parallax app here), and
+the GPU page shows this machine's GPU instead of rented ones. Parallax's .env then needs
+only TBA_API_KEY and HF_TOKEN (and JEV_TYPESAFE_API_TOKEN if robots are named by Jev).
+agent/connect-gpu.sh (and connect-gpu.ps1 on Windows) sets this up.
+
 Writes with RESONANCE_AGENT_KEY (or --key) on the hosted site, or --couch/--db
 on a self-hosted server. Parallax's .env must hold RUNPOD_API, TBA_API_KEY,
 HF_TOKEN and JEV_TYPESAFE_API_TOKEN. Standard library only; resonance_agent.py
@@ -368,11 +374,16 @@ class Runner:
                  popen: Callable[..., Any] = subprocess.Popen, killpg: Callable[[int, int], None] = os.killpg,
                  request: Callable[..., Tuple[int, Any]] = ra.http,
                  ssh_run: Optional[Callable[[List[str]], Tuple[int, str, str]]] = None, slug: Optional[str] = None,
-                 gpu_memory: Optional[Tuple[int, int]] = None):
+                 gpu_memory: Optional[Tuple[int, int]] = None, local: bool = False):
         self.db, self.name, self.dir = db, name, Path(parallax_dir)
+        #: Runs on this machine's GPU instead of renting (--local-gpu).
+        self.local = local
+        if local:
+            gpus, max_pods, gpu_memory = [], 1, None
         self.slug = slug or ra.slug(name)
         self.control_id = f"runner-{self.slug}"
-        self.gpus, self.max_pods, self.max_hours, self.cloud = list(gpus) or [DEFAULT_GPU], max_pods, max_hours, cloud
+        self.gpus = [] if local else (list(gpus) or [DEFAULT_GPU])
+        self.max_pods, self.max_hours, self.cloud = max_pods, max_hours, cloud
         self.gpu_memory = gpu_memory
         self.catalog: Optional[List[Dict[str, Any]]] = None
         self.catalog_at = 0.0
@@ -431,7 +442,8 @@ class Runner:
         return self.db.get(self.control_id)
 
     def swarm_for(self, event: str) -> str:
-        return swarm_name(event)
+        # Its own swarm, so a local run never sees pods a rented run of the same event left behind.
+        return swarm_name(event) + ("-local" if self.local else "")
 
     def _check_command(self) -> None:
         try:
@@ -476,14 +488,16 @@ class Runner:
         except (TypeError, ValueError):
             self._note("The number of GPUs and hours must be numbers.", alert=True)
             return
-        if not 1 <= count <= self.max_pods:
+        if self.local:
+            count = 1
+        elif not 1 <= count <= self.max_pods:
             self._note(f"This runner rents 1 to {self.max_pods} GPUs at a time.", alert=True)
             return
         if not 0 < hours <= self.max_hours:
             self._note(f"This runner runs at most {self.max_hours:g} hours at a time.", alert=True)
             return
-        gpu = str(cmd.get("gpu") or self.gpus[0])
-        if gpu not in self.gpus:
+        gpu = DEFAULT_GPU if self.local else str(cmd.get("gpu") or self.gpus[0])
+        if not self.local and gpu not in self.gpus:
             option = next((o for o in self.gpu_options() if o["id"] == gpu), None)
             if not option:
                 lo_hi = f" or a {self.gpu_memory[0]}-{self.gpu_memory[1]} GB card RunPod lists" if self.gpu_memory else ""
@@ -500,7 +514,8 @@ class Runner:
             "pauses": {}, "gone": {}, "cost": None,
             "next": self.first_step, "current": None, "failed": None, "message": f"Started by {by}.", "alert": False,
         })
-        self.log(f"start {event}: {count} x {gpu} GPU for up to {hours:g} h ({by})")
+        self.log(f"start {event}: " + ("this machine's GPU" if self.local else f"{count} x {gpu} GPU") +
+                 f" for up to {hours:g} h ({by})")
 
     def up_flags(self) -> List[str]:
         """Robots are named by Jev (JEV_TYPESAFE_API_TOKEN in Parallax's .env), so skip the GPU-side judge."""
@@ -522,8 +537,9 @@ class Runner:
         self.state["phase"] = "stopping"
         self.state["message"] = why
         self.log(why)
-        # Nothing ran on the GPUs before live mode, so there's nothing to pull.
-        self.state["next"] = "pull" if was == "live" else "terminate"
+        # Nothing ran on the GPUs before live mode, so there's nothing to pull. A local run's results
+        # are already here, and it has nothing to give back ("terminate" just finishes it).
+        self.state["next"] = "pull" if was == "live" and not self.local else "terminate"
         if self.step:
             self.step.interrupted_at = self.clock()
             self.step.signal(signal.SIGINT)
@@ -558,7 +574,7 @@ class Runner:
 
     def gpu_options(self) -> List[Dict[str, Any]]:
         """The cards the dashboard may pick besides DEFAULT_GPU: the --gpu ones, then any in the memory range."""
-        if self.gpus == [DEFAULT_GPU] and not self.gpu_memory:
+        if self.local or (self.gpus == [DEFAULT_GPU] and not self.gpu_memory):
             return []
         all_ = self.gpu_catalog()
         named = [o for g in self.gpus for o in all_ if o["id"] == g]
@@ -572,6 +588,9 @@ class Runner:
         return {"min": min(prices), "max": max(prices)} if prices else None
 
     def limits(self) -> Dict[str, Any]:
+        if self.local:
+            return {"gpus": [], "maxPods": 1, "maxHours": self.max_hours, "memory": None, "cloud": None,
+                    "options": [], "parallaxPrice": None, "optionsError": None, "local": True}
         options = self.gpu_options()
         return {"gpus": self.gpus, "maxPods": self.max_pods, "maxHours": self.max_hours,
                 "memory": list(self.gpu_memory) if self.gpu_memory else None, "cloud": self.cloud or "SECURE",
@@ -648,7 +667,16 @@ class Runner:
         swarm = s.get("swarm") or ""
         if name == "load":
             if self._load_event():
-                s["next"] = "up"
+                s["next"] = "live" if self.local else "up"
+            return
+        if name == "live" and self.local:
+            s["phase"] = "running"
+            # --local: each match goes to the Parallax app here and its results land in its database.
+            # The app is the parallax-app service's, so live mode mustn't restart it.
+            self._spawn("live", self._rp("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
+                                         "--local", "--local-url", self.app_url, "--no-restart-each",
+                                         "--config-json", json.dumps(JOB_KNOBS, sort_keys=True),
+                                         "--hours", f"{float(s.get('hours') or self.max_hours):g}"))
             return
         if name == "up":
             args = ["swarm", "up", "--name", swarm, "--count", str(s.get("count") or 1),
@@ -731,7 +759,11 @@ class Runner:
         s["next"] = None
         s["current"] = None
         s["alert"] = False  # a failed run shows as an error anyway
-        if s.get("failed"):
+        if self.local:
+            s["cost"] = None
+            s["phase"] = "error" if s.get("failed") else "idle"
+            s["message"] = s["failed"] if s.get("failed") else f"Finished {s.get('event')} on this computer."
+        elif s.get("failed"):
             s["phase"] = "error"
             s["message"] = f"{s['failed']} GPU time so far: about ${cost:.2f}."
         else:
@@ -913,7 +945,7 @@ class Runner:
                 "doc": f"gpu-{self.slug}-{ra.slug(m['pod_id'], 24)}",
             })
         return {
-            "id": self.slug, "controlId": self.control_id, "mode": "runpod",
+            "id": self.slug, "controlId": self.control_id, "mode": "local" if self.local else "runpod",
             "state": s.get("phase", "idle"), "step": self.step.name if self.step else s.get("next"),
             "event": s.get("event"), "gpu": s.get("gpu"), "count": s.get("count"), "hours": s.get("hours"),
             "startedAt": s.get("startedAt"), "endedAt": s.get("endedAt"), "handled": s.get("handled"),
@@ -1019,6 +1051,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--cloud", choices=("SECURE", "COMMUNITY"), help="RunPod cloud (default: Parallax's choice)")
     p.add_argument("--app", default="http://127.0.0.1:8004", help="the local Parallax app (default http://127.0.0.1:8004)")
     p.add_argument("--ssh-key", type=Path, help="private key Parallax uses for the pods (sets RUNPOD_SSH_KEY)")
+    p.add_argument("--local-gpu", action="store_true", help="rent nothing: run events on this machine's own GPU")
+    p.add_argument("--gpu-cmd", help="command printing this machine's GPU stats, as resonance_agent.py's --gpu-cmd "
+                   "(with --local-gpu; default nvidia-smi, else rocm-smi)")
     p.add_argument("--state-dir", type=Path, default=Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "resonance-runner")
     p.add_argument("--interval", type=float, default=15.0, help="seconds between status updates (default 15)")
     p.add_argument("--no-results", action="store_true", help="don't copy Parallax results to the team board")
@@ -1034,18 +1069,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not (args.parallax_dir / "deploy" / "runpod" / "runpod_cli.py").exists():
         p.error(f"{args.parallax_dir} isn't a Parallax checkout (no deploy/runpod/runpod_cli.py)")
     stamp = lambda m: print(f"{datetime.now().strftime('%H:%M:%S')} {m}", flush=True)  # noqa: E731
-    fetch_downloaded_weights(args.parallax_dir, log=stamp)
+    if not args.local_gpu:  # Parallax downloads it itself the first time it runs detection here
+        fetch_downloaded_weights(args.parallax_dir, log=stamp)
     db = ra.Database(key=args.key, auth_url=args.auth_url, couch=args.couch, db=args.db, user=args.user, password=args.password)
     interval = max(5.0, args.interval)
     runner = Runner(db, args.name, args.parallax_dir, gpus=args.gpu or [DEFAULT_GPU],
                     max_pods=max(1, args.max_pods), max_hours=max(0.5, args.max_hours), cloud=args.cloud,
                     app_url=args.app, ssh_key=args.ssh_key, state_dir=args.state_dir, interval=interval, log=stamp,
-                    gpu_memory=gpu_memory)
-    agent = ra.Agent(db, ra.Parallax(args.app), ra.Machine(has_gpu=False), args.name, None, interval, log=stamp,
-                     role="coordinator")
+                    gpu_memory=gpu_memory, local=args.local_gpu)
+    machine = ra.Machine(gpu_cmd=args.gpu_cmd, has_gpu=args.local_gpu)
+    agent = ra.Agent(db, ra.Parallax(args.app), machine, args.name, None, interval, log=stamp, role="coordinator")
     agent.extras["runner"] = runner.block
+    what = "this machine's GPU" if args.local_gpu else f"up to {runner.max_pods} x {', '.join(runner.gpus)}"
     stamp(f"parallax-runner {ra.VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}; "
-          f"Parallax in {args.parallax_dir}; up to {runner.max_pods} x {', '.join(runner.gpus)} for {runner.max_hours:g} h")
+          f"Parallax in {args.parallax_dir}; {what} for {runner.max_hours:g} h")
 
     def on_term(signum: int, frame: Any) -> None:
         raise KeyboardInterrupt

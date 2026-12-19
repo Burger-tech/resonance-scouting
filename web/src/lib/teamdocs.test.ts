@@ -164,6 +164,9 @@ describe("team document parsers", () => {
     expect(coordinator.runner?.limits).toEqual({ gpus: ["NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10 });
     expect(coordinator.runner?.pods).toEqual([{ id: "pod-a", status: "ready", gpu: null, costPerHour: 0.89, cost: 0.89, match: "2026cocc_qm7" }]);
     expect(toGpuStatus(gpuDoc({ runner: { id: "home-server", state: "exploded" } }))!.runner?.state).toBe("idle");
+    expect(coordinator.runner?.mode).toBe("runpod");
+    const local = toGpuStatus(gpuDoc({ runner: { id: "team-pc", mode: "local", state: "idle", limits: { gpus: [], maxPods: 1, maxHours: 12, local: true } } }))!;
+    expect(local.runner).toMatchObject({ mode: "local", limits: { gpus: [], maxPods: 1, maxHours: 12, local: true } });
     expect(toGpuStatus(gpuDoc({ runner: { id: "../_users" } }))!.runner).toBeNull();
     expect(toGpuStatus(gpuDoc({ runner: "home-server" }))!.runner).toBeNull();
 
@@ -178,6 +181,8 @@ describe("team document parsers", () => {
     expect(toPitReport({ type: "pit", team: "0254", timestamp: NOW })?.team).toBe("254");
     expect(toTeamSettings({ _id: "team-settings", matchScouting: "ai", updatedAt: NOW })).toMatchObject({ matchScouting: "ai" });
     expect(toTeamSettings({ _id: "team-settings", matchScouting: "robots" })!.matchScouting).toBe("both");
+    expect(toTeamSettings({ _id: "team-settings", gpuSource: "own", gpuSourceAt: NOW, gpuSourceBy: "Ada" })).toMatchObject({ gpuSource: "own", gpuSourceAt: NOW, gpuSourceBy: "Ada" });
+    expect(toTeamSettings({ _id: "team-settings", gpuSource: "mainframe" })!.gpuSource).toBe("cloud");
     // The setup guide's mark, on its own or beside the mode.
     expect(toTeamSettings({ _id: "team-settings", setupAt: NOW, setupBy: "Ada" })).toMatchObject({ matchScouting: "both", updatedAt: 0, setupAt: NOW, setupBy: "Ada" });
     expect(toTeamSettings({ _id: "team-settings", matchScouting: "ai" })!.setupAt).toBeNull();

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type AgentKeyInfo, type CloudInfo, type GpuKeyName, type GpuKeys, type Session } from "../lib/session";
 import { formatReportTime } from "../lib/stats";
 import { MODES } from "../lib/teamdocs";
-import type { MatchScoutingMode, TeamSettings } from "../lib/types";
+import { gpuSource } from "../lib/teamdocs";
+import type { GpuSource, MatchScoutingMode, TeamSettings } from "../lib/types";
 import { Card, CopyBox, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
 
 /** Where the dashboard serves the agent script (built in from agent/resonance_agent.py). */
@@ -11,6 +12,14 @@ export function agentScriptUrl(): string {
   // The build uses a relative base, so resolve against this page (minus the #/route).
   return new URL("resonance-agent.py", window.location.href.split("#")[0]).toString();
 }
+
+/** A file the dashboard serves beside itself (connect-gpu.sh, connect-gpu.ps1). */
+export function servedUrl(file: string): string {
+  if (typeof window === "undefined") return `https://scout.chatfieldrobotics.org/${file}`;
+  return new URL(file, window.location.href.split("#")[0]).toString();
+}
+
+const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -371,6 +380,166 @@ export function SelfHostAgent({ couchUrl, db }: { couchUrl: string; db: string }
           cloud GPU needs the laptop route above.
         </div>
       </div>
+    </Card>
+  );
+}
+
+const GPU_SOURCES: { id: GpuSource; label: string; detail: string }[] = [
+  {
+    id: "cloud",
+    label: "Rent GPUs on RunPod",
+    detail: "Start and stop GPUs for an event from the GPU page. RunPod bills your team by the hour while they run.",
+  },
+  {
+    id: "own",
+    label: "Our own computer",
+    detail: "Parallax runs on a computer of yours with an NVIDIA or AMD GPU (16 GB or more). Nothing to rent; the computer has to stay on during the event.",
+  },
+];
+
+/** Where Parallax runs: RunPod, or a computer of the team's own. Saved in the team database. */
+export function GpuSourceCard({
+  settings,
+  canEdit,
+  onSave,
+  now,
+}: {
+  settings: TeamSettings | null;
+  canEdit: boolean;
+  onSave: (source: GpuSource) => Promise<void>;
+  now: number;
+}) {
+  const current = gpuSource(settings);
+  const [saving, setSaving] = useState<GpuSource | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function pick(source: GpuSource) {
+    if (!canEdit || source === current || saving) return;
+    setSaving(source);
+    setError(null);
+    try {
+      await onSave(source);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  return (
+    <Card title="GPUs" subtitle={canEdit ? "Where Parallax analyses match videos." : "A team admin can change this."}>
+      <div className="card-body">
+        <div className="mode-options" role="radiogroup" aria-label="Where Parallax runs">
+          {GPU_SOURCES.map((m) => (
+            <label key={m.id} className={`mode-option ${canEdit ? "" : "locked"}`}>
+              <input type="radio" name="gpu-source" checked={(saving ?? current) === m.id} disabled={!canEdit || !!saving} onChange={() => void pick(m.id)} />
+              <span className="mode-text">
+                <span className="t-label-lg">{m.label}</span>
+                <span className="t-body-sm c-muted">{m.detail}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className="t-body-sm c-muted" style={{ marginTop: 10 }}>
+          {saving
+            ? "Saving…"
+            : settings?.gpuSourceAt
+              ? `Set ${formatReportTime(settings.gpuSourceAt, now)}${settings.gpuSourceBy ? ` by ${settings.gpuSourceBy}` : ""}.`
+              : "Not set yet, so it's RunPod."}
+        </div>
+        {error && <div className="t-body-sm c-warning" style={{ marginTop: 6 }}>{error}</div>}
+      </div>
+    </Card>
+  );
+}
+
+/** The commands that connect a computer, for a fresh key. Exported for tests. */
+export function connectCommands(key: string, name: string, authUrl: string) {
+  const defaultAuth = "https://auth.chatfieldrobotics.org";
+  const auth = authUrl.replace(/\/+$/, "");
+  const customAuth = auth !== defaultAuth;
+  // The scripts fetch the runner from this same dashboard, so it matches this build.
+  const site = servedUrl("").replace(/\/+$/, "");
+  const linux = [
+    `curl -fsSL ${servedUrl("connect-gpu.sh")} | \\`,
+    `  RESONANCE_AGENT_KEY=${shellQuote(key)}${customAuth ? ` RESONANCE_AUTH_URL=${shellQuote(auth)}` : ""} RESONANCE_SITE=${shellQuote(site)} \\`,
+    `  bash -s -- --name ${shellQuote(name)}`,
+  ].join("\n");
+  const windows = [
+    `$env:RESONANCE_AGENT_KEY=${psQuote(key)}; $env:RESONANCE_AGENT_NAME=${psQuote(name)}${customAuth ? `; $env:RESONANCE_AUTH_URL=${psQuote(auth)}` : ""}`,
+    `$env:RESONANCE_SITE=${psQuote(site)}; irm ${servedUrl("connect-gpu.ps1")} | iex`,
+  ].join("\n");
+  return { linux, windows };
+}
+
+/**
+ * Connects a computer of the team's own: an admin makes a key for it and runs one command there.
+ * The script installs Parallax if needed and runs the Parallax runner with --local-gpu, so the GPU
+ * page gets a Start button for that computer.
+ */
+export function OwnGpuConnect({ session, team, admin, authUrl }: { session: Session; team: number; admin: boolean; authUrl: string }) {
+  const [name, setName] = useState("Team PC");
+  const [created, setCreated] = useState<{ name: string; key: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !name.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.createAgent(session, team, name.trim());
+      setCreated({ name: res.agent.name, key: res.key });
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const cmds = created ? connectCommands(created.key, created.name, authUrl) : null;
+  return (
+    <Card
+      title="Connect your computer"
+      subtitle={
+        admin
+          ? "Run one command on the computer with the GPU. It installs Parallax if it isn't there yet, asks for The Blue Alliance and Hugging Face keys, and keeps running in the background."
+          : "A team admin can connect the team's GPU computer here."
+      }
+      action={<TextAction href="#/gpu">GPU page →</TextAction>}
+    >
+      {admin && (
+        <div className="card-body stack" style={{ gap: 12 }}>
+          {cmds && created ? (
+            <div className="secret-box">
+              <div className="t-body-sm c-muted">
+                The commands below hold the key for "{created.name}", so copy them now; it won't be shown again. The key can only write AI results and GPU
+                status, never reports or settings.
+              </div>
+              <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
+              <CopyBox label="Windows (PowerShell; sets up WSL Ubuntu first)" text={cmds.windows} />
+              <div className="t-body-sm c-muted">
+                Setup takes 20 to 40 minutes the first time (about 20 GB of downloads). Once it's done, the computer shows up on the GPU page with a Start button.
+                Revoke its key under Parallax below to disconnect it.
+              </div>
+              <div>
+                <SecondaryButton small onClick={() => setCreated(null)}>
+                  Done
+                </SecondaryButton>
+              </div>
+            </div>
+          ) : (
+            <form className="inline-form" onSubmit={create}>
+              <Field label="Computer name" value={name} onChange={setName} placeholder="Team PC" />
+              <PrimaryButton type="submit" disabled={busy || !name.trim()}>
+                {busy ? "Creating…" : "Get the connect command"}
+              </PrimaryButton>
+            </form>
+          )}
+          {error && <div className="t-body-sm c-warning">{error}</div>}
+        </div>
+      )}
     </Card>
   );
 }

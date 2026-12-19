@@ -1,0 +1,349 @@
+#!/usr/bin/env bash
+# Connects this computer's GPU to Resonance, so the dashboard's GPU page can run Parallax on it.
+#
+#   curl -fsSL https://<your dashboard>/connect-gpu.sh | RESONANCE_AGENT_KEY='rsa_…' bash -s -- --name 'Team PC'
+#
+# On Linux (Ubuntu/Debian, Arch, Fedora) or inside WSL Ubuntu on Windows (connect-gpu.ps1 runs it
+# there). It:
+#   1. checks the GPU: NVIDIA (driver with nvidia-smi) or AMD (ROCm; installed for you on WSL Ubuntu),
+#   2. installs Parallax's system packages, uv and deno,
+#   3. clones Parallax (github.com/Burger-tech/frc-vision-scorer) and builds its Python env with the
+#      CUDA or ROCm PyTorch, as Parallax's README describes,
+#   4. puts The Blue Alliance and Hugging Face keys (asked once) in Parallax's .env,
+#   5. installs two systemd user services: Parallax's app, and the Resonance runner with --local-gpu,
+#      which reports this computer on the GPU page and runs an event when someone presses Start.
+#
+# Re-running it is safe: finished steps are skipped, and it updates the runner to this dashboard's
+# version. Options (or the environment variables in brackets):
+#   --name NAME          name on the GPU page [RESONANCE_AGENT_NAME] (default: the hostname)
+#   --key KEY            agent key from Settings → Parallax [RESONANCE_AGENT_KEY]
+#   --auth-url URL       sign-in service, for a hosted site other than the default [RESONANCE_AUTH_URL]
+#   --couch URL          a self-hosted server's CouchDB instead of a key (with --db, --user;
+#                        password in RESONANCE_COUCH_PASSWORD)
+#   --site URL           where to download the runner from [RESONANCE_SITE] (default: the dashboard
+#                        this script came from, else https://scout.chatfieldrobotics.org)
+#   --parallax-dir DIR   Parallax checkout (default ~/parallax/frc-vision-scorer)
+#   --max-hours N        longest run the GPU page may start (default 12)
+#   --no-services        set everything up but don't install or start the services
+set -euo pipefail
+
+NAME="${RESONANCE_AGENT_NAME:-}"
+KEY="${RESONANCE_AGENT_KEY:-}"
+AUTH_URL="${RESONANCE_AUTH_URL:-}"
+COUCH="" DB="scouting" COUCH_USER=""
+SITE="${RESONANCE_SITE:-https://scout.chatfieldrobotics.org}"
+PARALLAX_DIR="$HOME/parallax/frc-vision-scorer"
+PARALLAX_REPO="https://github.com/Burger-tech/frc-vision-scorer.git"
+MAX_HOURS=12
+SERVICES=1
+RUNNER_DIR="$HOME/.local/share/resonance-runner"
+CONFIG_DIR="$HOME/.config/resonance-runner"
+# ROCm for WSL (AMD's ROCDXG route; amdgpu-install 7.2.1 has no "wsl" usecase any more).
+ROCM_WSL_INSTALLER="https://repo.radeon.com/amdgpu-install/7.2.1/ubuntu/noble/amdgpu-install_7.2.1.70201-1_all.deb"
+ROCDXG_DEB="https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-roct_1.2.2_amd64.deb"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --name) NAME="$2"; shift 2 ;;
+    --key) KEY="$2"; shift 2 ;;
+    --auth-url) AUTH_URL="$2"; shift 2 ;;
+    --couch) COUCH="$2"; shift 2 ;;
+    --db) DB="$2"; shift 2 ;;
+    --user) COUCH_USER="$2"; shift 2 ;;
+    --site) SITE="$2"; shift 2 ;;
+    --parallax-dir) PARALLAX_DIR="$2"; shift 2 ;;
+    --max-hours) MAX_HOURS="$2"; shift 2 ;;
+    --no-services) SERVICES=0; shift ;;
+    -h|--help) sed -n '2,33p' "$0" 2>/dev/null || true; exit 0 ;;
+    *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
+  esac
+done
+SITE="${SITE%/}"
+
+say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+note() { printf '    %s\n' "$*"; }
+die() { printf '\n\033[31mStopped: %s\033[0m\n' "$*" >&2; exit 1; }
+have() { command -v "$1" >/dev/null 2>&1; }
+# Reads from the terminal even when this script itself arrives on stdin (curl | bash).
+ask() {  # ask VAR "prompt" [secret]
+  local __v=""
+  [ -r /dev/tty ] || die "$2: no terminal to ask on. Set it in the environment and run again."
+  if [ "${3:-}" = secret ]; then read -r -s -p "    $2: " __v </dev/tty; echo; else read -r -p "    $2: " __v </dev/tty; fi
+  printf -v "$1" '%s' "$__v"
+}
+sudo_() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+
+[ "$(uname -s)" = Linux ] || die "this script is for Linux (on Windows, use connect-gpu.ps1, which sets up WSL)."
+[ "$(id -u)" != 0 ] || die "run it as your normal user, not root. It asks for sudo when it needs it."
+have curl || die "curl isn't installed."
+WSL=0; grep -qi microsoft /proc/version 2>/dev/null && WSL=1
+[ -n "$NAME" ] || NAME="$(cat /etc/hostname 2>/dev/null || echo 'My GPU')"
+if [ -z "$COUCH" ] && [ -z "$KEY" ]; then
+  echo "This needs an agent key: Settings → Parallax → Connect your computer on the dashboard."
+  ask KEY "Agent key (rsa_…)" secret
+fi
+[ -n "$COUCH" ] || [[ "$KEY" == rsa_* ]] || die "that doesn't look like an agent key (they start with rsa_)."
+
+# -- 1. the GPU -------------------------------------------------------------------------------
+say "Checking the GPU"
+VENDOR="" VRAM_GB=0
+if have nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then
+  VENDOR=nvidia
+  VRAM_GB=$(( $(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ') / 1024 ))
+  note "$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1), ${VRAM_GB} GB"
+elif have rocminfo || [ -x /opt/rocm/bin/rocminfo ] || { [ -e /dev/kfd ] && lspci 2>/dev/null | grep -qi 'AMD/ATI'; }; then
+  VENDOR=amd
+elif [ "$WSL" = 1 ] && [ -e /dev/dxg ]; then
+  # WSL hides the PCI bus: connect-gpu.ps1 passes what Windows sees, else ask.
+  hint="${RESONANCE_GPU_VENDOR:-}"
+  if [ -z "$hint" ]; then
+    a=""; ask a "Is this PC's GPU an AMD Radeon? [y/N]"
+    case "$a" in [yY]*) hint=amd ;; *) hint=nvidia ;; esac
+  fi
+  case "$hint" in
+    nvidia) die "nvidia-smi doesn't work in WSL. Install or update the NVIDIA driver in Windows, then run this again." ;;
+    amd) VENDOR=amd ;;
+  esac
+fi
+[ -n "$VENDOR" ] || die "no NVIDIA or AMD GPU found. Parallax needs one with 16 GB or more (an NVIDIA RTX 3090/4090/5090 or AMD RX 7900/7800 class)."
+
+if [ "$VENDOR" = amd ]; then
+  if [ "$WSL" = 1 ] && ! have rocminfo && [ ! -x /opt/rocm/bin/rocminfo ]; then
+    # shellcheck disable=SC1091
+    codename="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+    [ "$codename" = noble ] || die "ROCm for WSL is set up here for Ubuntu 24.04 only (this is '${codename:-unknown}'). Use an Ubuntu-24.04 WSL distro."
+    say "Installing ROCm for WSL (AMD's ROCm 7.2.1 with ROCDXG; a few GB)"
+    note "Needs the Windows Adrenalin driver 26.1.1 or newer."
+    tmp="$(mktemp -d)"
+    curl -fsSL -o "$tmp/amdgpu-install.deb" "$ROCM_WSL_INSTALLER"
+    curl -fsSL -o "$tmp/rocdxg.deb" "$ROCDXG_DEB"
+    sudo_ apt-get update
+    sudo_ apt-get install -y "$tmp/amdgpu-install.deb"
+    sudo_ apt-get update
+    sudo_ amdgpu-install -y --usecase=rocm --no-dkms
+    sudo_ dpkg -i "$tmp/rocdxg.deb"
+    sudo_ ldconfig
+    echo 'export HSA_ENABLE_DXG_DETECTION=1' | sudo_ tee /etc/profile.d/rocdxg.sh >/dev/null
+    rm -rf "$tmp"
+  fi
+  [ "$WSL" = 1 ] && export HSA_ENABLE_DXG_DETECTION=1
+  export PATH="$PATH:/opt/rocm/bin"
+  name=$(rocminfo 2>/dev/null | grep -m1 -E '^\s*Marketing Name:.*(Radeon|Instinct)' | sed 's/.*Name:\s*//') || true
+  arch=$(rocminfo 2>/dev/null | grep -m1 -oE 'gfx[0-9a-f]+') || true
+  [ -n "$arch" ] || die "ROCm can't see the AMD GPU (rocminfo shows no gfx device). On native Linux, install ROCm per AMD's guide; on WSL, update the Adrenalin driver."
+  if ! id -nG | grep -qw render; then
+    sudo_ usermod -a -G render,video "$USER"
+    note "Added you to the render and video groups. If PyTorch can't see the GPU below, sign out and in again"
+    note "(on WSL: 'wsl --terminate <distro>' in Windows), then run this again."
+  fi
+  VRAM_GB=$(( $(rocm-smi --showmeminfo vram --json 2>/dev/null | grep -oE '"VRAM Total Memory \(B\)": *"[0-9]+"' | head -1 | grep -oE '[0-9]+"$' | tr -d '"' || echo 0) / 1073741824 ))
+  note "${name:-AMD GPU} ($arch)${VRAM_GB:+, ${VRAM_GB} GB}"
+  [[ "$arch" == gfx11* || "$arch" == gfx12* ]] || note "Parallax is only tested on RDNA3 (gfx11) AMD cards; this one may not work."
+fi
+if [ "$VRAM_GB" -gt 0 ] && [ "$VRAM_GB" -lt 15 ]; then
+  die "the GPU has ${VRAM_GB} GB of memory; Parallax needs about 16 GB."
+fi
+
+# -- 2. packages ------------------------------------------------------------------------------
+say "Installing Parallax's system packages"
+if have apt-get; then
+  sudo_ apt-get update
+  sudo_ env DEBIAN_FRONTEND=noninteractive apt-get install -y git git-lfs ffmpeg tesseract-ocr tesseract-ocr-eng libgl1 libglib2.0-0 curl unzip
+elif have pacman; then
+  sudo_ pacman -S --needed --noconfirm git git-lfs ffmpeg tesseract tesseract-data-eng curl unzip
+elif have dnf; then
+  sudo_ dnf install -y git git-lfs ffmpeg tesseract tesseract-langpack-eng mesa-libGL curl unzip
+else
+  note "Unknown package manager: install git, git-lfs, ffmpeg, tesseract (English data), curl and unzip yourself."
+fi
+git lfs install --skip-repo >/dev/null
+export PATH="$HOME/.local/bin:$HOME/.deno/bin:$PATH"
+have uv || { note "installing uv"; curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null; }
+have deno || { note "installing deno (yt-dlp uses it for YouTube)"; curl -fsSL https://deno.land/install.sh | sh -s -- -y >/dev/null; }
+
+# -- 3. Parallax ------------------------------------------------------------------------------
+say "Parallax in $PARALLAX_DIR"
+if [ ! -d "$PARALLAX_DIR/.git" ]; then
+  mkdir -p "$(dirname "$PARALLAX_DIR")"
+  git clone -b main "$PARALLAX_REPO" "$PARALLAX_DIR"
+else
+  note "already cloned; leaving its files as they are"
+fi
+cd "$PARALLAX_DIR"
+git lfs pull
+small=$(find runs/train data/teacher/models -name '*.pt' -size -10k 2>/dev/null | head -3 || true)
+[ -z "$small" ] || die "some model files are still Git LFS pointers ($small). Run 'git lfs pull' in $PARALLAX_DIR and try again."
+
+PY="$PARALLAX_DIR/.venv/bin/python"
+gpu_ok() { "$PY" -c 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)' 2>/dev/null; }
+if [ -x "$PY" ] && gpu_ok; then
+  note "Python env already works with the GPU"
+else
+  say "Building Parallax's Python env (PyTorch for $VENDOR; several GB)"
+  R=deploy/runpod
+  [ -x "$PY" ] || uv venv --python 3.12 .venv
+  if [ "$VENDOR" = amd ]; then
+    uv pip install --python "$PY" --index-url https://download.pytorch.org/whl/rocm7.1 \
+      torch==2.10.0+rocm7.1 torchvision==0.25.0+rocm7.1
+    grep -vE '^(--extra-index-url|torch==|torchvision==)' "$R/requirements-runpod.txt" > /tmp/requirements-rocm.txt
+    uv pip install --python "$PY" --override "$R/requirements-runpod-overrides.txt" -r /tmp/requirements-rocm.txt
+  else
+    uv pip install --python "$PY" --index-strategy unsafe-best-match \
+      --override "$R/requirements-runpod-overrides.txt" -r "$R/requirements-runpod.txt"
+  fi
+  uv pip uninstall --python "$PY" opencv-python >/dev/null 2>&1 || true
+  uv pip install --python "$PY" --reinstall --no-deps opencv-python-headless==4.10.0.84
+  SAM2_BUILD_CUDA=0 uv pip install --python "$PY" --no-deps --no-build-isolation -r "$R/requirements-runpod-git.txt"
+  if [ "$VENDOR" = amd ] && [ "$WSL" = 1 ] && ! gpu_ok; then
+    # AMD's WSL guide: PyTorch's bundled HSA runtime can't reach the GPU through WSL; use ROCm's.
+    lib=$("$PY" -c 'import torch, os; print(os.path.join(os.path.dirname(torch.__file__), "lib"))')
+    for f in "$lib"/libhsa-runtime64.so*; do [ -e "$f" ] && mv -f "$f" "$f.bundled"; done
+    cp -f /opt/rocm/lib/libhsa-runtime64.so* "$lib/"
+  fi
+fi
+if ! gpu_ok && [ "$VENDOR" = amd ] && HSA_OVERRIDE_GFX_VERSION=11.0.0 gpu_ok; then
+  GFX_OVERRIDE=11.0.0
+  note "PyTorch needs HSA_OVERRIDE_GFX_VERSION=11.0.0 for this card; the services set it."
+fi
+HSA_OVERRIDE_GFX_VERSION="${GFX_OVERRIDE:-${HSA_OVERRIDE_GFX_VERSION:-}}" gpu_ok \
+  || die "PyTorch in $PARALLAX_DIR/.venv can't use the GPU. Check the driver (nvidia-smi or rocminfo), then run this again."
+note "$("$PY" -c 'import torch; print("PyTorch", torch.__version__, "sees", torch.cuda.get_device_name(0))' 2>/dev/null)"
+
+# -- 4. keys ----------------------------------------------------------------------------------
+say "Parallax's keys (.env)"
+[ -f .env ] || cp .env.example .env
+chmod 600 .env
+envget() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- | sed -e 's/^["'\'']//' -e 's/["'\'']$//'; }
+envset() {  # envset NAME VALUE: replace or append, without the value ever reaching a command line
+  local tmp; tmp="$(mktemp)"; grep -vE "^$1=" .env > "$tmp" || true
+  printf '%s=%s\n' "$1" "$2" >> "$tmp"; cat "$tmp" > .env; rm -f "$tmp"
+}
+v="$(envget TBA_API_KEY || true)"
+if [ -z "$v" ]; then
+  note "The Blue Alliance read key: thebluealliance.com/account → Read API Keys"
+  ask v "TBA key" secret; [ -n "$v" ] || die "Parallax needs a TBA key to follow events."; envset TBA_API_KEY "$v"
+fi
+v="$(envget HF_TOKEN || true)"
+if [ -z "$v" ]; then
+  note "Hugging Face token (read) from an account with access to facebook/sam3"
+  ask v "Hugging Face token" secret; [ -n "$v" ] && envset HF_TOKEN "$v" || note "skipped: tracking falls back to a weaker tracker"
+fi
+v="$(envget JEV_TYPESAFE_API_TOKEN || true)"
+if [ -z "$v" ]; then
+  note "Robots are named by reading bumper numbers. With a Jev token (TypeSafe, hosted) that's quick;"
+  note "without one, Parallax runs its own reader on this GPU$([ "$VENDOR" = amd ] && echo ' (NVIDIA only for now, so robots stay unnamed on this AMD card)')."
+  ask v "Jev token (Enter to skip)" secret; [ -z "$v" ] || envset JEV_TYPESAFE_API_TOKEN "$v"
+fi
+JEV="$(envget JEV_TYPESAFE_API_TOKEN || true)"
+READER_ENV=""
+if [ -z "$JEV" ] && [ "$VENDOR" = nvidia ]; then
+  say "Setting up Parallax's own bumper reader (FRC Judge, ~10 GB download)"
+  FRC_WS="$(dirname "$PARALLAX_DIR")" FRC_APP="$PARALLAX_DIR" bash deploy/runpod/setup_gemma_judge.sh \
+    || note "the reader didn't set up; robots stay unnamed until it does (run this script again)"
+  READER_ENV="TEAM_READER=jev JEV_URL=http://127.0.0.1:8105/v1/systemone JUDGE_PHASE_EXCLUSIVE=1"
+  [ "$VRAM_GB" -ge 24 ] || READER_ENV="$READER_ENV FRC_JUDGE_4BIT=1"
+fi
+
+# -- 5. the runner ----------------------------------------------------------------------------
+say "The Resonance runner ($SITE)"
+mkdir -p "$RUNNER_DIR" "$CONFIG_DIR"
+for f in resonance-agent.py parallax-runner.py; do
+  curl -fsSL "$SITE/$f" -o "$RUNNER_DIR/${f//-/_}.new" || die "couldn't download $SITE/$f. Pass --site with your dashboard's address."
+  head -1 "$RUNNER_DIR/${f//-/_}.new" | grep -q python || die "$SITE/$f isn't the Python file (is --site right?)."
+  mv -f "$RUNNER_DIR/${f//-/_}.new" "$RUNNER_DIR/${f//-/_}"
+done
+umask 077
+{
+  [ -z "$KEY" ] || printf 'RESONANCE_AGENT_KEY=%s\n' "$KEY"
+  [ -z "$AUTH_URL" ] || printf 'RESONANCE_AUTH_URL=%s\n' "$AUTH_URL"
+  [ -z "${RESONANCE_COUCH_PASSWORD:-}" ] || printf 'RESONANCE_COUCH_PASSWORD=%s\n' "$RESONANCE_COUCH_PASSWORD"
+  if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ]; then printf 'HSA_ENABLE_DXG_DETECTION=1\n'; fi
+  [ -z "${GFX_OVERRIDE:-}" ] || printf 'HSA_OVERRIDE_GFX_VERSION=%s\n' "$GFX_OVERRIDE"
+  for kv in $READER_ENV; do printf '%s\n' "$kv"; done
+  printf 'PATH=%s\n' "$HOME/.local/bin:$HOME/.deno/bin:/opt/rocm/bin:/usr/local/bin:/usr/bin:/bin"
+} > "$CONFIG_DIR/env"
+umask 022
+WHERE=()
+if [ -n "$COUCH" ]; then WHERE=(--couch "$COUCH" --db "$DB"); [ -z "$COUCH_USER" ] || WHERE+=(--user "$COUCH_USER"); fi
+# A launcher, so names with spaces or quotes survive (systemd's own quoting differs from the shell's).
+{
+  echo '#!/usr/bin/env bash'
+  printf 'exec python3 %s\n' "$(printf '%q ' "$RUNNER_DIR/parallax_runner.py" --parallax-dir "$PARALLAX_DIR" --name "$NAME" \
+    --local-gpu --max-hours "$MAX_HOURS" ${WHERE[@]+"${WHERE[@]}"})"
+} > "$RUNNER_DIR/run-runner.sh"
+chmod 755 "$RUNNER_DIR/run-runner.sh"
+
+if [ "$SERVICES" = 0 ]; then
+  say "Done (no services). Start Parallax's app and the runner yourself:"
+  note "cd $PARALLAX_DIR && .venv/bin/python -m uvicorn --app-dir web app:app --host 127.0.0.1 --port 8004"
+  note "set -a; . $CONFIG_DIR/env; set +a; $RUNNER_DIR/run-runner.sh"
+  exit 0
+fi
+
+if ! systemctl --user show-environment >/dev/null 2>&1; then
+  if [ "$WSL" = 1 ]; then
+    die "systemd isn't on in this WSL distro. Add '[boot]' and 'systemd=true' to /etc/wsl.conf, run 'wsl --shutdown' in Windows, then run this again (connect-gpu.ps1 does this for you)."
+  fi
+  die "systemd user services aren't available, so the runner can't stay running. Re-run with --no-services and start it yourself."
+fi
+
+say "Installing the services"
+UNIT_DIR="$HOME/.config/systemd/user"; mkdir -p "$UNIT_DIR"
+cat > "$UNIT_DIR/parallax-app.service" <<EOF
+# Parallax's app (written by Resonance's connect-gpu.sh). Matches are analysed here.
+[Unit]
+Description=Parallax app (FRC match video analysis)
+After=network-online.target
+
+[Service]
+WorkingDirectory=$PARALLAX_DIR
+EnvironmentFile=$CONFIG_DIR/env
+Environment=AUTO_CALIB_ON_LOAD=0 PYTHONUNBUFFERED=1
+ExecStart=$PY -m uvicorn --app-dir web app:app --host 127.0.0.1 --port 8004
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+cat > "$UNIT_DIR/resonance-runner.service" <<EOF
+# Resonance runner for this computer's GPU (written by connect-gpu.sh): reports it on the
+# dashboard's GPU page and runs an event when someone presses Start there.
+[Unit]
+Description=Resonance runner (own GPU)
+After=network-online.target parallax-app.service
+Wants=parallax-app.service
+
+[Service]
+EnvironmentFile=$CONFIG_DIR/env
+ExecStart=$RUNNER_DIR/run-runner.sh
+KillMode=mixed
+TimeoutStopSec=90
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable parallax-app resonance-runner >/dev/null
+systemctl --user restart parallax-app resonance-runner
+loginctl enable-linger "$USER" 2>/dev/null || sudo_ loginctl enable-linger "$USER" || true
+
+say "Waiting for the runner to report in"
+for _ in $(seq 1 12); do
+  sleep 5
+  if journalctl --user -u resonance-runner --since "-2min" --no-pager 2>/dev/null | grep -q "parallax-runner"; then break; fi
+done
+journalctl --user -u resonance-runner -n 5 --no-pager 2>/dev/null | sed 's/^/    /' || true
+systemctl --user is-active --quiet resonance-runner || die "the runner didn't start. See: journalctl --user -u resonance-runner"
+
+cat <<EOF
+
+$(printf '\033[32m')Connected.$(printf '\033[0m') "$NAME" shows up on the dashboard's GPU page within a minute, with a Start button.
+
+  Logs:        journalctl --user -u resonance-runner -f     (Parallax: -u parallax-app)
+  Stop:        systemctl --user stop resonance-runner parallax-app
+  Disconnect:  revoke the key in Settings → Parallax, then
+               systemctl --user disable --now resonance-runner parallax-app
+EOF

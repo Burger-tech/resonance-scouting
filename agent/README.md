@@ -142,7 +142,8 @@ tooling:
    match video, it hands the match to an idle GPU, then pulls the results
    back into the local Parallax. The GPU downloads the video itself, through
    an SSH tunnel to this computer (YouTube blocks data-center addresses), so
-   videos never touch this computer's disk. Before the first match, the GPU
+   videos never touch this computer's disk. A residential proxy can carry the
+   downloads instead; see [Videos through a residential proxy](#videos-through-a-residential-proxy). Before the first match, the GPU
    calibrates the event's cameras from the first four qualification matches.
 4. After the hours you chose, it finishes the last matches and gives the GPUs
    back. **Stop** does that right away.
@@ -189,6 +190,50 @@ longer.
 
 The runner shows up on the GPU page as **Idle** with a Start form. Parallax's
 app listens on `127.0.0.1` only. It has no login, so don't expose it.
+
+### Videos through a residential proxy
+
+By default the GPUs download match videos through this computer's internet
+connection. To take this computer out of that, buy a residential proxy (billed
+per GB) and add it to the runner's env file as a URL:
+
+```sh
+printf 'RESONANCE_VIDEO_PROXY=%s\n' 'http://USER:PASSWORD@HOST:PORT' >> ~/.config/resonance-runner/env
+systemctl --user restart resonance-runner
+```
+
+Providers often show the login as `host:port:user:password`; reorder it into
+the URL above, and percent-encode an `@`, `:` or `/` in the password (`@` is
+`%40`). `socks5h://` proxies work too. The runner's log then says *the GPUs
+download match videos through the proxy at HOST:PORT*, and no SSH tunnel is
+opened. Remove the line and restart to go back to this computer's connection.
+
+Each GPU reads the proxy's address over SSH for each download. It's never
+written to the GPU's disk, and it's blanked out of error messages. A match
+video is about 130 MB, so an event is about 13-21 GB (80-140 matches, plus 4
+calibration videos per GPU). Set a spending cap with the provider.
+
+The proxy only helps if YouTube treats its addresses as homes. Before an
+event, check it from a data-center machine (any RunPod pod with Parallax set
+up), which uses only a few MB:
+
+```sh
+cd /workspace/frc && .venv/bin/python -m yt_dlp --proxy 'http://USER:PASSWORD@HOST:PORT' --simulate \
+  'https://www.youtube.com/watch?v=VIDEO_ID'    # any match video
+```
+
+*Sign in to confirm you're not a bot* means YouTube blocks that proxy.
+
+### Your own GPU instead of RunPod
+
+With `--local-gpu` the runner rents nothing: **Start** runs the event on its own
+machine's GPU (Parallax's `swarm live --local`, which sends each match to the
+Parallax app on the same machine), and the GPU page shows that machine's GPU
+readings (`nvidia-smi`, or `rocm-smi` for AMD) under the Event run card.
+`connect-gpu.sh` (Linux, WSL) and `connect-gpu.ps1` (Windows) set this up from
+scratch: Parallax, its keys, and systemd user services for the app and the
+runner. The dashboard serves both scripts and gives the exact command under
+**Settings → GPUs → Our own computer**. See [Your own GPU](../docs/own-gpu.md).
 
 ### Limits and safety
 

@@ -40,11 +40,18 @@ export const NORMAL_STATUS = "None / Normal Operation";
 /** How the team scouts matches (a team-wide setting, doc `team-settings`). */
 export type MatchScoutingMode = "people" | "ai" | "both";
 
+/** Where Parallax runs: GPUs rented on RunPod, or a computer of the team's own (a team-wide setting). */
+export type GpuSource = "cloud" | "own";
+
 export interface TeamSettings {
   activeEvent?: string;
   brand?: string;
   color?: string;
   matchScouting: MatchScoutingMode;
+  /** Where Parallax runs; "cloud" until someone picks. */
+  gpuSource?: GpuSource;
+  gpuSourceAt?: number | null;
+  gpuSourceBy?: string;
   /** When the match scouting mode was last chosen (0: never). */
   updatedAt: number;
   updatedBy: string;
@@ -207,6 +214,8 @@ export interface RunnerPod {
 /** A Parallax runner (agent/parallax_runner.py): rents RunPod GPUs for an event on Start. */
 export interface RunnerStatus {
   id: string;
+  /** "local": the runner runs events on its own machine's GPU and rents nothing. */
+  mode: "runpod" | "local";
   /** The document Start/Stop goes to (`runner-<id>`). */
   controlId: string;
   state: RunnerState;
@@ -254,6 +263,8 @@ export interface RunnerLimits {
   parallaxPrice?: { min: number; max: number } | null;
   /** Why RunPod's prices aren't there (no key, RunPod down). */
   optionsError?: string | null;
+  /** The runner uses its own machine's GPU: no GPU choice, one at a time. */
+  local?: boolean;
 }
 
 /** The cards a team may pick on the hosted site, priced with the team's own RunPod key. */

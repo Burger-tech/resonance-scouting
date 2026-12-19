@@ -15,7 +15,7 @@ import {
   Tiles,
   type TileItem,
 } from "../components/ui";
-import { gpuOnline, matchName, sessionCost, sessionDuration } from "../lib/teamdocs";
+import { gpuOnline, gpuSource, matchName, sessionCost, sessionDuration } from "../lib/teamdocs";
 import type { CloudInfo } from "../lib/session";
 import type { GpuOption, GpuPrices, GpuStatus, ParallaxStatus, RunnerCommand, RunnerLimits, RunnerState, RunnerStatus } from "../lib/types";
 import { useNow } from "../lib/useNow";
@@ -100,6 +100,7 @@ const CLOUD = "cloud";
 function cloudPlaceholder(info: CloudInfo, prices?: GpuPrices | null, pricesError?: string | null): RunnerStatus {
   return {
     id: CLOUD,
+    mode: "runpod",
     controlId: `runner-${CLOUD}`,
     state: "idle",
     step: null,
@@ -146,8 +147,11 @@ export function Gpu({
 }) {
   const ticking = useNow(5_000);
   const now = fixedNow ?? ticking;
+  // A team that runs Parallax on its own computer doesn't see the RunPod card (unless a cloud run is still going).
+  const own = gpuSource(feed.settings) === "own";
   // Runners first: that's where an event is started and stopped. The cloud one has its own card.
   const cloudDoc = cloud ? (feed.gpus.find((g) => g.runner?.id === CLOUD) ?? null) : null;
+  const showCloud = !!cloud && (!own || (!!cloudDoc?.runner && runNow(cloudDoc.runner, gpuOnline(cloudDoc, now)).kind !== "idle"));
   const machines = useMemo(
     () =>
       feed.gpus
@@ -190,7 +194,7 @@ export function Gpu({
     );
   }
 
-  const cloudSection = cloud && (
+  const cloudSection = showCloud && cloud && (
     <RunnerSection
       title="Cloud GPUs"
       subtitle={cloud.info.online ? "Rented on your team's RunPod account" : "Rented on your team's RunPod account · the cloud runner is offline"}
@@ -204,6 +208,31 @@ export function Gpu({
       control={cloud.control}
     />
   );
+
+  const ownRunner = machines.some((g) => g.runner?.mode === "local");
+  const connectOwn = own && !ownRunner && (
+    <EmptyStateCard
+      title="Connect your computer"
+      body={
+        <>
+          Your team runs Parallax on a computer of its own. Run the connect command from Settings, under Parallax, on the computer with the GPU (Linux, or
+          Windows with WSL). It shows up here with a Start button once it's connected.
+        </>
+      }
+    >
+      <PrimaryButton href="#/settings">Get the connect command</PrimaryButton>
+    </EmptyStateCard>
+  );
+
+  if (machines.length === 0 && connectOwn) {
+    return (
+      <div className="page">
+        {heading}
+        {cloudSection}
+        {connectOwn}
+      </div>
+    );
+  }
 
   if (machines.length === 0 && cloudSection) {
     return (
@@ -241,8 +270,25 @@ export function Gpu({
     <div className="page">
       {heading}
       {cloudSection}
+      {connectOwn}
       {machines.map((g) =>
-        g.runner ? (
+        g.runner?.mode === "local" ? (
+          <div className="stack" style={{ gap: 16 }} key={g.id}>
+            <RunnerSection
+              title={g.name}
+              subtitle={["Runner · runs Parallax on this computer's GPU", g.host, g.agentVersion ? `agent ${g.agentVersion}` : null].filter(Boolean).join(" · ")}
+              live={gpuOnline(g, now)}
+              observedAt={g.updatedAt}
+              fresh={gpuOnline(g, now)}
+              liveText={gpuOnline(g, now) ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
+              r={g.runner}
+              parallax={g.parallax}
+              now={now}
+              control={control}
+            />
+            <Machine g={g} now={now} readingsOnly />
+          </div>
+        ) : g.runner ? (
           <RunnerSection
             key={g.id}
             title={g.name}
@@ -264,7 +310,7 @@ export function Gpu({
   );
 }
 
-function Machine({ g, now }: { g: GpuStatus; now: number }) {
+function Machine({ g, now, readingsOnly = false }: { g: GpuStatus; now: number; readingsOnly?: boolean }) {
   const live = gpuOnline(g, now);
   const cost = sessionCost(g, now);
   const elapsed = sessionDuration(g, now);
@@ -295,7 +341,7 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
   const powers = gpus.map((x) => x.powerW).filter((v): v is number => v !== null);
   const power = powers.length ? powers.reduce((a, b) => a + b, 0) : null;
   const limit = gpus.reduce((a, x) => a + (x.powerLimitW ?? 0), 0);
-  const model = gpus.length ? `${gpus.length > 1 ? `${gpus.length} × ` : ""}${gpus[0]!.name.replace(/^NVIDIA (GeForce )?/, "")}` : null;
+  const model = gpus.length ? `${gpus.length > 1 ? `${gpus.length} × ` : ""}${gpus[0]!.name.replace(/^(NVIDIA (GeForce )?|AMD )/, "")}` : null;
 
   const tiles: TileItem[] = [
     {
@@ -324,7 +370,11 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
       value: fixed(g.cpu?.util, 0, "%"),
       note: g.cpu?.cores ? `${g.cpu.cores} cores` : undefined,
     },
-    {
+    readingsOnly ? {
+      label: "Memory",
+      value: g.memory ? `${gb(g.memory.usedMb).toFixed(0)} GB` : "—",
+      note: g.memory ? `of ${gb(g.memory.totalMb).toFixed(0)} GB` : undefined,
+    } : {
       label: "This session",
       value: cost === null ? "—" : `$${cost.toFixed(2)}`,
       note: elapsed !== null ? `${g.costPerHour !== null ? `$${g.costPerHour.toFixed(2)}/h · ` : ""}${duration(elapsed)}` : undefined,
@@ -343,8 +393,8 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
   const endLabel = live ? undefined : clock(end);
 
   return (
-    <section className="stack" style={{ gap: 16 }} aria-label={g.name}>
-      <SectionHeading
+    <section className="stack" style={{ gap: 16 }} aria-label={readingsOnly ? `${g.name} readings` : g.name}>
+      {!readingsOnly && <SectionHeading
         title={g.name}
         subtitle={where || undefined}
         action={
@@ -362,7 +412,7 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
             />
           </span>
         }
-      />
+      />}
       {g.gpuError && (
         <div className="banner" role="status">
           <div className="banner-main">
@@ -373,8 +423,8 @@ function Machine({ g, now }: { g: GpuStatus; now: number }) {
       )}
       <Tiles items={tiles} />
 
-      <div className="grid-2">
-        <ParallaxCard p={g.parallax} now={now} />
+      <div className={readingsOnly ? "stack" : "grid-2"}>
+        {!readingsOnly && <ParallaxCard p={g.parallax} now={now} />}
         <Card title="Machine">
           <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
             <div className="kv">
@@ -592,16 +642,39 @@ function RunnerCard({
       setBusy(false);
     }
   };
+  const local = r.mode === "local";
   const stop = () => {
-    if (!window.confirm(`Stop ${r.event ?? "the run"} and give the GPUs back? A match that's still being analysed is lost.`)) return;
+    const what = local ? `Stop ${r.event ?? "the run"}?` : `Stop ${r.event ?? "the run"} and give the GPUs back?`;
+    if (!window.confirm(`${what} A match that's still being analysed is lost.`)) return;
     void send({ action: "stop" });
   };
 
   return (
-    <Card title="Event run" subtitle={r.event ?? "RunPod GPUs for one event"} action={<StatusPill text={pill.text} color={pill.color} />}>
+    <Card title="Event run" subtitle={r.event ?? (local ? "This computer's GPU for one event" : "RunPod GPUs for one event")} action={<StatusPill text={pill.text} color={pill.color} />}>
       <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
         <NowLine r={r} fresh={fresh} observedAt={observedAt} now={now} burn={burn} />
-        {r.startedAt !== null && r.state !== "idle" ? (
+        {local && r.startedAt !== null && r.state !== "idle" ? (
+          <>
+            <div className="kv">
+              <span className="kv-label">{current ? "Running for" : "Ran for"}</span>
+              <span className="kv-value tabular">{ran !== null ? duration(ran) : "—"}</span>
+            </div>
+            {active && until !== null && (
+              <div className="kv">
+                <span className="kv-label">Stops following the event at</span>
+                <span className="kv-value tabular">{clock(until)}</span>
+              </div>
+            )}
+          </>
+        ) : local && r.endedAt !== null ? (
+          <div className="kv">
+            <span className="kv-label">Last run</span>
+            <span className="kv-value">
+              {r.event ?? "—"} {ran !== null && `· ${duration(ran)} `}
+              <span className="c-muted t-body-sm">· ended {ago(r.endedAt, now)}</span>
+            </span>
+          </div>
+        ) : r.startedAt !== null && r.state !== "idle" ? (
           <>
             <div className="kv">
               <span className="kv-label">GPUs</span>
@@ -699,12 +772,12 @@ function RunnerCard({
             )}
             <div>
               <DangerButton onClick={stop} disabled={busy || waiting}>
-                Stop and give the GPUs back
+                {local ? "Stop" : "Stop and give the GPUs back"}
               </DangerButton>
             </div>
           </div>
         ) : winding ? (
-          <div className="t-body-sm c-muted">Collecting the last results and giving the GPUs back.</div>
+          <div className="t-body-sm c-muted">{local ? "Finishing up." : "Collecting the last results and giving the GPUs back."}</div>
         ) : (
           <StartForm r={r} busy={busy || waiting} suggestedEvent={suggestedEvent} onStart={(c) => void send(c)} />
         )}
@@ -752,7 +825,16 @@ function NowLine({ r, fresh, observedAt, now, burn }: { r: RunnerStatus; fresh: 
   const gpus = (n: number) => `${n} GPU${n === 1 ? "" : "s"}`;
   const rate = burn > 0 ? ` · ${perHour(burn)}` : "";
   const matches = r.pods.map((p) => p.match).filter((m): m is string => !!m).map(matchName);
-  const [color, title, detail] = (
+  const [color, title, detail] = r.mode === "local" ? (
+    {
+      running: ["var(--success)", "Running now", "On this computer's GPU · following the event for match videos"],
+      starting: ["var(--accent)", "Starting", "Loading the event into Parallax"],
+      stopping: ["var(--warning)", "Stopping", "Finishing up"],
+      unknown: ["var(--warning)", "Status unknown", `No update for ${duration(now - observedAt)}. The computer may be off or asleep.`],
+      leftover: ["var(--muted)", "Not running", "Nothing rented."],
+      idle: ["var(--muted)", "Not running", "Start follows an event and analyses its matches on this computer."],
+    } as const
+  )[kind] : (
     {
       running: ["var(--success)", "Running now", `${gpus(billing)} rented${matches.length ? ` · analysing ${matches.join(", ")}` : " · waiting for match videos"}${rate}`],
       starting: ["var(--accent)", "Starting", `Renting GPUs: ${billing} of ${r.count ?? billing} up${rate}`],
@@ -804,6 +886,10 @@ function StartForm({
     if (!EVENT_KEY.test(key)) return setProblem("Use the event's key from The Blue Alliance, like 2026cocc.");
     if (!(h > 0 && h <= maxHours)) return setProblem(`Pick up to ${maxHours} hours.`);
     setProblem(null);
+    if (r.mode === "local") {
+      if (!window.confirm(`Run ${key} on this computer for up to ${h} hours? Its GPU is busy until then, or until you press Stop.`)) return;
+      return onStart({ action: "start", event: key, gpu: null, count: 1, hours: h });
+    }
     const what = `${n} × ${gpuChoice(gpu)}`;
     const cost = choice?.price ? ` At ${perHour(choice.price)} a GPU, that's up to about $${(choice.price * n * h).toFixed(2)}.` : "";
     if (!window.confirm(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.${cost}`)) {
@@ -816,7 +902,7 @@ function StartForm({
     <form className="stack" style={{ gap: 12 }} onSubmit={submit} aria-label="Start an event run">
       <div className="field-row">
         <Field label="Event key" value={event} onChange={setEvent} placeholder="2026cocc" hint="From The Blue Alliance" />
-        {choices.length > 1 && (
+        {r.mode !== "local" && choices.length > 1 && (
           <SelectField
             label="GPU"
             value={gpu}
@@ -827,13 +913,13 @@ function StartForm({
         )}
       </div>
       <div className="field-row">
-        <SelectField
+        {r.mode !== "local" && <SelectField
           label="How many"
           value={count}
           onChange={setCount}
           options={Array.from({ length: maxPods }, (_, i) => ({ value: String(i + 1), label: i ? `${i + 1} GPUs` : "1 GPU" }))}
           hint="One L40S takes about 8 minutes a match"
-        />
+        />}
         <Field label="Follow the event for (hours)" type="number" value={hours} onChange={setHours} hint={`Up to ${maxHours}`} />
       </div>
       {r.limits.optionsError && (
@@ -849,7 +935,9 @@ function StartForm({
           Start
         </PrimaryButton>
         <span className="t-body-sm c-muted">
-          {choices.length === 1 ? `${choices[0]!.label} on RunPod. ` : ""}Parallax follows the event for new match videos, then gives the GPUs back.
+          {r.mode === "local"
+            ? "Parallax follows the event for new match videos and analyses them on this computer."
+            : `${choices.length === 1 ? `${choices[0]!.label} on RunPod. ` : ""}Parallax follows the event for new match videos, then gives the GPUs back.`}
         </span>
       </div>
     </form>

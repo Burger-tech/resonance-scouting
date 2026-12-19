@@ -28,6 +28,7 @@ in this folder must be listed here.
 
 - [AI scouting with Parallax](ai-scouting.md)
 - [Cloud GPUs](cloud-gpus.md)
+- [Your own GPU](own-gpu.md)
 
 ## More
 

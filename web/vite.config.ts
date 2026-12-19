@@ -5,25 +5,36 @@ import react from "@vitejs/plugin-react";
 import { docs } from "./plugins/docs.ts";
 import { offline } from "./plugins/offline.ts";
 
-const AGENT = fileURLToPath(new URL("../agent/resonance_agent.py", import.meta.url));
-const AGENT_FILE = "resonance-agent.py";
 const DOCS = fileURLToPath(new URL("../docs/", import.meta.url));
+const agentFile = (name: string) => fileURLToPath(new URL(`../agent/${name}`, import.meta.url));
 
 /**
- * Serves the Resonance agent (agent/resonance_agent.py) next to the dashboard,
- * so a GPU machine can fetch the exact version that matches this build.
+ * Files served next to the dashboard, so a GPU machine fetches the exact versions that match this
+ * build: the Resonance agent, the runner that drives Parallax, and the scripts that connect a
+ * team's own GPU computer (connect-gpu.sh on Linux and WSL, connect-gpu.ps1 on Windows).
  */
+const AGENT_FILES: Record<string, { path: string; type: string }> = {
+  "resonance-agent.py": { path: agentFile("resonance_agent.py"), type: "text/x-python" },
+  "parallax-runner.py": { path: agentFile("parallax_runner.py"), type: "text/x-python" },
+  "connect-gpu.sh": { path: agentFile("connect-gpu.sh"), type: "text/x-shellscript" },
+  "connect-gpu.ps1": { path: agentFile("connect-gpu.ps1"), type: "text/plain" },
+};
+
 function agentScript(): Plugin {
   return {
     name: "resonance-agent",
     configureServer(server) {
-      server.middlewares.use(`/${AGENT_FILE}`, (_req, res) => {
-        res.setHeader("Content-Type", "text/x-python; charset=utf-8");
-        res.end(readFileSync(AGENT));
-      });
+      for (const [name, f] of Object.entries(AGENT_FILES)) {
+        server.middlewares.use(`/${name}`, (_req, res) => {
+          res.setHeader("Content-Type", `${f.type}; charset=utf-8`);
+          res.end(readFileSync(f.path));
+        });
+      }
     },
     generateBundle() {
-      this.emitFile({ type: "asset", fileName: AGENT_FILE, source: readFileSync(AGENT, "utf8") });
+      for (const [name, f] of Object.entries(AGENT_FILES)) {
+        this.emitFile({ type: "asset", fileName: name, source: readFileSync(f.path, "utf8") });
+      }
     },
   };
 }

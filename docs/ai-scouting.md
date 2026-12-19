@@ -71,6 +71,7 @@ of auto), and says so under the field.
 | | What you need | Best for |
 | --- | --- | --- |
 | **Cloud GPUs** | Your team's RunPod, Hugging Face and The Blue Alliance keys. Nothing to install. | Teams on scout.chatfieldrobotics.org. See [Cloud GPUs](cloud-gpus.md). |
+| **Your own GPU** | A computer with a 16 GB+ NVIDIA or AMD GPU (Linux, or Windows with WSL). One command sets it up. | Teams with a gaming PC or workstation. See [Your own GPU](own-gpu.md). |
 | **Run Parallax yourself** | A laptop to set up Parallax, a rented GPU, and the Resonance agent. | Teams that already use Parallax, or want full control. |
 | **A runner on your own computer** | An always-on Linux computer with Parallax set up. | Self-hosted servers that want Start and Stop on the GPU page. |
 
