@@ -224,8 +224,10 @@ if ! gpu_ok && [ "$VENDOR" = amd ] && HSA_OVERRIDE_GFX_VERSION=11.0.0 gpu_ok; th
   GFX_OVERRIDE=11.0.0
   note "PyTorch needs HSA_OVERRIDE_GFX_VERSION=11.0.0 for this card; the services set it."
 fi
-HSA_OVERRIDE_GFX_VERSION="${GFX_OVERRIDE:-${HSA_OVERRIDE_GFX_VERSION:-}}" gpu_ok \
-  || die "PyTorch in $PARALLAX_DIR/.venv can't use the GPU. Check the driver (nvidia-smi or rocminfo), then run this again."
+# Only ever set it to a real version: ROCm treats an empty HSA_OVERRIDE_GFX_VERSION as invalid and
+# hides the GPU.
+[ -z "${GFX_OVERRIDE:-}" ] || export HSA_OVERRIDE_GFX_VERSION="$GFX_OVERRIDE"
+gpu_ok || die "PyTorch in $PARALLAX_DIR/.venv can't use the GPU. Check the driver (nvidia-smi or rocminfo), then run this again."
 note "$("$PY" -c 'import torch; print("PyTorch", torch.__version__, "sees", torch.cuda.get_device_name(0))' 2>/dev/null)"
 
 # -- 4. keys ----------------------------------------------------------------------------------
