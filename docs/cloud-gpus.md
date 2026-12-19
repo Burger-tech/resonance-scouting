@@ -90,6 +90,9 @@ Each GPU downloads its match videos from YouTube itself. YouTube blocks
 data-center addresses, so the downloads go out through the Resonance runner's
 connection instead, but nothing is saved on the runner: the video goes
 straight to the GPU.
+A runner can send them through a residential proxy instead
+(`RESONANCE_VIDEO_PROXY`; see the agent README's
+[Videos through a residential proxy](../agent/README.md#videos-through-a-residential-proxy)).
 
 Before its first match, Parallax works out where the event's cameras are from
 the first few qualification matches (camera calibration). That takes a few

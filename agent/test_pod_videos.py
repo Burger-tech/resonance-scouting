@@ -1,5 +1,6 @@
 """pod_videos: Parallax's live mode with videos downloaded on the GPUs, through this machine."""
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -44,15 +45,19 @@ class FakeGpu:
         self.confirmed = []
         self.state = ""
         self.fail_download = False
+        self.stdins = []
 
-    def remote(self, m, cmd, timeout=None):
+    def remote(self, m, cmd, timeout=None, stdin_path=None):
         self.commands.append(cmd)
+        if stdin_path:
+            self.stdins.append(Path(stdin_path).read_text())
         if cmd.startswith("test -s "):
             path = shlex.split(cmd)[2]
             return "have\n" if path in self.files else "missing\n"
         if "download_match_video" in cmd:
             if self.fail_download:
-                raise RemoteError("exit 1: Sign in to confirm you're not a bot")
+                raise RemoteError(self.fail_download if isinstance(self.fail_download, str)
+                                  else "exit 1: Sign in to confirm you're not a bot")
             dest = cmd.split("mv -f ")[1].split(" ")[1].rstrip(";")
             self.files.add(shlex.split(dest)[0])
             if " ln -sfn " in cmd:
@@ -87,8 +92,11 @@ POD = {"pod_id": "pod1", "ssh_host": "1.2.3.4", "ssh_port": 22001}
 BASE = ["ssh", "-i", "/k", "-p", "22001", "-o", "LogLevel=ERROR", "root@1.2.3.4"]
 
 
+PROXY = "http://scout-user:s3cret-pass@gate.example.net:8080"
+
+
 class Harness:
-    def __init__(self, test, procs=None):
+    def __init__(self, test, procs=None, proxy=None):
         tmp = tempfile.TemporaryDirectory()
         test.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
@@ -99,7 +107,7 @@ class Harness:
         self.now = 1000.0
         self.pods = pv.PodVideos(remote=self.gpu.remote, ssh_base=lambda m: list(BASE), stub_dir=self.dir,
                                  transport_error=Transport, remote_error=RemoteError, popen=self.popen,
-                                 sleep=self.sleep, clock=lambda: self.now)
+                                 sleep=self.sleep, clock=lambda: self.now, proxy=proxy)
 
     def popen(self, argv, **kw):
         self.spawned.append(argv)
@@ -189,6 +197,46 @@ class Downloads(unittest.TestCase):
         with self.assertRaises(Transport) as e:
             h.pods.fetch(POD, "vid1", "2026code_qm1", "/workspace/batch/videos/2026code_qm1.mp4", h.log.append)
         self.assertIn("Permission denied", str(e.exception))
+
+
+class Proxy(unittest.TestCase):
+    def test_the_setting(self):
+        self.assertIsNone(pv.video_proxy(None))
+        self.assertIsNone(pv.video_proxy("  "))
+        self.assertEqual(pv.video_proxy(f" {PROXY}\n"), PROXY)
+        self.assertEqual(pv.video_proxy("socks5h://u:p@1.2.3.4:1080"), "socks5h://u:p@1.2.3.4:1080")
+        for bad in ("gate.example.net:8080", "ftp://u:p@h:21", "http://u:p@host", "http://u:p@:80",
+                    "http://u:p@h:99999", "http://u:p q@h:80"):
+            with self.assertRaises(ValueError, msg=bad):
+                pv.video_proxy(bad)
+        self.assertEqual(pv.proxy_label(PROXY), "gate.example.net:8080")
+        self.assertEqual(pv.redact(f"Unable to connect to proxy {PROXY}: s3cret-pass", PROXY),
+                         f"Unable to connect to proxy <{pv.PROXY_ENV}>: ***")
+        self.assertEqual(pv.redact("x", None), "x")
+
+    def test_the_download_reads_the_proxy_from_stdin(self):
+        cmd = pv.download_command("UMOfz9XR7xY", "/workspace/frc/data/videos/2026code_qm5.mp4", None)
+        self.assertIn('p="$(cat)" && test -n "$p" && ALL_PROXY="$p" HTTPS_PROXY="$p" HTTP_PROXY="$p" .venv/bin/python', cmd)
+        self.assertNotIn("127.0.0.1", cmd)
+
+    def test_the_gpu_downloads_through_the_proxy_without_a_tunnel(self):
+        h = Harness(self, proxy=PROXY)
+        self.assertTrue(h.pods.fetch(POD, "vid1", "2026code_qm1", "/workspace/batch/videos/2026code_qm1.mp4", h.log.append))
+        self.assertIn("/workspace/batch/videos/2026code_qm1.mp4", h.gpu.files)
+        self.assertEqual(h.spawned, [])
+        self.assertEqual(h.gpu.stdins, [PROXY])
+        self.assertFalse(any("s3cret" in c for c in h.gpu.commands))
+        self.assertIn("through the proxy at gate.example.net:8080", h.log[-1])
+        self.assertNotIn("s3cret", " ".join(h.log))
+
+    def test_a_failed_download_never_shows_the_password(self):
+        h = Harness(self, proxy=PROXY)
+        h.gpu.fail_download = f"exit 1: ProxyError {PROXY} 407 for scout-user"
+        with self.assertRaises(RemoteError) as e:
+            h.pods.fetch(POD, "vid1", "2026code_qm1", "/workspace/batch/videos/2026code_qm1.mp4", h.log.append)
+        self.assertNotIn("s3cret", str(e.exception))
+        self.assertNotIn("scout-user", str(e.exception))
+        self.assertIn("ProxyError", str(e.exception))
 
 
 class Calibration(unittest.TestCase):
@@ -290,6 +338,32 @@ class Install(unittest.TestCase):
         real.write_bytes(b"x" * 10)
         swarm.upload_video(POD, real, "/workspace/batch/videos/2026code_qm8.mp4", lambda _: None)
         self.assertEqual(sent, [real])
+
+    def test_with_a_proxy_the_download_gets_it_on_parallaxs_stdin(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        swarm, cli, _ = self.fake_parallax(tmp.name)
+        gpu = FakeGpu()
+        gpu.calib = {"main": "ready"}
+        swarm.remote = lambda m, cmd, timeout=None, stdin_path=None: gpu.remote(m, cmd, timeout, stdin_path)
+        pods = pv.install(swarm, cli, proxy=PROXY)
+        pods.popen, pods.sleep = (lambda argv, **kw: self.fail("no tunnel with a proxy")), (lambda s: None)
+        stub = swarm.default_downloader("UMOfz9XR7xY", Path(tmp.name) / "videos" / "2026code_qm7.mp4")
+        self.assertTrue(swarm.upload_video(POD, stub, "/workspace/batch/videos/2026code_qm7.mp4", lambda _: None))
+        self.assertIn("/workspace/batch/videos/2026code_qm7.mp4", gpu.files)
+        self.assertTrue(gpu.stdins and all(x == PROXY for x in gpu.stdins))  # calibration fetched it first
+
+    def test_a_bad_proxy_setting_stops_before_anything_starts(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        (Path(tmp.name) / "deploy" / "runpod").mkdir(parents=True)
+        (Path(tmp.name) / "deploy" / "runpod" / "runpod_cli.py").write_text("raise SystemExit('imported')\n")
+        old = Path.cwd()
+        os.chdir(tmp.name)
+        self.addCleanup(os.chdir, old)
+        os.environ[pv.PROXY_ENV] = "gate.example.net:8080:user:pass"
+        self.addCleanup(os.environ.pop, pv.PROXY_ENV, None)
+        self.assertEqual(pv.main(["swarm", "live"]), 2)
 
     def test_a_resumed_run_whose_local_videos_are_gone_downloads_them_on_the_gpu(self):
         tmp = tempfile.TemporaryDirectory()

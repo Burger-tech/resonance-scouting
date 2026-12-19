@@ -9,6 +9,11 @@ own videos through it. YouTube still sees this machine's address, and the bytes 
 connection without touching its disk. Locally there is only a small `<match>.remote` note per
 video, naming the YouTube video.
 
+With RESONANCE_VIDEO_PROXY set (a residential proxy, e.g. http://user:pass@host:port), the GPUs
+download through that proxy instead and no tunnel is opened, so this machine's connection isn't
+used for videos at all. The proxy address reaches each download on its stdin: it's never written
+to the GPU's disk or put in a command line, and it's blanked out of error messages.
+
 The same footage fixes calibration: before a GPU's first match it gets the event's first few
 qualification videos, and its camera calibration is started (again, for cameras that failed)
 and waited for, so matches don't spend their two attempts on "No calibration found".
@@ -22,13 +27,16 @@ video download and upload change: Parallax's own module functions (`swarm.defaul
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 #: Local note standing in for a video the GPU downloads itself.
@@ -36,6 +44,9 @@ STUB_SUFFIX = ".remote"
 #: The SOCKS proxy's port on the GPU's loopback (the next few are tried if it's taken).
 PROXY_PORT = 18323
 PROXY_PORTS = 5
+#: Environment variable naming a proxy the GPUs download through instead of this machine.
+PROXY_ENV = "RESONANCE_VIDEO_PROXY"
+PROXY_SCHEMES = ("http", "https", "socks5", "socks5h")
 POD_FRC = "/workspace/frc"
 #: Where Parallax's calibration looks for an event's footage (auto_calibrate.FOOTAGE_DIRS).
 POD_FOOTAGE = f"{POD_FRC}/data/videos"
@@ -101,20 +112,59 @@ def reference_matches(stub_dir: Path, event: str, n: int = CALIB_REFERENCE,
     return sorted(found.items(), key=lambda x: match_order(x[0]))[:n]
 
 
+def video_proxy(value: Optional[str]) -> Optional[str]:
+    """The proxy URL from RESONANCE_VIDEO_PROXY, or None when it's unset. ValueError when it's
+    not a proxy URL (http://, https://, socks5:// or socks5h:// with a host and port)."""
+    v = (value or "").strip()
+    if not v:
+        return None
+    try:
+        u = urlsplit(v)
+        ok = u.scheme in PROXY_SCHEMES and bool(u.hostname) and bool(u.port) and not any(c.isspace() for c in v)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError(f"{PROXY_ENV} should look like http://user:password@host:port "
+                         f"(or https://, socks5://, socks5h://)")
+    return v
+
+
+def proxy_label(proxy: str) -> str:
+    """The proxy's host:port, without its login, for logs."""
+    u = urlsplit(proxy)
+    return f"{u.hostname}:{u.port}"
+
+
+def redact(text: str, proxy: Optional[str]) -> str:
+    """`text` with the proxy's address and password blanked out."""
+    if not proxy:
+        return text
+    text = text.replace(proxy, f"<{PROXY_ENV}>")
+    u = urlsplit(proxy)
+    for secret in (u.password, u.username):
+        if secret and len(secret) >= 4:
+            text = text.replace(secret, "***")
+    return text
+
+
 def tunnel_argv(ssh_base: List[str], port: int) -> List[str]:
     """Parallax's ssh command for a GPU, as a reverse SOCKS tunnel (`-R port`, OpenSSH 7.6+)."""
     return ssh_base[:-1] + ["-N", "-o", "ExitOnForwardFailure=yes", "-R", f"127.0.0.1:{port}", ssh_base[-1]]
 
 
-def download_command(video_key: str, dest: str, port: int, link: Optional[str] = None) -> str:
-    """Shell for the GPU: download `video_key` to `dest` through the tunnel unless it's there,
-    then link it as `link` too. A failed download leaves no half file under `dest`."""
+def download_command(video_key: str, dest: str, port: Optional[int], link: Optional[str] = None) -> str:
+    """Shell for the GPU: download `video_key` to `dest` unless it's there, then link it as `link`
+    too. A failed download leaves no half file under `dest`. With a `port` the download goes
+    through the tunnel on it; with None, through the proxy URL the command reads from its stdin."""
     q = shlex.quote
     part = dest + ".part.mp4"
-    proxy = f"socks5h://127.0.0.1:{port}"
+    if port is not None:
+        proxy, read = f"socks5h://127.0.0.1:{port}", ""
+    else:
+        proxy, read = '"$p"', 'p="$(cat)" && test -n "$p" && '
     env = f"ALL_PROXY={proxy} HTTPS_PROXY={proxy} HTTP_PROXY={proxy}"
     cmd = (f"mkdir -p {q(dest.rsplit('/', 1)[0])} && {{ test -s {q(dest)} || {{ cd {POD_FRC} && rm -f {q(part)} && "
-           f"{env} .venv/bin/python -c {q(DOWNLOAD_PY)} {q(video_key)} {q(part)} && mv -f {q(part)} {q(dest)}; }}; }}")
+           f"{read}{env} .venv/bin/python -c {q(DOWNLOAD_PY)} {q(video_key)} {q(part)} && mv -f {q(part)} {q(dest)}; }}; }}")
     if link and link != dest:
         cmd += f" && mkdir -p {q(link.rsplit('/', 1)[0])} && ln -sfn {q(dest)} {q(link)}"
     return cmd
@@ -150,13 +200,15 @@ def calibration_step(statuses: Dict[str, str], tries: Dict[str, int]) -> Tuple[s
 # -- the GPUs ---------------------------------------------------------------------------------
 class PodVideos:
     """Tunnels, downloads and calibration for the swarm's GPUs. `remote(m, cmd, timeout=, )`,
-    `ssh_base(m)`, `transport_error` and `remote_error` come from Parallax's swarm module."""
+    `ssh_base(m)`, `transport_error` and `remote_error` come from Parallax's swarm module.
+    With a `proxy` URL the GPUs download through it, and `remote` needs a `stdin_path=`."""
 
     def __init__(self, *, remote: Callable[..., str], ssh_base: Callable[[dict], List[str]], stub_dir: Path,
                  transport_error: type, remote_error: type, upload_timeout: float = 1800.0,
                  popen: Callable[..., Any] = subprocess.Popen, sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, proxy: Optional[str] = None):
         self.remote, self.ssh_base, self.stub_dir = remote, ssh_base, Path(stub_dir)
+        self.proxy = proxy
         self.Transport, self.RemoteError = transport_error, remote_error
         self.upload_timeout, self.popen, self.sleep, self.clock = upload_timeout, popen, sleep, clock
         self.tunnels: Dict[str, Tuple[Any, int]] = {}
@@ -198,16 +250,28 @@ class PodVideos:
 
     # videos
     def fetch(self, m: dict, video_key: str, match_key: str, remote_path: str, out: Callable[[str], None]) -> bool:
-        """Puts the video at `remote_path` on the GPU, downloading it there through the tunnel.
-        Plain match keys live in the calibration footage dir and are linked into place."""
+        """Puts the video at `remote_path` on the GPU, downloading it there through the tunnel (or
+        the proxy). Plain match keys live in the calibration footage dir and are linked into place."""
         footage = f"{POD_FOOTAGE}/{match_key}.mp4" if MATCH_RE.match(match_key) else None
         dest = footage or remote_path
-        port = self.tunnel(m)
+        port = None if self.proxy else self.tunnel(m)
         q = shlex.quote
         if self.remote(m, f"test -s {q(remote_path)} && echo have || echo missing", timeout=60).strip() == "have":
             return False
-        out(f"downloading {match_key} on the GPU (youtube {video_key}, through this machine)")
-        self.remote(m, download_command(video_key, dest, port, link=remote_path), timeout=self.upload_timeout)
+        via = f"through the proxy at {proxy_label(self.proxy)}" if self.proxy else "through this machine"
+        out(f"downloading {match_key} on the GPU (youtube {video_key}, {via})")
+        cmd = download_command(video_key, dest, port, link=remote_path)
+        if not self.proxy:
+            self.remote(m, cmd, timeout=self.upload_timeout)
+            return True
+        # mkstemp's file is this user's only; it's gone once the download has read it.
+        with tempfile.NamedTemporaryFile("w", prefix="resonance-proxy-") as f:
+            f.write(self.proxy)
+            f.flush()
+            try:
+                self.remote(m, cmd, timeout=self.upload_timeout, stdin_path=f.name)
+            except (self.Transport, self.RemoteError) as e:
+                raise type(e)(redact(str(e), self.proxy)) from None
         return True
 
     # calibration
@@ -303,12 +367,15 @@ class PodVideos:
         out(f"calibration for {event} is still going after {CALIB_WAIT_S // 60} min; running the match anyway")
 
 
-def install(swarm: Any, cli: Any, stub_dir: Optional[Path] = None) -> PodVideos:
-    """Swaps Parallax's local download + upload for downloads on the GPUs."""
-    pods = PodVideos(remote=lambda m, cmd, timeout=None: swarm.remote(m, cmd, timeout=timeout or swarm.SSH_TIMEOUT_S),
-                     ssh_base=cli.ssh_base, stub_dir=stub_dir or (cli.main_checkout() / "data" / "videos"),
+def install(swarm: Any, cli: Any, stub_dir: Optional[Path] = None, proxy: Optional[str] = None) -> PodVideos:
+    """Swaps Parallax's local download + upload for downloads on the GPUs (through `proxy` if given)."""
+    def remote(m: dict, cmd: str, timeout: Optional[float] = None, stdin_path: Optional[str] = None) -> str:
+        kw = {"stdin_path": stdin_path} if stdin_path else {}
+        return swarm.remote(m, cmd, timeout=timeout or swarm.SSH_TIMEOUT_S, **kw)
+
+    pods = PodVideos(remote=remote, ssh_base=cli.ssh_base, stub_dir=stub_dir or (cli.main_checkout() / "data" / "videos"),
                      transport_error=swarm.Transport, remote_error=swarm.RemoteError,
-                     upload_timeout=getattr(swarm, "UPLOAD_TIMEOUT_S", 1800.0))
+                     upload_timeout=getattr(swarm, "UPLOAD_TIMEOUT_S", 1800.0), proxy=proxy)
     local_upload = swarm.upload_video
 
     def downloader(video_key: str, out_path: Path) -> Path:
@@ -357,10 +424,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not (here / "runpod_cli.py").exists():
         print("run this from a Parallax checkout (no deploy/runpod/runpod_cli.py here)", file=sys.stderr)
         return 2
+    try:
+        proxy = video_proxy(os.environ.get(PROXY_ENV))
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
     sys.path.insert(0, str(here))
     import runpod_cli as cli  # noqa: E402
     import swarm  # noqa: E402
-    pods = install(swarm, cli)
+    pods = install(swarm, cli, proxy=proxy)
+    if proxy:
+        print(f"the GPUs download match videos through the proxy at {proxy_label(proxy)} ({PROXY_ENV})", flush=True)
     try:
         return cli.main(argv if argv is not None else sys.argv[1:])
     finally:
