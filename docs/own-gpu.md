@@ -38,11 +38,26 @@ The first run takes 20 to 40 minutes and downloads about 20 GB. It asks for:
 - a Hugging Face token from an account with access to `facebook/sam3`,
 - a Jev token, optionally. Jev reads the robots' bumper numbers. Without it,
   the script sets up Parallax's own reader (the FRC Judge, about 10 GB more to
-  download), which runs on the same GPU between tracking passes. That adds a
-  few minutes to each match.
+  download). Parallax starts it for bumper reads and stops it before tracking,
+  so the two take turns on the GPU. It adds a few minutes to each match, and
+  while it's loaded it uses about 9 GB of GPU memory on NVIDIA cards under
+  24 GB, or about 15 GB on AMD cards. Without Jev or the reader, robots aren't
+  named, and match pages show no robot paths.
 
 When it finishes, the computer shows up on the **GPU** page within a minute,
-with its GPU readings and an **Event run** card.
+with its GPU readings and an **Event run** card. On Windows with an AMD card,
+the readings come from Windows: GPU load and memory, but no temperature or
+power.
+
+On a [self-hosted server](self-hosting.md), the dashboard has no connect
+button. Run the Linux script yourself with the server's CouchDB instead of a
+key:
+
+```sh
+curl -fsSL https://scout.chatfieldrobotics.org/connect-gpu.sh | \
+  RESONANCE_COUCH_PASSWORD='...' bash -s -- --name 'Team PC' \
+  --couch http://SERVER:5984 --db scouting --user USER
+```
 
 ## Running an event
 
@@ -54,6 +69,9 @@ camera is calibrated. Parallax follows the event on The Blue Alliance,
 downloads each match video as it's posted, analyses it on the computer's GPU, and
 sends the results to the team board. **Stop** ends the run; a match that's still
 being analysed is lost.
+
+Each **Start** begins a fresh run with the current settings. Matches that a
+previous run already finished aren't analysed again.
 
 One computer analyses one match at a time. If matches pile up faster than it
 clears them, it catches up during breaks, or you can switch to RunPod for the
@@ -71,9 +89,15 @@ runs `connect-gpu.sh` inside WSL. The script:
    CUDA or ROCm build of PyTorch, as Parallax's README describes,
 2. stores your keys in Parallax's `.env` and the agent key in
    `~/.config/resonance-runner/env`, readable only by you,
-3. installs two systemd user services: `parallax-app` (Parallax) and
+3. without a Jev token, sets up Parallax's own bumper reader in its own Python
+   environment (`.venv-gemma4` in the Parallax folder),
+4. installs two systemd user services: `parallax-app` (Parallax) and
    `resonance-runner`, the [runner](../agent/README.md#runner-runpod-gpus-from-the-gpu-page)
-   with `--local-gpu`, which runs events here instead of renting.
+   with `--local-gpu`, which runs events here instead of renting. On AMD cards
+   it also passes `--no-sam3-compile`, because compiling Parallax's tracker is
+   very slow on AMD's software. On Windows with AMD, it also passes `--gpu-cmd`
+   with a small script that reads the GPU from Windows, since AMD's own tool
+   can't reach the card inside WSL.
 
 On Windows it also puts a small hidden launcher in your Startup folder that keeps
 WSL running while you're signed in. Without it, WSL stops the services soon after
@@ -85,11 +109,16 @@ runner.
 ## Logs, stopping and disconnecting
 
 ```sh
-journalctl --user -u resonance-runner -f      # the runner (on Windows, inside: wsl -d Ubuntu-24.04)
+journalctl --user -u resonance-runner -f      # the runner
 journalctl --user -u parallax-app -f          # Parallax
 systemctl --user stop resonance-runner parallax-app
 ```
 
+On Windows, run these inside Ubuntu: put `wsl -d Ubuntu --` in front, using your
+distro's name from `wsl -l`.
+
 To disconnect the computer, revoke its key under **Settings → Parallax**, then run
-`systemctl --user disable --now resonance-runner parallax-app`. On Windows, also
-delete `resonance-gpu-wsl.vbs` from your Startup folder.
+`systemctl --user disable --now resonance-runner parallax-app`. The runner's
+files are in `~/.local/share/resonance-runner` and its settings in
+`~/.config/resonance-runner`. On Windows, also delete `resonance-gpu-wsl.vbs`
+from your Startup folder.

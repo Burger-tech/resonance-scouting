@@ -31,7 +31,9 @@ can skip any of them.
 3. **Team:** invite teammates by email, or share the sign-up link, and approve
    people as they ask to join.
 4. **GPUs:** only if you chose AI scouting. Save your team's RunPod, Hugging
-   Face and The Blue Alliance keys. See [Cloud GPUs](cloud-gpus.md).
+   Face and The Blue Alliance keys. See [Cloud GPUs](cloud-gpus.md). Or, under
+   **Settings → GPUs**, pick **Our own computer** to run Parallax on a GPU your
+   team has. See [Your own GPU](own-gpu.md).
 
 Until you finish or dismiss the guide, the Overview page offers it again. You
 can reopen it any time from **Settings → Setup guide**.

@@ -51,8 +51,9 @@ People who use it ask to join, and an admin approves them.
 | Rename the team | | ✓ |
 | Make or reset the tablet login | | ✓ |
 | Choose who scouts matches | | ✓ |
+| Choose RunPod or your own computer for Parallax | | ✓ |
 | Save cloud GPU keys, start and stop GPUs | | ✓ |
-| Make Parallax agent keys | | ✓ |
+| Make Parallax agent keys, connect your own computer | | ✓ |
 
 Make someone an admin, or back to a member, under **Settings → Members**. A team
 always keeps at least one admin, so the only admin has to make someone else an

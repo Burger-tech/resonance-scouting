@@ -184,6 +184,24 @@ during the early qualification matches, or when they aren't on YouTube yet.
 If every match keeps failing, press **Stop**, then **Start** again once more
 qualification videos are out.
 
+On [your own GPU](own-gpu.md), matches don't start until the main camera is
+calibrated. The Event run card says why it isn't yet, and the runner tries
+again every 10 minutes. If it keeps failing, open `http://localhost:8004/calibrate`
+on that computer to calibrate the camera by hand.
+
+### A match page shows no robot paths
+
+Parallax couldn't tell which robot was which team, because nothing read the
+bumper numbers. That happens when there's no Jev token and Parallax's own
+reader isn't set up.
+
+- **Cloud GPUs:** Parallax sets up its own reader on the GPUs when the team has
+  no Jev token, so check the run's Parallax output for reader errors.
+- **A runner renting RunPod GPUs from your own server:** it relies on Jev, so
+  put `JEV_TYPESAFE_API_TOKEN` in Parallax's `.env`.
+- **[Your own GPU](own-gpu.md):** run the connect command again without a Jev
+  token. It sets up the reader.
+
 ### GPUs are still billing after the event
 
 Press **Stop** on the GPU page, then look at your RunPod console to be sure

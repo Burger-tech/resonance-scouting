@@ -6,7 +6,8 @@ then presses **Start** on the GPU page at each event. Resonance rents the GPUs,
 runs Parallax on them, and gives them back when the event is done.
 
 RunPod bills your team directly, by the hour, only while a run is going.
-Resonance doesn't charge anything.
+Resonance doesn't charge anything. To use a GPU your team already has instead,
+see [Your own GPU](own-gpu.md).
 
 ## What you'll need
 

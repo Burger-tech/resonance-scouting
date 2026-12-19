@@ -67,12 +67,14 @@ The pit scouting checklist. See [Pit scouting](pit-scouting.md).
 ### GPU
 
 The GPUs running Parallax, and the controls to start and stop them. See
-[Cloud GPUs](cloud-gpus.md).
+[Cloud GPUs](cloud-gpus.md), or [Your own GPU](own-gpu.md) for a computer of
+your own.
 
 ### Settings
 
-Your team, members, invites, the tablet login, who scouts matches, GPU and
-Parallax keys, and your profile. Most of it is for admins: see
+Your team, members, invites, the tablet login, who scouts matches, where
+Parallax runs (RunPod or your own computer), GPU and Parallax keys, and your
+profile. Most of it is for admins: see
 [Your team and accounts](team-and-accounts.md).
 
 On a [self-hosted](self-hosting.md) server, Settings instead holds the database

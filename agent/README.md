@@ -227,9 +227,22 @@ cd /workspace/frc && .venv/bin/python -m yt_dlp --proxy 'http://USER:PASSWORD@HO
 ### Your own GPU instead of RunPod
 
 With `--local-gpu` the runner rents nothing: **Start** runs the event on its own
-machine's GPU (Parallax's `swarm live --local`, which sends each match to the
-Parallax app on the same machine), and the GPU page shows that machine's GPU
-readings (`nvidia-smi`, or `rocm-smi` for AMD) under the Event run card.
+machine's GPU, and the GPU page shows that machine's GPU readings under the Event
+run card. They come from `nvidia-smi`, `rocm-smi` for AMD, or `--gpu-cmd`.
+
+A Start:
+
+1. loads the event into the local Parallax app,
+2. has the app calibrate the event's cameras and confirms the result, since
+   nobody is at the app. Until the main camera is calibrated, no match starts,
+   and the runner tries again every 10 minutes (an event with no videos yet),
+3. runs Parallax's `swarm live --local`, which sends each match to the app on
+   the same machine.
+
+Each Start uses a new Parallax swarm (`rs-<event>-local-<MMDDHHMM>`), so it runs
+with that Start's settings instead of resuming an earlier run. Matches already
+finished in the local database are skipped. Stop ends the run; there's nothing
+to give back.
 `connect-gpu.sh` (Linux, WSL) and `connect-gpu.ps1` (Windows) set this up from
 scratch: Parallax, its keys, and systemd user services for the app and the
 runner. The dashboard serves both scripts and gives the exact command under
@@ -246,6 +259,9 @@ runner. The dashboard serves both scripts and gives the exact command under
 | `--cloud` | `SECURE` or `COMMUNITY` (default: Parallax's choice) |
 | `--ssh-key` | The pods' SSH key (passed to Parallax as `RUNPOD_SSH_KEY`) |
 | `--parallax-dir`, `--app` | The Parallax checkout, and its local app (default `http://127.0.0.1:8004`) |
+| `--local-gpu` | Rent nothing: run events on this machine's GPU (see [Your own GPU instead of RunPod](#your-own-gpu-instead-of-runpod)) |
+| `--no-sam3-compile` | With `--local-gpu`: don't compile SAM 3 (`torch.compile` is very slow on AMD GPUs) |
+| `--gpu-cmd` | With `--local-gpu`: a command printing this machine's GPU as `nvidia-smi` CSV, as for the agent. `connect-gpu.sh` uses it for AMD under WSL |
 
 - If GPUs don't come up, anything that was created is terminated, and the
   card says why.

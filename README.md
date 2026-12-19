@@ -42,7 +42,9 @@ checklist first and rank the team board by Parallax's numbers. On the hosted
 site a team admin saves the team's RunPod, Hugging Face and The Blue Alliance
 keys in Settings and starts
 [cloud GPUs](agent/README.md#cloud-gpus-hosted-site) from the GPU page; they
-run on the team's own RunPod account. Self-hosted, see the
+run on the team's own RunPod account. Or the team runs Parallax on
+[a GPU of its own](docs/own-gpu.md), connected with one command, and starts it
+from the same page. Self-hosted, see the
 [event-day guide](agent/README.md), or leave the
 [runner](agent/README.md#runner-runpod-gpus-from-the-gpu-page) on an always-on
 computer.
