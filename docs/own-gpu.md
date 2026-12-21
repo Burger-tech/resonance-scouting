@@ -39,8 +39,11 @@ verification.
 2. Pick **Hosted** or **Self-hosted**, then choose your folders:
    - **WSL disk folder** (Windows): open **WSL drive** to see free space and
      choose a local drive. Selecting `D:` fills in `D:\Resonance\WSL`. Use
-     **Browse…** for a different empty folder. Already installed? You can
-     [move the disk](#moving-the-wsl-disk) without running setup again.
+     **Browse…** for a different empty folder. Setup installs Ubuntu directly
+     there, even if Windows still lists an old missing disk. Keeping an existing
+     disk's folder reuses it. Choosing a new folder starts fresh without moving
+     or deleting the old disk. Only use [Move WSL disk](#moving-the-wsl-disk)
+     if you want to transfer a working installation.
    - **Installation folder** (Linux): choose an empty folder or an existing
      Parallax checkout. Tracking weights from Git LFS stay with Parallax.
    - **Model downloads**: a separate folder for Hugging Face (including
@@ -216,7 +219,9 @@ journalctl --user -u parallax-app -f          # Parallax
 systemctl --user stop resonance-runner parallax-app
 ```
 
-On Windows, the desktop installer uses `wsl -d Resonance-GPU -u resonance --` before these diagnostics.
+On Windows, prefix these diagnostics with `wsl -d Resonance-GPU -u resonance --`.
+If Windows already reserved that name, use the full name including the suffix
+shown in the `distro` field of `%LOCALAPPDATA%\Resonance\folders.json`.
 
 To disconnect the computer, revoke its key under **Settings → AI insights →
 Our own computer**, then run

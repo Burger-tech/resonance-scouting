@@ -164,6 +164,13 @@ class WizardTests(unittest.TestCase):
                 self.assertTrue(any(w.cget('text') == 'Connect to your team' for w in widgets(root, ttk.Label)))
                 relocate.assert_not_called()
                 return
+            click('Continue')
+            choose_drive()
+            click('Continue')
+            self.assertTrue(any(w.cget('text') == 'Connect to your team' for w in widgets(root, ttk.Label)))
+            relocate.assert_not_called()
+            click('Back')
+            click('Back')
             click('Move WSL disk')
             choose_drive()
             click('Move disk')
@@ -219,6 +226,7 @@ class WizardTests(unittest.TestCase):
         started = threading.Event()
 
         def install(payload, progress, vendor, *, session, **kw):
+            session.distro = 'Resonance-GPU-0123456789ab'
             started.set()
             session.cancelled.wait(5)
             calls.append('installer finished')
@@ -259,5 +267,6 @@ class WizardTests(unittest.TestCase):
                 patch.object(tk, 'Tk', return_value=root), patch.object(root, 'mainloop', side_effect=drive), \
                 patch.object(root, 'destroy') as destroy, patch('tkinter.messagebox.askyesno', side_effect=[False, True]), \
                 patch.object(connect, 'install', side_effect=install), \
-                patch.object(connect, 'stop_wsl', side_effect=lambda env: calls.append('terminate')):
+                patch.object(connect, 'stop_wsl', side_effect=lambda env, distro: calls.append('terminate')) as stop:
             self.assertEqual(connect.gui(), 0)
+            self.assertEqual(stop.call_args.args[1], 'Resonance-GPU-0123456789ab')

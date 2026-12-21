@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 import queue
 import re
+import secrets
 import shlex
 import subprocess
 import sys
@@ -19,7 +20,8 @@ import webbrowser
 import updates
 from activity import Transfer, describe, elapsed, size, transfer
 from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, distro_names, installed_distro_dir,
-                     keep_wsl, move_wsl_disk, run_hidden, running_distros, set_startup, stop_wsl, windows_dir, windows_drives)
+                     keep_wsl, move_wsl_disk, registered_distro_dir, run_hidden, running_distros, set_startup, stop_wsl,
+                     windows_dir, windows_drives)
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
 FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py')
@@ -93,20 +95,40 @@ def wsl_setup(env, progress, folders=Folders(), session=None):
     listed = run([wsl, '--list', '--quiet'])
     if listed.returncode:
         raise SetupError('Cannot list WSL distributions. Check Windows Subsystem for Linux and retry.')
-    if DISTRO.casefold() not in distro_names(listed.stdout):
-        progress('Installing a dedicated Ubuntu 24.04 environment')
-        args = [wsl, '--install', 'Ubuntu-24.04', '--name', DISTRO, '--no-launch']
-        if folders.install:
-            Path(folders.install).parent.mkdir(parents=True, exist_ok=True)
+    names = distro_names(listed.stdout)
+    distro = folders.distro
+    target = Path(folders.install) if folders.install else None
+    registered = registered_distro_dir(distro) if target else None
+    reuse = distro.casefold() in names and (not target or (registered == target and (target / 'ext4.vhdx').is_file()))
+    if not reuse:
+        if target:
+            folders.validate()
+            if target == registered:
+                raise SetupError('WSL still reserves this folder, but its disk is missing. Choose a different empty folder.')
+            if registered and target.is_relative_to(registered) and installed_distro_dir(distro):
+                raise SetupError('Choose a folder outside the old WSL installation.')
+        # A missing disk can leave its name reserved. Never move, remove or
+        # start the old registration when creating the requested fresh disk.
+        if distro.casefold() in names or registered:
+            distro = f'{DISTRO}-{secrets.token_hex(6)}'
+    if session:
+        session.distro = distro
+    if not reuse:
+        progress(f'Installing Ubuntu 24.04 in {target}' if target else 'Installing a dedicated Ubuntu 24.04 environment')
+        args = [wsl, '--install', 'Ubuntu-24.04', '--name', distro, '--no-launch']
+        if target:
+            target.parent.mkdir(parents=True, exist_ok=True)
             args += ['--location', folders.install]
-        install = run(args, timeout=1800)
-        if install.returncode:
+        installation = run(args, timeout=1800)
+        if installation.returncode:
             raise SetupError('Cannot create the Resonance-GPU distribution. Update Windows Subsystem for Linux in Microsoft Store, restart and retry.')
-    elif folders.install:
-        existing = installed_distro_dir()
-        if existing is None or Path(folders.install) != existing:
-            raise SetupError('Resonance-GPU already exists. Reopen Setup to use its current location. No files were moved.')
-    base = [wsl, '-d', DISTRO, '--cd', '~']
+        if target:
+            if installed_distro_dir(distro) != target:
+                raise SetupError('WSL did not create the disk in the selected folder. Check your WSL version and folder permissions.')
+            # Remember the new instance before package downloads so Retry and
+            # a reopened wizard reuse it even if a later installation step fails.
+            Folders(folders.install, folders.models, distro).save()
+    base = [wsl, '-d', distro, '--cd', '~']
     init = b'''set -eu
 . /etc/os-release
 test "$ID" = ubuntu
@@ -121,7 +143,7 @@ fi
     if configured.returncode:
         raise SetupError('Unable to prepare the dedicated Ubuntu environment. Check that WSL 2 is available and retry.')
     if b'REBOOT' in configured.stdout:
-        if run([wsl, '--terminate', DISTRO]).returncode:
+        if run([wsl, '--terminate', distro]).returncode:
             raise SetupError('Restart Windows to finish enabling Linux services, then reopen Setup.')
     user = base + ['-u', 'resonance', '--exec']
     converted = run(user + ['wslpath', '-a', '-u', str(ROOT / FILES[0])])
@@ -179,9 +201,10 @@ def install(payload: bytes, progress, vendor: str, *, session=None, folders=Fold
                 raise SetupError(failure or 'Check internet access, available disk space, drivers and installation permissions, then retry.')
         session.check()
         if WINDOWS:
-            set_startup(startup)
+            folders = Folders(folders.install, folders.models, session.distro)
+            set_startup(startup, folders.distro)
             session.check()
-            keep_wsl(env)
+            keep_wsl(env, folders.distro)
         if folders.install:
             folders.save()
 
@@ -190,9 +213,10 @@ def read_activity():
     # Read only when the user asks. Don't start WSL just to show the welcome page.
     relative = '.local/state/resonance-runner/activity.json'
     if WINDOWS:
-        if DISTRO.casefold() not in running_distros(environment()):
+        distro = Folders.load().distro
+        if distro.casefold() not in running_distros(environment()):
             return None  # A status refresh must not reboot a stopped distribution.
-        cmd = [str(windows_dir() / 'wsl.exe'), '-d', DISTRO, '-u', 'resonance', '--exec',
+        cmd = [str(windows_dir() / 'wsl.exe'), '-d', distro, '-u', 'resonance', '--exec',
                'cat', '/home/resonance/' + relative]
         response = run_hidden(cmd, environment(), timeout=5)
         if response.returncode:
@@ -327,9 +351,10 @@ def gui(smoke=False):
     def start():
         nonlocal existing
         if WINDOWS:
-            existing = installed_distro_dir()
-            if existing:
-                location.set(str(existing))
+            current = installed_distro_dir(Folders.load().distro)
+            if current and current != existing:
+                location.set(str(current))
+            existing = current
         page('01   /   COMPUTER', 'Set up Parallax and AI insights', 1)
         text('16 GB GPU memory   ·   32 GB RAM   ·   60 GB free disk space')
         text('Install your GPU driver first. Setup downloads Parallax and its models, installs packages and starts background services. Allow 20–40 minutes or more. Set up between events.')
@@ -503,7 +528,7 @@ def gui(smoke=False):
                 if kind == 'failed':
                     page('WINDOWS  /  STORAGE', 'Could not confirm the move')
                     text(msg)
-                    existing = installed_distro_dir()
+                    existing = installed_distro_dir(Folders.load().distro)
                     if existing:
                         location.set(str(existing))
                         button('Back', lambda: move_page(back), False)
@@ -525,13 +550,16 @@ def gui(smoke=False):
         poll()
 
     def storage():
+        nonlocal existing
         page('02   /   STORAGE', 'Choose your folders', 2)
-        if existing:
-            text(f'WSL disk: {existing}')
-            ttk.Button(panel, text='Move WSL disk', command=lambda: move_page(storage)).pack(anchor='w', pady=(0, 9))
-        elif WINDOWS:
+        if WINDOWS:
+            # A previous attempt may have created the disk before downloads failed.
+            existing = installed_distro_dir(Folders.load().distro)
             folder('WSL disk folder', location, wsl=True)
-            text('Choose a drive or browse to an empty folder for Resonance-GPU. This disk holds Ubuntu, Parallax and its Python environments.')
+            if existing:
+                text(f'Keep {existing} to reuse that disk. Choose a different empty folder for a fresh installation. The old disk will not be moved or deleted.')
+            else:
+                text('Choose a drive or browse to an empty folder. Setup creates the Ubuntu disk here for Parallax and its Python environments.')
         else:
             folder('Installation folder', location)
             text('Choose an empty folder for Parallax or select its existing checkout. Git LFS tracking weights stay with Parallax.')
@@ -589,6 +617,12 @@ def gui(smoke=False):
         code = run(None, 'runas', str(windows_dir() / 'wsl.exe'), '--install --no-distribution', None, 1)
         if not code or code <= 32:
             messagebox.showerror('WSL', 'Windows could not start WSL setup. Install Windows Subsystem for Linux in Microsoft Store.')
+        elif not existing:
+            # Windows enables WSL first; the chosen Ubuntu disk is created after reboot.
+            try:
+                Folders(location.get(), models.get(), Folders.load().distro).save()
+            except OSError:
+                messagebox.showwarning('WSL', 'Could not save your folders. Choose them again after restarting Windows.')
 
     def stop():
         """Cancel the current setup, then stop only our WSL distro if on Windows."""
@@ -618,8 +652,8 @@ def gui(smoke=False):
                 for worker in (reader, installer):
                     if worker:
                         worker.join(timeout=15 if worker is reader else 3)
-                if WINDOWS:
-                    stop_wsl(environment())
+                if WINDOWS and (not session or session.distro):
+                    stop_wsl(environment(), session.distro if session else Folders.load().distro)
                 if installer and installer.is_alive():
                     installer.join(timeout=5)
                     if installer.is_alive():
@@ -664,12 +698,13 @@ def gui(smoke=False):
         if WINDOWS:
             button('Stop WSL & exit', stop, False, True)
             def resume():
-                if not installed_distro_dir():
+                distro = Folders.load().distro
+                if not installed_distro_dir(distro):
                     messagebox.showinfo('Not installed', 'Finish setup on this computer first.')
                     return
                 try:
-                    keep_wsl(environment())
-                    fresh.configure(text='Starting Resonance-GPU…')
+                    keep_wsl(environment(), distro)
+                    fresh.configure(text=f'Starting {distro}…')
                 except OSError:
                     messagebox.showerror('WSL', 'Could not start Resonance-GPU.')
             ttk.Button(panel, text='Start Resonance', command=resume).pack(anchor='w')
@@ -725,7 +760,7 @@ def gui(smoke=False):
             messagebox.showerror('Check setup details', str(e))
             return
         gpu = vendor.get()
-        folders = Folders(location.get(), models.get())
+        folders = Folders(location.get(), models.get(), Folders.load().distro if WINDOWS else DISTRO)
         sign_in = startup.get()
         session = SetupSession()
         began = time.monotonic()

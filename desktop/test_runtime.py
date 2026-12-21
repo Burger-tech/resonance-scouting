@@ -91,16 +91,78 @@ class RuntimeTests(unittest.TestCase):
 
     def test_wsl_install_and_model_folders_are_separate_arguments(self):
         folders = Folders(str(self.folder / 'GPU Disk'), str(self.folder / 'Shared models'))
-        with patch.object(connect, 'windows_dir', return_value=self.folder), patch.object(connect, 'run_hidden') as run:
+        with patch.object(connect, 'windows_dir', return_value=self.folder), patch.object(connect, 'run_hidden') as run, \
+                patch.object(connect, 'registered_distro_dir', return_value=None), \
+                patch.object(connect, 'installed_distro_dir', return_value=Path(folders.install)), \
+                patch.object(runtime, 'preferences_file', return_value=self.folder / 'setup.json'):
             run.side_effect = [result(), result(), result(), result(), result(b'/mnt/c/wizard.sh\n'), result(b'/mnt/d/Shared models\n')]
             env = {}
             connect.wsl_setup(env, lambda _: None, folders)
             self.assertEqual(run.call_args_list[2].args[0][-2:], ['--location', folders.install])
             self.assertEqual(run.call_args_list[-1].args[0][-1], folders.models)
             self.assertEqual(env['RESONANCE_MODEL_DIR'], '/mnt/d/Shared models')
-            run.side_effect = [result(), result(b'Resonance-GPU\n')]
+            run.side_effect = [result(), result(), result()]
             with patch.object(connect, 'installed_distro_dir', return_value=self.folder / 'Original'), self.assertRaises(SetupError):
                 connect.wsl_setup({}, lambda _: None, folders)
+
+    def test_fresh_wsl_location_bypasses_stale_name_and_reuses_new_disk_on_retry(self):
+        old = self.folder / 'Old'
+        target = self.folder / 'New drive' / 'WSL'
+        alternate = 'Resonance-GPU-0123456789ab'
+        session = SetupSession()
+        with patch.object(runtime, 'preferences_file', return_value=self.folder / 'setup.json'), \
+                patch.object(connect, 'windows_dir', return_value=self.folder), patch.object(connect, 'run_hidden') as run, \
+                patch.object(connect.secrets, 'token_hex', return_value='0123456789ab'), \
+                patch.object(connect, 'registered_distro_dir', return_value=old) as registered, \
+                patch.object(runtime, 'registered_distro_dir', return_value=old) as disk:
+            self.assertIsNone(runtime.installed_distro_dir())
+            old.mkdir()
+            self.assertIsNone(runtime.installed_distro_dir())
+
+            def create(cmd, env, **options):
+                self.assertEqual(cmd[1:], ['--install', 'Ubuntu-24.04', '--name', alternate, '--no-launch', '--location', str(target)])
+                target.mkdir()
+                (target / 'ext4.vhdx').touch()
+                disk.return_value = registered.return_value = target
+                return result()
+
+            def simulate(cmd, env, **options):
+                if '--list' in cmd:
+                    return result(('Resonance-GPU\n' + (alternate if target.exists() else '')).encode())
+                if '--install' in cmd:
+                    return create(cmd, env, **options)
+                if '--version' not in cmd:
+                    self.assertEqual(cmd[1:3], ['-d', alternate])
+                return result(b'/mnt/c/wizard.sh\n')
+
+            run.side_effect = simulate
+            connect.wsl_setup({}, lambda _: None, Folders(str(target)), session)
+            self.assertEqual(session.distro, alternate)
+            self.assertEqual(Folders.load(), Folders(str(target), '', alternate))
+            connect.wsl_setup({}, lambda _: None, Folders.load(), SetupSession())
+            self.assertEqual(sum('--install' in c.args[0] for c in run.call_args_list), 1)
+            self.assertFalse(any(old.iterdir()))
+
+    def test_alternate_wsl_name_is_used_for_startup_activity_and_shutdown(self):
+        distro = 'Resonance-GPU-0123456789ab'
+        launcher = self.folder / 'startup.vbs'
+        with patch.object(runtime, 'startup_file', return_value=launcher), patch.object(connect, 'WINDOWS', True), \
+                patch.object(runtime, 'windows_dir', return_value=self.folder), patch.object(connect, 'windows_dir', return_value=self.folder), \
+                patch.object(Folders, 'load', return_value=Folders(distro=distro)), \
+                patch.object(connect, 'running_distros', return_value={distro.lower()}), \
+                patch.object(connect, 'run_hidden', return_value=result(b'{}')) as read, \
+                patch.object(runtime, 'run_hidden') as run, patch.object(runtime.subprocess, 'Popen') as launch:
+            runtime.set_startup(True)
+            runtime.set_startup(True, distro)
+            self.assertIn('-d ' + distro + ' ', launcher.read_text())
+            runtime.set_startup(False, distro)
+            runtime.keep_wsl({}, distro)
+            self.assertEqual(launch.call_args.args[0][1:3], ['-d', distro])
+            self.assertEqual(connect.read_activity(), {})
+            self.assertEqual(read.call_args.args[0][1:3], ['-d', distro])
+            run.side_effect = [result(('Resonance-GPU\n' + distro).encode()), result(), result(b'Resonance-GPU')]
+            runtime.stop_wsl({}, distro)
+            self.assertEqual(run.call_args_list[1].args[0][1:], ['--terminate', distro])
 
     def test_drive_picker_skips_network_removable_and_locked_volumes(self):
         with patch.object(runtime, 'WINDOWS', True), patch('ctypes.windll', create=True) as api, \
@@ -128,9 +190,9 @@ class RuntimeTests(unittest.TestCase):
             return result()
 
         with patch.object(runtime, 'preferences_file', return_value=self.folder / 'setup.json'), \
-                patch.object(runtime, 'installed_distro_dir', side_effect=[source, source, target]), \
+                patch.object(runtime, 'registered_distro_dir', side_effect=[source, source, target]), \
                 patch.object(runtime, 'windows_dir', return_value=self.folder), \
-                patch.object(runtime, 'stop_wsl', side_effect=lambda env: steps.append('stop')), \
+                patch.object(runtime, 'stop_wsl', side_effect=lambda env, distro: steps.append('stop')), \
                 patch.object(runtime, 'run_hidden', side_effect=transfer):
             Folders(str(source), models).save()
             self.assertEqual(runtime.move_wsl_disk(source, target, {}, lambda _: None), '')
@@ -185,7 +247,7 @@ class RuntimeTests(unittest.TestCase):
                 patch.object(Folders, 'load', return_value=Folders()), patch.object(Folders, 'save') as save:
             for code, final in [(1, source), (0, source), (0, target)]:
                 with self.subTest(code=code, final=final), patch.object(runtime, 'run_hidden', return_value=result(code=code)) as run, \
-                        patch.object(runtime, 'installed_distro_dir', side_effect=[source, source, final]):
+                        patch.object(runtime, 'registered_distro_dir', side_effect=[source, source, final]):
                     with self.assertRaises(SetupError):
                         runtime.move_wsl_disk(source, target, {}, lambda _: None)
                     run.assert_called_once()

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -15,6 +16,7 @@ import time
 
 WINDOWS = sys.platform == 'win32'
 DISTRO = 'Resonance-GPU'
+DISTRO_NAME = re.compile(r'Resonance-GPU(?:-[0-9a-f]{12})?')
 HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
@@ -31,6 +33,7 @@ class SetupSession:
     def __init__(self):
         self.lock = threading.Lock()
         self.cancelled = threading.Event()
+        self.distro = None  # Set once setup has selected the WSL instance it owns.
         self.child = None
 
     def check(self):
@@ -101,14 +104,14 @@ def distro_names(data):
     return {line.strip().casefold() for line in text.splitlines()}
 
 
-def stop_wsl(env):
+def stop_wsl(env, distro=DISTRO):
     """Never shut down the shared WSL VM or unregister a distribution."""
     wsl = windows_dir() / 'wsl.exe'
-    if not wsl.exists() or DISTRO.casefold() not in running_distros(env):
+    if not wsl.exists() or distro.casefold() not in running_distros(env):
         return
-    run_hidden([str(wsl), '--terminate', DISTRO], env, timeout=30)
+    run_hidden([str(wsl), '--terminate', distro], env, timeout=30)
     for _ in range(5):
-        if DISTRO.casefold() not in running_distros(env):
+        if distro.casefold() not in running_distros(env):
             return
         time.sleep(0.5)
     raise SetupError('Windows still reports Resonance-GPU running. Retry or restart Windows after saving your work.')
@@ -136,8 +139,8 @@ def windows_drives():
     return drives
 
 
-def installed_distro_dir():
-    """Read the existing location without starting WSL or moving an existing virtual disk."""
+def registered_distro_dir(distro):
+    """WSL can retain a registration after the disk or entire folder is gone."""
     if not WINDOWS:
         return None
     import winreg
@@ -146,7 +149,7 @@ def installed_distro_dir():
             for index in range(winreg.QueryInfoKey(registry)[0]):
                 try:
                     with winreg.OpenKey(registry, winreg.EnumKey(registry, index)) as key:
-                        if winreg.QueryValueEx(key, 'DistributionName')[0].casefold() == DISTRO.casefold():
+                        if winreg.QueryValueEx(key, 'DistributionName')[0].casefold() == distro.casefold():
                             return Path(winreg.QueryValueEx(key, 'BasePath')[0].removeprefix('\\\\?\\'))
                 except OSError:
                     continue  # another distribution may be only partially registered
@@ -155,27 +158,35 @@ def installed_distro_dir():
     return None
 
 
+def installed_distro_dir(distro=DISTRO):
+    folder = registered_distro_dir(distro)
+    try:
+        return folder if folder and (folder / 'ext4.vhdx').is_file() else None
+    except OSError:
+        return None  # An inaccessible old drive must not block the folder picker.
+
+
 def startup_file():
     return Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu/Programs/Startup/resonance-setup-wsl.vbs'
 
 
-KEEP_ARGS = ['-d', DISTRO, '-u', 'resonance', '--exec', 'flock', '-n', '/home/resonance/.keep-alive', 'sleep', 'infinity']
+KEEP_ARGS = ['-u', 'resonance', '--exec', 'flock', '-n', '/home/resonance/.keep-alive', 'sleep', 'infinity']
 
 
-def set_startup(enabled):
+def set_startup(enabled, distro=DISTRO):
     launcher = startup_file()
-    script = f'CreateObject("WScript.Shell").Run "wsl.exe {" ".join(KEEP_ARGS)}", 0, False\n'
-    if launcher.exists() and launcher.read_text(encoding='ascii', errors='replace') != script:
+    script = f'CreateObject("WScript.Shell").Run "wsl.exe -d {DISTRO} {" ".join(KEEP_ARGS)}", 0, False\n'
+    if launcher.exists() and DISTRO_NAME.sub(DISTRO, launcher.read_text(encoding='ascii', errors='replace')) != script:
         raise SetupError('The Startup shortcut has been customized. Review it in your Windows Startup folder.')
     if enabled:
-        launcher.write_text(script, encoding='ascii')
+        launcher.write_text(script.replace(DISTRO, distro), encoding='ascii')
     elif launcher.exists():
         launcher.unlink()
 
 
-def keep_wsl(env):
+def keep_wsl(env, distro=DISTRO):
     # A direct, single-instance client for this session. No Startup shortcut unless opted in.
-    subprocess.Popen([str(windows_dir() / 'wsl.exe'), *KEEP_ARGS], env=env, creationflags=HIDDEN,
+    subprocess.Popen([str(windows_dir() / 'wsl.exe'), '-d', distro, *KEEP_ARGS], env=env, creationflags=HIDDEN,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -188,13 +199,16 @@ def preferences_file():
 class Folders:
     install: str = ''
     models: str = ''
+    distro: str = DISTRO
 
     @classmethod
     def load(cls):
         try:
             saved = json.loads(preferences_file().read_text(encoding='utf-8'))
             if isinstance(saved, dict) and all(isinstance(saved.get(k), str) for k in ('install', 'models')):
-                return cls(saved['install'], saved['models'])
+                distro = saved.get('distro', DISTRO)
+                if isinstance(distro, str) and DISTRO_NAME.fullmatch(distro):
+                    return cls(saved['install'], saved['models'], distro)
         except (OSError, ValueError):
             pass
         if WINDOWS:
@@ -228,14 +242,18 @@ class Folders:
     def save(self):
         path = preferences_file()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({'install': self.install, 'models': self.models}), encoding='utf-8')
+        saved = {'install': self.install, 'models': self.models}
+        if self.distro != DISTRO:
+            saved['distro'] = self.distro
+        path.write_text(json.dumps(saved), encoding='utf-8')
 
 
 def move_wsl_disk(source: Path, target: Path, env, progress):
     """Move only the dedicated WSL 2 disk. WSL owns both transfer and registration."""
-    if installed_distro_dir() != source or not (source / 'ext4.vhdx').is_file():
+    current = Folders.load()
+    if installed_distro_dir(current.distro) != source or not (source / 'ext4.vhdx').is_file():
         raise SetupError('Cannot confirm the current Resonance-GPU disk. Reopen Setup and check its location.')
-    folders = Folders(str(target), Folders.load().models)
+    folders = Folders(str(target), current.models, current.distro)
     folders.validate(source)
     dest = target.resolve()
     if dest.is_relative_to(source.resolve()) or dest.parent == dest:
@@ -255,13 +273,13 @@ def move_wsl_disk(source: Path, target: Path, env, progress):
             raise SetupError(f'Not enough free space. Choose a drive with at least {disk.st_size / 2**30:.1f} GiB free.')
 
     progress('Stopping Resonance-GPU…')
-    stop_wsl(env)
-    if installed_distro_dir() != source:
+    stop_wsl(env, current.distro)
+    if installed_distro_dir(current.distro) != source:
         raise SetupError('The registered disk changed. Reopen Setup to check its location.')
     progress('Moving the WSL disk…')
     # Never time out or cancel a transfer, and never fall back to unregister/import.
-    result = run_hidden([str(windows_dir() / 'wsl.exe'), '--manage', DISTRO, '--move', str(target)], env, timeout=None)
-    registered = installed_distro_dir()
+    result = run_hidden([str(windows_dir() / 'wsl.exe'), '--manage', current.distro, '--move', str(target)], env, timeout=None)
+    registered = registered_distro_dir(current.distro)
     if result.returncode:
         raise SetupError('WSL could not complete the move. Check folder permissions and update WSL in Microsoft Store. '
                          f'Currently registered folder: {registered or "unknown"}.')
