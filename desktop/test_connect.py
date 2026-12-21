@@ -143,6 +143,44 @@ esac
             self.assertIn('Windows GPU device', probe(success=False))
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux installer')
+    def test_insights_only_installer_has_no_video_keys_checkout_or_service(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            bin_dir = home / 'bin'
+            bin_dir.mkdir()
+            mock = bin_dir / 'mock'
+            mock.write_text('''#!/bin/bash
+echo "${0##*/} $*" >> "$HOME/calls"
+case ${0##*/} in
+  id) echo 1000 ;;
+  nvidia-smi) echo 8192 ;;
+  uv) if [ "$1" = venv ]; then mkdir -p "$4/bin"; ln -s "$HOME/bin/mock" "$4/bin/python"; fi ;;
+  python) if [[ $* == *' - '* ]]; then cat >/dev/null; fi ;;
+  journalctl) echo parallax-runner ;;
+  git|curl|apt-get|sudo) exit 42 ;;
+esac
+exit 0
+''')
+            mock.chmod(0o755)
+            for name in 'curl id nvidia-smi git apt-get sudo uv systemctl loginctl journalctl sleep'.split():
+                (bin_dir / name).symlink_to(mock)
+            payload = connect.form_bytes(dict(FORM, jev='private-jev'), True, insights_only=True)
+            self.assertEqual(payload.split(b'\0')[7:10], [b'', b'', b''])
+            result = subprocess.run(['/bin/bash', connect.ROOT / 'connect-gpu.sh', '--desktop', '--insights-only'],
+                                    input=payload, env=dict(HOME=tmp, PATH=f'{bin_dir}:/usr/bin:/bin', USER='scout',
+                                    RESONANCE_INSTALL_DIR=str(home / 'AI files')), capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, (result.stdout + result.stderr).decode())
+            self.assertIn(b'RESONANCE_SETUP_OK', result.stdout)
+            unit = home / '.config/systemd/user/resonance-runner.service'
+            self.assertNotIn('parallax-app', (home / 'calls').read_text() + unit.read_text())
+            self.assertFalse((unit.parent / 'parallax-app.service').exists())
+            self.assertFalse((home / 'AI files/.env').exists())
+            launcher = (home / '.local/share/resonance-runner/run-runner.sh').read_text()
+            self.assertIn('--insights-only', launcher)
+            self.assertIn('--insights-python', launcher)
+            self.assertNotIn(FORM['key'], launcher + (home / 'calls').read_text())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux installer')
     def test_linux_installer_with_fake_gpu_packages_and_services(self):
         # No system commands get through to a GPU, package manager, systemd or network.
         with tempfile.TemporaryDirectory() as tmp:

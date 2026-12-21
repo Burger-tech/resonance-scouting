@@ -813,9 +813,15 @@ export const runnerCommand: Handler = async (ctx) => {
   const command = parseRunnerCommand(await body<RunnerCommandBody>(ctx.req), user);
   const couch = ctx.store.couch;
   const db = teamDb(n);
-  const status = await couch.get<{ runner?: unknown }>(db, `gpu-${runner}`);
+  const status = await couch.get<{ runner?: {mode?: string; insightsOnly?: boolean} }>(db, `gpu-${runner}`);
   if (!status?.runner) throw new HttpError(404, `No runner called ${runner} has reported in.`, "not_found");
   await ensureAgentGuard(ctx, n);
+  if (command.action === "start" && status.runner.mode === "local") {
+    const settings = await couch.get<{aiInsightsSetup?: string; gpuSource?: string}>(db, "team-settings");
+    if (status.runner.insightsOnly || (settings?.aiInsightsSetup === "hybrid" && settings.gpuSource === "cloud")) {
+      throw new HttpError(409, "This computer is assigned to AI insights. Start Parallax on RunPod.", "insights_only");
+    }
+  }
   if (command.runpodInsights) await requireCloudInsights(ctx, n);
   const id = `runner-${runner}`;
   const doc = { _id: id, type: "runner", runner, command, updatedAt: Date.now() };

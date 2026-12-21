@@ -140,7 +140,7 @@ it("keeps insights on a separate Settings route and preserves the active event",
 
 it("previews another GPU source without saving until explicitly requested", async () => {
   await go("settings/ai-insights");
-  await act(async () => input('input[name="insights-source"]').click());
+  await act(async () => input('input[name="insights-source"][value="own"]').click());
   expect(document.querySelector('main a[href$=".exe"]')).toBeTruthy();
   expect(document.body.textContent).toContain(`http://${window.location.hostname}:5984`);
   expect(writes).toHaveLength(0);

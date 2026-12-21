@@ -390,9 +390,17 @@ Older installs without the helpers can still scout, but can't generate RunPod in
 
 ### Own GPU
 
-The standalone agent checks between Parallax jobs. The `--local-gpu` runner
-checks only during a live run. Both use the dashboard's active event, otherwise
-Parallax's event. Your prompts stay on your machine.
+The recommended split uses `gpuSource: "cloud"` and `aiInsightsSetup: "hybrid"`.
+Only the local agent generates rankings. The desktop's **AI insights only** option
+adds `--insights-only` to `--local-gpu`, skips the Parallax checkout and server,
+and ignores video commands. An existing full local runner can use the same split
+without reinstalling; it refuses new local video starts in this mode.
+
+The standalone agent and `--local-gpu` runner check between Parallax jobs.
+An idle local runner uses the team's active event, even without a video run;
+it never silently reuses the previous run's event. During a live run, Parallax's
+event is the fallback. Calibration, video jobs and shutdown preempt inference.
+Your prompts stay on your machine.
 
 For manual setup, put `insights.py` and `insights_llm.py` beside
 `resonance_agent.py`. Set `--insights-python PATH` or `RESONANCE_INSIGHTS_PYTHON`

@@ -2,7 +2,9 @@
 
 Team admins: follow [Your own GPU](../docs/own-gpu.md#connect-it). No terminal or separate Python installation is needed. Use a supported desktop, install the vendor GPU driver first, and have administrator rights for system packages. The app bundles the local installer and Python runner files, not GPU drivers, Parallax, models or logins. It needs the internet for installation.
 
-**View local activity** reads a private, periodically replaced snapshot (`activity.json` in the local runner state directory) on Linux or in the dedicated Windows WSL distribution. It's read-only and expires after 45 seconds without a runner update. [Watching progress](../docs/own-gpu.md#watching-progress) explains the download and runtime displays.
+Connected computers open the **Performance dashboard**. The default **AI insights only** install uses a separate GPU Python environment and the public Qwen model; video keys, SAM 3 and the Parallax service are only needed for the full installation. The dashboard reads a private, periodically replaced snapshot (`activity.json` in the local runner state directory) on Linux or in the dedicated Windows WSL distribution. Machine readings reuse the heartbeat sample and expire independently after 45 seconds. [Watching progress](../docs/own-gpu.md#watching-progress) explains the download and runtime displays.
+
+Opening a newer packaged app runs `upgrade_runner.py` inside Linux or the selected WSL distribution as the normal desktop user. It stages and syntax-checks the runner modules, updates the Windows GPU sampler if present, and restarts only an idle runner. The previous files are restored if restart fails. The launcher, systemd configuration, keys and model caches are separate from those files. A stopped WSL distribution is not started until requested.
 
 ## Storage, shutdown and updates
 
@@ -32,4 +34,4 @@ The packaged launcher accepts `--smoke-test` (resources and Tk import) and `--sm
 
 ## Installer contract
 
-`connect.py` invokes the bundled `connect-gpu.sh --desktop` directly on Linux, or in a dedicated WSL 2 Ubuntu 24.04 distribution named `Resonance-GPU` (optionally with a suffix) on Windows. `FIELDS` lists the NUL-delimited UTF-8 values passed over stdin. The Linux installer uses sudo's graphical askpass mechanism; Windows runs the system package steps as root inside this distribution, not the scouting processes. A zero exit code and `RESONANCE_SETUP_OK` indicate local service startup; the dashboard separately verifies the team's live heartbeat. The installer never sends a Start command.
+`connect.py` invokes the bundled `connect-gpu.sh --desktop` directly on Linux, or in a dedicated WSL 2 Ubuntu 24.04 distribution named `Resonance-GPU` (optionally with a suffix) on Windows. `FIELDS` lists the NUL-delimited UTF-8 values passed over stdin. The Linux installer uses sudo's graphical askpass mechanism; Windows runs the system package steps as root inside this distribution, not the scouting processes. The optional `--insights-only` flag leaves all video key fields blank and installs only the ranking service. A zero exit code and `RESONANCE_SETUP_OK` indicate local service startup; the dashboard separately verifies the team's live heartbeat. The installer never sends a Start command.

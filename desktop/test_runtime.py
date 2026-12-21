@@ -45,6 +45,22 @@ class RuntimeTests(unittest.TestCase):
             self.assertIsNone(connect.read_activity())
             run.assert_not_called()
 
+    def test_upgrade_targets_only_connected_wsl_user_and_never_wakes_on_open(self):
+        distro = 'Resonance-GPU-0123456789ab'
+        with patch.object(connect, 'WINDOWS', True), patch.object(connect, 'windows_dir', return_value=self.folder), \
+                patch.object(connect, 'installed_distro_dir', return_value=self.folder), \
+                patch.object(Folders, 'load', return_value=Folders(distro=distro)), \
+                patch.object(connect, 'running_distros', return_value={'ubuntu'}), \
+                patch.object(connect, 'keep_wsl') as keep, patch.object(connect, 'run_hidden') as run:
+            self.assertEqual(connect.upgrade_local({}), 'asleep')
+            run.assert_not_called()
+            keep.assert_not_called()
+            run.side_effect = [result(b'/mnt/c/Setup files/upgrade_runner.py\n'), result(b'updated\n')]
+            self.assertEqual(connect.upgrade_local({}, resume=True), 'updated')
+            keep.assert_called_once_with({}, distro)
+            self.assertEqual(run.call_args.args[0][1:], ['-d', distro, '--cd', '~', '-u', 'resonance', '--exec',
+                                                        '/usr/bin/python3', '-I', '/mnt/c/Setup files/upgrade_runner.py'])
+
     def test_cancel_before_start_never_runs_any_command(self):
         session = SetupSession()
         session.cancel()

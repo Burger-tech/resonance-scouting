@@ -43,7 +43,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 USER_AGENT = f"resonance-agent/{VERSION}"
 DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
 DEFAULT_PARALLAX = "http://127.0.0.1:8004"
@@ -928,7 +928,7 @@ class Agent:
 
     def configure_insights(self, args: argparse.Namespace) -> None:
         # Standalone downloads and cloud installations don't need either optional script.
-        if args.no_insights or args.no_results or not self.parallax or detect_provider():
+        if args.no_insights or args.no_results or (not self.parallax and not getattr(args, "insights_only", False)) or detect_provider():
             message = "Disabled; insights need a local Parallax GPU and results enabled."
         elif not args.insights_python:
             message = "Set --insights-python or RESONANCE_INSIGHTS_PYTHON to enable local insights."

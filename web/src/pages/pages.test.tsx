@@ -374,6 +374,13 @@ describe("pages render", () => {
       runner: { id: "team-pc", mode: "local", state: "idle", limits: { gpus: [], maxPods: 1, maxHours: 12, local: true }, pods: [] },
     })!;
     expect(pc.runner?.mode).toBe("local");
+    const hybrid = { ...own, gpuSource: "cloud" as const, aiInsightsSetup: "hybrid" as const, aiInsights: true, activeEvent: "2026cocc" };
+    const ranking = { ...pc, insights: { ...pc.insights!, state: "running" as const } };
+    const split = render(<Gpu feed={{ ...live, settings: hybrid, gpus: [ranking] }} hosted now={NOW} control={admin} cloud={{ info, control: admin }} />);
+    for (const label of ["Cloud GPUs", "Local AI running", "Local AI insights", "Team PC", "2026cocc", "RX 7800 XT"]) expect(split).toContain(label);
+    expect(split).not.toContain("AI insights on this run");
+    expect(split).not.toContain("analyses them on this computer");
+    expect(split.match(/>Start</g)).toHaveLength(1);
     const idle = render(<Gpu feed={{ ...live, settings: own, gpus: [pc] }} hosted now={NOW} control={admin} cloud={{ info, control: admin }} />);
     for (const text of ["AI insights · ok", "12 ranked", "Qwen · cuda · 2 min ago"]) expect(idle).toContain(text);
     for (const s of ["Team PC", "Runner · runs Parallax on this computer&#x27;s GPU", "Event run", "Event key", "Start", "analyses them on this computer", "RX 7800 XT", "10.0 GB"])

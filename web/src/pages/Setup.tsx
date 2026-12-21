@@ -358,7 +358,7 @@ function DoneStep({
           step="people"
         />
         <CheckRow ok={!!settings?.aiInsights} label="AI insights" step="insights"
-          value={settings?.aiInsights ? (settings.gpuSource === "own" ? "Your own computer" : "RunPod · opt in at Start") : "Off. Finish setup in Settings to enable later."} />
+          value={settings?.aiInsights ? (settings.aiInsightsSetup === "hybrid" ? "RunPod video · Local AI insights" : settings.gpuSource === "own" ? "Your own computer" : "RunPod · opt in at Start") : "Off. Finish setup in Settings to enable later."} />
       </Card>
       <div className="t-body-sm c-muted">Reports show up on the dashboard as the tablets sync. You can also scout a match from the dashboard's Scout page.</div>
       <div className="t-body-sm c-muted">

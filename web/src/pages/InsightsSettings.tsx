@@ -6,6 +6,7 @@ import { gpuSource } from "../lib/teamdocs";
 import type { TeamSettings } from "../lib/types";
 
 function sourceLabel(settings: TeamSettings | null) {
+  if (settings?.aiInsightsSetup === "hybrid" && gpuSource(settings) === "cloud") return "RunPod video · Local AI insights";
   return gpuSource(settings) === "own" ? "Your own computer" : "RunPod";
 }
 

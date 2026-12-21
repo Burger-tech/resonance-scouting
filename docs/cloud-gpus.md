@@ -123,6 +123,11 @@ analysed, so the GPUs are ready when its video comes out.
 
 ## AI insights on RunPod
 
+If you chose **RunPod video + local AI insights**, the rental processes video
+only. The [local runner](own-gpu.md#ai-insights) handles insights before,
+during and after the rental. The per-run checkbox below is for teams running
+both tasks on RunPod instead.
+
 Finish **Settings → AI insights → RunPod** first. This checks your saved
 keys without renting anything. On the **GPU** page, check **AI insights on
 this run** before **Start**. This

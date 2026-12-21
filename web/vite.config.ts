@@ -20,6 +20,7 @@ const AGENT_FILES: Record<string, { path: string; type: string }> = {
   "insights-llm.py": { path: agentFile("insights_llm.py"), type: "text/x-python" },
   "connect-gpu.sh": { path: agentFile("connect-gpu.sh"), type: "text/x-shellscript" },
   "connect-gpu.ps1": { path: agentFile("connect-gpu.ps1"), type: "text/plain" },
+  "wsl-gpu.ps1": { path: agentFile("wsl-gpu.ps1"), type: "text/plain" },
 };
 
 function agentScript(): Plugin {

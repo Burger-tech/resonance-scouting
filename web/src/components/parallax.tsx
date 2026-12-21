@@ -331,11 +331,13 @@ export function OwnGpuConnect({
   team,
   now,
   onCreated,
+  insightsOnly = false,
 }: {
   session: Session;
   team: number;
   now: number;
   onCreated: (name: string | null) => void;
+  insightsOnly?: boolean;
 }) {
   const [keys, setKeys] = useState<AgentKeyInfo[] | null>(null);
   const [created, setCreated] = useState<{ id: string; name: string; key: string } | null>(null);
@@ -406,18 +408,20 @@ export function OwnGpuConnect({
               never reports or settings.
             </div>
             <CopyBox label={`Agent key for ${created.name}`} text={created.key} />
-            <details>
-              <summary>Advanced: terminal commands</summary>
-              <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
-              <CopyBox label="Windows (PowerShell; sets up WSL Ubuntu first)" text={cmds.windows} />
-            </details>
-            <details>
-              <summary>Advanced: standalone Parallax agent</summary>
-              <AgentCommands env={[`RESONANCE_AGENT_KEY=${shellQuote(created.key)}`]} args={authArg} />
-            </details>
+            {!insightsOnly && <>
+              <details>
+                <summary>Advanced: terminal commands</summary>
+                <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
+                <CopyBox label="Windows (PowerShell; sets up WSL Ubuntu first)" text={cmds.windows} />
+              </details>
+              <details>
+                <summary>Advanced: standalone Parallax agent</summary>
+                <AgentCommands env={[`RESONANCE_AGENT_KEY=${shellQuote(created.key)}`]} args={authArg} />
+              </details>
+            </>}
             <div className="t-body-sm c-muted">
-              Setup takes 20 to 40 minutes the first time (about 20 GB of downloads). Once it's done, the computer shows up on the GPU page
-              with a Start button. To disconnect, revoke the key in the list below.
+              Choose <b>{insightsOnly ? "AI insights only" : "Parallax + AI insights"}</b> in the installer.
+              Your computer will appear on the GPU page. To disconnect, revoke the key in the list below.
             </div>
             <div>
               <SecondaryButton small onClick={() => setCreated(null)}>

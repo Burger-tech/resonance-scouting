@@ -215,7 +215,7 @@ class Folders:
             return cls(str(Path(os.environ['LOCALAPPDATA']) / 'Resonance' / 'WSL'))
         return cls(str(Path.home() / 'parallax' / 'frc-vision-scorer'))
 
-    def validate(self, existing=None):
+    def validate(self, existing=None, *, insights_only=False):
         for label, raw in [('installation', self.install), ('model', self.models)]:
             if not raw and label == 'model':
                 continue  # use the existing default cache
@@ -232,6 +232,8 @@ class Folders:
             if label == 'installation' and path != existing and path.exists() and any(path.iterdir()):
                 if WINDOWS or existing:
                     raise SetupError('Choose an empty folder for the WSL disk.')
+                if insights_only and (path / '.venv-insights/pyvenv.cfg').is_file():
+                    continue
                 if not (path / 'deploy/runpod/runpod_cli.py').is_file() or not (path / '.git').is_dir():
                     raise SetupError('Choose an empty installation folder or an existing Parallax installation.')
         # Creating the cache inside an empty destination before a git clone or

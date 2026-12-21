@@ -1,0 +1,82 @@
+"""Exercise the bundled Linux/WSL upgrade against a private fake service tree."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+if sys.platform == 'linux':
+    import upgrade_runner as update
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux user services')
+class Upgrade(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.bundle = self.home / 'New installer'
+        self.target = self.home / '.local/share/resonance-runner'
+        self.unit = self.home / '.config/systemd/user/resonance-runner.service'
+        self.env = self.home / '.config/resonance-runner/env'
+        self.snapshot = self.home / 'activity.json'
+        for d in (self.bundle, self.target, self.unit.parent, self.env.parent):
+            d.mkdir(parents=True)
+        self.unit.write_text('ExecStart=%h/.local/share/resonance-runner/run-runner.sh\n')
+        self.env.write_text('existing credentials and cache settings')
+        (self.target / 'run-runner.sh').write_text('exec python3 runner --local-gpu --name MyPC')
+        self.files = (*update.MODULES, 'wsl-gpu.ps1')
+        for name in self.files:
+            (self.bundle / name).write_text('# new')
+            (self.target / name).write_text('# old')
+        (self.bundle / 'VERSION').write_text('1.3.0\n')
+        self.idle = dict(at=int(time.time()*1000), phase='idle', reachable=True, insights={'state': 'waiting'})
+        self.snapshot.write_text(json.dumps(self.idle))
+        service = patch.object(update, 'service', return_value=b'active')
+        self.service = service.start()
+        self.addCleanup(service.stop)
+        pause = patch.object(update.time, 'sleep')
+        pause.start()
+        self.addCleanup(pause.stop)
+
+    def run_update(self):
+        return update.upgrade(self.bundle, self.home, self.snapshot)
+
+    def test_pre_versioned_install_updates_once_preserving_configuration(self):
+        self.assertEqual(self.run_update(), 'updated')
+        self.assertEqual([c.args[0] for c in self.service.call_args_list], ['is-active', 'stop', 'start', 'is-active'])
+        self.assertEqual(self.env.read_text(), 'existing credentials and cache settings')
+        self.assertIn('MyPC', (self.target / 'run-runner.sh').read_text())
+        self.assertTrue(all((self.target / f).read_text() == '# new' for f in self.files))
+        self.service.reset_mock()
+        self.assertEqual(self.run_update(), 'current')
+        (self.bundle / 'VERSION').write_text('1.2.9')
+        self.assertEqual(self.run_update(), 'newer')
+        self.service.assert_not_called()
+
+    def test_defers_on_active_job_model_lost_connection_or_stale_status(self):
+        for extra in [dict(phase='running'), dict(job={'match': 'qm2'}), dict(insights={'state': 'running'}),
+                      dict(at=1), dict(reachable=False), dict(phase='stopping')]:
+            self.snapshot.write_text(json.dumps(dict(self.idle, **extra)))
+            self.assertEqual(self.run_update(), 'busy')
+        self.assertTrue(all(c.args == ('is-active',) for c in self.service.call_args_list))
+        self.assertFalse((self.target / 'desktop-version').exists())
+
+    def test_failed_service_start_restores_previous_modules(self):
+        self.service.side_effect = [b'active', b'', b'', b'failed', b'']
+        with self.assertRaises(RuntimeError):
+            self.run_update()
+        self.assertEqual(self.service.call_args.args, ('restart',))
+        self.assertTrue(all((self.target / f).read_text() == '# old' for f in self.files))
+        self.assertFalse((self.target / 'desktop-version').exists())
+
+    def test_inactive_remains_stopped_and_unrelated_installs_are_ignored(self):
+        self.service.return_value = b'inactive'
+        self.assertEqual(self.run_update(), 'stopped')
+        self.unit.write_text('ExecStart=/opt/custom-runner')
+        self.assertEqual(self.run_update(), 'unmanaged')
+        self.unit.unlink()
+        self.assertEqual(self.run_update(), 'missing')
+        self.service.assert_called_once_with('is-active')

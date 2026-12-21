@@ -286,6 +286,7 @@ function runnerBlock(v: unknown): RunnerStatus | null {
   return {
     id: r.id,
     mode: r.mode === "local" ? "local" : "runpod",
+    insightsOnly: r.mode === "local" && r.insightsOnly === true,
     controlId: text(r.controlId, `runner-${r.id}`),
     state,
     step: strOrNull(r.step),
@@ -424,8 +425,8 @@ export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSe
     ...(typeof doc.brand==="string"?{brand:doc.brand.slice(0,32)}:{}),
     ...(typeof doc.color==="string"&&/^#[0-9a-f]{6}$/i.test(doc.color)?{color:doc.color}:{}),
     matchScouting: isMode(doc.matchScouting) ? doc.matchScouting : "both",
-    aiInsights: doc.aiInsights === true && (!doc.aiInsightsSetup || doc.aiInsightsSetup === doc.gpuSource),
-    aiInsightsSetup: doc.aiInsightsSetup === "own" || doc.aiInsightsSetup === "cloud" ? doc.aiInsightsSetup : undefined,
+    aiInsights: doc.aiInsights === true && (!doc.aiInsightsSetup || (doc.aiInsightsSetup === "hybrid" ? "cloud" : doc.aiInsightsSetup) === doc.gpuSource),
+    aiInsightsSetup: doc.aiInsightsSetup === "own" || doc.aiInsightsSetup === "cloud" || doc.aiInsightsSetup === "hybrid" ? doc.aiInsightsSetup : undefined,
     gpuSource: doc.gpuSource === "own" ? "own" : "cloud",
     gpuSourceAt: num(doc.gpuSourceAt),
     gpuSourceBy: text(doc.gpuSourceBy),

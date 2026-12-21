@@ -21,7 +21,7 @@ import { useOffline } from "./lib/offline";
 import { useOutbox, type WriteTarget } from "./lib/useOutbox";
 import { useReports, type FeedSource } from "./lib/useReports";
 import { scoutingMode, SETTINGS_ID } from "./lib/teamdocs";
-import type { GpuSource, MatchScoutingMode, RunnerCommand } from "./lib/types";
+import type { GpuSource, InsightsMode, MatchScoutingMode, RunnerCommand } from "./lib/types";
 import { Account } from "./pages/Account";
 import { HostedTbaSession } from "./lib/useOfficial";
 import { AuthCallback, ForgotPassword, Login, ResetPassword, SignUp } from "./pages/Auth";
@@ -168,15 +168,16 @@ export function App({ config }: { config: AppConfig }) {
     if (hosted) {
       if (!liveSession || me?.team?.role !== "admin") return undefined;
       const n = me.team.number;
-      return async (enabled: boolean, setup?: GpuSource, runner?: string) => {
+      return async (enabled: boolean, setup?: InsightsMode, runner?: string) => {
         await liveSession.api("POST", `/teams/${n}/insights`, { enabled, setup, runner });
       };
     }
-    return (aiInsights: boolean, setup?: GpuSource) => writeTarget.upsert(SETTINGS_ID, (current) => {
-      if (aiInsights && !setup && (!current?.aiInsightsSetup || current.aiInsightsSetup !== current.gpuSource)) {
+    return (aiInsights: boolean, setup?: InsightsMode) => writeTarget.upsert(SETTINGS_ID, (current) => {
+      const configured = current?.aiInsightsSetup === "hybrid" ? "cloud" : current?.aiInsightsSetup;
+      if (aiInsights && !setup && (!configured || configured !== current?.gpuSource)) {
         throw Error("Complete AI insights setup first.");
       }
-      return { aiInsights, ...(setup && { aiInsightsSetup: setup, gpuSource: setup, gpuSourceAt: Date.now(), gpuSourceBy: "Dashboard" }) };
+      return { aiInsights, ...(setup && { aiInsightsSetup: setup, gpuSource: setup === "hybrid" ? "cloud" : setup, gpuSourceAt: Date.now(), gpuSourceBy: "Dashboard" }) };
     });
   }, [demo, writeTarget, raw.status, hosted, liveSession, me]);
   // The setup guide: finished (or dismissed) once for the whole team.

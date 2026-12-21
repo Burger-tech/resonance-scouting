@@ -50,6 +50,49 @@ def elapsed(seconds):
     return f'{minutes}:{sec:02d}'
 
 
+def performance(doc, now):
+    """Current snapshot only. Missing counters and stale samples are not zeroes."""
+    missing = ('—', '')
+    empty = ('Waiting for usage readings', (missing,) * 4, '')
+    if not isinstance(doc, dict):
+        return empty
+    sampled = doc.get('sampledAt')
+    if not isinstance(sampled, (int, float)) or not 0 <= now - sampled <= 45000:
+        return empty
+    metrics = doc.get('metrics') or {}
+    cards = metrics.get('gpus') or []
+
+    def valid(n):
+        return type(n) in (int, float) and 0 <= n < float('inf')
+
+    def percent(value):
+        return f'{value:.0f}%' if valid(value) and value <= 100 else '—'
+
+    def capacity(used, total):
+        main = f'{used / 1024:.1f} GiB' if valid(used) else '—'
+        detail = f'of {total / 1024:.1f} GiB' if valid(total) and total > 0 else ''
+        return main, detail
+
+    gpu = max(cards, key=lambda g: g['util'] if valid(g.get('util')) else -1, default={})
+    name = str(gpu.get('name') or 'GPU readings unavailable')[:64]
+    if len(cards) > 1:
+        name += ' · busiest GPU'
+    cpu = metrics.get('cpu') or {}
+    ram = metrics.get('memory') or {}
+    disk = metrics.get('disk') or {}
+    aux = []
+    if valid(gpu.get('tempC')):
+        aux.append(f"{gpu['tempC']:.0f} °C")
+    if valid(gpu.get('powerW')):
+        aux.append(f"{gpu['powerW']:.0f} W")
+    tiles = ((percent(gpu.get('util')), ' · '.join(aux)), capacity(gpu.get('memUsedMb'), gpu.get('memTotalMb')),
+             (percent(cpu.get('util')), ''), capacity(ram.get('usedMb'), ram.get('totalMb')))
+    details = [f'Sampled {int((now - sampled) / 1000)}s ago']
+    if valid(disk.get('usedGb')) and valid(disk.get('totalGb')):
+        details.append(f"Disk {disk['usedGb']:.1f} / {disk['totalGb']:.1f} GB")
+    return name, tiles, '   ·   '.join(details)
+
+
 def describe(doc, now):
     """Return event, Parallax task, measured match %, AI task, and freshness. Times in ms."""
     if not isinstance(doc, dict) or not isinstance(doc.get('at'), (float, int)):
@@ -67,6 +110,8 @@ def describe(doc, now):
         current = 'Calibrating cameras or waiting for reference video'
     elif step == 'load' or phase == 'starting':
         current = 'Loading the event'
+    elif doc.get('insightsOnly') and phase == 'idle' and not job:
+        current = 'Local AI only · Run video analysis on RunPod.'
     elif doc.get('reachable') is not True:
         current = 'Waiting for Parallax to respond'
     elif isinstance(job, dict) and job:
@@ -79,16 +124,21 @@ def describe(doc, now):
     elif phase == 'running':
         current = 'Watching for the next match video'
     else:
-        current = 'Idle · Start an event on the GPU page.'
+        current = 'Idle · No video processing.'
     if doc.get('analysed') is not None and phase == 'running':
         current += f"\n{doc['analysed']} matches analysed"
     ai = doc.get('insights') or {}
     if ai.get('state') == 'error':
-        info = 'Insights failed. Check the GPU page for details.'
-    elif phase != 'running' or step != 'live':
-        info = 'Waiting for a live event.'
-    elif job and ai.get('state') in ('waiting', 'running'):
+        info = {'no_gpu': 'PyTorch cannot access the GPU. Check your driver.',
+                'no_vram': 'Not enough free VRAM. Close other GPU workloads.',
+                'no_model': 'Model not found in the cache. Check the model folder and rerun setup.'}.get(
+                    ai.get('reason'), 'Insights failed. Check the GPU page for details.')
+    elif ai.get('state') == 'off':
+        info = ai.get('message') or 'AI insights are disabled.'
+    elif job or phase in ('starting', 'finishing', 'stopping') or (phase == 'running' and step != 'live'):
         info = 'Parallax has priority. Insights wait for an idle GPU.'
+    elif doc.get('reachable') is not True:
+        info = 'Waiting for a fresh connection to Parallax.'
     else:
         info = str(ai.get('message') or 'Waiting for insights.')[:220]
         if ai.get('state') == 'running' and isinstance(ai.get('at'), (float, int)):
@@ -96,4 +146,7 @@ def describe(doc, now):
         if ai.get('model'):
             device = 'GPU' if ai.get('device') == 'cuda' else 'CPU'
             info += f"\n{ai['model']} · {device}"
+    due = ai.get('nextAt')
+    if ai.get('state') not in ('running', 'off') and isinstance(due, (int, float)) and due > now:
+        info += ' · Next check in ' + elapsed((due - now) / 1000)
     return event, current, percent, info, fresh

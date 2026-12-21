@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,48 @@ def version_number(value):
     if not re.fullmatch(r'[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}', value):
         raise SetupError('The desktop release version is invalid.')
     return tuple(map(int, value.split('.')))
+
+
+def install_launcher(version, env):
+    """Keep a stable user application beside the runner, not a shortcut into Downloads."""
+    if not getattr(sys, 'frozen', False) or package() in (ARCH, DEB):
+        return  # Managed by the system package manager.
+    data = Path(os.environ['LOCALAPPDATA']) if WINDOWS else Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+    directory = data / 'Resonance' / 'Desktop'
+    directory.mkdir(parents=True, exist_ok=True)
+    marker = directory / 'VERSION'
+    target = directory / (WIN if WINDOWS else LINUX)
+    source = Path(sys.executable).resolve()
+    if marker.exists() and version_number(marker.read_text().strip()) > version_number(version):
+        return
+    if target != source:
+        if target.exists() and not marker.is_file():
+            raise SetupError('The desktop application path is occupied.')
+        if not target.exists() or marker.read_text().strip() != version:
+            with tempfile.TemporaryDirectory(dir=directory) as tmp:
+                copy = Path(tmp) / target.name
+                shutil.copyfile(source, copy)
+                copy.chmod(0o755)
+                os.replace(copy, target)
+    marker.write_text(version + '\n', encoding='ascii')
+    if WINDOWS:
+        menu = Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu/Programs/Resonance Scouting.lnk'
+        if not menu.exists():
+            command = ("$ErrorActionPreference='Stop'; $link=(New-Object -ComObject WScript.Shell).CreateShortcut($env:RS_LINK); "
+                       "$link.TargetPath=$env:RS_EXE; $link.Save()")
+            subprocess.run([str(windows_dir() / 'WindowsPowerShell/v1.0/powershell.exe'), '-NoProfile', '-NonInteractive',
+                            '-Command', command], env=dict(env, RS_LINK=str(menu), RS_EXE=str(target)), creationflags=HIDDEN,
+                           capture_output=True, check=True, timeout=15)
+    else:
+        menu = data / 'applications/resonance-setup.desktop'
+        if not menu.exists() and not Path('/usr/share/applications/resonance-setup.desktop').exists():
+            menu.parent.mkdir(parents=True, exist_ok=True)
+            # freedesktop Exec field, not a shell: escape reserved characters twice for string parsing.
+            if any(ord(c) < 32 for c in str(target)):
+                raise SetupError('Invalid application directory.')
+            path = ''.join(('\\' + c if c in '\\"$`' else c) for c in str(target)).replace('\\', '\\\\').replace('%', '%%')
+            menu.write_text('[Desktop Entry]\nType=Application\nName=Resonance Scouting\n'
+                            f'Exec="{path}"\nTerminal=false\nCategories=Utility;\n', encoding='utf-8')
 
 
 def request(name):

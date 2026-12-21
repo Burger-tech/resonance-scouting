@@ -357,31 +357,59 @@ class RunPodInsights(unittest.TestCase):
 class LocalGpu(unittest.TestCase):
     """--local-gpu: events run on this machine's GPU; nothing is rented."""
 
-    def test_local_insights_only_in_local_live_mode(self):
+    def test_local_insights_while_idle_or_live_but_not_during_transitions(self):
         h = Harness(self, local=True)
         (h.parallax / "deploy" / "runpod" / "runpod_cli.py").touch()
         block = {"reachable": True, "event": "2026test", "job": None}
-        for local, step in [(True, "live"), (True, "calibrate"), (False, "live")]:
+        for local, phase, step in [(True, 'idle', None), (True, 'running', 'live'), (True, 'running', 'calibrate'),
+                                   (True, 'stopping', 'live'), (True, 'starting', 'load'), (False, 'running', 'live')]:
             patch = unittest.mock.patch
             with (patch.object(pr, "Runner") as runner_cls, patch.object(ra, "Agent") as agent_cls,
                   patch.object(pr, "fetch_downloaded_weights"), patch.object(pr.signal, "signal"), patch("builtins.print"),
                   patch.object(pr.time, "sleep", side_effect=KeyboardInterrupt)):
                 runner_cls.return_value.max_hours = 10
-                runner_cls.return_value.state = {"phase": "running", "current": step}
+                runner_cls.return_value.state = {"phase": phase, "current": step}
                 agent = agent_cls.return_value
-                agent.insights = unittest.mock.Mock() if local else None
+                agent.insights = unittest.mock.Mock(next_at=0, event=None) if local else None
+                agent.extras = {'insights': lambda: {}}
                 agent.heartbeat.return_value = ({"parallax": block}, "raw")
                 argv = ["--parallax-dir", str(h.parallax), "--key", "rsa_test", "--insights-python", "py", "--team", "123"]
                 self.assertEqual(pr.main(argv + (["--local-gpu"] if local else [])), 0)
                 if local:
                     args = agent.configure_insights.call_args.args[0]
                     self.assertEqual((args.insights_python, args.team), ("py", "123"))
-                    agent.insights.tick.assert_called_once_with(block if step == "live" else None)
+                    expected = {('idle', None): dict(block, idle=True), ('running', 'live'): block}
+                    agent.insights.tick.assert_called_once_with(expected.get((phase, step)))
                     agent.insights.shutdown.assert_called_once()
                 else:
                     agent.configure_insights.assert_not_called()
                     runner_cls.return_value.configure_pod_insights.assert_called_once_with(agent, enabled=True, every=15, team=None)
                     runner_cls.return_value.pod_insights.tick.assert_called_once_with(block)
+
+    def test_insights_only_needs_no_checkout_and_never_accepts_video_work(self):
+        h = Harness(self, local=True)
+        patch = unittest.mock.patch
+        with (patch.object(pr, 'Runner') as runner, patch.object(ra, 'Agent') as agent_cls,
+              patch.object(ra, 'Parallax') as app, patch.object(pr.signal, 'signal'), patch('builtins.print'),
+              patch.object(pr.time, 'sleep', side_effect=KeyboardInterrupt)):
+            agent = agent_cls.return_value
+            agent.extras = {'insights': lambda: {}}
+            agent.insights = Mock(next_at=0, event=None, hybrid=True)
+            agent.heartbeat.return_value = ({'parallax': None}, None)
+            pr.main(['--key', 'rsa_test', '--parallax-dir', str(h.parallax), '--local-gpu', '--insights-only', '--insights-python', 'py'])
+            agent.insights.tick.assert_called_once_with({'reachable': True, 'idle': True})
+            self.assertTrue(agent.extras['runner']()['insightsOnly'])
+            app.assert_not_called()
+            runner.return_value.tick.assert_not_called()
+            agent.import_results.assert_not_called()
+            runner.return_value.configure_pod_insights.assert_not_called()
+
+    def test_hybrid_rejects_local_video_start(self):
+        h = Harness(self, local=True)
+        h.db.docs['team-settings'] = {'gpuSource': 'cloud', 'aiInsightsSetup': 'hybrid', 'aiInsights': True}
+        h.command('start', event='2026cocc', hours=4)
+        self.assertEqual(h.runner.state['phase'], 'idle')
+        self.assertIn('RunPod', h.runner.state['message'])
 
     def test_desktop_activity_has_job_progress_not_logs_or_secrets(self):
         h = Harness(self, local=True)
@@ -389,6 +417,8 @@ class LocalGpu(unittest.TestCase):
         h.calibrate()
         beat = {"updatedAt": int(h.now * 1000), "log": ["private"], "parallax": {"reachable": True,
                 "job": {"match": "qm9", "progress": 0.45, "message": "Tracking", "debug": "private"}}}
+        beat.update(gpus=[dict(name='RX 7800 XT', util=71, memTotalMb=16384, log='private')],
+                    cpu=dict(util=25), memory=dict(usedMb=500), disk=dict(path='private', usedGb=33))
         status = {"state": "running", "message": "Choosing partners", "model": "Qwen"}
         h.runner.desktop_activity(beat, status)
         path = h.state_dir / "activity.json"
@@ -396,11 +426,16 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(doc["step"], "live")
         self.assertEqual(doc["job"]["progress"], 0.45)
         self.assertEqual(doc["insights"]["message"], "Choosing partners")
+        self.assertEqual(doc['metrics']['gpus'][0]['util'], 71)
+        self.assertEqual(doc['metrics']['cpu']['util'], 25)
+        self.assertEqual(doc['metrics']['disk']['usedGb'], 33)
+        self.assertEqual(doc['sampledAt'], beat['updatedAt'])
         self.assertNotIn("private", path.read_text())
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         h.now += 90
         h.runner.desktop_activity(beat, {"state": "error", "message": "private"})
         self.assertIsNone(json.loads(path.read_text())["job"])
+        self.assertEqual(json.loads(path.read_text())['metrics']['gpus'], [])
         self.assertNotIn("private", path.read_text())
 
     def test_start_calibrates_then_goes_live_here(self):

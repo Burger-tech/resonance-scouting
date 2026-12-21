@@ -27,6 +27,27 @@ class UpdateTests(unittest.TestCase):
         stream.headers = {'Content-Length': str(len(self.data))}
         return stream
 
+    def test_running_newer_portable_installer_upgrades_stable_app_not_older(self):
+        source = self.folder / 'download'
+        with patch.object(sys, 'frozen', True, create=True), patch.object(sys, 'executable', str(source)), \
+                patch.object(updates, 'windows_dir', return_value=self.folder), patch.object(updates.subprocess, 'run') as link:
+            for windows, name in [(True, updates.WIN), (False, updates.LINUX)]:
+                data = self.folder / ('Local AppData' if windows else 'Linux')
+                paths = dict(LOCALAPPDATA=str(data), APPDATA=str(data), XDG_DATA_HOME=str(data))
+                with self.subTest(name=name), patch.object(updates, 'WINDOWS', windows), patch.dict(updates.os.environ, paths):
+                    source.write_bytes(b'first')
+                    updates.install_launcher('1.3.0', {})
+                    app = data / 'Resonance/Desktop' / name
+                    self.assertEqual(app.read_bytes(), b'first')
+                    source.write_bytes(b'new')
+                    updates.install_launcher('1.4.0', {})
+                    source.write_bytes(b'old')
+                    updates.install_launcher('1.2.0', {})
+                    self.assertEqual(app.read_bytes(), b'new')
+                    if windows:
+                        self.assertEqual(link.call_args.kwargs['env']['RS_EXE'], str(app))
+                        self.assertNotIn(str(app), link.call_args.args[0][-1])
+
     def test_checks_desktop_version_and_matches_release(self):
         with patch.object(updates, 'package', return_value=updates.WIN), patch.object(updates, 'request') as request:
             request.side_effect = [io.BytesIO(self.version), io.BytesIO(self.manifest)]

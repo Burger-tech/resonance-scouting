@@ -42,6 +42,8 @@ export type MatchScoutingMode = "people" | "ai" | "both";
 
 /** Where Parallax runs: GPUs rented on RunPod, or a computer of the team's own (a team-wide setting). */
 export type GpuSource = "cloud" | "own";
+/** Hybrid keeps video on RunPod and runs the model on the local computer. */
+export type InsightsMode = GpuSource | "hybrid";
 
 export interface TeamSettings {
   activeEvent?: string;
@@ -50,7 +52,7 @@ export interface TeamSettings {
   matchScouting: MatchScoutingMode;
   /** Team-wide master switch, off until setup is complete. RunPod also needs a per-run opt-in. */
   aiInsights?: boolean;
-  aiInsightsSetup?: GpuSource;
+  aiInsightsSetup?: InsightsMode;
   /** Where Parallax runs; "cloud" until someone picks. */
   gpuSource?: GpuSource;
   gpuSourceAt?: number | null;
@@ -219,6 +221,7 @@ export interface RunnerStatus {
   id: string;
   /** "local": the runner runs events on its own machine's GPU and rents nothing. */
   mode: "runpod" | "local";
+  insightsOnly?: boolean;
   /** The document Start/Stop goes to (`runner-<id>`). */
   controlId: string;
   state: RunnerState;

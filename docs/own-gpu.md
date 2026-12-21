@@ -1,10 +1,18 @@
 # Your own GPU
 
-Parallax can run on a computer your team already has, such as a gaming PC, instead
-of on GPUs rented from RunPod. Nothing is rented, so there's nothing to pay per
-hour. The computer has to stay on and awake while the event runs.
+**Recommended: RunPod video + local AI insights.** Your PC uses a small
+model to rank teams and suggest alliance partners, even when no pod is rented.
+Parallax video analysis runs separately on [RunPod](cloud-gpus.md). You can
+also run both jobs locally. Keep the PC awake while you want it to work.
 
 ## What the computer needs
+
+For **AI insights only**, use a compatible NVIDIA or AMD GPU with at least
+2 GiB of free GPU memory for the smallest model, current drivers, Linux or
+Windows with WSL 2, and room for GPU libraries and the model. Windows AMD
+requires Adrenalin 26.1.1 or newer. You do not need a local Parallax checkout.
+
+For **Parallax + AI insights** on this computer:
 
 - **A GPU with 16 GB of memory or more.** NVIDIA RTX 3090, 4090 or 5090 class, or
   an AMD Radeon RX 7900 or 7800 XT (RDNA3). Parallax's README measures an
@@ -19,9 +27,11 @@ hour. The computer has to stay on and awake while the event runs.
 ## Connect it
 
 Open **AI insights** in your team's setup guide or **Settings → AI insights**. On the hosted site, use a team admin account. Choose
-**Our own computer**. Leave the dashboard open while you set up the computer.
-An already connected computer with insights installed can skip straight to
-verification.
+**RunPod video + local AI insights** or **Our own computer** for both jobs locally.
+Leave the dashboard open. If you already have an installation, open the latest
+installer to upgrade the runner, then skip straight to verification. No new
+connection key is needed. You can switch a full installation to the split
+setup on the website without removing its local video tools.
 
 1. On the computer with the GPU, download **Resonance Setup** for your system.
    No terminal commands are needed. Only use downloads from the Resonance site.
@@ -36,7 +46,9 @@ verification.
      use the portable Linux download and enable execution under **Properties →
      Permissions** before double-clicking it. Linux needs a graphical desktop,
      systemd, sudo access and the NVIDIA driver or AMD ROCm installed.
-2. Pick **Hosted** or **Self-hosted**, then choose your folders:
+2. Choose **AI insights only** for the recommended split, or **Parallax + AI
+   insights** to process videos locally. Pick **Hosted** or **Self-hosted**,
+   then choose your folders:
    - **WSL disk folder** (Windows): open **WSL drive** to see free space and
      choose a local drive. Selecting `D:` fills in `D:\Resonance\WSL`. Use
      **Browse…** for a different empty folder. Setup installs Ubuntu directly
@@ -44,28 +56,34 @@ verification.
      disk's folder reuses it. Choosing a new folder starts fresh without moving
      or deleting the old disk. Only use [Move WSL disk](#moving-the-wsl-disk)
      if you want to transfer a working installation.
-   - **Installation folder** (Linux): choose an empty folder or an existing
-     Parallax checkout. Tracking weights from Git LFS stay with Parallax.
+   - **Installation folder** (Linux): choose an empty folder for local AI or
+     an empty folder or existing Parallax checkout for the full install. Tracking weights from Git LFS stay with Parallax.
    - **Model downloads**: a separate folder for Hugging Face (including
      Qwen, Gemma and Whisper), Torch and EasyOCR caches. Leave blank to use
      the default cache in your Linux home or inside WSL. Changing folders
      does not move old files. The services and installer share this location.
    - On Windows, **Start Resonance when I sign in** is optional and starts off.
-     To start it manually, use **View local activity → Start Resonance**.
+     To start it manually, use **Performance dashboard → Start Resonance**.
 3. For **Hosted**, in the dashboard choose **Create connection key**, then
    copy the computer name and agent key to the app. The key is shown once;
    keep it private. Don't send the key to teammates or paste it in a command.
    On a [self-hosted server](self-hosting.md), choose **Self-hosted** instead.
    Use the full CouchDB address reachable from that computer, database name,
    team number (for picks) and login, if required.
-4. Enter the service keys below and click **Install and connect**. This
+4. For **AI insights only**, skip the video keys. For the full installation,
+   enter the service keys below. Click **Install and connect**. This
    installs packages, downloads models and starts background services. Accept
    the Linux permission dialogs. On Windows, Ubuntu setup runs automatically.
 5. Wait for your computer to appear under **Verify and enable**. Click
-   **Enable AI insights** back on the dashboard. This selects your own GPU
-   for Parallax. Start the event separately on the **GPU** page.
+   **Enable AI insights** back on the dashboard. Select the active event under
+   **Events**. No video run is needed for local AI rankings. To analyse match
+   videos as well, start the event separately on the **GPU** page.
 
-The first run takes 20 to 40 minutes and downloads about 20 GB. It asks for:
+In the split setup, add your video keys in the RunPod section of the website
+when you need video analysis. **Start** on the GPU page starts a rental for
+video only; the local model reads the synced results from your team database.
+
+The full local Parallax install takes 20 to 40 minutes and downloads about 20 GB. It asks for:
 
 - on Linux, your password for system packages,
 - a [The Blue Alliance](https://www.thebluealliance.com/account) read key,
@@ -79,7 +97,7 @@ The first run takes 20 to 40 minutes and downloads about 20 GB. It asks for:
   named, and match pages show no robot paths.
 
 When it finishes, the computer shows up on the **GPU** page within a minute,
-with its GPU readings and an **Event run** card. On Windows with an AMD card,
+with its GPU readings. Only a video runner gets an **Event run** card. On Windows with an AMD card,
 the readings come from Windows: GPU load and memory, but no temperature or
 power.
 
@@ -94,7 +112,7 @@ computer on until the move finishes; the transfer cannot be cancelled.
 The Ubuntu disk includes Parallax, your connection settings and any models
 stored inside WSL. You don't need to enter keys again. Windows' WSL software,
 other distributions and separate Windows model folders stay where they are.
-Use **View local activity → Start Resonance** to start it again. If your WSL
+Use **Performance dashboard → Start Resonance** to start it again. If your WSL
 version doesn't support moving disks, update WSL in the Microsoft Store.
 
 ## Watching progress
@@ -103,9 +121,12 @@ During setup, the window shows the current step and elapsed time. The progress
 bar shows bytes or files for the **current download**, not the entire install.
 When a tool doesn't report a total, the bar moves without claiming a percentage.
 
-To see what the local computer is doing, click **View local activity** after
-setup, or reopen Resonance Setup and choose it on the first screen. You don't
-need to re-enter keys or reinstall. The display shows the current event,
+On a connected computer the app opens the **Performance dashboard**. You can
+also choose it from Setup. It shows GPU load, VRAM, CPU, RAM and disk usage,
+plus GPU temperature and power when available. CPU, RAM and disk on Windows
+refer to WSL, not the whole PC. Readings come from the runner's heartbeat
+(normally every 15 seconds). Missing or stale readings appear as dashes,
+not zeroes. The display shows the current event,
 camera calibration, match and processing stage, and match progress when
 Parallax provides it. It also shows when the model is loading, ranking teams,
 choosing partners, or waiting for Parallax. Text generation has no known
@@ -136,11 +157,17 @@ newer build. Setup checks the download against the site's SHA-256 manifest.
 Windows and portable Linux copies replace and relaunch the app. Arch and
 Debian packages open in your desktop software manager for approval.
 
-This updates the setup app, not the running services. To update those, run
-setup again between events. Desktop 1.0.0 doesn't have this button: download
-a newer version from **Settings → AI insights → Our own computer** first.
+Opening the new installer also upgrades the connected runner. It keeps your
+connection keys, service settings, Parallax checkout and model cache. Leave the
+app open if it says an upgrade is pending: it waits for video and AI work to
+finish before restarting the runner. If WSL is stopped, choose **Start Resonance**.
+You can also download the latest build under **Settings → AI insights → Our own
+computer**. The Windows and portable Linux builds keep an application-menu
+shortcut to a stable copy so you don't need to keep launching from Downloads.
 
 ## Running an event
+
+In the split setup, use the [RunPod controls](cloud-gpus.md) instead. For local video:
 
 On the GPU page, type the event key (such as `2026cocc`) and the hours to follow
 it, then press **Start**. First Parallax calibrates the event's cameras from its match
@@ -163,8 +190,15 @@ time.
 
 ## AI insights
 
-Between Parallax jobs, a small language model uses spare GPU memory to rank
-teams, explain the rankings and suggest a pick list for your robot. It gives
+With insights enabled, an idle runner checks your team's active event even
+when no Parallax video run has started. It needs scouting, pit, EPA or Parallax
+data to rank teams. Results refresh at most every 15 minutes, and only when
+the inputs change. The desktop shows why it is waiting and when it will check
+again. Video analysis and calibration take priority. To pause idle generation,
+turn off **Settings → AI insights**; stopping video analysis alone won't do that.
+
+A small language model uses spare GPU memory to rank teams, explain the
+rankings and suggest a pick list for your robot. It gives
 back the memory after each request. For these local insights, your scouting
 data and the results stay on this computer and in your team's database.
 [RunPod insights](cloud-gpus.md#ai-insights-on-runpod) are a separate choice

@@ -226,6 +226,31 @@ class Schedule(unittest.TestCase):
             self.worker.thread.join(timeout=3)
             self.assertFalse(self.worker.thread.is_alive())
 
+    def test_idle_without_video_run_uses_active_event_not_stale_parallax_event(self):
+        idle = dict(BLOCK, idle=True, event='2025old')
+        self.docs['team-settings'] = {'aiInsights': True, 'gpuSource': 'own', 'aiInsightsSetup': 'own'}
+        self.tick(idle)
+        self.llm.assert_not_called()
+        self.assertIn('active event', self.worker.status['message'])
+        self.docs['team-settings']['activeEvent'] = EVENT
+        self.now += 60
+        self.tick(idle)
+        self.assertEqual(self.worker.event, EVENT)
+        self.assertEqual(self.docs[DOC_ID]['event'], EVENT)
+        self.assertEqual(self.llm.call_count, 2)
+
+    def test_hybrid_uses_local_gpu_without_video_service_and_never_enables_pod(self):
+        settings = dict(activeEvent=EVENT, aiInsights=True, gpuSource='cloud', aiInsightsSetup='hybrid')
+        self.docs['team-settings'] = settings
+        self.worker.parallax = None
+        self.tick(dict(reachable=True, idle=True))
+        self.assertEqual(self.docs[DOC_ID]['event'], EVENT)
+        self.assertEqual(self.llm.call_count, 2)
+        self.parallax.get.assert_not_called()
+        self.assertTrue(self.worker.hybrid)
+        self.assertFalse(ins.Insights._enabled(Mock(remote=True), settings))
+        self.assertFalse(self.worker._enabled(dict(settings, aiInsights=False)))
+
     def test_exact_doc_and_drafted_or_own_never_suggested(self):
         self.tick()
         doc = self.docs[DOC_ID]

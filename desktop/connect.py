@@ -18,13 +18,14 @@ from urllib.parse import urlsplit
 import webbrowser
 
 import updates
-from activity import Transfer, describe, elapsed, size, transfer
+from activity import Transfer, describe, elapsed, performance, size, transfer
 from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, distro_names, installed_distro_dir,
                      keep_wsl, move_wsl_disk, registered_distro_dir, run_hidden, running_distros, set_startup, stop_wsl,
                      windows_dir, windows_drives)
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
-FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py')
+FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py',
+         'upgrade_runner.py', 'wsl-gpu.ps1')
 SITE = 'https://scout.chatfieldrobotics.org/'
 # Must match the --desktop read loop in connect-gpu.sh.
 FIELDS = ('name', 'key', 'server', 'db', 'user', 'password', 'team', 'tba', 'hf', 'jev')
@@ -38,6 +39,7 @@ PROGRESS = {
     'Installing AMD WSL bridge': 'Installing the AMD WSL bridge (ROCDXG)',
     'Checking AMD with rocminfo': 'Checking AMD GPU access with rocminfo',
     'Installing Parallax': 'Installing system packages', 'Parallax in ': 'Getting Parallax and its tracking models',
+    'Building local AI': 'Installing PyTorch and local model libraries',
     'Building Parallax': 'Installing GPU libraries', "Parallax's keys": 'Configuring Parallax',
     "Parallax's own bumper": 'Downloading the bumper reader', 'The Resonance runner': 'Installing the runner',
     'AI insights': 'Downloading the ranking model', 'Installing the services': 'Starting background services',
@@ -45,10 +47,12 @@ PROGRESS = {
 }
 
 
-def form_bytes(values: dict[str, str], hosted: bool) -> bytes:
+def form_bytes(values: dict[str, str], hosted: bool, insights_only=False) -> bytes:
     form = {k: values.get(k, '').strip() if k != 'password' else values.get(k, '') for k in FIELDS}
     for key in (('server', 'db', 'user', 'password', 'team') if hosted else ('key',)):
         form[key] = ''
+    if insights_only:
+        form['tba'] = form['hf'] = form['jev'] = ''
     if any(re.search(r'[\x00-\x1f\x7f]', v) or len(v) > 500 for v in form.values()):
         raise SetupError('Use a single line per field, up to 500 characters.')
     if not form['name'] or len(form['name']) > 60:
@@ -65,7 +69,7 @@ def form_bytes(values: dict[str, str], hosted: bool) -> bytes:
         if not valid or not form['db'] or not re.fullmatch('[1-9][0-9]{0,4}', form['team']):
             raise SetupError('Use a full CouchDB URL without login details, a database and a team number.')
     for key, label in [('tba', 'Blue Alliance key'), ('hf', 'Hugging Face token'), ('jev', 'Jev token')]:
-        if key == 'jev' and not form[key]:
+        if insights_only or (key == 'jev' and not form[key]):
             continue
         if not re.fullmatch(r'[A-Za-z0-9_./+=:-]{8,500}', form[key]):
             raise SetupError(f'Check the {label}. Paste only the key, without quotes.')
@@ -164,7 +168,7 @@ fi
     return user + ['bash', converted.stdout.decode().strip(), '--desktop']
 
 
-def install(payload: bytes, progress, vendor: str, *, session=None, folders=Folders(), startup=False):
+def install(payload: bytes, progress, vendor: str, *, session=None, folders=Folders(), startup=False, insights_only=False):
     session = session or SetupSession()
     session.check()
     env = environment()
@@ -177,6 +181,8 @@ def install(payload: bytes, progress, vendor: str, *, session=None, folders=Fold
             askpass(helper)
             env.update(SUDO_ASKPASS=str(helper), RESONANCE_INSTALL_DIR=folders.install, RESONANCE_MODEL_DIR=folders.models)
             cmd = ['/bin/bash', str(ROOT / FILES[0]), '--desktop']
+        if insights_only:
+            cmd.append('--insights-only')
         ok = False
         failure = None
         stage = 'Starting the installer'
@@ -218,6 +224,35 @@ def install(payload: bytes, progress, vendor: str, *, session=None, folders=Fold
             keep_wsl(env, folders.distro)
         if folders.install:
             folders.save()
+        if getattr(sys, 'frozen', False):
+            try:
+                updates.install_launcher((ROOT / 'VERSION').read_text().strip(), env)
+            except (SetupError, OSError, subprocess.SubprocessError):
+                return 'Connected, but the app shortcut could not be installed. Reopen this installer to retry.'
+
+
+def upgrade_local(env, *, resume=False):
+    """Run the packaged upgrader as the connected Linux user, never as WSL root."""
+    script = ROOT / 'upgrade_runner.py'
+    prefix = []
+    if WINDOWS:
+        distro = Folders.load().distro
+        if not installed_distro_dir(distro):
+            return 'missing'
+        if resume:
+            keep_wsl(env, distro)
+        elif distro.casefold() not in running_distros(env):
+            return 'asleep'
+        prefix = [str(windows_dir() / 'wsl.exe'), '-d', distro, '--cd', '~', '-u', 'resonance', '--exec']
+        path = run_hidden(prefix + ['wslpath', '-a', '-u', str(script)], env, timeout=30)
+        if path.returncode or not path.stdout.strip().startswith(b'/'):
+            raise SetupError('WSL could not open the update. Try a local Windows folder.')
+        script = path.stdout.decode().strip()
+    # Do not interrupt a service change. The helper bounds its own systemctl calls.
+    result = run_hidden(prefix + ['/usr/bin/python3', '-I', str(script)], env, timeout=None)
+    if result.returncode:
+        raise SetupError('Could not update the runner. Check free space and the user service, then retry.')
+    return result.stdout.decode().strip()
 
 
 def read_activity():
@@ -276,7 +311,7 @@ def gui(smoke=False):
     style.map('TMenubutton', background=[('active', '#30323a')])
     style.configure('TEntry', padding=7, fieldbackground=surface, foreground=white, insertcolor=white)
     style.map('TEntry', bordercolor=[('focus', accent)], fieldbackground=[('readonly', surface)], foreground=[('readonly', silver)])
-    style.configure('Horizontal.TProgressbar', background=red, troughcolor=surface, lightcolor=red, darkcolor=red, thickness=12)
+    style.configure('Horizontal.TProgressbar', background='#f85e69', troughcolor=surface, lightcolor=red, darkcolor=red, thickness=12)
     header = tk.Frame(root, bg=bg, padx=24, pady=14)
     header.pack(fill='x')
     icon_path = ROOT / 'apple-touch-icon.png' if getattr(sys, 'frozen', False) else ROOT.parent / 'web/public/apple-touch-icon.png'
@@ -303,6 +338,7 @@ def gui(smoke=False):
     panel = ttk.Frame(root, padding=(22, 17), relief='solid', borderwidth=1)
     panel.pack(fill='both', expand=True, padx=24)
     hosted = tk.BooleanVar(value=True)
+    local_ai = tk.BooleanVar(value=True)
     vendor = tk.StringVar(value='nvidia')
     values = {k: tk.StringVar() for k in FIELDS}
     values['name'].set('Team PC')
@@ -345,6 +381,11 @@ def gui(smoke=False):
                 if isinstance(w, ttk.Progressbar):
                     w.stop()
                 w.destroy()
+        if not number:
+            rail.pack_forget()
+        elif not rail.winfo_manager():
+            rail.pack(fill='x', before=footer, padx=22, pady=(0, 12))
+        bars[-1][1].configure(text='Install' if local_ai.get() else 'Keys')
         for index, (line, label) in enumerate(bars, 1):
             line.configure(bg=accent if index == number else '#6e0b12' if index < number else border)
             label.configure(fg=white if index == number else muted)
@@ -366,11 +407,20 @@ def gui(smoke=False):
             if current and current != existing:
                 location.set(str(current))
             existing = current
-        page('01   /   COMPUTER', 'Set up Parallax and AI insights', 1)
-        text('16 GB GPU memory   ·   32 GB RAM   ·   60 GB free disk space')
-        text('Install your GPU driver first. Setup downloads Parallax and its models, installs packages and starts background services. Allow 20–40 minutes or more. Set up between events.')
+        page('01   /   COMPUTER', 'What should this PC run?', 1)
+        modes = ttk.Frame(panel)
+        modes.pack(anchor='w', pady=(0, 6))
+        detail = text('')
+
+        def mode_changed():
+            bars[-1][1].configure(text='Install' if local_ai.get() else 'Keys')
+            detail.configure(text=('Recommended with RunPod video. This PC runs the ranking model only, even without a rental. No video keys or tracking models needed.' if local_ai.get() else
+                                   'Process video here as well. Allow 20–40 minutes, 16 GB VRAM, 32 GB RAM and 60 GB free. Have your TBA and Hugging Face keys ready.'))
+        for label, value in [('AI insights only', True), ('Parallax + AI insights', False)]:
+            ttk.Radiobutton(modes, text=label, variable=local_ai, value=value, command=mode_changed).pack(side='left', padx=(0, 8))
+        mode_changed()
         if WINDOWS:
-            text('Resonance uses its own Ubuntu 24.04 environment in WSL 2. Choose the GPU in this computer.')
+            text('Install your Windows GPU driver first. Setup uses Ubuntu 24.04 in WSL 2.')
             row = ttk.Frame(panel)
             row.pack(fill='x', pady=(0, 10))
             for name, code in [('NVIDIA', 'nvidia'), ('AMD Radeon', 'amd')]:
@@ -383,7 +433,7 @@ def gui(smoke=False):
         ttk.Button(panel, text='Check for updates', command=update_app).pack(side='left', anchor='n', pady=(12, 0))
         if existing:
             ttk.Button(panel, text='Move WSL disk', command=move_page).pack(side='left', anchor='n', padx=8, pady=(12, 0))
-        button('View local activity', monitor, False)
+        button('Performance dashboard', open_desktop if packaged and existing else monitor, False)
         if WINDOWS:
             button('Stop WSL & exit', stop, False, True)
         button('Continue', storage)
@@ -432,7 +482,7 @@ def gui(smoke=False):
                 if kind == 'checked' and result:
                     if messagebox.askyesno('Update Resonance Setup?',
                                            f'Download and install version {result[0]}? Setup may restart. '
-                                           'This does not change running services, models or keys.', parent=root):
+                                           'The new app upgrades an idle runner without changing models or keys.', parent=root):
                         info.configure(text='Downloading ' + result[1])
                         threading.Thread(target=check_or_install, args=(result,), daemon=True).start()
                         continue
@@ -550,9 +600,9 @@ def gui(smoke=False):
                     text(f'Resonance-GPU is now stored in {existing}.')
                     if msg:
                         text(msg)
-                    text('Resonance is stopped. To run it again, choose View local activity → Start Resonance.')
+                    text('Resonance is stopped. To run it again, choose Performance dashboard → Start Resonance.')
                     button('Back', back, False)
-                    button('View local activity', monitor, False)
+                    button('Performance dashboard', monitor, False)
                 button('Done', root.destroy)
                 return
             schedule(100, poll)
@@ -570,20 +620,24 @@ def gui(smoke=False):
             if existing:
                 text(f'Keep {existing} to reuse that disk. Choose a different empty folder for a fresh installation. The old disk will not be moved or deleted.')
             else:
-                text('Choose a drive or browse to an empty folder. Setup creates the Ubuntu disk here for Parallax and its Python environments.')
+                text('Choose a drive or browse to an empty folder. Setup creates the Ubuntu disk here.')
         else:
+            checkout = str(Path.home() / 'parallax/frc-vision-scorer')
+            ai_folder = str(Path.home() / '.local/share/resonance-insights')
+            if location.get() in (checkout, ai_folder):
+                location.set(ai_folder if local_ai.get() else checkout)
             folder('Installation folder', location)
-            text('Choose an empty folder for Parallax or select its existing checkout. Git LFS tracking weights stay with Parallax.')
+            text('Choose an empty folder for the local model environment.' if local_ai.get() else 'Choose an empty folder for Parallax or select its existing checkout. Git LFS tracking weights stay with Parallax.')
         folder('Model downloads', models)
-        text('Qwen, the bumper reader and other model caches. Leave blank to reuse the default cache' +
+        text(('Qwen model files.' if local_ai.get() else 'Qwen, the bumper reader and other model caches.') + ' Leave blank to reuse the default cache' +
              (' inside WSL.' if WINDOWS else ' in your home folder.') + ' Changing folders does not move existing files.')
         if WINDOWS:
             ttk.Checkbutton(panel, text='Start Resonance when I sign in to Windows', variable=startup).pack(anchor='w')
-            text('Otherwise, use View local activity → Start Resonance when you need it.')
+            text('Otherwise, use Performance dashboard → Start Resonance when you need it.')
 
         def validate():
             try:
-                Folders(location.get(), models.get()).validate(existing)
+                Folders(location.get(), models.get()).validate(existing, insights_only=local_ai.get())
             except (SetupError, OSError) as exc:
                 messagebox.showerror('Check the folders', str(exc))
                 return
@@ -607,6 +661,13 @@ def gui(smoke=False):
         button('Continue', credentials)
 
     def credentials():
+        if local_ai.get():
+            page('04   /   LOCAL AI', 'Ready to install AI insights', 4)
+            text('Setup installs GPU libraries, a Qwen ranking model and a background runner on this computer. It does not install Parallax or start a rental.')
+            text('Select RunPod video + local AI insights in Settings → AI insights. Choose the active event under Events. RunPod keys belong on the website, not here.')
+            button('Back', pairing, False)
+            button('Install and connect', launch)
+            return
         page('04   /   PARALLAX', 'Add your service keys', 4)
         text('Keys are stored on this computer for Parallax and the runner. Reinstalling replaces the saved connection and keys.')
         for key, label, url in [('tba', 'The Blue Alliance read key', 'https://www.thebluealliance.com/account'),
@@ -696,19 +757,92 @@ def gui(smoke=False):
         threading.Thread(target=cleanup, daemon=True).start()
         check_stopped()
 
-    def monitor():
-        title = page('LOCAL ACTIVITY', 'Checking the runner…')
-        text('Parallax')
+    def open_desktop(resume=False):
+        nonlocal updating
+        updating = True
+        page('RESONANCE DESKTOP', 'Starting Resonance…' if resume else 'Checking the installed runner…')
+        text('Setup updates the runner only when idle. Your keys, services and model folders stay configured.')
+        bar = ttk.Progressbar(panel, mode='indeterminate')
+        bar.pack(fill='x', pady=12)
+        bar.start()
+        replies = queue.Queue()
+
+        def work():
+            warning = ''
+            try:
+                if reader:
+                    reader.join()
+                env = environment()
+                state = upgrade_local(env, resume=resume)
+                if state not in ('missing', 'unmanaged', 'newer'):
+                    try:
+                        updates.install_launcher(current_version, env)
+                    except (OSError, SetupError, subprocess.SubprocessError):
+                        warning = ' Close older app windows and reopen this installer to update the shortcut.'
+                replies.put((state, warning))
+            except (OSError, SetupError, ValueError, subprocess.SubprocessError):
+                replies.put(('failed', ''))
+
+        def poll():
+            nonlocal updating
+            if replies.empty():
+                schedule(100, poll)
+                return
+            updating = False
+            state, warning = replies.get_nowait()
+            if state == 'missing':
+                start()
+                return
+            notices = {'current': '', 'updated': f'Runner upgraded to {current_version}.',
+                       'newer': 'A newer runner is installed. Check for desktop updates.',
+                       'stopped': 'Updated the stopped runner. Start its user service to resume.',
+                       'asleep': 'WSL is stopped. Start Resonance to apply any pending update.',
+                       'busy': 'Update pending. Setup will retry when the runner reports idle.',
+                       'unmanaged': 'Custom or incomplete installation. Automatic upgrade skipped.'}
+            notice = notices.get(state, 'Runner upgrade failed. Check free space and the user service, then retry.')
+            monitor(notice + warning, state)
+
+        threading.Thread(target=work).start()
+        poll()
+
+    def monitor(notice='', state=''):
+        title = page('PERFORMANCE   /   LOCAL ACTIVITY', 'Checking the runner…')
+        if notice:
+            text(notice)
+        adapter = ttk.Label(panel, text='Waiting for usage readings', font=(family, 10, 'bold'), wraplength=528)
+        adapter.pack(anchor='w', pady=(0, 6))
+        cards = tk.Frame(panel, bg=card)
+        cards.pack(fill='x')
+        tiles = []
+        for index, name in enumerate(('GPU load', 'VRAM', 'WSL CPU' if WINDOWS else 'CPU', 'WSL RAM' if WINDOWS else 'RAM')):
+            cards.columnconfigure(index, weight=1, uniform='metric')
+            tile = tk.Frame(cards, bg=surface, padx=8, pady=6, highlightbackground=border, highlightthickness=1)
+            tile.grid(row=0, column=index, sticky='nsew', padx=(0 if index == 0 else 3, 0 if index == 3 else 3))
+            tk.Label(tile, text=name, anchor='w', font=(family, 9), bg=surface, fg=silver).pack(fill='x')
+            metric = tk.Label(tile, text='—', anchor='w', font=(family, 13, 'bold'), bg=surface, fg=white)
+            metric.pack(fill='x')
+            detail = tk.Label(tile, text='', anchor='w', font=(family, 9), bg=surface, fg=muted)
+            detail.pack(fill='x')
+            tiles.append((metric, detail))
+        sample = ttk.Label(panel, foreground=muted, wraplength=528)
+        sample.pack(anchor='w', pady=(5, 10))
+        ttk.Label(panel, text='PARALLAX', font=(family, 9, 'bold')).pack(anchor='w')
         match = text('Waiting for status…')
         bar = ttk.Progressbar(panel, mode='determinate', maximum=100)
-        bar.pack(fill='x', pady=(0, 18))
-        text('AI insights')
+        bar.pack(fill='x', pady=(0, 10))
+        ttk.Label(panel, text='AI INSIGHTS', font=(family, 9, 'bold')).pack(anchor='w')
         model = text('')
-        fresh = text('')
+        fresh = ttk.Label(panel, foreground=muted, wraplength=528)
+        fresh.pack(anchor='w')
+        retry_after = time.monotonic() + 30
         button('Back to setup', start, False)
+        button('Check for updates', update_app, False)
         if WINDOWS:
             button('Stop WSL & exit', stop, False, True)
             def resume():
+                if getattr(sys, 'frozen', False):
+                    open_desktop(resume=True)
+                    return
                 distro = Folders.load().distro
                 if not installed_distro_dir(distro):
                     messagebox.showinfo('Not installed', 'Finish setup on this computer first.')
@@ -718,16 +852,21 @@ def gui(smoke=False):
                     fresh.configure(text=f'Starting {distro}…')
                 except OSError:
                     messagebox.showerror('WSL', 'Could not start Resonance-GPU.')
-            ttk.Button(panel, text='Start Resonance', command=resume).pack(anchor='w')
+            wake = ttk.Button(panel, text='Start Resonance', command=resume)
+        if state == 'failed':
+            ttk.Button(panel, text='Retry upgrade', command=open_desktop).pack(anchor='w')
         button('Done', root.destroy)
         responses = queue.Queue()
 
         def read():
             try:
                 doc = read_activity()
-                result = describe(doc, time.time() * 1000)
+                now = time.time() * 1000
+                idle = (isinstance(doc, dict) and doc.get('phase') in ('idle', 'error') and doc.get('reachable')
+                        and not doc.get('job') and (doc.get('insights') or {}).get('state') != 'running')
+                result = describe(doc, now), performance(doc, now), idle, doc is None
             except (SetupError, OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
-                result = describe(None, 0)
+                result = describe(None, 0), performance(None, 0), False, True
             responses.put(result)
 
         def check():
@@ -744,9 +883,24 @@ def gui(smoke=False):
             if responses.empty():
                 schedule(100, poll)
                 return
-            event, task, percent, info, age = responses.get_nowait()
+            (event, task, percent, info, age), (gpu, readings, sampled), idle, unavailable = responses.get_nowait()
+            if WINDOWS:
+                if unavailable and state != 'failed':
+                    wake.pack(anchor='w', pady=(8, 0))
+                else:
+                    wake.pack_forget()
+            if state == 'asleep' and unavailable:
+                event, task, info = 'Resonance is stopped', 'Not running', 'Not running'
+            elif state == 'asleep' or (state == 'busy' and time.monotonic() >= retry_after and idle):
+                open_desktop()
+                return
+            adapter.configure(text=gpu)
+            sample.configure(text=sampled)
+            for (value, detail), (amount, note) in zip(tiles, readings):
+                value.configure(text=amount)
+                detail.configure(text=note)
             title.configure(text=event)
-            match.configure(text=task if percent is None else f'{task} · {percent:.0f}%')
+            match.configure(text=task if percent is None else f'{percent:.0f}% · {task}')
             if percent is not None:
                 bar.configure(value=percent)
                 if not bar.winfo_manager():
@@ -758,15 +912,16 @@ def gui(smoke=False):
             schedule(3000, check)
 
         if smoke:
-            responses.put(describe(None, 0))
+            responses.put((describe(None, 0), performance(None, 0), False, True))
             poll()
         else:
             check()
 
     def launch():
         nonlocal running, session, installer
+        only = local_ai.get()
         try:
-            payload = form_bytes({k: v.get() for k, v in values.items()}, hosted.get())
+            payload = form_bytes({k: v.get() for k, v in values.items()}, hosted.get(), only)
         except SetupError as e:
             messagebox.showerror('Check setup details', str(e))
             return
@@ -790,9 +945,9 @@ def gui(smoke=False):
 
         def work():
             try:
-                install(payload, lambda msg: events.put(('progress', msg)), gpu,
-                        session=session, folders=folders, startup=sign_in)
-                events.put(('done', ''))
+                notice = install(payload, lambda msg: events.put(('progress', msg)), gpu,
+                                 session=session, folders=folders, startup=sign_in, insights_only=only)
+                events.put(('done', notice))
             except Cancelled:
                 return
             except SetupError as e:
@@ -836,8 +991,10 @@ def gui(smoke=False):
                     page('SERVICES STARTED', 'Finish in the dashboard', 5)
                     for key in ('key', 'password', 'tba', 'hf', 'jev'):
                         values[key].set('')
-                    text('Wait for this computer to appear in the setup guide, then choose Enable AI insights. Start an event separately from the GPU page.')
-                    ttk.Button(panel, text='View local activity', command=monitor).pack(anchor='w')
+                    if msg:
+                        text(msg)
+                    text('Choose Enable AI insights in the setup guide and set the active event under Events. The GPU can rank teams without starting video analysis.')
+                    ttk.Button(panel, text='Performance dashboard', command=monitor).pack(anchor='w')
                     if hosted.get():
                         button('Open AI insights', lambda: webbrowser.open(SITE + '#/settings/ai-insights'), False)
                     if WINDOWS:
@@ -864,7 +1021,12 @@ def gui(smoke=False):
         else:
             root.destroy()
     root.protocol('WM_DELETE_WINDOW', close)
-    start()
+    packaged = getattr(sys, 'frozen', False) and not smoke
+    if packaged and (installed_distro_dir(defaults.distro) if WINDOWS else
+                     (Path.home() / '.local/share/resonance-runner/run-runner.sh').is_file()):
+        open_desktop()
+    else:
+        start()
     if smoke:
         storage()
         pairing()

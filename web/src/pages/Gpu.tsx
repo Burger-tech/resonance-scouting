@@ -150,7 +150,8 @@ export function Gpu({
   const now = fixedNow ?? ticking;
   // A team that runs Parallax on its own computer doesn't see the RunPod card (unless a cloud run is still going).
   const own = gpuSource(feed.settings) === "own";
-  const insightsEnabled = feed.settings?.aiInsights === true && feed.settings.aiInsightsSetup !== "own";
+  const hybrid = !own && feed.settings?.aiInsightsSetup === "hybrid";
+  const insightsEnabled = hybrid ? "local" : feed.settings?.aiInsights === true && feed.settings.aiInsightsSetup !== "own";
   // Runners first: that's where an event is started and stopped. The cloud one has its own card.
   const cloudDoc = cloud ? (feed.gpus.find((g) => g.runner?.id === CLOUD) ?? null) : null;
   const showCloud = !!cloud && (!own || (!!cloudDoc?.runner && runNow(cloudDoc.runner, gpuOnline(cloudDoc, now)).kind !== "idle"));
@@ -164,7 +165,8 @@ export function Gpu({
         ),
     [feed.gpus, cloudDoc, now],
   );
-  const online = machines.filter((g) => gpuOnline(g, now) && !g.runner).length;
+  const online = machines.filter((g) => gpuOnline(g, now) && (!g.runner || g.runner.mode === "local")).length;
+  const ranking = machines.some((g) => g.runner?.mode === "local" && gpuOnline(g, now) && g.insights?.state === "running");
   // Is anything working right now: a run with fresh status, or a machine of the team's own analysing a match.
   // (A run's rented GPUs have their own docs; they're counted through the run.)
   const runs = [cloudDoc, ...machines.filter((g) => g.runner)].filter((g): g is GpuStatus => !!g?.runner);
@@ -176,12 +178,13 @@ export function Gpu({
     ? { text: "Check the runs below", color: "var(--warning)", pulse: false }
     : liveRuns.length || busyMachines.length
       ? { text: runningGpus ? `Running · ${runningGpus} GPU${runningGpus === 1 ? "" : "s"}` : "Running", color: "var(--success)", pulse: true }
+      : ranking ? { text: "Local AI running", color: "var(--success)", pulse: true }
       : { text: online ? `Nothing running · ${online} online` : "Nothing running", color: "var(--muted)", pulse: false };
 
   const heading = (
     <PageHeading
       title="GPU"
-      subtitle={"The machines running Parallax for AI match scouting. Readings update every 15 seconds." +
+      subtitle={"Parallax video analysis and AI rankings. Readings update every 15 seconds." +
         (feed.loaded && !feed.aiInsights.length && !feed.gpus.some((g) => g.insights) ? " " + insightsHint(feed) : "")}
       trailing={
         <div className="toolbar">
@@ -219,7 +222,7 @@ export function Gpu({
     />
   );
 
-  const ownRunner = machines.some((g) => g.runner?.mode === "local");
+  const ownRunner = machines.some((g) => g.runner?.mode === "local" && !g.runner.insightsOnly);
   const connectOwn = own && !ownRunner && (
     <EmptyStateCard
       title="Connect your computer"
@@ -243,7 +246,7 @@ export function Gpu({
     );
   }
 
-  if (machines.length === 0 && cloudSection) {
+  if (machines.length === 0 && cloudSection && !hybrid) {
     return (
       <div className="page">
         {heading}
@@ -255,7 +258,7 @@ export function Gpu({
     );
   }
 
-  if (machines.length === 0) {
+  if (machines.length === 0 && !cloudSection) {
     return (
       <div className="page">
         {heading}
@@ -278,10 +281,20 @@ export function Gpu({
   return (
     <div className="page">
       {heading}
+      {hybrid && <div className="banner" role="status">
+        <div className="banner-main">
+          <div className="t-title">RunPod video · Local AI insights</div>
+          <div className="t-body-sm">Start runs Parallax only. {feed.settings?.aiInsights
+            ? feed.settings.activeEvent ? `Your computer ranks teams for ${feed.settings.activeEvent}, even without a rental.` : "Choose an active event under Events to start local rankings."
+            : "Local insights are off in Settings."}</div>
+        </div>
+      </div>}
       {cloudSection}
       {connectOwn}
       {machines.map((g) =>
-        g.runner?.mode === "local" ? (
+        g.runner?.mode === "local" && (g.runner.insightsOnly || (hybrid && ["idle", "error"].includes(g.runner.state))) ? (
+          <Machine key={g.id} g={g} now={now} insightsOnly />
+        ) : g.runner?.mode === "local" ? (
           <div className="stack" style={{ gap: 16 }} key={g.id}>
             <RunnerSection
               title={g.name}
@@ -334,7 +347,7 @@ function InsightsStatus({ status, now }: { status: GpuStatus["insights"]; now: n
   );
 }
 
-function Machine({ g, now, readingsOnly = false }: { g: GpuStatus; now: number; readingsOnly?: boolean }) {
+function Machine({ g, now, readingsOnly = false, insightsOnly = false }: { g: GpuStatus; now: number; readingsOnly?: boolean; insightsOnly?: boolean }) {
   const live = gpuOnline(g, now);
   const cost = sessionCost(g, now);
   const elapsed = sessionDuration(g, now);
@@ -420,10 +433,10 @@ function Machine({ g, now, readingsOnly = false }: { g: GpuStatus; now: number; 
     <section className="stack" style={{ gap: 16 }} aria-label={readingsOnly ? `${g.name} readings` : g.name}>
       {!readingsOnly && <SectionHeading
         title={g.name}
-        subtitle={where || undefined}
+        subtitle={insightsOnly ? `Local AI insights · ${where}` : where || undefined}
         action={
           <span className="toolbar" style={{ gap: 6 }}>
-            {live && g.parallax?.reachable && (
+            {!insightsOnly && live && g.parallax?.reachable && (
               g.parallax.job ? (
                 <StatusPill text={`Analysing ${matchName(g.parallax.job.match)}`} color="var(--success)" icon={<Dot color="var(--success)" pulse />} />
               ) : (
@@ -604,14 +617,14 @@ function RunnerSection({
   r: RunnerStatus;
   parallax: ParallaxStatus | null;
   insights?: GpuStatus["insights"];
-  insightsEnabled: boolean;
+  insightsEnabled: boolean | "local";
   now: number;
   control?: RunnerControl;
 }) {
   return (
     <section className="stack" style={{ gap: 16 }} aria-label={title}>
       <SectionHeading title={title} subtitle={subtitle} action={<StatusPill text={liveText} color={live ? "var(--success)" : "var(--muted)"} />} />
-      <InsightsStatus status={insights} now={now} />
+      {(insightsEnabled !== "local" || r.mode === "local") && <InsightsStatus status={insights} now={now} />}
       <div className="grid-2">
         <RunnerCard r={r} live={live} observedAt={observedAt} fresh={live && fresh} now={now} control={control}
           insightsEnabled={insightsEnabled} suggestedEvent={parallax?.event ?? null} />
@@ -637,7 +650,7 @@ function RunnerCard({
   fresh: boolean;
   now: number;
   control?: RunnerControl;
-  insightsEnabled: boolean;
+  insightsEnabled: boolean | "local";
   suggestedEvent: string | null;
 }) {
   const [sent, setSent] = useState<string | null>(null);
@@ -899,7 +912,7 @@ function StartForm({
 }: {
   r: RunnerStatus;
   busy: boolean;
-  insightsEnabled: boolean;
+  insightsEnabled: boolean | "local";
   suggestedEvent: string | null;
   onStart: (c: RunnerCommand) => void;
 }) {
@@ -917,7 +930,7 @@ function StartForm({
   const [runpodInsights, setRunpodInsights] = useState(false);
   const insightsHintId = useId();
   // Don't restore an earlier opt-in if the team switch is turned off and back on.
-  if (!insightsEnabled && runpodInsights) setRunpodInsights(false);
+  if (insightsEnabled !== true && runpodInsights) setRunpodInsights(false);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -933,7 +946,7 @@ function StartForm({
     }
     const what = `${n} × ${gpuChoice(gpu)}`;
     const cost = choice?.price ? ` At ${perHour(choice.price)} a GPU, that's about $${(choice.price * n * h).toFixed(2)} for ${h} hours.` : "";
-    const optIn = insightsEnabled && runpodInsights;
+    const optIn = insightsEnabled === true && runpodInsights;
     const notice = optIn ? " AI insights will send scouting summaries to the pod. Model setup time may be billed." : "";
     if (!window.confirm(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.${cost}${notice}`)) {
       return;
@@ -969,7 +982,7 @@ function StartForm({
       {r.limits.optionsError && (
         <div className="t-body-sm c-muted">Only Parallax's own choice for now: {r.limits.optionsError}</div>
       )}
-      {r.mode !== "local" && (
+      {r.mode !== "local" && insightsEnabled !== "local" && (
         <label className={`mode-option${busy || !insightsEnabled ? " locked" : ""}`}>
           <input type="checkbox" aria-label="AI insights on this run" aria-describedby={insightsHintId} autoComplete="off"
             checked={runpodInsights} disabled={busy || !insightsEnabled} onChange={(e) => setRunpodInsights(e.target.checked)} />

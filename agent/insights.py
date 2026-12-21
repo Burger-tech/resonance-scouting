@@ -351,6 +351,8 @@ class Insights:
         self.thread: threading.Thread | None = None
         self.cancel = threading.Event()
         self.next_at = 0
+        self.event = None
+        self.hybrid = False
         self._status("waiting", "Waiting for an idle GPU.")
 
     def _status(self, state: str, message: str, result: dict | None = None) -> None:
@@ -383,6 +385,8 @@ class Insights:
     def _check_idle(self) -> None:
         if self.cancel.is_set():
             raise Busy
+        if self.parallax is None:  # Dedicated insights-only installation, no local video service.
+            return
         active = self.parallax.get("/api/job/active", timeout=2)
         if self.cancel.is_set() or (active or {}).get("job_id"):
             raise Busy
@@ -400,8 +404,8 @@ class Insights:
         try:
             self._generate(block)
         except Busy as e:
-            if self.remote:
-                self.next_at = self.clock() + min(15, self.every_s)
+            # Preemption is not a completed generation. Retry on the next free heartbeat.
+            self.next_at = self.clock() + min(15, self.every_s)
             self._status("waiting", str(e) or "Yielded the GPU to Parallax.")
         except Exception as e:  # A failed optional job must never interrupt scouting.
             self.next_at = self.clock() + BACKOFF_S
@@ -411,21 +415,28 @@ class Insights:
     def _enabled(self, settings: dict) -> bool:
         # Unset means setup was skipped. Keep explicit opt-ins from older versions.
         setup = settings.get("aiInsightsSetup")
+        if setup == "hybrid":
+            return not self.remote and settings.get("gpuSource") == "cloud" and settings.get("aiInsights") is True
         source = "cloud" if self.remote else "own"
         return settings.get("aiInsights") is True and (setup is None or setup == settings.get("gpuSource") == source)
 
     def _generate(self, block: dict) -> None:
         settings = self.db.get("team-settings") or {}
+        self.event = None
+        self.hybrid = settings.get("aiInsightsSetup") == "hybrid" and settings.get("gpuSource") == "cloud"
         if not self._enabled(settings):
-            self._status("off", "Disabled in team settings.")
+            self._status("off", "Disabled in team settings." if self.remote else
+                         "Enable local AI insights in Settings → AI insights.")
             return
-        event = settings.get("activeEvent") or block.get("event")
+        fallback = None if block.get("idle") or self.hybrid else block.get("event")
+        event = settings.get("activeEvent") or fallback
         if self.remote and event != block["event"]:
             self._status("skipped", "The active event doesn't match this run.")
             return
         if not isinstance(event, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,39}", event):
             self._status("waiting", "Choose an active event.")
             return
+        self.event = event
         doc_id = f"ai-insights-{ra.slug(event)}"
         last = self.db.get(doc_id) or {}
         generated = number(last.get("generatedAt"))
@@ -477,11 +488,11 @@ class Insights:
             picks = [dict(p, rank=i) for i, p in enumerate(available, 1)]
         # Settings may have changed during the two generations.
         current = self.db.get("team-settings") or {}
-        if not self._enabled(current) or (current.get("activeEvent") or block.get("event")) != event:
+        if not self._enabled(current) or (current.get("activeEvent") or fallback) != event:
+            self.next_at = self.clock() + min(15, self.every_s)
             self._status("skipped", "Team settings changed during generation.")
             return
-        if self.remote:
-            self._check_idle()  # Stop, a new assignment or a replaced pod while checking drafts/settings
+        self._check_idle()  # Stop, a new assignment or a replaced pod while checking drafts/settings
         self.db.put({"_id": doc_id, "type": "ai-insights", "version": 1, "event": event, "ownTeam": own,
                      "generatedAt": int(self.clock() * 1000), "model": result["model"], "device": result["device"],
                      "seconds": seconds, "inputsHash": digest, "source": source, "rankings": rankings,

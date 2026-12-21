@@ -97,6 +97,9 @@ site are for admins: see [Your team and accounts](team-and-accounts.md).
 
 Open **Settings → AI insights** or search for **AI insights** with Ctrl/⌘K.
 This page brings together GPU selection, downloads, keys and connection checks.
+Choose **RunPod video + local AI insights** to keep your rankings on a local PC.
+Select the active event under **Events**. The PC can run without a rental, and
+the **Start** button on RunPod runs only Parallax.
 Choose **Our own computer** to [connect a computer](own-gpu.md#connect-it)
 or **RunPod** to [prepare cloud GPUs](cloud-gpus.md#save-the-keys).
 

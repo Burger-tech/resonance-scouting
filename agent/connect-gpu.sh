@@ -36,6 +36,7 @@ main() {
 NAME="${RESONANCE_AGENT_NAME:-}"
 KEY="${RESONANCE_AGENT_KEY:-}"
 GUI=0
+INSIGHTS_ONLY=0
 BUNDLE=""
 COUCH_PASS="${RESONANCE_COUCH_PASSWORD:-}"
 unset RESONANCE_COUCH_PASSWORD RESONANCE_AGENT_KEY
@@ -57,6 +58,7 @@ ROCDXG_DEB="https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-ro
 while [ $# -gt 0 ]; do
   case "$1" in
     --desktop) GUI=1; shift ;;
+    --insights-only) INSIGHTS_ONLY=1; shift ;;
     --name) NAME="$2"; shift 2 ;;
     --key) KEY="$2"; shift 2 ;;
     --auth-url) AUTH_URL="$2"; shift 2 ;;
@@ -79,6 +81,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 SITE="${SITE%/}"
+if [ "$INSIGHTS_ONLY" = 1 ] && { [ "$GUI" != 1 ] || [ "$NO_INSIGHTS" = 1 ]; }; then
+  echo 'Insights-only mode requires desktop setup and insights enabled.' >&2; exit 2
+fi
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 note() { printf '    %s\n' "$*"; }
@@ -141,7 +146,7 @@ if [ "$GUI" = 1 ]; then
     [[ "${!field}" != *[[:cntrl:]]* ]] || die "Invalid control character in form."
   done
   [[ "$KEY" =~ ^rsa_[0-9a-f]{16}_[[:alnum:]_-]{16,64}$ || ( -z "$KEY" && -n "$COUCH" ) ]] || die "Enter an agent key or a self-hosted server."
-  [[ -n "$HF" && -n "$TBA" ]] || die "Enter the Blue Alliance and Hugging Face keys."
+  [[ "$INSIGHTS_ONLY" = 1 || ( -n "$HF" && -n "$TBA" ) ]] || die "Enter the Blue Alliance and Hugging Face keys."
   [ -z "$COUCH" ] || [[ "$TEAM" =~ ^[1-9][0-9]{0,4}$ ]] || die "Enter your team number."
   if desktop_wsl; then
     export PATH="$PATH:/usr/lib/wsl/lib"
@@ -256,11 +261,21 @@ if [ "$VENDOR" = amd ]; then
   if [ "$VRAM_GB" -gt 0 ]; then note "${name:-AMD GPU} ($arch), ${VRAM_GB} GB"; else note "${name:-AMD GPU} ($arch)"; fi
   [[ "$arch" == gfx11* || "$arch" == gfx12* ]] || note "Parallax is only tested on RDNA3 (gfx11) AMD cards; this one may not work."
 fi
-if [ "$VRAM_GB" -gt 0 ] && [ "$VRAM_GB" -lt 15 ]; then
+if [ "$INSIGHTS_ONLY" = 0 ] && [ "$VRAM_GB" -gt 0 ] && [ "$VRAM_GB" -lt 15 ]; then
   die "the GPU has ${VRAM_GB} GB of memory; Parallax needs about 16 GB."
 fi
 
 # -- 2. packages ------------------------------------------------------------------------------
+export PATH="$HOME/.local/bin:$HOME/.deno/bin:$PATH"
+if [ "$INSIGHTS_ONLY" = 1 ]; then
+  say "Building local AI environment"
+  mkdir -p -- "$PARALLAX_DIR"
+  if ! have python3 && have apt-get; then sudo_ apt-get update; sudo_ apt-get install -y python3; fi
+  have python3 || die "Install Python 3 for the background runner."
+  have uv || { curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null; }
+  PY="$PARALLAX_DIR/.venv-insights/bin/python"
+  [ -x "$PY" ] || uv venv --python 3.12 "$PARALLAX_DIR/.venv-insights"
+else
 say "Installing Parallax's system packages"
 if have apt-get; then
   sudo_ apt-get update
@@ -273,7 +288,6 @@ else
   note "Unknown package manager: install git, git-lfs, ffmpeg, tesseract (English data), curl and unzip yourself."
 fi
 git lfs install --skip-repo >/dev/null
-export PATH="$HOME/.local/bin:$HOME/.deno/bin:$PATH"
 have uv || { note "installing uv"; curl -LsSf https://astral.sh/uv/install.sh | sh >/dev/null; }
 have deno || { note "installing deno (yt-dlp uses it for YouTube)"; curl -fsSL https://deno.land/install.sh | sh -s -- -y >/dev/null; }
 
@@ -305,6 +319,7 @@ small=$(git lfs ls-files -X "$ex" -I 'runs/train/**,data/teacher/models/**' 2>/d
 [ -z "$small" ] || die "some model files are still Git LFS pointers ($small). Run 'git lfs pull' in $PARALLAX_DIR and try again."
 
 PY="$PARALLAX_DIR/.venv/bin/python"
+fi
 # AMD's WSL guide: PyTorch's bundled HSA runtime can't reach the GPU through WSL; use ROCm's.
 use_rocm_hsa() {  # use_rocm_hsa PYTHON
   local lib f
@@ -313,7 +328,15 @@ use_rocm_hsa() {  # use_rocm_hsa PYTHON
   cp -f /opt/rocm/lib/libhsa-runtime64.so* "$lib/"
 }
 gpu_ok() { "$PY" -c 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)' 2>/dev/null; }
-if [ -x "$PY" ] && gpu_ok; then
+if [ "$INSIGHTS_ONLY" = 1 ]; then
+  if ! gpu_ok; then
+    index=cu128
+    [ "$VENDOR" != amd ] || index=rocm7.1
+    uv pip install --python "$PY" --index-url "https://download.pytorch.org/whl/$index" "torch==2.10.0+$index" || die "Could not install GPU PyTorch for local insights."
+    if [ "$VENDOR" = amd ] && [ "$WSL" = 1 ] && ! gpu_ok; then use_rocm_hsa "$PY"; fi
+  fi
+  uv pip install --python "$PY" 'transformers==5.3.0' || die "Could not install the local model libraries."
+elif [ -x "$PY" ] && gpu_ok; then
   note "Python env already works with the GPU"
 else
   say "Building Parallax's Python env (PyTorch for $VENDOR; several GB)"
@@ -340,7 +363,7 @@ fi
 # Only ever set it to a real version: ROCm treats an empty HSA_OVERRIDE_GFX_VERSION as invalid and
 # hides the GPU.
 [ -z "${GFX_OVERRIDE:-}" ] || export HSA_OVERRIDE_GFX_VERSION="$GFX_OVERRIDE"
-gpu_ok || die "PyTorch in $PARALLAX_DIR/.venv can't use the GPU. Check the driver (nvidia-smi or rocminfo), then run this again."
+gpu_ok || die "PyTorch in $PY can't use the GPU. Check the driver (nvidia-smi or rocminfo), then run this again."
 note "$("$PY" -c 'import torch; print("PyTorch", torch.__version__, "sees", torch.cuda.get_device_name(0))' 2>/dev/null)"
 
 # Parallax's own bumper reader ("FRC Judge": Gemma 4 E4B with its LoRA, served on :8105 in the
@@ -386,6 +409,8 @@ PYEOF
 }
 
 # -- 4. keys ----------------------------------------------------------------------------------
+READER_ENV=""
+if [ "$INSIGHTS_ONLY" = 0 ]; then
 say "Parallax's keys (.env)"
 [ -f .env ] || cp .env.example .env
 chmod 600 .env
@@ -417,7 +442,6 @@ if [ -z "$v" ]; then
   ask_optional v "Jev token (Enter to skip)" secret; [ -z "$v" ] || envset JEV_TYPESAFE_API_TOKEN "$v"
 fi
 JEV="$(envget JEV_TYPESAFE_API_TOKEN || true)"
-READER_ENV=""
 if [ -z "$JEV" ]; then
   if setup_judge; then
     # The app starts the judge for bumper reads and stops it before SAM3 tracking (phase-exclusive),
@@ -429,6 +453,8 @@ if [ -z "$JEV" ]; then
     [ "$GUI" = 0 ] || die "Bumper reader installation failed. Check Hugging Face access, or supply a Jev token and retry."
     note "the reader didn't set up; robots stay unnamed until it does (run this script again)"
   fi
+fi
+
 fi
 
 # -- 5. the runner ----------------------------------------------------------------------------
@@ -450,9 +476,15 @@ setup_insights() {
   local ipy
   local insights_ok='import sys, torch, transformers; sys.exit(0 if torch.cuda.is_available() else 1)'
   say "AI insights (about 1–6 GB the first time)"
-  for ipy in "$PARALLAX_DIR/.venv-gemma4/bin/python" "$PY"; do
+  local token=""
+  local candidates=("$PY")
+  if [ "$INSIGHTS_ONLY" = 0 ]; then
+    candidates=("$PARALLAX_DIR/.venv-gemma4/bin/python" "$PY")
+    token="$(envget HF_TOKEN || true)"
+  fi
+  for ipy in "${candidates[@]}"; do
     if [ -x "$ipy" ] && "$ipy" -I -c "$insights_ok" 2>/dev/null; then
-      HF_TOKEN="$(envget HF_TOKEN || true)" "$ipy" -I - "$RUNNER_DIR" "$INSIGHTS_MODEL" "${BUNDLE:-}" <<'PYEOF' || return 1
+      HF_TOKEN="$token" "$ipy" -I - "$RUNNER_DIR" "$INSIGHTS_MODEL" "${BUNDLE:-}" <<'PYEOF' || return 1
 import os, sys, torch
 from huggingface_hub import snapshot_download
 sys.path.insert(0, sys.argv[1])
@@ -501,36 +533,25 @@ umask 077
   if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ]; then printf 'HSA_ENABLE_DXG_DETECTION=1\n'; fi
   [ -z "${GFX_OVERRIDE:-}" ] || printf 'HSA_OVERRIDE_GFX_VERSION=%s\n' "$GFX_OVERRIDE"
   for kv in $READER_ENV; do printf '%s\n' "$kv"; done
-  printf 'PATH=%s\n' "$HOME/.local/bin:$HOME/.deno/bin:/opt/rocm/bin:/usr/local/bin:/usr/bin:/bin"
+  printf 'PATH=%s\n' "$HOME/.local/bin:$HOME/.deno/bin:/opt/rocm/bin:/usr/local/bin:/usr/bin:/bin:/usr/lib/wsl/lib"
 } > "$CONFIG_DIR/env"
 chmod 600 "$CONFIG_DIR/env"
 umask 022
 WHERE=()
 if [ -n "$COUCH" ]; then WHERE=(--couch "$COUCH" --db "$DB"); [ -z "$COUCH_USER" ] || WHERE+=(--user "$COUCH_USER"); fi
 GPU_CMD=()
+[ "$INSIGHTS_ONLY" = 0 ] || GPU_CMD+=(--insights-only)
 # Compiling SAM3 (torch.compile) is very slow on AMD GPUs; NVIDIA cards keep it, it's faster there.
 [ "$VENDOR" != amd ] || GPU_CMD+=(--no-sam3-compile)
 if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ]; then
   # rocm-smi can't reach the GPU under WSL, but Windows' own GPU counters can: the GPU page gets
   # load and memory from them (no temperature or power). Printed as one nvidia-smi CSV row.
-  cat > "$RUNNER_DIR/wsl-gpu.ps1" <<'EOF'
-# GPU load and dedicated memory from Windows' performance counters, for the Resonance runner in WSL.
-$ErrorActionPreference = 'SilentlyContinue'
-$samples = (Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage', '\GPU Adapter Memory(*)\Dedicated Usage').CounterSamples
-$util = @{}; $mem = @{}
-foreach ($c in $samples) {
-  if ($c.InstanceName -match 'luid_(0x[0-9a-f]+_0x[0-9a-f]+)') {
-    $l = $Matches[1]
-    if ($c.Path -like '*utilization percentage') { $util[$l] += $c.CookedValue } else { $mem[$l] += $c.CookedValue }
-  }
-}
-# The GPU doing the work is the adapter with the most dedicated memory in use.
-$l = ($mem.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 1).Key
-if (-not $l) { exit 1 }
-$total = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' |
-  ForEach-Object { $_.'HardwareInformation.qwMemorySize' } | Measure-Object -Maximum).Maximum
-'{0},{1},{2}' -f [math]::Min(100, [math]::Round([double]$util[$l])), [math]::Round($mem[$l] / 1MB), [math]::Round([double]$total / 1MB)
-EOF
+  if [ "$GUI" = 1 ]; then
+    cp "$BUNDLE/wsl-gpu.ps1" "$RUNNER_DIR/wsl-gpu.ps1.new"
+  else
+    curl -fsSL "$SITE/wsl-gpu.ps1" -o "$RUNNER_DIR/wsl-gpu.ps1.new" || die "Could not download the Windows GPU monitor."
+  fi
+  mv -f "$RUNNER_DIR/wsl-gpu.ps1.new" "$RUNNER_DIR/wsl-gpu.ps1"
   {
     echo '#!/usr/bin/env bash'
     echo '# GPU readings for the Resonance runner under WSL (written by connect-gpu.sh): one nvidia-smi CSV row.'
@@ -573,6 +594,11 @@ fi
 
 say "Installing the services"
 UNIT_DIR="$HOME/.config/systemd/user"; mkdir -p "$UNIT_DIR"
+services=(resonance-runner)
+video_deps=''
+if [ "$INSIGHTS_ONLY" = 0 ]; then
+services=(parallax-app resonance-runner)
+video_deps=$'After=parallax-app.service\nWants=parallax-app.service'
 # Keep the user-selected checkout path out of systemd's command parser
 # (spaces, percent specifiers, quotes and dollar signs must stay literal).
 {
@@ -597,13 +623,14 @@ RestartSec=10
 [Install]
 WantedBy=default.target
 EOF
+fi
 cat > "$UNIT_DIR/resonance-runner.service" <<EOF
 # Resonance runner for this computer's GPU (written by connect-gpu.sh): reports it on the
 # dashboard's GPU page and runs an event when someone presses Start there.
 [Unit]
 Description=Resonance runner (own GPU)
-After=network-online.target parallax-app.service
-Wants=parallax-app.service
+After=network-online.target
+$video_deps
 
 [Service]
 EnvironmentFile=%h/.config/resonance-runner/env
@@ -617,8 +644,8 @@ RestartSec=10
 WantedBy=default.target
 EOF
 systemctl --user daemon-reload
-systemctl --user enable parallax-app resonance-runner >/dev/null
-systemctl --user restart parallax-app resonance-runner
+systemctl --user enable "${services[@]}" >/dev/null
+systemctl --user restart "${services[@]}"
 loginctl enable-linger "$USER" 2>/dev/null || sudo_ loginctl enable-linger "$USER" || true
 
 say "Waiting for the runner to report in"
@@ -630,7 +657,11 @@ journalctl --user -u resonance-runner -n 5 --no-pager 2>/dev/null | sed 's/^/   
 systemctl --user is-active --quiet resonance-runner || die "the runner didn't start. See: journalctl --user -u resonance-runner"
 
 if [ "$GUI" = 1 ]; then
-  systemctl --user is-active --quiet parallax-app || die "Parallax did not start. Check the driver and retry."
+  [ "$INSIGHTS_ONLY" = 1 ] || systemctl --user is-active --quiet parallax-app || die "Parallax did not start. Check the driver and retry."
+  if [ -f "$BUNDLE/VERSION" ]; then
+    cp "$BUNDLE/VERSION" "$RUNNER_DIR/desktop-version.new"
+    mv -f "$RUNNER_DIR/desktop-version.new" "$RUNNER_DIR/desktop-version"
+  fi
   echo RESONANCE_SETUP_OK
   return 0
 fi

@@ -62,7 +62,7 @@ it("creates a connection key only on demand and waits for the local runner", asy
       root.render(<InsightsSetup hosted={hosted} feed={{ ...feed, gpus: [machine(Date.now() - age, state)] }} onSave={save} />),
     );
   await render(100_000);
-  await choose(0);
+  await choose(1);
   expect(create).not.toHaveBeenCalled();
   expect(document.querySelectorAll("form")).toHaveLength(1);
   await act(async () => button("Create connection key").click());
@@ -109,7 +109,7 @@ it("requires a ready RunPod setup and never starts a rental", async () => {
       ),
     );
   await render(false);
-  await choose(1);
+  await choose(2);
   expect(button("Enable AI insights").disabled).toBe(true);
   await render(true);
   await act(async () => button("Enable AI insights").click());
@@ -138,4 +138,24 @@ it("manages existing machine keys without creating another one", async () => {
   expect(revoke).toHaveBeenCalledWith(session, 9068, agent.id);
   expect(document.body.textContent).not.toContain(agent.name);
   expect(save).not.toHaveBeenCalled();
+});
+
+
+it("enrolls a local AI-only computer for hybrid use without RunPod keys or a rental", async () => {
+  const start = vi.spyOn(api, "runnerCommand");
+  const gpu = machine(Date.now());
+  const local = { ...gpu, runner: { ...gpu.runner!, insightsOnly: true } };
+  await act(async () => root.render(<InsightsSetup feed={{...feed, gpus:[local]}} hosted={hosted} onSave={save} />));
+  await choose(1);
+  expect(button("Enable AI insights").disabled).toBe(true);
+  await choose(0);
+  expect(document.body.textContent).toContain("AI insights only");
+  expect(document.body.textContent).not.toContain("SAM 3 access");
+  await act(async () => button("Enable AI insights").click());
+  expect(save).toHaveBeenCalledWith(true, "hybrid", "gpu-team-pc");
+  expect(start).not.toHaveBeenCalled();
+  const settings = toTeamSettings({ _id: "team-settings", gpuSource: "cloud", aiInsightsSetup: "hybrid", aiInsights: true });
+  expect(settings?.aiInsights).toBe(true);
+  await act(async () => root.render(<InsightsSetup key="resume" feed={{...feed, settings}} hosted={hosted} onSave={save} />));
+  expect(toggle().checked).toBe(true);
 });

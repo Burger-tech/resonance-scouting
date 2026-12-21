@@ -75,8 +75,13 @@ Skipping does not enable insights. Once setup is complete you can turn them
 off or resume them on that source. Turning them off stops new insights,
 not Parallax match scouting. The last results stay visible.
 
+- **RunPod video + local AI insights (recommended):** install **AI insights only**
+  on a local PC, or upgrade an existing runner. Choose an active event. Rankings
+  work with or without a rental. Start video processing separately on RunPod;
+  it does not send ranking prompts to the pod.
 - **[Your own GPU](own-gpu.md#ai-insights):** the agent uses spare GPU memory
-  on that computer. You don't need to opt in for each event.
+  on that computer. Set the active event under **Events**. The runner can
+  generate insights while idle, even without starting Parallax video analysis.
 - **[RunPod](cloud-gpus.md#ai-insights-on-runpod):** check **AI insights on
   this run** before pressing **Start** on the GPU page. It's unchecked for
   every new run. An updated runner sends scouting summaries to a GPU you're

@@ -548,6 +548,20 @@ describe("agent keys", () => {
     expect((await change({ gpuSource: "cloud" })).status).toBe(200);
     expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: false, gpuSource: "cloud" });
     expect((await change({ enabled: true })).status).toBe(409);
+    const hybrid = { ...setup, setup: "hybrid" };
+    expect((await change({ ...hybrid, runner: "gpu-unknown" })).data.error).toBe("runner_not_ready");
+    couch.write(db, { ...machine, runner: { mode: "local", insightsOnly: true } });
+    expect((await change(setup)).data.error).toBe("runner_not_ready");
+    expect((await change(hybrid)).status).toBe(200);
+    expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: true, aiInsightsSetup: "hybrid", gpuSource: "cloud", activeEvent: "2026code" });
+    expect((await change({ enabled: false })).status).toBe(200);
+    expect((await change({ enabled: true })).status).toBe(200);
+    const start = { action: "start", event: "2026code", hours: 1, count: 1 };
+    const send = (runner: string, body: unknown) => call("POST", `/teams/2120/runners/${runner}/command`, { token, body });
+    expect((await send("robotics", start)).data.error).toBe("insights_only");
+    couch.write(db, { ...machine, _id: "gpu-rental", runner: { mode: "runpod" } });
+    expect((await send("rental", { ...start, runpodInsights: true })).data.error).toBe("setup_required");
+    expect((await send("rental", start)).status).toBe(202);
   });
 
   it("caps keys per team", async () => {

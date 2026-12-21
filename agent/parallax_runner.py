@@ -470,19 +470,34 @@ class Runner:
         if not self.local:
             return
         now = int(self.clock() * 1000)
-        p = (heartbeat or {}).get("parallax") or {}
         s = self.state
-        if not heartbeat or now - heartbeat["updatedAt"] > max(45000, self.interval * 3000):
-            p = {}
+        beat = heartbeat or {}
+        if not 0 <= now - beat.get("updatedAt", 0) <= max(45000, self.interval * 3000):
+            beat = {}
+        p = beat.get("parallax") or {}
+        only = bool((beat.get("runner") or {}).get("insightsOnly"))
+        # Reuse the heartbeat sample. Do not run GPU utilities again, export
+        # command errors/environment data or reset the sample age on each tick.
+        fields = {"cpu": ("util",), "memory": ("usedMb", "totalMb"), "disk": ("usedGb", "totalGb")}
+        metrics = {key: {k: (beat.get(key) or {}).get(k) for k in keys} for key, keys in fields.items()}
+        gpu_fields = ("name", "util", "memUsedMb", "memTotalMb", "tempC", "powerW")
+        metrics["gpus"] = [{k: g.get(k) for k in gpu_fields} for g in beat.get("gpus") or []]
         job = p.get("job") or {}
         step = s.get("current") or s.get("next")
         status = insights or {}
         # Failed inference can include a library exception. Don't persist that text here.
-        summary = {k: status.get(k) for k in ("state", "at", "model", "device")}
+        summary = {k: status.get(k) for k in ("state", "at", "model", "device", "nextAt", "event")}
         if status.get("state") != "error":
             summary["message"] = status.get("message")
-        data = {"at": now, "phase": s.get("phase", "idle"), "step": step, "event": s.get("event"),
-                "reachable": p.get("reachable"), "analysed": p.get("analysed"), "scheduled": p.get("scheduled"),
+        else:
+            reason = str(status.get("message")).partition(":")[0]
+            if reason in ("no_gpu", "no_vram", "no_model"):
+                summary["reason"] = reason
+        event = s.get("event") if s.get("phase") != "idle" else summary["event"]
+        data = {"at": now, "phase": s.get("phase", "idle"), "step": step, "event": event,
+                "sampledAt": beat.get("updatedAt"), "metrics": metrics, "runnerVersion": ra.VERSION,
+                "insightsOnly": only or bool(status.get("hybrid")),
+                "reachable": True if only else p.get("reachable"), "analysed": p.get("analysed"), "scheduled": p.get("scheduled"),
                 "job": {k: job.get(k) for k in ("match", "status", "message", "progress", "startedAt")} if job else None,
                 "insights": summary}
         try:
@@ -547,6 +562,11 @@ class Runner:
         if self.state.get("phase") in ACTIVE:
             self._note(f"Already working on {self.state.get('event')}. Stop it before starting another event.", alert=True)
             return
+        if self.local:
+            settings = self.db.get("team-settings") or {}
+            if settings.get("gpuSource") == "cloud" and settings.get("aiInsightsSetup") == "hybrid":
+                self._note("This PC is assigned to AI insights. Start video analysis on RunPod.", alert=True)
+                return
         busy = self.busy()
         if busy:
             self._note(busy, alert=True)
@@ -1288,6 +1308,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--app", default="http://127.0.0.1:8004", help="the local Parallax app (default http://127.0.0.1:8004)")
     p.add_argument("--ssh-key", type=Path, help="private key Parallax uses for the pods (sets RUNPOD_SSH_KEY)")
     p.add_argument("--local-gpu", action="store_true", help="rent nothing: run events on this machine's own GPU")
+    p.add_argument("--insights-only", action="store_true", help="Local rankings only; no Parallax server, video jobs or rentals")
     p.add_argument("--no-sam3-compile", action="store_true",
                    help="with --local-gpu: don't compile SAM3 (torch.compile is very slow on AMD GPUs)")
     p.add_argument("--gpu-cmd", help="command printing this machine's GPU stats, as resonance_agent.py's --gpu-cmd "
@@ -1307,7 +1328,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.error(str(e))
     if bool(args.key) == bool(args.couch):
         p.error("give either --key (hosted) or --couch (self-hosted)")
-    if not (args.parallax_dir / "deploy" / "runpod" / "runpod_cli.py").exists():
+    if args.insights_only and (not args.local_gpu or not args.insights_python or args.no_results or args.no_insights):
+        p.error("--insights-only requires --local-gpu and --insights-python with insights enabled")
+    if not args.insights_only and not (args.parallax_dir / "deploy" / "runpod" / "runpod_cli.py").exists():
         p.error(f"{args.parallax_dir} isn't a Parallax checkout (no deploy/runpod/runpod_cli.py)")
     stamp = lambda m: print(f"{datetime.now().strftime('%H:%M:%S')} {m}", flush=True)  # noqa: E731
     if not args.local_gpu:  # Parallax downloads it itself the first time it runs detection here
@@ -1319,16 +1342,23 @@ def main(argv: Optional[List[str]] = None) -> int:
                     app_url=args.app, ssh_key=args.ssh_key, state_dir=args.state_dir, interval=interval, log=stamp,
                     gpu_memory=gpu_memory, local=args.local_gpu, compile_sam3=not args.no_sam3_compile)
     machine = ra.Machine(gpu_cmd=args.gpu_cmd, has_gpu=args.local_gpu)
-    agent = ra.Agent(db, ra.Parallax(args.app), machine, args.name, None, interval, log=stamp, role="coordinator")
-    agent.extras["runner"] = runner.block
+    app = None if args.insights_only else ra.Parallax(args.app)
+    agent = ra.Agent(db, app, machine, args.name, None, interval, log=stamp, role="coordinator")
+    if args.insights_only:
+        runner.state = {"phase": "idle"}
+        agent.extras["runner"] = lambda: {"id": runner.slug, "mode": "local", "state": "idle", "insightsOnly": True}
+    else:
+        agent.extras["runner"] = runner.block
     if args.local_gpu:
         agent.configure_insights(args)
     else:
         runner.configure_pod_insights(agent, enabled=not (args.no_insights or args.no_results),
                                       every=args.insights_every, team=args.team if args.couch else None)
-    what = "this machine's GPU" if args.local_gpu else f"up to {runner.max_pods} x {', '.join(runner.gpus)}"
-    stamp(f"parallax-runner {ra.VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}; "
-          f"Parallax in {args.parallax_dir}; {what} for {runner.max_hours:g} h")
+    what = "local AI insights only"
+    if not args.insights_only:
+        gpu = "this machine's GPU" if args.local_gpu else f"up to {runner.max_pods} x {', '.join(runner.gpus)}"
+        what = f"Parallax in {args.parallax_dir}; {gpu} for {runner.max_hours:g} h"
+    stamp(f"parallax-runner {ra.VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}; {what}")
 
     def on_term(signum: int, frame: Any) -> None:
         raise KeyboardInterrupt
@@ -1340,33 +1370,49 @@ def main(argv: Optional[List[str]] = None) -> int:
         while True:
             started = time.time()
             try:
-                runner.tick()
+                if not args.insights_only:
+                    runner.tick()
             except ra.HttpError as e:
                 stamp(f"control: {e}")
-            # On an own-GPU machine, Stop must also stop inference. Don't compete with calibration.
-            live = runner.state.get("phase") == "running" and runner.state.get("current") == "live"
-            if agent.insights and not live:
+            # Own-GPU insights don't require a video run. Yield immediately during
+            # setup, calibration and shutdown, even between machine heartbeats.
+            phase = runner.state.get("phase")
+            available = phase == "idle" or (phase == "running" and runner.state.get("current") == "live")
+            if agent.insights and not available:
                 agent.insights.tick(None)
             if started - last_beat >= interval:
                 last_beat = started
                 try:
                     doc, raw = agent.heartbeat()
-                    runner.report_pods()
-                    if not args.no_results:
+                    if not args.local_gpu:
+                        runner.report_pods()
+                    if not args.no_results and not args.insights_only:
                         agent.import_results(raw)
-                    if agent.insights and live:
-                        agent.insights.tick(doc["parallax"])
+                    if agent.insights and available:
+                        block = {"reachable": True} if args.insights_only else doc["parallax"]
+                        # Parallax retains the previous event after Stop. Only the
+                        # team's selected event is authoritative outside a run.
+                        if phase == "idle" and block:
+                            block = dict(block, idle=True)
+                        agent.insights.tick(block)
                     if runner.pod_insights:
                         runner.pod_insights.tick(doc["parallax"])
                     if failures:
                         stamp("connected again")
                     failures = 0
                 except ra.HttpError as e:
+                    if agent.insights:
+                        agent.insights.tick(None)
+                    doc = None
                     failures += 1
                     if failures == 1 or failures % 20 == 0:
                         stamp(f"couldn't update {db.describe()}: {e}")
             if args.local_gpu:
-                runner.desktop_activity(doc, agent.extras["insights"]())
+                status = agent.extras["insights"]()
+                if agent.insights:
+                    status = dict(status, nextAt=int(agent.insights.next_at * 1000), event=agent.insights.event,
+                                  hybrid=agent.insights.hybrid)
+                runner.desktop_activity(doc, status)
             time.sleep(max(0.5, TICK_S - (time.time() - started)))
     except KeyboardInterrupt:
         if agent.insights:

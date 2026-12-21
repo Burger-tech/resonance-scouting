@@ -36,6 +36,22 @@ class ProgressTests(unittest.TestCase):
             self.assertEqual([s.percent for s in steps], [10, 100, 50, 100])
             self.assertNotIn('private-data', str(steps))
 
+    def test_idle_insights_are_visible_with_fresh_gpu_cpu_memory_and_disk(self):
+        doc = dict(at=99000, sampledAt=90000, phase='idle', reachable=True, event='2026test',
+                   metrics=dict(gpus=[dict(name='RX 7800 XT', util=0, memUsedMb=2048, memTotalMb=16384)],
+                                cpu=dict(util=23), memory=dict(usedMb=7680, totalMb=32768), disk=dict(usedGb=52, totalGb=500)),
+                   insights=dict(state='running', message='Ranking teams.', model='Qwen', device='cuda', at=91000))
+        self.assertIn('Ranking teams. · 0:09 elapsed', activity.describe(doc, 100000)[3])
+        gpu, readings, sample = activity.performance(doc, 100000)
+        self.assertEqual(gpu, 'RX 7800 XT')
+        self.assertEqual(readings, (('0%', ''), ('2.0 GiB', 'of 16.0 GiB'), ('23%', ''), ('7.5 GiB', 'of 32.0 GiB')))
+        self.assertIn('52.0 / 500.0 GB', sample)
+        self.assertEqual(activity.performance(doc, 140000)[1], (('—', ''),) * 4)
+        doc['insights'] = dict(state='skipped', message='Inputs unchanged.', nextAt=220000)
+        self.assertIn('Next check in 2:00', activity.describe(doc, 100000)[3])
+        doc['insights'] = dict(state='error', reason='no_vram')
+        self.assertIn('VRAM', activity.describe(doc, 100000)[3])
+
     def test_job_and_insights_are_distinct_and_expire(self):
         doc = dict(at=100000, event='2026test', phase='running', step='live', reachable=True,
                    job=dict(match='qm4', message='Tracking robots', progress=0.45, startedAt=35000),
@@ -67,6 +83,8 @@ class WizardTests(unittest.TestCase):
                    job=dict(match='qm4', message='Tracking robots', progress=0.45), insights=dict(state='waiting'))
 
         def install(payload, progress, vendor, **options):
+            self.assertTrue(options['insights_only'])
+            self.assertEqual(payload.split(b'\0')[7:10], [b'', b'', b''])
             progress(activity.transfer('RESONANCE_DOWNLOAD ranking bytes 1000 4000'))
             if not finished.wait(8):
                 raise AssertionError('GUI did not acknowledge download progress')
@@ -108,15 +126,15 @@ class WizardTests(unittest.TestCase):
             self.assertEqual(float(widgets(ttk.Progressbar)[0]['value']), 25)
             finished.set()
             wait_for('Finish in the dashboard')
-            click('View local activity')
+            click('Performance dashboard')
             wait_for('Tracking robots')
             self.assertEqual(float(widgets(ttk.Progressbar)[0]['value']), 45)
             wait_for('Parallax has priority')
             click('Back to setup')
-            wait_for('Set up Parallax')
+            wait_for('What should this PC run?')
             doc.update(job=None, insights=dict(state='running', at=now, model='Qwen', device='cuda',
                                                message='Choosing partners for 9068. Generating response.'))
-            click('View local activity')
+            click('Performance dashboard')
             wait_for('Choosing partners for 9068. Generating response.')
             wait_for('Qwen · GPU')
             self.assertFalse(widgets(ttk.Progressbar)[0].winfo_manager())
@@ -124,6 +142,51 @@ class WizardTests(unittest.TestCase):
         with patch.object(tk, 'Tk', return_value=root), patch.object(root, 'mainloop', side_effect=drive), \
                 patch.object(connect, 'install', side_effect=install), patch.object(connect, 'read_activity', return_value=doc):
             self.assertEqual(connect.gui(), 0)
+
+    def test_packaged_app_opens_dashboard_and_upgrades_without_pairing(self):
+        import tkinter as tk
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from shutil import copyfile
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        now = int(time.time() * 1000)
+        doc = dict(at=now, sampledAt=now, phase='idle', reachable=True, metrics=dict(gpus=[dict(util=71, name='Radeon')]),
+                   insights=dict(state='running', message='Ranking 20 teams.'))
+
+        def labels(parent):
+            for child in parent.winfo_children():
+                if 'text' in child.keys():
+                    yield child.cget('text')
+                yield from labels(child)
+
+        def drive():
+            end = time.monotonic() + 4
+            while time.monotonic() < end:
+                root.update()
+                strings = list(labels(root))
+                if '71%' in strings:
+                    self.assertIn('Radeon', strings)
+                    self.assertTrue(any('Ranking 20' in value for value in strings))
+                    self.assertIn('Back to setup', strings)
+                    return
+                time.sleep(0.01)
+            self.fail(str(strings))
+
+        with TemporaryDirectory() as tmp:
+            bundle = Path(tmp)
+            (bundle / 'VERSION').write_text('1.3.0')
+            copyfile(connect.ROOT.parent / 'web/public/apple-touch-icon.png', bundle / 'apple-touch-icon.png')
+            with patch.object(tk, 'Tk', return_value=root), patch.object(root, 'mainloop', side_effect=drive), \
+                    patch.object(connect, 'ROOT', bundle), patch.object(connect.sys, 'frozen', True, create=True), \
+                    patch.object(connect, 'WINDOWS', True), patch.object(connect, 'installed_distro_dir', return_value=bundle), \
+                    patch.object(connect, 'upgrade_local', return_value='updated') as upgrade, \
+                    patch.object(connect.updates, 'install_launcher') as launcher, patch.object(connect, 'install') as install, \
+                    patch.object(connect, 'read_activity', return_value=doc):
+                self.assertEqual(connect.gui(), 0)
+                upgrade.assert_called_once()
+                launcher.assert_called_once()
+                install.assert_not_called()
 
     def test_windows_drive_picker_and_confirmed_move_without_reinstall(self):
         import tkinter as tk
