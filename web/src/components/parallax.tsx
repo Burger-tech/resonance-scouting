@@ -310,7 +310,8 @@ export function SetupDownloads() {
         </SecondaryButton>
       </div>
       <span>
-        Windows: choose where to install the WSL disk and models. Approve WSL if prompted, then restart and reopen if needed. Linux: open the package in your software manager,
+        Windows: choose a WSL drive and model folder. For an existing install, use Move WSL disk in Resonance Setup.
+        Approve WSL if prompted, then restart and reopen if needed. Linux: open the package in your software manager,
         then launch Resonance Setup.
       </span>
       <span className="c-muted">

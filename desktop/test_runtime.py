@@ -102,6 +102,96 @@ class RuntimeTests(unittest.TestCase):
             with patch.object(connect, 'installed_distro_dir', return_value=self.folder / 'Original'), self.assertRaises(SetupError):
                 connect.wsl_setup({}, lambda _: None, folders)
 
+    def test_drive_picker_skips_network_removable_and_locked_volumes(self):
+        with patch.object(runtime, 'WINDOWS', True), patch('ctypes.windll', create=True) as api, \
+                patch.object(runtime.shutil, 'disk_usage') as usage:
+            api.kernel32.GetLogicalDrives.return_value = 0b111100  # C through F
+            api.kernel32.GetDriveTypeW.side_effect = [3, 4, 2, 3]
+            usage.side_effect = [usage.return_value, PermissionError()]
+            usage.return_value.free = 100
+            self.assertEqual(runtime.windows_drives(), [(Path('C:\\'), 100)])
+            self.assertEqual(usage.call_count, 2)
+
+    def test_native_move_is_verified_and_preserves_external_models(self):
+        source, target = self.folder / 'Old', self.folder / 'New disk & data'
+        source.mkdir()
+        (source / 'ext4.vhdx').write_bytes(b'data')
+        models = str(self.folder / 'Models')
+        steps = []
+
+        def transfer(cmd, env, *, timeout):
+            self.assertIsNone(timeout)
+            self.assertEqual(cmd, [str(self.folder / 'wsl.exe'), '--manage', 'Resonance-GPU', '--move', str(target)])
+            steps.append('move')
+            target.mkdir()
+            (source / 'ext4.vhdx').rename(target / 'ext4.vhdx')
+            return result()
+
+        with patch.object(runtime, 'preferences_file', return_value=self.folder / 'setup.json'), \
+                patch.object(runtime, 'installed_distro_dir', side_effect=[source, source, target]), \
+                patch.object(runtime, 'windows_dir', return_value=self.folder), \
+                patch.object(runtime, 'stop_wsl', side_effect=lambda env: steps.append('stop')), \
+                patch.object(runtime, 'run_hidden', side_effect=transfer):
+            Folders(str(source), models).save()
+            self.assertEqual(runtime.move_wsl_disk(source, target, {}, lambda _: None), '')
+            self.assertEqual(steps, ['stop', 'move'])
+            self.assertEqual(Folders.load(), Folders(str(target), models))
+
+    def test_move_rejects_unsafe_destinations_and_stale_source_before_stopping(self):
+        source = self.folder / 'Original'
+        source.mkdir()
+        (source / 'ext4.vhdx').touch()
+        target = self.folder / 'New'
+        models = self.folder / 'cache'
+        with patch.object(runtime, 'installed_distro_dir', return_value=source) as registered, \
+                patch.object(Folders, 'load', return_value=Folders(str(source), str(models))), \
+                patch.object(runtime, 'stop_wsl') as stop, patch.object(runtime, 'run_hidden') as run:
+            for bad in (source, source / 'nested', self.folder, Path(source.anchor), Path('relative'),
+                        self.folder / 'wsl.exe', models, models / 'WSL'):
+                with self.subTest(bad=bad), self.assertRaises(SetupError):
+                    runtime.move_wsl_disk(source, bad, {}, lambda _: None)
+            for registered.return_value in (None, self.folder / 'Other'):
+                with self.assertRaisesRegex(SetupError, 'current Resonance-GPU'):
+                    runtime.move_wsl_disk(source, target, {}, lambda _: None)
+            stop.assert_not_called()
+            run.assert_not_called()
+
+    def test_move_checks_space_before_stopping_for_another_volume(self):
+        source, target = self.folder / 'Old', self.folder / 'New'
+        source.mkdir()
+        disk = source / 'ext4.vhdx'
+        disk.write_bytes(b'data')
+        stat = Path.stat
+
+        def other_volume(path, **kw):
+            info = stat(path, **kw)
+            if path == disk:
+                return os.stat_result((info.st_mode, info.st_ino, info.st_dev + 1, *info[3:]))
+            return info
+
+        with patch.object(runtime, 'installed_distro_dir', return_value=source), patch.object(Path, 'stat', other_volume), \
+                patch.object(runtime.shutil, 'disk_usage') as usage, patch.object(runtime, 'stop_wsl') as stop, \
+                patch.object(Folders, 'load', return_value=Folders()):
+            usage.return_value.free = 3
+            with self.assertRaisesRegex(SetupError, 'Not enough free space'):
+                runtime.move_wsl_disk(source, target, {}, lambda _: None)
+            stop.assert_not_called()
+
+    def test_failed_or_unverified_moves_never_save_or_attempt_a_fallback(self):
+        source, target = self.folder / 'Old', self.folder / 'New'
+        source.mkdir()
+        (source / 'ext4.vhdx').touch()
+        with patch.object(runtime, 'windows_dir', return_value=self.folder), patch.object(runtime, 'stop_wsl'), \
+                patch.object(Folders, 'load', return_value=Folders()), patch.object(Folders, 'save') as save:
+            for code, final in [(1, source), (0, source), (0, target)]:
+                with self.subTest(code=code, final=final), patch.object(runtime, 'run_hidden', return_value=result(code=code)) as run, \
+                        patch.object(runtime, 'installed_distro_dir', side_effect=[source, source, final]):
+                    with self.assertRaises(SetupError):
+                        runtime.move_wsl_disk(source, target, {}, lambda _: None)
+                    run.assert_called_once()
+                    self.assertIn('--move', run.call_args.args[0])
+            save.assert_not_called()
+
     def test_validate_paths_and_persist_only_selected_locations(self):
         folders = Folders(str(self.folder / 'Install'), str(self.folder / 'Model cache'))
         folders.validate()

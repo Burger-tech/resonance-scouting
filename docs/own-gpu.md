@@ -37,9 +37,11 @@ verification.
      Permissions** before double-clicking it. Linux needs a graphical desktop,
      systemd, sudo access and the NVIDIA driver or AMD ROCm installed.
 2. Pick **Hosted** or **Self-hosted**, then choose your folders:
-   - **Installation folder**: an empty folder for Parallax on Linux, or the
-     location of the new `Resonance-GPU` virtual disk on Windows. An existing
-     Windows distribution stays where it is. Linux can reuse an existing
+   - **WSL disk folder** (Windows): open **WSL drive** to see free space and
+     choose a local drive. Selecting `D:` fills in `D:\Resonance\WSL`. Use
+     **Browse…** for a different empty folder. Already installed? You can
+     [move the disk](#moving-the-wsl-disk) without running setup again.
+   - **Installation folder** (Linux): choose an empty folder or an existing
      Parallax checkout. Tracking weights from Git LFS stay with Parallax.
    - **Model downloads**: a separate folder for Hugging Face (including
      Qwen, Gemma and Whisper), Torch and EasyOCR caches. Leave blank to use
@@ -77,6 +79,20 @@ When it finishes, the computer shows up on the **GPU** page within a minute,
 with its GPU readings and an **Event run** card. On Windows with an AMD card,
 the readings come from Windows: GPU load and memory, but no temperature or
 power.
+
+## Moving the WSL disk
+
+On Windows, wait for any running job to finish. Open Resonance Setup and
+choose **Move WSL disk** on the first screen. Choose a **WSL drive** or
+browse to an empty folder, then select **Move disk**. Check the old and new
+locations before confirming. Setup stops only `Resonance-GPU`. Leave the
+computer on until the move finishes; the transfer cannot be cancelled.
+
+The Ubuntu disk includes Parallax, your connection settings and any models
+stored inside WSL. You don't need to enter keys again. Windows' WSL software,
+other distributions and separate Windows model folders stay where they are.
+Use **View local activity → Start Resonance** to start it again. If your WSL
+version doesn't support moving disks, update WSL in the Microsoft Store.
 
 ## Watching progress
 

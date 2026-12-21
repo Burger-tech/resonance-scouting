@@ -125,6 +125,89 @@ class WizardTests(unittest.TestCase):
                 patch.object(connect, 'install', side_effect=install), patch.object(connect, 'read_activity', return_value=doc):
             self.assertEqual(connect.gui(), 0)
 
+    def test_windows_drive_picker_and_confirmed_move_without_reinstall(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        def widgets(parent, kind):
+            for child in parent.winfo_children():
+                if isinstance(child, kind):
+                    yield child
+                yield from widgets(child, kind)
+
+        def click(name):
+            next(b for b in widgets(root, ttk.Button) if b.cget('text') == name).invoke()
+            root.update()
+
+        def choose_drive():
+            menu = next(widgets(root, tk.Menu))
+            self.assertIn('120.0 GiB free', menu.entrycget(1, 'label'))
+            menu.invoke(1)
+            root.update()
+            self.assertEqual(next(widgets(root, ttk.Entry)).get(), str(target))
+
+        def move(old, new, env, progress):
+            progress('Moving the WSL disk…')
+            active.set()
+            release.wait(4)
+            registered.return_value = new
+            return ''
+
+        def drive():
+            root.update()
+            if not source:
+                click('Continue')
+                choose_drive()
+                click('Continue')
+                self.assertTrue(any(w.cget('text') == 'Connect to your team' for w in widgets(root, ttk.Label)))
+                relocate.assert_not_called()
+                return
+            click('Move WSL disk')
+            choose_drive()
+            click('Move disk')
+            relocate.assert_not_called()  # confirmation declined
+            click('Move disk')
+            self.assertTrue(active.wait(2))
+            self.assertEqual(relocate.call_args.args[:2], (source, target))
+            root.tk.call(root.protocol('WM_DELETE_WINDOW'))
+            info.assert_called_once()
+            release.set()
+            end = time.monotonic() + 4
+            while time.monotonic() < end:
+                root.update()
+                if any(w.cget('text') == 'WSL disk moved' for w in widgets(root, ttk.Label)):
+                    break
+                time.sleep(0.01)
+            else:
+                self.fail('Move did not finish')
+            click('Back')
+            click('Continue')
+            self.assertTrue(any(str(target) in w.cget('text') for w in widgets(root, ttk.Label)))
+
+        with TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / 'C', Path(tmp) / 'D'
+            target = second / 'Resonance' / 'WSL'
+            active, release = threading.Event(), threading.Event()
+            for source in (None, first / 'Original'):
+                root = tk.Tk()
+                try:
+                    with self.subTest(source=source), patch.object(connect, 'WINDOWS', True), \
+                            patch.object(connect, 'installed_distro_dir', return_value=source) as registered, \
+                            patch.object(connect, 'windows_drives', return_value=[(first, 1024), (second, 120 * 2**30)]), \
+                            patch.object(connect.Folders, 'load', return_value=connect.Folders(str(first / 'Default'))), \
+                            patch.object(tk, 'Tk', return_value=root), patch.object(root, 'mainloop', side_effect=drive), \
+                            patch('tkinter.messagebox.askyesno', side_effect=[False, True]), \
+                            patch('tkinter.messagebox.showinfo') as info, patch('tkinter.messagebox.showerror') as error, \
+                            patch.object(connect, 'move_wsl_disk', side_effect=move) as relocate, \
+                            patch.object(connect, 'install') as install:
+                        self.assertEqual(connect.gui(), 0)
+                        error.assert_not_called()
+                        install.assert_not_called()
+                finally:
+                    root.destroy()
+
     def test_confirmed_windows_cancel_stops_the_installer_before_terminating_wsl(self):
         import tkinter as tk
         from tkinter import ttk

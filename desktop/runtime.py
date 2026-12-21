@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -113,6 +114,28 @@ def stop_wsl(env):
     raise SetupError('Windows still reports Resonance-GPU running. Retry or restart Windows after saving your work.')
 
 
+def fixed_drive(root):
+    import ctypes
+    return ctypes.windll.kernel32.GetDriveTypeW(str(root)) == 3  # DRIVE_FIXED
+
+
+def windows_drives():
+    """List usable local drives, skipping mapped shares and locked volumes."""
+    if not WINDOWS:
+        return []
+    import ctypes
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    drives = []
+    for index, letter in enumerate('ABCDEFGHIJKLMNOPQRSTUVWXYZ'):
+        root = Path(letter + ':\\')
+        if mask & (1 << index) and fixed_drive(root):
+            try:
+                drives.append((root, shutil.disk_usage(root).free))
+            except OSError:
+                continue
+    return drives
+
+
 def installed_distro_dir():
     """Read the existing location without starting WSL or moving an existing virtual disk."""
     if not WINDOWS:
@@ -121,9 +144,12 @@ def installed_distro_dir():
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Lxss') as registry:
             for index in range(winreg.QueryInfoKey(registry)[0]):
-                with winreg.OpenKey(registry, winreg.EnumKey(registry, index)) as key:
-                    if winreg.QueryValueEx(key, 'DistributionName')[0].casefold() == DISTRO.casefold():
-                        return Path(winreg.QueryValueEx(key, 'BasePath')[0].removeprefix('\\\\?\\'))
+                try:
+                    with winreg.OpenKey(registry, winreg.EnumKey(registry, index)) as key:
+                        if winreg.QueryValueEx(key, 'DistributionName')[0].casefold() == DISTRO.casefold():
+                            return Path(winreg.QueryValueEx(key, 'BasePath')[0].removeprefix('\\\\?\\'))
+                except OSError:
+                    continue  # another distribution may be only partially registered
     except OSError:
         pass
     return None
@@ -183,10 +209,16 @@ class Folders:
             if (not path.is_absolute() or path.parent == path or any(ord(c) < 32 for c in raw)
                     or (WINDOWS and (not path.drive.endswith(':') or ':' in raw[2:]))):
                 raise SetupError(f'Choose an absolute, local {label} folder, not a drive root.')
+            if WINDOWS and label == 'installation' and path != existing:
+                if ('..' in path.parts or not fixed_drive(path.anchor) or not fixed_drive(path.resolve().anchor)
+                        or any(part.endswith((' ', '.')) or any(c in part for c in '<>"|?*') for part in path.parts[1:])):
+                    raise SetupError('Choose a valid WSL folder on a fixed local drive.')
             if path.exists() and not path.is_dir():
                 raise SetupError(f'The {label} location is a file, not a folder.')
-            if label == 'installation' and not existing and path.exists() and any(path.iterdir()):
-                if WINDOWS or not (path / 'deploy/runpod/runpod_cli.py').is_file() or not (path / '.git').is_dir():
+            if label == 'installation' and path != existing and path.exists() and any(path.iterdir()):
+                if WINDOWS or existing:
+                    raise SetupError('Choose an empty folder for the WSL disk.')
+                if not (path / 'deploy/runpod/runpod_cli.py').is_file() or not (path / '.git').is_dir():
                     raise SetupError('Choose an empty installation folder or an existing Parallax installation.')
         # Creating the cache inside an empty destination before a git clone or
         # WSL install would make the destination nonempty and break setup.
@@ -197,3 +229,46 @@ class Folders:
         path = preferences_file()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({'install': self.install, 'models': self.models}), encoding='utf-8')
+
+
+def move_wsl_disk(source: Path, target: Path, env, progress):
+    """Move only the dedicated WSL 2 disk. WSL owns both transfer and registration."""
+    if installed_distro_dir() != source or not (source / 'ext4.vhdx').is_file():
+        raise SetupError('Cannot confirm the current Resonance-GPU disk. Reopen Setup and check its location.')
+    folders = Folders(str(target), Folders.load().models)
+    folders.validate(source)
+    dest = target.resolve()
+    if dest.is_relative_to(source.resolve()) or dest.parent == dest:
+        raise SetupError('Choose a different folder outside the current WSL disk folder.')
+    if folders.models and dest.is_relative_to(Path(folders.models).resolve()):
+        raise SetupError('Choose a WSL disk folder outside the model cache.')
+    # The destination may not exist yet. Query its nearest existing volume,
+    # not just the drive letter (Windows also supports mounted folders).
+    parent = dest
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    if not parent.is_dir():
+        raise SetupError('The destination drive or folder is unavailable.')
+    disk = (source / 'ext4.vhdx').stat()
+    if dest.drive != source.drive or parent.stat().st_dev != disk.st_dev:
+        if shutil.disk_usage(parent).free < disk.st_size:
+            raise SetupError(f'Not enough free space. Choose a drive with at least {disk.st_size / 2**30:.1f} GiB free.')
+
+    progress('Stopping Resonance-GPU…')
+    stop_wsl(env)
+    if installed_distro_dir() != source:
+        raise SetupError('The registered disk changed. Reopen Setup to check its location.')
+    progress('Moving the WSL disk…')
+    # Never time out or cancel a transfer, and never fall back to unregister/import.
+    result = run_hidden([str(windows_dir() / 'wsl.exe'), '--manage', DISTRO, '--move', str(target)], env, timeout=None)
+    registered = installed_distro_dir()
+    if result.returncode:
+        raise SetupError('WSL could not complete the move. Check folder permissions and update WSL in Microsoft Store. '
+                         f'Currently registered folder: {registered or "unknown"}.')
+    if registered != target or not (target / 'ext4.vhdx').is_file():
+        raise SetupError('Could not verify the moved disk. Reopen Setup and check the registered folder before retrying. Do not delete either folder.')
+    try:
+        folders.save()
+    except OSError:
+        return 'The disk moved, but Setup could not save your folder preferences.'
+    return ''

@@ -19,7 +19,7 @@ import webbrowser
 import updates
 from activity import Transfer, describe, elapsed, size, transfer
 from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, distro_names, installed_distro_dir,
-                     keep_wsl, run_hidden, running_distros, set_startup, stop_wsl, windows_dir)
+                     keep_wsl, move_wsl_disk, run_hidden, running_distros, set_startup, stop_wsl, windows_dir, windows_drives)
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
 FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py')
@@ -237,6 +237,8 @@ def gui(smoke=False):
         style.configure(item, padding=(8, 6), indicatorbackground=bg, indicatorforeground=white)
         style.map(item, background=[('active', '#23262c'), ('selected', '#351b22')],
                   indicatorbackground=[('selected', red)], foreground=[('disabled', muted)])
+    style.configure('TMenubutton', padding=(9, 8), background='#23262c', foreground=white, arrowcolor=white)
+    style.map('TMenubutton', background=[('active', '#30323a')])
     style.configure('TEntry', padding=7, fieldbackground=surface, foreground=white, insertcolor=white)
     style.map('TEntry', bordercolor=[('focus', accent)], fieldbackground=[('readonly', surface)], foreground=[('readonly', silver)])
     style.configure('Horizontal.TProgressbar', background=red, troughcolor=surface, lightcolor=red, darkcolor=red, thickness=12)
@@ -271,12 +273,12 @@ def gui(smoke=False):
     values['name'].set('Team PC')
     values['db'].set('scouting')
     defaults = Folders.load()
-    existing = installed_distro_dir() if WINDOWS else None
-    location = tk.StringVar(value=str(existing or defaults.install))
+    existing = None
+    location = tk.StringVar(value=defaults.install)
     models = tk.StringVar(value=defaults.models)
     startup = tk.BooleanVar(value=False)
     events = queue.Queue()
-    running = stopping = updating = False
+    running = stopping = updating = moving = False
     session = None
     installer = reader = None
     timer = None
@@ -323,6 +325,11 @@ def gui(smoke=False):
         ttk.Entry(panel, textvariable=values[key], show='•' if secret else '').pack(fill='x', pady=(3, 9))
 
     def start():
+        nonlocal existing
+        if WINDOWS:
+            existing = installed_distro_dir()
+            if existing:
+                location.set(str(existing))
         page('01   /   COMPUTER', 'Set up Parallax and AI insights', 1)
         text('16 GB GPU memory   ·   32 GB RAM   ·   60 GB free disk space')
         text('Install your GPU driver first. Setup downloads Parallax and its models, installs packages and starts background services. Allow 20–40 minutes or more. Set up between events.')
@@ -337,7 +344,9 @@ def gui(smoke=False):
         ttk.Label(panel, text='Where does your team scout?', foreground=muted).pack(anchor='w', pady=(0, 5))
         for title, value in [('Hosted — scout.chatfieldrobotics.org', True), ('Self-hosted CouchDB', False)]:
             ttk.Radiobutton(panel, text=title, variable=hosted, value=value).pack(fill='x', pady=2)
-        ttk.Button(panel, text='Check for updates', command=update_app).pack(anchor='w', pady=(12, 0))
+        ttk.Button(panel, text='Check for updates', command=update_app).pack(side='left', anchor='n', pady=(12, 0))
+        if existing:
+            ttk.Button(panel, text='Move WSL disk', command=move_page).pack(side='left', anchor='n', padx=8, pady=(12, 0))
         button('View local activity', monitor, False)
         if WINDOWS:
             button('Stop WSL & exit', stop, False, True)
@@ -408,30 +417,123 @@ def gui(smoke=False):
         threading.Thread(target=check_or_install, daemon=True).start()
         poll()
 
+    def folder(label, value, wsl=False):
+        ttk.Label(panel, text=label).pack(anchor='w')
+        row = ttk.Frame(panel)
+        row.pack(fill='x', pady=(4, 9))
+        entry = ttk.Entry(row, textvariable=value)
+        entry.pack(side='left', fill='x', expand=True)
+
+        def select(path):
+            value.set(str(path))
+            entry.xview_moveto(1)
+
+        def browse():
+            initial = Path(value.get() or Path.home())
+            while not initial.is_dir() and initial != initial.parent:
+                initial = initial.parent
+            selected = filedialog.askdirectory(parent=root, title=label, initialdir=str(initial))
+            if selected:
+                select(Path(selected))
+
+        if wsl:
+            drives = windows_drives()
+            if drives:
+                picker = ttk.Menubutton(row, text='WSL drive')
+                menu = tk.Menu(picker, tearoff=False, bg=surface, fg=white, activebackground=red, activeforeground=white)
+                for drive, free in drives:
+                    menu.add_command(label=f'{drive}   ·   {size(free)} free',
+                                     command=lambda d=drive: select(d / 'Resonance' / 'WSL'))
+                picker.configure(menu=menu)
+                picker.pack(side='left', padx=(8, 0))
+        ttk.Button(row, text='Browse…', command=browse).pack(side='left', padx=(8, 0))
+
+    def move_page(back=start):
+        page('WINDOWS  /  STORAGE', 'Move WSL disk')
+        text(f'Current Resonance-GPU folder: {existing}')
+        target = tk.StringVar()
+        folder('New WSL disk folder', target, wsl=True)
+        text('Choose a drive or browse to an empty folder. Parallax, its settings and models inside WSL move together. Separate model folders and Windows’ WSL software stay where they are.')
+        text('Wait until any match finishes. Moving stops Resonance-GPU and can take several minutes. You won’t need to reinstall or enter keys.')
+
+        def confirm():
+            destination = Path(target.get())
+            if not destination.is_absolute() or destination == existing:
+                messagebox.showerror('Check the folder', 'Choose a different, absolute WSL disk folder.', parent=root)
+                return
+            prompt = (f'From: {existing}\nTo: {destination}\n\nStop Resonance-GPU, including any active job, '
+                      'and move its disk? The move cannot be cancelled.')
+            if messagebox.askyesno('Move WSL disk?', prompt, default='no', parent=root):
+                move_disk(destination, back)
+
+        button('Back', back, False)
+        button('Move disk', confirm)
+
+    def move_disk(destination, back):
+        nonlocal moving
+        moving = True
+        page('WINDOWS  /  STORAGE', 'Moving WSL disk')
+        status = text('Checking the destination…')
+        bar = ttk.Progressbar(panel, mode='indeterminate')
+        bar.pack(fill='x', pady=12)
+        bar.start()
+        duration = text('')
+        text('Leave Setup open and keep your computer on until the move finishes.')
+        replies = queue.Queue()
+        started = time.monotonic()
+
+        def work():
+            try:
+                if reader:
+                    reader.join()
+                warning = move_wsl_disk(existing, destination, environment(), lambda msg: replies.put(('progress', msg)))
+                replies.put(('done', warning))
+            except (SetupError, OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+                replies.put(('failed', str(exc)))
+
+        def poll():
+            nonlocal moving, existing
+            duration.configure(text=elapsed(time.monotonic() - started) + ' elapsed')
+            while not replies.empty():
+                kind, msg = replies.get_nowait()
+                if kind == 'progress':
+                    status.configure(text=msg)
+                    continue
+                moving = False
+                if kind == 'failed':
+                    page('WINDOWS  /  STORAGE', 'Could not confirm the move')
+                    text(msg)
+                    existing = installed_distro_dir()
+                    if existing:
+                        location.set(str(existing))
+                        button('Back', lambda: move_page(back), False)
+                else:
+                    existing = destination
+                    location.set(str(existing))
+                    page('WINDOWS  /  STORAGE', 'WSL disk moved')
+                    text(f'Resonance-GPU is now stored in {existing}.')
+                    if msg:
+                        text(msg)
+                    text('Resonance is stopped. To run it again, choose View local activity → Start Resonance.')
+                    button('Back', back, False)
+                    button('View local activity', monitor, False)
+                button('Done', root.destroy)
+                return
+            schedule(100, poll)
+
+        threading.Thread(target=work).start()
+        poll()
+
     def storage():
         page('02   /   STORAGE', 'Choose your folders', 2)
-
-        def folder(label, value, locked=False):
-            ttk.Label(panel, text=label).pack(anchor='w')
-            row = ttk.Frame(panel)
-            row.pack(fill='x', pady=(4, 9))
-            entry = ttk.Entry(row, textvariable=value, state='readonly' if locked else 'normal')
-            entry.pack(side='left', fill='x', expand=True)
-
-            def browse():
-                selected = filedialog.askdirectory(parent=root, title=label, initialdir=value.get() or str(Path.home()))
-                if selected:
-                    value.set(str(Path(selected)))
-                    entry.xview_moveto(1)
-            if not locked:
-                ttk.Button(row, text='Browse…', command=browse).pack(side='right', padx=(8, 0))
-
-        folder('Installation folder', location, bool(existing))
         if existing:
-            text('Using the existing Resonance-GPU disk. Setup does not move or erase an installed distribution.')
+            text(f'WSL disk: {existing}')
+            ttk.Button(panel, text='Move WSL disk', command=lambda: move_page(storage)).pack(anchor='w', pady=(0, 9))
         elif WINDOWS:
-            text('Choose an empty folder for the Resonance-GPU virtual disk. Parallax and its Python environments live inside it.')
+            folder('WSL disk folder', location, wsl=True)
+            text('Choose a drive or browse to an empty folder for Resonance-GPU. This disk holds Ubuntu, Parallax and its Python environments.')
         else:
+            folder('Installation folder', location)
             text('Choose an empty folder for Parallax or select its existing checkout. Git LFS tracking weights stay with Parallax.')
         folder('Model downloads', models)
         text('Qwen, the bumper reader and other model caches. Leave blank to reuse the default cache' +
@@ -704,6 +806,9 @@ def gui(smoke=False):
 
     def close():
         if stopping:
+            return
+        if moving:
+            messagebox.showinfo('Moving WSL disk', 'Wait for the disk move to finish before closing Setup.', parent=root)
             return
         if updating:
             messagebox.showinfo('Updating', 'Wait for the desktop update to finish.')

@@ -6,7 +6,7 @@ Team admins: follow [Your own GPU](../docs/own-gpu.md#connect-it). No terminal o
 
 ## Storage, shutdown and updates
 
-The Folders step saves only the two paths in `Resonance/folders.json` under the user's configuration directory. On Windows, the install location is passed to WSL only when creating the dedicated distribution. Existing virtual disks aren't moved. The Linux setup script exports the selected cache roots for both the download and service environments.
+The Folders step saves only the two paths in `Resonance/folders.json` under the user's configuration directory. On Windows, **WSL drive** sets the folder passed to `wsl --install --location` for a new distribution. [Move WSL disk](../docs/own-gpu.md#moving-the-wsl-disk) is a separate, confirmed operation for an existing installation. It stops only `Resonance-GPU`, uses `wsl --manage Resonance-GPU --move` and verifies the registration and disk before saving the new folder. It never unregisters the distribution. The Linux setup script exports the selected cache roots for both the download and service environments.
 
 [Cancel or stop WSL](../docs/own-gpu.md#cancelling-and-stopping-wsl) never invokes a global shutdown. The desktop updater checks `/downloads/VERSION`, then verifies the checksum of that metadata and the platform package against `/downloads/SHA256SUMS` over HTTPS. It doesn't use Android's GitHub releases. The checksums protect against partial or mismatched downloads, not a compromised download site. [Update instructions](../docs/own-gpu.md#updating-resonance-setup).
 
