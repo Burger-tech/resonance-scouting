@@ -508,6 +508,7 @@ describe("pages render", () => {
     const session = new Session(new AuthClient("https://auth.example"), "rt", { onMe() {}, onExpired() {} });
     expect(render(<AlertsCard session={session} team={9068} discordResult="server_taken" />)).toContain("already linked to another team");
     expect(render(<AlertsCard session={session} team={9068} />)).toContain("Loading");
+    expect(render(<AlertsCard session={session} team={9068} />)).toContain("pick-list problems");
   });
 
   it("onboarding: find a team, or wait for approval", () => {

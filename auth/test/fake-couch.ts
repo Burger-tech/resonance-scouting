@@ -2,6 +2,7 @@
  * Just enough of CouchDB's HTTP API, in memory, to exercise the Worker:
  * documents with revisions, databases, _security, equality-only Mango _find,
  * _all_docs by keys, deletes through _bulk_docs,
+ * a since-based _changes feed (documents written through PUT or write()),
  * and POST /_session password checks against _users.
  */
 type Doc = Record<string, unknown> & { _id: string; _rev: string };
@@ -9,6 +10,9 @@ type Doc = Record<string, unknown> & { _id: string; _rev: string };
 interface Db {
   docs: Map<string, Doc>;
   security: unknown;
+  /** Update sequence: each write gets the next number. */
+  seq: number;
+  seqs: Map<string, number>;
 }
 
 export class FakeCouch {
@@ -21,7 +25,16 @@ export class FakeCouch {
   }
 
   createDb(name: string): void {
-    this.dbs.set(name, { docs: new Map(), security: { admins: { names: [], roles: [] }, members: { names: [], roles: ["_admin"] } } });
+    this.dbs.set(name, { docs: new Map(), security: { admins: { names: [], roles: [] }, members: { names: [], roles: ["_admin"] } }, seq: 0, seqs: new Map() });
+  }
+
+  /** Stores a document as a client's write would, so it shows up in _changes. */
+  write(db: string, doc: Record<string, unknown> & { _id: string }): void {
+    const d = this.dbs.get(db)!;
+    const current = d.docs.get(doc._id);
+    const n = current ? Number(current._rev.split("-")[0]) + 1 : 1;
+    d.docs.set(doc._id, { ...doc, _rev: `${n}-w` } as Doc);
+    d.seqs.set(doc._id, ++d.seq);
   }
 
   doc<T = Record<string, unknown>>(db: string, id: string): T | undefined {
@@ -128,6 +141,16 @@ export class FakeCouch {
         return { ok: true, id: d._id, rev: `${Number(cur._rev.split("-")[0]) + 1}-deleted` };
       }));
     }
+    if (id === "_changes" && method === "GET") {
+      const since = url.searchParams.get("since") ?? "0";
+      if (since === "now") return res(200, { results: [], last_seq: String(db.seq) });
+      const from = Number(since);
+      const results = [...db.seqs.entries()]
+        .filter(([, n]) => n > from)
+        .sort((a, b) => a[1] - b[1])
+        .map(([docId, n]) => ({ id: docId, seq: String(n), ...(url.searchParams.get("include_docs") === "true" ? { doc: db.docs.get(docId) } : {}) }));
+      return res(200, { results, last_seq: String(db.seq) });
+    }
     if (id === "_find" && method === "POST") {
       const selector = (body?.selector ?? {}) as Record<string, unknown>;
       const docs = [...db.docs.values()].filter((d) =>
@@ -145,6 +168,7 @@ export class FakeCouch {
       const n = current ? Number(current._rev.split("-")[0]) + 1 : 1;
       const doc = { ...body, _id: id, _rev: `${n}-${Math.random().toString(16).slice(2, 10)}` } as Doc;
       db.docs.set(id, doc);
+      db.seqs.set(id, ++db.seq);
       return res(201, { ok: true, id, rev: doc._rev });
     }
     if (method === "DELETE") {

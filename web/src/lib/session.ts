@@ -267,9 +267,11 @@ export const api = {
   /** Signs out every other device: the answer is a new session for this one (see useHostedAuth's signIn). */
   changePassword: (s: Session, current: string, password: string) => s.api<SessionResponse>("POST", "/me/password", { current, password }),
   alerts: (s: Session, n: number) => s.api<AlertSettings>("GET", `/teams/${n}/alerts`),
-  setAlertKinds: (s: Session, n: number, kinds: Partial<AlertSettings["kinds"]>) => s.api<AlertSettings>("PATCH", `/teams/${n}/alerts`, { kinds }),
+  /** Where each kind of alert goes (only the ones given change), and who gets alert emails. */
+  setAlerts: (s: Session, n: number, patch: { routes?: Partial<Record<AlertKind, Partial<Record<AlertChannel, boolean>>>>; emailRecipients?: string[] }) =>
+    s.api<AlertSettings>("PATCH", `/teams/${n}/alerts`, patch),
   testAlerts: (s: Session, n: number) =>
-    s.api<AlertSettings & { sent: { discord?: string; slack?: string } }>("POST", `/teams/${n}/alerts/test`),
+    s.api<AlertSettings & { sent: { discord?: string; slack?: string; email?: string } }>("POST", `/teams/${n}/alerts/test`),
   setSlack: (s: Session, n: number, webhookUrl: string) => s.api<AlertSettings>("PUT", `/teams/${n}/alerts/slack`, { webhookUrl }),
   removeSlack: (s: Session, n: number) => s.api<AlertSettings>("DELETE", `/teams/${n}/alerts/slack`),
   /** Discord's own page for adding the bot to a server; it comes back to `returnTo#/settings?discord=…`. */
@@ -390,8 +392,14 @@ export interface AlertSettings {
     linked: { guildName: string; channelId: string; linkedBy: string; linkedAt: number; broken: boolean } | null;
   };
   slack: { available: boolean; linked: { last4: string; linkedBy: string; linkedAt: number; broken: boolean } | null };
-  kinds: { joins: boolean; gpu: boolean };
+  /** Alert emails: who gets them (user ids) and today's count against the daily limit. */
+  email: { available: boolean; recipients: string[]; sentToday: number; perDay: number };
+  /** For each kind of alert, which places it goes. */
+  routes: Record<AlertKind, Record<AlertChannel, boolean>>;
 }
+
+export type AlertKind = "joins" | "gpu" | "usage" | "picks" | "underrated";
+export type AlertChannel = "discord" | "slack" | "email";
 
 export const returnAddress = () => `${window.location.origin}${window.location.pathname}`;
 

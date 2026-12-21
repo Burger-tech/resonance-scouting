@@ -18,7 +18,8 @@ export function fromAddress(env: Env, name: string): string {
 
 export interface Email {
   from: string;
-  to: string;
+  /** One address, or several (alert emails go to all the chosen teammates at once). */
+  to: string | string[];
   subject: string;
   html: string;
   text: string;
@@ -40,7 +41,7 @@ export async function sendEmail(env: Env, email: Email): Promise<SendResult> {
         "User-Agent": "resonance-scouting-auth",
         ...(email.idempotencyKey ? { "Idempotency-Key": email.idempotencyKey } : {}),
       },
-      body: JSON.stringify({ from: email.from, to: [email.to], subject: email.subject, html: email.html, text: email.text, tags: email.tags }),
+      body: JSON.stringify({ from: email.from, to: Array.isArray(email.to) ? email.to : [email.to], subject: email.subject, html: email.html, text: email.text, tags: email.tags }),
     });
   } catch {
     return { ok: false, reason: "unavailable", message: "Couldn't reach the email service." };
@@ -58,7 +59,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", 
 const oneLine = (s: string, max: number) => s.replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
 
 /** A light, plain email that reads well in any mail app: a heading, a line of context, one button, and the fine print. */
-function layout(o: { subject: string; heading: string; lead: string; button: string; link: string; fine: string }): string {
+function layout(o: { subject: string; heading: string; lead: string; button: string; link: string; fine: string; ignorable?: boolean }): string {
   const e = escapeHtml;
   const font = "font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;";
   const site = new URL(o.link).host;
@@ -78,8 +79,7 @@ function layout(o: { subject: string; heading: string; lead: string; button: str
 </td></tr>
 <tr><td style="padding:0 28px 26px;${font}font-size:13px;line-height:19px;color:#5f656c;">
 ${e(o.fine)}<br><br>
-If the button doesn't work, open this address:<br><a href="${e(o.link)}" style="color:#b5121b;word-break:break-all;">${e(o.link)}</a><br><br>
-If you weren't expecting this, you can ignore it.
+If the button doesn't work, open this address:<br><a href="${e(o.link)}" style="color:#b5121b;word-break:break-all;">${e(o.link)}</a>${o.ignorable === false ? "" : "<br><br>\nIf you weren't expecting this, you can ignore it."}
 </td></tr>
 </table>
 <div style="${font}font-size:12px;color:#8b9096;padding-top:14px;">Resonance Scouting · ${e(site)}</div>
@@ -137,4 +137,24 @@ export function resetEmail(o: { name: string; link: string; minutes: number }): 
     `Resonance Scouting · ${site}`,
   ].join("\n");
   return { subject, html: layout({ subject, heading: "Reset your password", lead, button: "Choose a new password", link: o.link, fine }), text };
+}
+
+/** A team alert, like the ones posted to Discord or Slack. */
+export function alertEmail(o: { team: number; title: string; body: string; link: string; note?: string }): { subject: string; html: string; text: string } {
+  const title = oneLine(o.title, 150);
+  const subject = `FRC ${o.team}: ${title}`;
+  const site = new URL(o.link).host;
+  const fine = [
+    o.note,
+    `You get these because a team admin chose you for alert emails (Settings → Alerts), where they can change what's sent.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const text = [title, "", o.body, "", `Open the dashboard: ${o.link}`, "", fine, "", `Resonance Scouting · ${site}`].join("\n");
+  // The body is several lines (a digest); keep them apart in HTML too.
+  const html = layout({ subject, heading: title, lead: o.body.slice(0, 3000), button: "Open the dashboard", link: o.link, fine, ignorable: false }).replace(
+    /(<p style="margin:12px 0 0;[^"]*">)([\s\S]*?)(<\/p>)/,
+    (_m, open: string, inner: string, close: string) => `${open}${inner.replace(/\n/g, "<br>")}${close}`,
+  );
+  return { subject, html, text };
 }

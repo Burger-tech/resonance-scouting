@@ -22,7 +22,7 @@ import {
   type Handler,
   type RunnerCommandBody,
 } from "./api";
-import { notify } from "./alerts";
+import { alertsId, notify, updateAlerts, type AlertsDoc } from "./alerts";
 import { appDb, type Env } from "./env";
 import { body, HttpError, json } from "./http";
 import { configuredProviders } from "./oauth";
@@ -475,8 +475,31 @@ export const serviceRun: Handler = async (ctx) => {
   await upsertRun(ctx.store, n, (doc) => ({ ...doc, status, updatedAt: Date.now() }));
   const alert = runAlert(previous, status);
   if (alert) await notify(ctx.env, ctx.store, n, { kind: "gpu", ...alert, path: "#/gpu" });
+  await warnNearLimit(ctx.env, ctx.store, n, status);
   return json({ ok: true });
 };
+
+/** Share of a run's hours after which the team hears it's nearly done (and still billing). */
+const USAGE_WARN_AT = 0.8;
+
+/** A usage warning, once per run, when a running run passes USAGE_WARN_AT of its time limit. */
+async function warnNearLimit(env: Env, store: Store, n: number, st: RunStatus, now = Date.now()): Promise<void> {
+  if (st.state !== "running" || !st.startedAt || !st.hours) return;
+  if (now < st.startedAt + st.hours * USAGE_WARN_AT * 3_600_000) return;
+  const alerts = await store.couch.get<AlertsDoc>(store.db, alertsId(n));
+  if (!alerts || alerts.usageWarned === st.startedAt) return;
+  await updateAlerts(store, n, (d) => ({ ...d, usageWarned: st.startedAt! }));
+  const left = Math.max(0, Math.round((st.startedAt + st.hours * 3_600_000 - now) / 60_000));
+  await notify(env, store, n, {
+    kind: "usage",
+    title: `Cloud GPUs have about ${left} minutes left${st.event ? ` on ${st.event}` : ""}`,
+    body:
+      `The run has used ${Math.round(USAGE_WARN_AT * 100)}% of its ${st.hours}-hour limit` +
+      (st.cost != null ? ` (about $${st.cost.toFixed(2)} so far on the team's RunPod account)` : "") +
+      ". It stops by itself at the limit; to keep going, start a new run from the GPU page after it ends.",
+    path: "#/gpu",
+  });
+}
 
 /** Sign-in options, and whether the dashboard should offer cloud GPUs. */
 export const config: Handler = async (ctx) =>

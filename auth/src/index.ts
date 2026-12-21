@@ -4,6 +4,7 @@ import * as invites from "./invites";
 import * as tba from "./tba";
 import * as alerts from "./alerts";
 import * as discord from "./discord";
+import { sweepScoutingAlerts } from "./scouting";
 import type { Env } from "./env";
 import { Store } from "./store";
 import { corsHeaders, HttpError, json } from "./http";
@@ -121,11 +122,15 @@ export default {
     return out;
   },
 
-  /** Every 10 minutes (wrangler.toml): the cloud GPU failsafe, agent guards, and expired sign-ins, resets and throttles. */
+  /** Every 10 minutes (wrangler.toml): the cloud GPU failsafe, scouting alerts, agent guards, and expired sign-ins, resets and throttles. */
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(cloud.sweepCloudRuns(env).then(
       () => {},
       (e) => console.error("cloud sweep failed", e),
+    ));
+    ctx.waitUntil(sweepScoutingAlerts(env).then(
+      () => {},
+      (e) => console.error("scouting alerts sweep failed", e),
     ));
     ctx.waitUntil(api.sweepAgentGuards(env).then(
       () => {},

@@ -83,12 +83,23 @@ where Parallax runs (RunPod or your own computer), GPU and Parallax keys, and
 your profile. Most of it is for admins: see
 [Your team and accounts](team-and-accounts.md).
 
-### Alerts in Discord or Slack
+### Alerts in Discord, Slack or email
 
-Admins can send the team's news to a chat channel from **Settings → Alerts**:
-someone asking to join, and cloud GPUs starting, running, stopping or failing
-(including when the failsafe stops them). Each kind can be turned off, and
-**Send a test** checks it all works.
+Admins choose what the team hears about in **Settings → Alerts**, and where:
+a grid with a row per kind of alert and a column each for Discord, Slack and
+email.
+
+| Alert | When |
+| --- | --- |
+| **Join requests** | Someone asks to join the team. |
+| **Cloud GPUs** | A run starts, is running, stops or fails, or the failsafe stops it. |
+| **Usage warnings** | A cloud run passes 80% of its time limit (it bills until then), or the team's alert emails run out for the day. |
+| **Pick-list teams with problems** | A team you've marked as a favorite, or a first or second pick, and haven't seen drafted gets a new report with a breakdown or other issue. |
+| **Teams that may be underrated** | Your scouts rate a team in their top quarter (after at least 3 matches) while Statbotics puts it in the event's bottom half. Each team is mentioned once per event; teams at their first event are noted, since Statbotics knows little about them yet. |
+
+The last two watch the reports at your active event, checked every 10 minutes
+or so, and come as one summary each time. **Send a test** checks every place
+you've set up.
 
 - **Discord:** press **Add to Discord**. Discord asks which server (you need
   *Manage Server* there) and which channel the alerts go to. That's all; there's
@@ -104,6 +115,12 @@ someone asking to join, and cloud GPUs starting, running, stopping or failing
   of the server.
 - **Slack:** in Slack, create an app with *Incoming Webhooks*, add one to the
   channel you want, and paste its address. Slack has no `/scout`.
+
+- **Email:** tick the teammates who should get alert emails, then tick the
+  **Email** column for the alerts they should get (it starts off for every
+  alert). Each alert is one email to everyone picked. A team gets at most 5
+  alert emails a day (UTC); the fifth says it's the last, a usage warning goes
+  to Discord or Slack, and alerts keep going there until the next day.
 
 If a channel's webhook is deleted, Settings says the alerts need attention; add
 the bot again (or paste a new Slack address).

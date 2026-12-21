@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { navigate } from "../lib/router";
-import { api, returnAddress, type AlertSettings, type Session } from "../lib/session";
+import { api, returnAddress, type AlertChannel, type AlertKind, type AlertSettings, type Member, type Session } from "../lib/session";
 import { Card, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
 
 /** What came back from Discord's "Add to server" dialog (`#/settings?discord=…`). */
@@ -12,10 +12,27 @@ const DISCORD_RESULT: Record<string, { ok: boolean; text: string }> = {
   failed: { ok: false, text: "Discord didn't finish adding the bot. Try again." },
 };
 
-const KINDS: { key: keyof AlertSettings["kinds"]; label: string; hint: string }[] = [
+const KINDS: { key: AlertKind; label: string; hint: string }[] = [
   { key: "joins", label: "Join requests", hint: "Someone asks to join the team." },
   { key: "gpu", label: "Cloud GPUs", hint: "Runs start, are running, stop or fail, and when the failsafe steps in." },
+  { key: "usage", label: "Usage warnings", hint: "A cloud run nears its time limit (it bills until then); alert emails are used up for the day." },
+  { key: "picks", label: "Pick-list teams with problems", hint: "A favorite or first/second pick gets a report with a breakdown or other issue." },
+  {
+    key: "underrated",
+    label: "Teams that may be underrated",
+    hint: "Your scouts rate a team in their top quarter while Statbotics puts it in the bottom half (first-event teams noted).",
+  },
 ];
+
+const PLACES: { key: AlertChannel; label: string }[] = [
+  { key: "discord", label: "Discord" },
+  { key: "slack", label: "Slack" },
+  { key: "email", label: "Email" },
+];
+
+/** A place can take alerts: Discord or Slack linked, or someone picked for emails. */
+const placeReady = (d: AlertSettings, p: AlertChannel) =>
+  p === "discord" ? !!d.discord.linked : p === "slack" ? !!d.slack.linked : d.email.available && d.email.recipients.length > 0;
 
 /** Settings → Alerts: the hosted Discord bot, a Slack webhook, and which alerts go out. Admins only. */
 export function AlertsCard({ session, team, discordResult }: { session: Session; team: number; discordResult?: string }) {
@@ -24,12 +41,17 @@ export function AlertsCard({ session, team, discordResult }: { session: Session;
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(discordResult ? (DISCORD_RESULT[discordResult] ?? DISCORD_RESULT.failed!) : null);
   const [busy, setBusy] = useState<string | null>(null);
   const [slackUrl, setSlackUrl] = useState("");
+  const [members, setMembers] = useState<Member[] | null>(null);
 
   useEffect(() => {
     let live = true;
     api.alerts(session, team).then(
       (d) => live && setData(d),
       (e: unknown) => live && setError((e as Error).message),
+    );
+    api.members(session, team).then(
+      (r) => live && setMembers(r.members),
+      () => live && setMembers([]),
     );
     // Shown once: drop ?discord=… so a reload doesn't repeat it.
     if (discordResult) navigate({ name: "settings" }, { replace: true });
@@ -74,13 +96,13 @@ export function AlertsCard({ session, team, discordResult }: { session: Session;
     }, "Slack is linked. A hello is in the channel.");
   }
 
-  const linked = !!data && (!!data.discord.linked || !!data.slack.linked);
+  const linked = !!data && PLACES.some((p) => placeReady(data, p.key));
   const broken = !!data && (!!data.discord.linked?.broken || !!data.slack.linked?.broken);
 
   return (
     <Card
       title="Alerts"
-      subtitle="Post join requests and cloud GPU news to your team's Discord or Slack, and ask the Discord bot for your scouting data with /scout."
+      subtitle="Choose what your team hears about (join requests, cloud GPUs, usage, pick-list problems, underrated teams) and where: Discord, Slack or email. In Discord, /scout also answers with your scouting data."
       action={data && <StatusPill text={broken ? "Needs attention" : linked ? "On" : "Off"} color={broken ? "var(--warning)" : linked ? "var(--success)" : "var(--muted)"} />}
     >
       <div className="card-body stack" style={{ gap: 16 }}>
@@ -181,21 +203,89 @@ export function AlertsCard({ session, team, discordResult }: { session: Session;
               )}
             </section>
 
+            <section className="stack" style={{ gap: 6 }} aria-label="Email">
+              <div className="t-label c-silver">Email</div>
+              {!data.email.available ? (
+                <div className="t-body-sm c-muted">This site can't send email.</div>
+              ) : (
+                <>
+                  <div className="t-body-sm c-muted">
+                    Pick who gets alert emails, then choose which alerts go by email below. One email per alert goes to everyone picked, at most{" "}
+                    {data.email.perDay} a day for the team ({data.email.sentToday} sent today); after that, alerts still go to Discord and Slack.
+                  </div>
+                  {!members ? (
+                    <div className="t-body-sm c-muted">Loading the team…</div>
+                  ) : (
+                    <div className="stack" style={{ gap: 4 }}>
+                      {members.map((m) => (
+                        <label key={m.id} className="t-body-sm" style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                          <input
+                            type="checkbox"
+                            checked={data.email.recipients.includes(m.id)}
+                            disabled={!!busy || !m.email}
+                            onChange={(e) =>
+                              void run("recipients", () =>
+                                api.setAlerts(session, team, {
+                                  emailRecipients: e.target.checked
+                                    ? [...data.email.recipients, m.id]
+                                    : data.email.recipients.filter((id) => id !== m.id),
+                                }),
+                              )
+                            }
+                          />
+                          <span>
+                            {m.name} <span className="c-muted">· {m.email ?? "no email on this account"}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+
             <section className="stack" style={{ gap: 6 }} aria-label="Which alerts">
-              <div className="t-label c-silver">Send</div>
-              {KINDS.map((k) => (
-                <label key={k.key} className="t-body-sm" style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
-                  <input
-                    type="checkbox"
-                    checked={data.kinds[k.key]}
-                    disabled={!!busy}
-                    onChange={(e) => void run("kinds", () => api.setAlertKinds(session, team, { [k.key]: e.target.checked }))}
-                  />
-                  <span>
-                    {k.label} <span className="c-muted">· {k.hint}</span>
-                  </span>
-                </label>
-              ))}
+              <div className="t-label c-silver">What to send, and where</div>
+              <div className="table-wrap">
+                <table className="data">
+                  <thead>
+                    <tr>
+                      <th>Alert</th>
+                      {PLACES.map((p) => (
+                        <th key={p.key} style={{ textAlign: "center" }}>
+                          {p.label}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {KINDS.map((k) => (
+                      <tr key={k.key}>
+                        <td>
+                          <div className="t-body-sm">{k.label}</div>
+                          <div className="t-body-sm c-muted">{k.hint}</div>
+                        </td>
+                        {PLACES.map((p) => {
+                          const on = data.routes[k.key][p.key];
+                          const ready = placeReady(data, p.key);
+                          return (
+                            <td key={p.key} style={{ textAlign: "center" }}>
+                              <input
+                                type="checkbox"
+                                aria-label={`${k.label} by ${p.label}`}
+                                title={ready ? undefined : `Set up ${p.label} above first`}
+                                checked={on}
+                                disabled={!!busy}
+                                onChange={(e) => void run("routes", () => api.setAlerts(session, team, { routes: { [k.key]: { [p.key]: e.target.checked } } }))}
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               {linked && (
                 <div>
                   <TextAction
@@ -203,15 +293,15 @@ export function AlertsCard({ session, team, discordResult }: { session: Session;
                       void run("test", async () => {
                         const r = await api.testAlerts(session, team);
                         // Every linked place must confirm it; a place missing from the answer wasn't reached at all.
-                        const linkedTo = [r.discord.linked && "discord", r.slack.linked && "slack"].filter(Boolean) as ("discord" | "slack")[];
-                        const failed = linkedTo.filter((k) => r.sent[k] !== "ok").map((k) => (k === "discord" ? "Discord" : "Slack"));
+                        const linkedTo = PLACES.map((p) => p.key).filter((k) => placeReady(r, k));
+                        const failed = linkedTo.filter((k) => !["ok"].includes(r.sent[k] ?? "")).map((k) => PLACES.find((p) => p.key === k)!.label);
                         setData(r);
-                        if (failed.length) throw new Error(`${failed.join(" and ")} didn't take the test message.`);
+                        if (failed.length) throw new Error(`${failed.join(" and ")} didn't take the test message${r.sent.email === "limit" ? " (today's emails are used up)" : ""}.`);
                         return r;
                       }, "Test sent.")
                     }
                   >
-                    Send a test
+                    Send a test{data.email.recipients.length ? " (uses one of today's emails)" : ""}
                   </TextAction>
                 </div>
               )}

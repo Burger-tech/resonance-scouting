@@ -1,5 +1,5 @@
 /**
- * Team alerts in Discord and Slack.
+ * Team alerts in Discord, Slack and email.
  *
  * Discord: a team admin adds the hosted Resonance bot to their server from
  * Settings (discord.ts) and picks a channel in Discord's own dialog. Discord
@@ -8,18 +8,31 @@
  * URL. Webhook addresses are secrets (anyone with one can post), so they're
  * sealed like the GPU keys and never shown again.
  *
- * Alerts: join requests, and cloud GPU runs starting, stopping, failing or
- * being stopped by the failsafe. Sending is best effort; it never fails the
- * request that caused it.
+ * Email: an admin picks which teammates get alerts by email (off unless
+ * chosen). One email per alert goes to all of them, at most EMAILS_PER_DAY a
+ * day per team, since the site's email (Resend) has a small daily allowance.
+ *
+ * What's sent, per kind and per place (Settings → Alerts): join requests;
+ * cloud GPU runs starting, stopping, failing or stopped by the failsafe; usage
+ * warnings (a run near its time limit, email alerts paused for the day);
+ * pick-list teams whose new reports show a problem, and teams scouting rates
+ * far above Statbotics (scouting.ts watches the reports for those two).
+ * Sending is best effort; it never fails the request that caused it.
  */
 import { parseTeam, requireAdmin, requireUser, type Handler } from "./api";
 import { sealValue, unsealValue } from "./cloud";
+import { alertEmail, emailConfigured, fromAddress, sendEmail } from "./email";
 import { origins, type Env } from "./env";
 import { body, HttpError, json } from "./http";
 import type { Store } from "./store";
 
-export type AlertKind = "joins" | "gpu";
-export const ALERT_KINDS: AlertKind[] = ["joins", "gpu"];
+export type AlertKind = "joins" | "gpu" | "usage" | "picks" | "underrated";
+export const ALERT_KINDS: AlertKind[] = ["joins", "gpu", "usage", "picks", "underrated"];
+export type Channel = "discord" | "slack" | "email";
+export const CHANNELS: Channel[] = ["discord", "slack", "email"];
+
+/** Alert emails a team can get in a day (UTC); the site's whole Resend allowance is small. */
+export const EMAILS_PER_DAY = 5;
 
 type Sealed = { iv: string; ct: string };
 
@@ -51,9 +64,27 @@ export interface AlertsDoc {
   team: number;
   discord?: DiscordLink;
   slack?: SlackLink;
-  /** Which alerts go out; all on by default. */
-  kinds: Record<AlertKind, boolean>;
+  /** Before per-place settings: which alerts went out at all (false turns a kind off everywhere). */
+  kinds?: Partial<Record<AlertKind, boolean>>;
+  /** Where each kind goes. Unset: Discord and Slack on, email off (it's opted into). */
+  routes?: Partial<Record<AlertKind, Partial<Record<Channel, boolean>>>>;
+  /** Teammates (user ids) who get alert emails. */
+  email?: { recipients: string[] };
+  /** Alert emails sent today (UTC day), against EMAILS_PER_DAY. */
+  emailDay?: { day: string; count: number };
+  /** Where the report watcher (scouting.ts) got to. */
+  watch?: { event: string; seq: string; underrated: string[]; at: number };
+  /** The cloud run (by its start time) already warned about nearing its time limit. */
+  usageWarned?: number;
 }
+
+/** Whether [kind] goes to [channel]: as set, else on for Discord and Slack and off for email. */
+export function routed(doc: Pick<AlertsDoc, "kinds" | "routes">, kind: AlertKind, channel: Channel): boolean {
+  if (doc.kinds?.[kind] === false) return false;
+  return doc.routes?.[kind]?.[channel] ?? channel !== "email";
+}
+
+const utcDay = (now = Date.now()) => new Date(now).toISOString().slice(0, 10);
 
 /** Which team a Discord server belongs to, for the bot's commands. */
 export interface GuildDoc {
@@ -87,7 +118,6 @@ export async function getAlerts(store: Store, n: number): Promise<AlertsDoc> {
       _id: alertsId(n),
       type: "alerts",
       team: n,
-      kinds: { joins: true, gpu: true },
     }
   );
 }
@@ -148,28 +178,88 @@ function slackPayload(env: Env, a: Alert) {
   return { text: `*${slackEscape(a.title)}*\n${slackEscape(a.body)}${url ? `\n<${url}|Open the dashboard>` : ""}` };
 }
 
-/** Sends to everywhere the team linked; marks a destination broken if it's gone. Never throws. */
-export async function notify(env: Env, store: Store, n: number, alert: Alert, force = false): Promise<{ discord?: string; slack?: string }> {
-  const sent: { discord?: string; slack?: string } = {};
+export type Sent = { discord?: string; slack?: string; email?: string };
+
+/** The addresses of the chosen teammates who are still on the team and have one. */
+async function recipientEmails(store: Store, n: number, uids: string[]): Promise<string[]> {
+  const users = await Promise.all(uids.map((u) => store.getUser(u)));
+  return [...new Set(users.filter((u) => u?.team === n && u.email).map((u) => u!.email!))];
+}
+
+/**
+ * Takes one of today's alert emails for the team, or says there are none
+ * left. Returns how many are used, counting this one.
+ */
+async function reserveEmail(store: Store, n: number, now = Date.now()): Promise<number | null> {
+  let used: number | null = null;
+  await updateAlerts(store, n, (d) => {
+    const day = utcDay(now);
+    const count = d.emailDay?.day === day ? d.emailDay.count : 0;
+    used = count < EMAILS_PER_DAY ? count + 1 : null;
+    if (used !== null) d.emailDay = { day, count: used };
+    return d;
+  });
+  return used;
+}
+
+async function sendAlertEmail(env: Env, store: Store, n: number, doc: AlertsDoc, alert: Alert): Promise<string> {
+  if (!emailConfigured(env)) return "off";
+  const to = await recipientEmails(store, n, doc.email?.recipients ?? []);
+  if (!to.length) return "no_recipients";
+  const used = await reserveEmail(store, n);
+  if (used === null) return "limit";
+  const last = used === EMAILS_PER_DAY;
+  const mail = alertEmail({
+    team: n,
+    title: alert.title,
+    body: alert.body,
+    link: `${dashboardUrl(env)}/${alert.path ?? "#/overview"}`,
+    note: last ? `That's the team's last alert email today (${EMAILS_PER_DAY} a day). More go to Discord or Slack until tomorrow.` : undefined,
+  });
+  const res = await sendEmail(env, {
+    from: fromAddress(env, `FRC ${n} alerts`),
+    to,
+    ...mail,
+    tags: [{ name: "kind", value: `alert_${alert.kind}` }],
+  });
+  if (!res.ok) {
+    console.error(`alert email for team ${n} failed: ${res.reason} ${res.message}`);
+    return "failed";
+  }
+  return last ? "ok_last" : "ok";
+}
+
+/**
+ * Sends an alert everywhere the team routes its kind (with `force`, everywhere
+ * linked, for the test); marks a webhook broken if it's gone. Never throws.
+ */
+export async function notify(env: Env, store: Store, n: number, alert: Alert, force = false): Promise<Sent> {
+  const sent: Sent = {};
   try {
     if (!env.GPU_KEYS_SECRET) return sent;
     const doc = await store.couch.get<AlertsDoc>(store.db, alertsId(n));
-    if (!doc || (!force && doc.kinds?.[alert.kind] === false)) return sent;
+    if (!doc) return sent;
+    const wants = (c: Channel) => force || routed(doc, alert.kind, c);
     const gone: ("discord" | "slack")[] = [];
     await Promise.allSettled([
       (async () => {
-        if (!doc.discord) return;
+        if (!doc.discord || !wants("discord")) return;
         sent.discord = "failed"; // until it's posted
         const url = await unsealValue(env, discordLabel(n), doc.discord.webhook);
         sent.discord = await post(url, discordPayload(env, alert));
         if (sent.discord === "gone") gone.push("discord");
       })(),
       (async () => {
-        if (!doc.slack) return;
+        if (!doc.slack || !wants("slack")) return;
         sent.slack = "failed";
         const url = await unsealValue(env, slackLabel(n), doc.slack.webhook);
         sent.slack = await post(url, slackPayload(env, alert));
         if (sent.slack === "gone") gone.push("slack");
+      })(),
+      (async () => {
+        if (!doc.email?.recipients.length || !wants("email")) return;
+        sent.email = "failed";
+        sent.email = await sendAlertEmail(env, store, n, doc, alert);
       })(),
     ]);
     const fixed = (["discord", "slack"] as const).filter((k) => sent[k] === "ok" && doc[k]?.broken);
@@ -180,6 +270,16 @@ export async function notify(env: Env, store: Store, n: number, alert: Alert, fo
         return d;
       });
     }
+    // The day's emails just ran out: say so where the team still hears (once a day, since it's the last one).
+    if (sent.email === "ok_last" && alert.kind !== "usage") {
+      await notify(env, store, n, {
+        kind: "usage",
+        title: "Alert emails paused until tomorrow",
+        body: `FRC ${n} has had today's ${EMAILS_PER_DAY} alert emails. Alerts keep coming here; email starts again tomorrow (UTC).`,
+        path: "#/settings",
+      });
+    }
+    if (sent.email === "ok_last") sent.email = "ok";
   } catch (e) {
     console.error(`alert for team ${n} failed`, e);
   }
@@ -200,7 +300,16 @@ export function publicAlerts(env: Env, doc: AlertsDoc) {
       available: slackConfigured(env),
       linked: doc.slack ? { last4: doc.slack.last4, linkedBy: doc.slack.linkedBy, linkedAt: doc.slack.linkedAt, broken: !!doc.slack.broken } : null,
     },
-    kinds: { joins: doc.kinds?.joins !== false, gpu: doc.kinds?.gpu !== false },
+    email: {
+      available: emailConfigured(env),
+      recipients: doc.email?.recipients ?? [],
+      sentToday: doc.emailDay?.day === utcDay() ? doc.emailDay.count : 0,
+      perDay: EMAILS_PER_DAY,
+    },
+    routes: Object.fromEntries(ALERT_KINDS.map((k) => [k, Object.fromEntries(CHANNELS.map((c) => [c, routed(doc, k, c)]))])) as Record<
+      AlertKind,
+      Record<Channel, boolean>
+    >,
   };
 }
 
@@ -211,14 +320,35 @@ export const getAlertSettings: Handler = async (ctx) => {
   return json(publicAlerts(ctx.env, await getAlerts(ctx.store, n)));
 };
 
-/** `{kinds: {joins?, gpu?}}` */
+/** `{routes?: {<kind>: {discord?, slack?, email?}}, emailRecipients?: [user ids]}` */
 export const patchAlertSettings: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   const n = parseTeam(ctx.params.team);
   requireAdmin(user, n);
-  const b = await body<{ kinds?: Partial<Record<AlertKind, unknown>> }>(ctx.req);
+  const b = await body<{ routes?: Record<string, unknown>; emailRecipients?: unknown }>(ctx.req);
+  let recipients: string[] | undefined;
+  if (b.emailRecipients !== undefined) {
+    if (!Array.isArray(b.emailRecipients) || !b.emailRecipients.every((u) => typeof u === "string")) {
+      throw new HttpError(400, "Email recipients are a list of teammates.", "bad_request");
+    }
+    const members = new Set((await ctx.store.members(n)).map((m) => m.uid));
+    recipients = [...new Set(b.emailRecipients as string[])];
+    if (!recipients.every((u) => members.has(u))) throw new HttpError(400, "Alert emails can only go to people on the team.", "bad_request");
+    if (recipients.length > 20) throw new HttpError(400, "Pick up to 20 people for alert emails.", "bad_request");
+  }
   const doc = await updateAlerts(ctx.store, n, (d) => {
-    for (const k of ALERT_KINDS) if (typeof b.kinds?.[k] === "boolean") d.kinds = { ...d.kinds, [k]: b.kinds[k] as boolean };
+    for (const k of ALERT_KINDS) {
+      const r = b.routes?.[k];
+      if (!r || typeof r !== "object") continue;
+      for (const c of CHANNELS) {
+        const v = (r as Record<string, unknown>)[c];
+        if (typeof v !== "boolean") continue;
+        d.routes = { ...d.routes, [k]: { ...d.routes?.[k], [c]: v } };
+        // Settings from before per-place routes turned a kind off everywhere; choosing a place replaces that.
+        if (d.kinds?.[k] === false) delete d.kinds[k];
+      }
+    }
+    if (recipients) d.email = { recipients };
     return d;
   });
   return json(publicAlerts(ctx.env, doc));
@@ -259,7 +389,9 @@ export const testAlerts: Handler = async (ctx) => {
   const n = parseTeam(ctx.params.team);
   requireAdmin(user, n);
   const doc = await getAlerts(ctx.store, n);
-  if (!doc.discord && !doc.slack) throw new HttpError(409, "Link Discord or Slack first.", "nothing_linked");
+  if (!doc.discord && !doc.slack && !doc.email?.recipients.length) {
+    throw new HttpError(409, "Link Discord or Slack, or choose who gets emails, first.", "nothing_linked");
+  }
   const sent = await notify(
     ctx.env,
     ctx.store,
@@ -270,7 +402,6 @@ export const testAlerts: Handler = async (ctx) => {
   return json({ sent, ...publicAlerts(ctx.env, await getAlerts(ctx.store, n)) });
 };
 
-/** Removes everything a deleted team linked (best effort; the bot leaves the server too). */
 /**
  * Removes everything a deleted team linked. The team's own records must go
  * (it throws otherwise, and the team isn't deleted), so a team registering the

@@ -1348,6 +1348,8 @@ describe("integrations", () => {
   /** Outgoing calls the integrations made: Slack/Discord posts and deletes, TBA reads. */
   let out: { url: string; method: string; body: any; headers: Headers }[];
   let slackGone: boolean;
+  /** What the fake Statbotics answers for team_events. */
+  let statbotics: unknown[];
   let discordKeys: CryptoKeyPair;
   const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -1361,6 +1363,7 @@ describe("integrations", () => {
     env.DISCORD_PUBLIC_KEY = hex((await crypto.subtle.exportKey("raw", discordKeys.publicKey)) as ArrayBuffer);
     out = [];
     slackGone = false;
+    statbotics = [];
     const base = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input instanceof Request ? input.url : input);
@@ -1384,6 +1387,10 @@ describe("integrations", () => {
       if (url.startsWith("https://discord.com/api/")) {
         record();
         return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(null, { status: 204 });
+      }
+      if (url.startsWith("https://api-statbotics.popcornpenguins.com/v3/team_events?")) {
+        record();
+        return ok(statbotics);
       }
       if (url.startsWith("https://www.thebluealliance.com/api/v3/event/")) {
         record();
@@ -1435,7 +1442,7 @@ describe("integrations", () => {
     await call("POST", "/teams/4002/requests", { token: bob.accessToken });
     expect(out.at(-1)!.body.text).toContain("Bob asked to join FRC 4002");
     // Turned off: no alert.
-    await call("PATCH", "/teams/4002/alerts", { token: admin, body: { kinds: { joins: false } } });
+    await call("PATCH", "/teams/4002/alerts", { token: admin, body: { routes: { joins: { slack: false } } } });
     const before = out.length;
     await call("DELETE", "/me/request", { token: bob.accessToken });
     await call("POST", "/teams/4002/requests", { token: bob.accessToken });
@@ -1526,6 +1533,109 @@ describe("integrations", () => {
     const leave = out.find((o) => o.method === "DELETE" && o.url === "https://discord.com/api/v10/users/@me/guilds/g-1")!;
     expect(leave.headers.get("Authorization")).toBe("Bot bot-token");
     expect(couch.doc("resonance_auth", "discordguild:g-1")).toBeUndefined();
+  });
+
+  const HOOK = "https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXX";
+  const slackTexts = () => out.filter((o) => o.url === HOOK).map((o) => o.body.text as string);
+
+  it("emails the chosen teammates, at most five alert emails a day, then says so in Slack", async () => {
+    env.RESEND_API_KEY = "re_test_key";
+    const { admin, bob } = await teamWithMember(4010);
+    const bobToken = await approveBob(4010, admin, bob);
+    const eve = await signUp("Eve", "eve-4010@example.com");
+    // Only teammates can get them.
+    expect((await call("PATCH", "/teams/4010/alerts", { token: admin, body: { emailRecipients: [eve.me.user.id] } })).status).toBe(400);
+    const adminId = (await call("GET", "/me", { token: admin })).data.user.id;
+    let settings = await call("PATCH", "/teams/4010/alerts", {
+      token: admin,
+      body: { emailRecipients: [adminId, bob.me.user.id], routes: { gpu: { email: true } } },
+    });
+    expect(settings.data.email).toMatchObject({ available: true, recipients: [adminId, bob.me.user.id], sentToday: 0, perDay: 5 });
+    expect(settings.data.routes.gpu).toEqual({ discord: true, slack: true, email: true });
+    expect(settings.data.routes.joins.email).toBe(false); // email is opt-in per kind
+    await call("PUT", "/teams/4010/alerts/slack", { token: admin, body: { webhookUrl: HOOK } });
+
+    const before = emails.length;
+    for (let i = 0; i < 6; i++) await call("POST", "/teams/4010/alerts/test", { token: admin });
+    const sent = emails.slice(before);
+    expect(sent).toHaveLength(5);
+    // One email per alert, to both of them.
+    expect(sent[0]!.body.to.sort()).toEqual(["ada-int-4010@example.com", "bob-int-4010@example.com"]);
+    expect(sent[0]!.body.subject).toBe("FRC 4010: Test alert");
+    expect(sent[4]!.body.text).toContain("last alert email today");
+    expect(slackTexts().filter((t) => t.includes("Alert emails paused"))).toHaveLength(1);
+    settings = await call("GET", "/teams/4010/alerts", { token: admin });
+    expect(settings.data.email.sentToday).toBe(5);
+    void bobToken;
+  });
+
+  it("warns once when a cloud run nears its time limit", async () => {
+    env.RESEND_API_KEY = undefined;
+    const { admin } = await teamWithMember(4011);
+    await call("PUT", "/teams/4011/alerts/slack", { token: admin, body: { webhookUrl: HOOK } });
+    await call("PATCH", "/teams/4011/gpu-keys", { token: admin, body: { runpod: "rpa_GOODKEY123", hf: "hf_withsam3", tba: "tba_goodkey" } });
+    const service = (path: string, b: unknown) => call("POST", path, { body: b, headers: { Authorization: `Bearer ${SERVICE}` } });
+    await service("/service/heartbeat", { limits: { gpus: ["default"], maxPods: 2, maxHours: 10, maxRuns: 2 }, active: 0, version: "1" });
+    await call("POST", "/teams/4011/runners/cloud/command", { token: admin, body: { action: "start", event: "2026cocc", count: 1, hours: 4 } });
+    const startedAt = Date.now() - 3.3 * 3_600_000;
+    const report = () => service("/service/teams/4011/run", { state: "running", event: "2026cocc", pods: ["p"], startedAt, hours: 4, cost: 12.5 });
+    await report();
+    await report();
+    const warnings = slackTexts().filter((t) => t.includes("minutes left"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("80% of its 4-hour limit");
+    expect(warnings[0]).toContain("$12.50");
+  });
+
+  it("watches new reports for pick-list problems and underrated teams", async () => {
+    const { admin } = await teamWithMember(4012);
+    await call("PUT", "/teams/4012/alerts/slack", { token: admin, body: { webhookUrl: HOOK } });
+    const { sweepScoutingAlerts } = await import("../src/scouting");
+    couch.write("team-4012", { _id: "team-settings", activeEvent: "2026test" });
+    couch.write("team-4012", { _id: "pick-2026test-254", type: "pick", event: "2026test", team: "254", favorite: true });
+    couch.write("team-4012", { _id: "pick-2026test-118", type: "pick", event: "2026test", team: "118", preference: "First", selected: true });
+    // A report from before the watch started: not alerted about.
+    const report = (id: string, team: string, match: string, extra: Record<string, unknown> = {}) =>
+      couch.write("team-4012", { _id: id, type: "match", event: "2026test", robotNumber: team, matchNumber: match, autoPerformance: "3", pointScoring: "3", special: "None / Normal Operation", scouterName: "Ava", ...extra });
+    report("old", "254", "1", { special: "Robot Broke Down" });
+    expect(await sweepScoutingAlerts(env)).toBe(1); // first look: starts from now
+    expect(slackTexts().filter((t) => !t.includes("connected"))).toEqual([]);
+
+    report("r1", "254", "5", { special: "Robot Broke Down", text: "Intake fell <@everyone> off" });
+    report("r2", "118", "5", { special: "Robot Broke Down" }); // drafted already
+    report("r3", "1678", "5", { special: "Robot Broke Down" }); // not on the pick list
+    await sweepScoutingAlerts(env);
+    const picks = slackTexts().filter((t) => /pick-list/i.test(t));
+    expect(picks).toHaveLength(1);
+    expect(picks[0]).toContain("254 (favorite), Q5: Robot Broke Down");
+    expect(picks[0]).not.toContain("118");
+    expect(picks[0]).toContain("&lt;@everyone&gt;");
+
+    // 2056 tops the scouting (3 matches of 5s) but sits low on Statbotics, at its first event.
+    statbotics = [
+      { team: 254, epa: { total_points: 90 } },
+      { team: 1678, epa: { total_points: 80 } },
+      { team: 118, epa: { total_points: 70 } },
+      { team: 2056, epa: { total_points: 10 }, first_event: true },
+    ];
+    for (const m of ["6", "7", "8"]) {
+      report(`a${m}`, "2056", m, { autoPerformance: "5", pointScoring: "5" });
+      for (const t of ["254", "1678", "118"]) report(`b${t}${m}`, t, m);
+    }
+    await sweepScoutingAlerts(env);
+    const under = slackTexts().filter((t) => t.includes("underrated"));
+    expect(under).toHaveLength(1);
+    expect(under[0]).toContain("2056: your scouts rank it #1 of 4");
+    expect(under[0]).toContain("#4 of 4");
+    expect(under[0]).toContain("First event");
+    // Mentioned once per event.
+    report("a9", "2056", "9", { autoPerformance: "5", pointScoring: "5" });
+    await sweepScoutingAlerts(env);
+    expect(slackTexts().filter((t) => t.includes("underrated"))).toHaveLength(1);
+
+    // Turned off for Slack: nothing more.
+    await call("PATCH", "/teams/4012/alerts", { token: admin, body: { routes: { picks: { slack: false }, underrated: { slack: false } } } });
+    expect(await sweepScoutingAlerts(env)).toBe(0);
   });
 
   it("the cron gives older team databases the current guard", async () => {

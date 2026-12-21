@@ -123,10 +123,10 @@ teams, join requests and sessions all live in CouchDB.
 | `GET /teams/:n/gpu-keys`, `PATCH /teams/:n/gpu-keys` `{runpod?, hf?, tba?, jev?}` | Which cloud GPU keys are set / check and save them (a string sets, `null` removes) (admin) |
 | `POST /teams/:n/runners/cloud/command` | Start or stop the team's cloud GPUs, same body as above (admin) |
 | `GET /teams/:n/tba?path=event/<key>/<matches\|matches/simple\|teams/simple\|oprs\|coprs\|rankings>` | The Blue Alliance with the team's saved key (any member). 409 `tba_key_missing` when there's no key, or TBA stopped taking it |
-| `GET`/`PATCH /teams/:n/alerts` `{kinds: {joins?, gpu?}}` | Where alerts go and which are on (admin) |
+| `GET`/`PATCH /teams/:n/alerts` `{routes?: {<joins\|gpu\|usage\|picks\|underrated>: {discord?, slack?, email?}}, emailRecipients?: [user ids]}` | Which alerts go where, and which teammates get alert emails (at most 5 a day per team) (admin) |
 | `PUT /teams/:n/alerts/slack` `{webhookUrl}`, `DELETE /teams/:n/alerts/slack` | Check (by posting a hello) and save, or remove, a Slack incoming webhook (admin) |
 | `POST /teams/:n/alerts/discord` `{returnTo}`, `DELETE /teams/:n/alerts/discord` | Discord's page for adding the bot and picking a channel / unlink (the bot leaves) (admin) |
-| `POST /teams/:n/alerts/test` | Sends a test alert everywhere linked (admin) |
+| `POST /teams/:n/alerts/test` | Sends a test alert everywhere set up, email included (it counts toward the day's 5) (admin) |
 | `GET /discord/callback`, `POST /discord/interactions` | Discord only: the bot's install return and its `/scout` commands (signed by Discord) |
 | `POST /service/heartbeat`, `GET /service/teams/:n/keys`, `POST /service/teams/:n/token`, `POST /service/teams/:n/run` | The cloud runner only (`Authorization: Bearer <RUNNER_SERVICE_TOKEN>`) |
 
