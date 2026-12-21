@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoMap, AutoRoutines, DriveHeatmap, PitFacts, TypicalPaths, type AiMetric } from "../components/ai";
+import { InsightsCredit, insightsHint } from "../components/insights";
 import { RatingChart } from "../components/charts";
 import { Icon } from "../components/icons";
 import { OutsideCard } from "../components/official";
@@ -42,7 +43,22 @@ export function Teams({
   return <TeamTable feed={feed} teams={teams} mode={mode} outside={outside} />;
 }
 
-type SortKey = TeamSortKey | "epa" | "opr" | "place" | "overall";
+type SortKey = TeamSortKey | "epa" | "opr" | "place" | "overall" | "aiRank";
+
+function useAiRanks(feed: ReportFeed) {
+  const insights = feed.aiInsights[0];
+  return useMemo(() => new Map(insights?.rankings.map((r) => [r.team, r])), [insights]);
+}
+
+function BoardNote({ feed, outside }: { feed: ReportFeed; outside: OutsideNumbers }) {
+  if (!feed.loaded) return null;
+  const insights = feed.aiInsights[0];
+  const text = [
+    ...outsideStatus(outside),
+    !insights ? insightsHint(feed) : insights.source === "baseline" ? "AI rank shows the computed baseline, without AI adjustments." : "",
+  ].filter(Boolean).join(" ");
+  return text ? <div className="t-body-sm c-muted" role="status" style={{ margin: "-4px 0 10px" }}>{text}</div> : null;
+}
 
 const columns: { key: SortKey; label: string; num?: boolean; hideSm?: boolean; series?: "auto" | "teleop"; title?: string }[] = [
   { key: "place", label: "#" },
@@ -53,6 +69,7 @@ const columns: { key: SortKey; label: string; num?: boolean; hideSm?: boolean; s
     num: true,
     title: "Out of 100: your scouting (half), Statbotics EPA and TBA OPR (a quarter each), each as a percentile at this event",
   },
+  { key: "aiRank", label: "AI rank", num: true, title: "Hover for the reason or open a team for its analysis" },
   { key: "reports", label: "Reports", num: true, hideSm: true },
   { key: "auto", label: "Auto", num: true, hideSm: true, series: "auto" },
   { key: "teleop", label: "Teleop", num: true, hideSm: true, series: "teleop" },
@@ -66,6 +83,7 @@ const columns: { key: SortKey; label: string; num?: boolean; hideSm?: boolean; s
 /** Sensible first direction per column: high-is-good columns start descending. */
 const firstDir: Record<SortKey, "asc" | "desc"> = {
   place: "asc",
+  aiRank: "asc",
   overall: "desc",
   epa: "desc",
   opr: "desc",
@@ -97,6 +115,7 @@ function TeamTable({ feed, teams, mode, outside }: { feed: ReportFeed; teams: Te
     return (
       <div className="page">
         <PageHeading title="Teams" />
+        <BoardNote feed={feed} outside={outside} />
         {feed.loaded ? <EmptyStateCard title="Waiting for Parallax" body="Team rankings appear after the first AI results sync." /> : <Skeleton height={300} />}
       </div>
     );
@@ -106,6 +125,7 @@ function TeamTable({ feed, teams, mode, outside }: { feed: ReportFeed; teams: Te
 }
 
 function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams: TeamRow[]; toggle?: ReactNode; outside: OutsideNumbers }) {
+  const ranks = useAiRanks(feed);
   const [query, setQuery] = useState("");
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [minReports, setMinReports] = useState(false);
@@ -115,8 +135,10 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
   const standings = outside.standings.status === "ok" ? outside.standings.data : null;
   const overall = useOverall(teams, outside);
   const place = (t: TeamRow) => (rankBy === "overall" ? (overall.get(t.robotNumber)?.rank ?? t.rank) : t.rank);
-  const outsideValue = (key: "epa" | "opr" | "overall", team: string) =>
-    (key === "epa" ? epa?.get(team)?.total : key === "opr" ? standings?.get(team)?.opr?.opr : overall.get(team)?.score) ?? null;
+  const boardValue = (key: "epa" | "opr" | "overall" | "aiRank", team: string) => {
+    if (key === "aiRank") return ranks.get(team)?.rank ?? null;
+    return (key === "epa" ? epa?.get(team)?.total : key === "opr" ? standings?.get(team)?.opr?.opr : overall.get(team)?.score) ?? null;
+  };
 
   const rows = useMemo(() => {
     const q = query.trim();
@@ -124,17 +146,16 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
       (t) => (!q || t.robotNumber.includes(q)) && (!flaggedOnly || t.flagged > 0) && (!minReports || t.games >= 3),
     );
     if (sort.key === "place") return [...filtered].sort((a, b) => (sort.dir === "asc" ? place(a) - place(b) : place(b) - place(a)));
-    if (sort.key !== "epa" && sort.key !== "opr" && sort.key !== "overall") return sortTeamRows(filtered, sort.key, sort.dir);
+    if (sort.key !== "epa" && sort.key !== "opr" && sort.key !== "overall" && sort.key !== "aiRank") return sortTeamRows(filtered, sort.key, sort.dir);
     const key = sort.key;
-    // Teams Statbotics or TBA don't know go last either way.
+    // Missing values go last either way.
     return [...filtered].sort((a, b) => {
-      const va = outsideValue(key, a.robotNumber);
-      const vb = outsideValue(key, b.robotNumber);
+      const va = boardValue(key, a.robotNumber);
+      const vb = boardValue(key, b.robotNumber);
       if (va === null || vb === null) return va === vb ? a.rank - b.rank : va === null ? 1 : -1;
       return (sort.dir === "asc" ? va - vb : vb - va) || a.rank - b.rank;
     });
-    // outsideValue reads epa and standings.
-  }, [teams, query, flaggedOnly, minReports, sort, epa, standings, overall, rankBy]);
+  }, [teams, query, flaggedOnly, minReports, sort, epa, standings, overall, rankBy, ranks]);
 
   const toggleSort = (key: SortKey, col: number) =>
     setSort((s) => (s.col === col ? { key, col, dir: s.dir === "asc" ? "desc" : "asc" } : { key, col, dir: firstDir[key] }));
@@ -171,11 +192,7 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
         </span>
       </div>
 
-      {feed.loaded && outsideStatus(outside).length > 0 && (
-        <div className="t-body-sm c-muted" role="status" style={{ margin: "-4px 0 10px" }}>
-          {outsideStatus(outside).join(" ")}
-        </div>
-      )}
+      <BoardNote feed={feed} outside={outside} />
       {!feed.loaded ? (
         <Skeleton height={360} />
       ) : teams.length === 0 ? (
@@ -223,6 +240,7 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
                     <td className="num" title={overallTitle(overall.get(t.robotNumber))}>
                       {formatOverall(overall.get(t.robotNumber))}
                     </td>
+                    <td className="num" title={ranks.get(t.robotNumber)?.reason}>{ranks.get(t.robotNumber)?.rank ?? "—"}</td>
                     <td className="num hide-sm c-muted">{t.matches.length}</td>
                     <td className="num hide-sm">{formatAverage(t.avgAuto)}</td>
                     <td className="num hide-sm">{formatAverage(t.avgTeleop)}</td>
@@ -285,7 +303,7 @@ function RankByToggle({ value, onChange }: { value: RankBy; onChange: (r: RankBy
 const SMALL_HIDDEN = new Set<string>(["cycleS", "movingFrac", "autoRoutines", "coverage", "cyclesAuto"]);
 
 /** The board built from Parallax's numbers instead of scouts' ratings. */
-type AiSortKey = AiMetric["key"] | "team" | "overall" | "epa" | "opr";
+type AiSortKey = AiMetric["key"] | "aiRank" | "team" | "overall" | "epa" | "opr";
 
 function AiBoard({
   feed,
@@ -300,6 +318,7 @@ function AiBoard({
   toggle?: ReactNode;
   outside: OutsideNumbers;
 }) {
+  const ranks = useAiRanks(feed);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: AiSortKey; dir: "asc" | "desc" }>({ key: "overall", dir: "desc" });
   const metrics = useMemo(() => AI_METRICS.filter((m) => ai.some((a) => aiValue(a, m.key) !== null)), [ai]);
@@ -312,16 +331,14 @@ function AiBoard({
   }, [ai, epa, standings]);
   const rows = useMemo(() => {
     const q = query.trim();
-    const value = (a: AiStats) =>
-      sort.key === "team"
-        ? Number(a.team)
-        : sort.key === "overall"
-          ? (overall.get(a.team)?.score ?? null)
-          : sort.key === "epa"
-            ? (epa?.get(a.team)?.total ?? null)
-            : sort.key === "opr"
-              ? (standings?.get(a.team)?.opr?.opr ?? null)
-              : aiValue(a, sort.key);
+    const value = (a: AiStats) => {
+      if (sort.key === "team") return Number(a.team);
+      if (sort.key === "overall") return overall.get(a.team)?.score ?? null;
+      if (sort.key === "aiRank") return ranks.get(a.team)?.rank ?? null;
+      if (sort.key === "epa") return epa?.get(a.team)?.total ?? null;
+      if (sort.key === "opr") return standings?.get(a.team)?.opr?.opr ?? null;
+      return aiValue(a, sort.key);
+    };
     return ai
       .filter((a) => !q || a.team.includes(q))
       .sort((a, b) => {
@@ -330,7 +347,7 @@ function AiBoard({
         if (va === null || vb === null) return va === vb ? Number(a.team) - Number(b.team) : va === null ? 1 : -1;
         return (sort.dir === "asc" ? va - vb : vb - va) || Number(a.team) - Number(b.team);
       });
-  }, [ai, query, sort, overall, epa, standings]);
+  }, [ai, query, sort, overall, epa, standings, ranks]);
   const sortedBy =
     sort.key === "team"
       ? "team number"
@@ -338,7 +355,7 @@ function AiBoard({
         ? "overall (teleop cycles, EPA and OPR)"
         : sort.key === "epa" || sort.key === "opr"
           ? sort.key.toUpperCase()
-          : (AI_METRICS.find((m) => m.key === sort.key)?.label.toLowerCase() ?? "");
+          : sort.key === "aiRank" ? "AI rank" : (AI_METRICS.find((m) => m.key === sort.key)?.label.toLowerCase() ?? "");
   const toggleSort = (key: AiSortKey, better: "high" | "low") =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "team" || better === "low" ? "asc" : "desc" }));
   const header = (key: AiSortKey, label: string, better: "high" | "low", extra = "", title?: string) => {
@@ -367,11 +384,7 @@ function AiBoard({
         <span className="toolbar-spacer" />
         <span className="t-body-sm c-muted">{rows.length === ai.length ? pluralize(ai.length, "team") : `${rows.length} of ${ai.length} teams`}</span>
       </div>
-      {outsideStatus(outside).length > 0 && (
-        <div className="t-body-sm c-muted" role="status" style={{ margin: "-4px 0 10px" }}>
-          {outsideStatus(outside).join(" ")}
-        </div>
-      )}
+      <BoardNote feed={feed} outside={outside} />
       {!feed.loaded ? (
         <Skeleton height={360} />
       ) : rows.length === 0 ? (
@@ -385,6 +398,7 @@ function AiBoard({
                   <th>#</th>
                   {header("team", "Team", "low")}
                   {header("overall", "Overall", "high", "num", "Out of 100: Parallax's teleop cycles (half), Statbotics EPA and TBA OPR (a quarter each), as percentiles at this event")}
+                  {header("aiRank", "AI rank", "low", "num", "Hover for the reason or open a team for its analysis")}
                   {header("epa", "EPA", "high", "num", "Statbotics' expected points added at this event")}
                   {header("opr", "OPR", "high", "num", "The Blue Alliance's offensive power rating at this event")}
                   <th className="num hide-sm">Matches</th>
@@ -411,6 +425,7 @@ function AiBoard({
                     <td className="num" title={overallTitle(overall.get(a.team))}>
                       {formatOverall(overall.get(a.team))}
                     </td>
+                    <td className="num" title={ranks.get(a.team)?.reason}>{ranks.get(a.team)?.rank ?? "—"}</td>
                     <td className="num c-silver">{formatEpa(epa?.get(a.team)?.total)}</td>
                     <td className="num c-silver">{formatEpa(standings?.get(a.team)?.opr?.opr)}</td>
                     <td className="num hide-sm c-muted">{aiValue(a, "matches") ?? a.matches.length}</td>
@@ -481,6 +496,24 @@ function PitCard({ pit, team, now }: { pit: PitReport | undefined; team: string;
   );
 }
 
+function AnalysisCard({ feed, team }: { feed: ReportFeed; team: string }) {
+  const data = feed.aiInsights[0];
+  const entry = data?.rankings.find((r) => r.team === team);
+  return (
+    <Card title="AI analysis">
+      {data && entry ? (
+        <div className="card-body stack" style={{ gap: 6, overflowWrap: "anywhere" }}>
+          <div><strong>AI rank #{entry.rank}</strong> · Baseline rank #{entry.baselineRank}</div>
+          <div>{entry.reason || "No reason supplied."}</div>
+          <InsightsCredit data={data} />
+        </div>
+      ) : (
+        <div className="empty-note">{data ? "No AI rank for this team yet." : insightsHint(feed)}</div>
+      )}
+    </Card>
+  );
+}
+
 function TeamDetail({
   feed,
   teams,
@@ -536,7 +569,7 @@ function TeamDetail({
   );
 
   if (!t) {
-    const known = !!ai || !!pit;
+    const known = !!ai || !!pit || feed.aiInsights[0]?.rankings.some((r) => r.team === team);
     return (
       <div className="page">
         <PageHeading
@@ -555,6 +588,7 @@ function TeamDetail({
           <EmptyStateCard title="No reports for this team" body="Nobody has scouted this robot yet." />
         ) : (
           <>
+            <AnalysisCard feed={feed} team={team} />
             {ai && <AiSection ai={ai} paths={paths} />}
             <OutsideCard team={team} outside={outside} />
             <PitCard pit={pit} team={team} now={now} />
@@ -623,6 +657,7 @@ function TeamDetail({
       />
 
       <OutsideCard team={t.robotNumber} outside={outside} />
+      <AnalysisCard feed={feed} team={team} />
 
       {ai && mode === "ai" && <AiSection ai={ai} paths={paths} />}
 

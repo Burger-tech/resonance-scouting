@@ -14,7 +14,9 @@
 # Settings come from environment variables: RESONANCE_AGENT_KEY (asked if missing),
 # RESONANCE_AGENT_NAME (default: this PC's name), RESONANCE_AUTH_URL, RESONANCE_SITE (where the
 # scripts come from; default https://scout.chatfieldrobotics.org) and RESONANCE_WSL_DISTRO (to pick
-# a distro). Run it again any time to update; finished steps are skipped.
+# a distro). RESONANCE_NO_INSIGHTS=1 skips the insights model (--no-insights on Linux), and
+# RESONANCE_INSIGHTS_MODEL chooses a Hugging Face model (--insights-model ID).
+# Run it again any time to update; finished steps are skipped.
 
 function Connect-ResonanceGpu {
     $ErrorActionPreference = 'Stop'
@@ -87,6 +89,7 @@ function Connect-ResonanceGpu {
     # -- 4. Parallax and the runner, inside Ubuntu -----------------------------------------------
     Say "Setting up Parallax inside '$distro' (sudo may ask for your Linux password)"
     $pass = 'RESONANCE_AGENT_KEY/u:RESONANCE_AGENT_NAME/u:RESONANCE_AUTH_URL/u:RESONANCE_SITE/u:RESONANCE_GPU_VENDOR/u:RESONANCE_NONINTERACTIVE/u:SUDO_ASKPASS/u'
+    $pass += ':RESONANCE_NO_INSIGHTS/u:RESONANCE_INSIGHTS_MODEL/u'
     $oldWslEnv = $env:WSLENV
     $env:WSLENV = if ($oldWslEnv) { "${oldWslEnv}:$pass" } else { $pass }
     $env:RESONANCE_SITE = $site

@@ -15,7 +15,7 @@ run Parallax yourself, any copy of it works.
 ## What you get
 
 - **An AI team board.** The team board gets an **AI** view that ranks teams by
-  teleop scoring cycles per match.
+  [Overall](scores.md#overall-ranking), using teleop scoring cycles in place of scout ratings.
 - **AI stats on each team's page:** averages, the auto routines it ran, and
   numbers for every match. See [Scores and rankings](scores.md#ai-numbers).
 - **A map of each team's autos.** A team's page draws every auto it ran at
@@ -66,6 +66,34 @@ few imports. Until then **Replay** still plays them with estimated timing (about
 a second per path point, autos from the start of the match, teleop from the end
 of auto), and says so under the field.
 
+## AI insights
+
+If you run Parallax on [your own GPU](own-gpu.md), the agent can also rank
+teams and suggest partners for your robot. A small language model runs on
+that computer between Parallax jobs, using spare GPU memory. Cloud GPUs
+can scout matches, but they don't run AI insights yet.
+
+- **Teams:** sort either board by **AI rank** or hover over a rank for the
+  reason. Open a team to see **AI analysis**, including its baseline rank
+  before the model reordered the teams. **Overall** stays the default.
+- **Strategy → Pick list:** expand **AI pick list** for suggested first or
+  second picks and why they might fit. The agent needs your team number for
+  this. Teams you've marked as drafted are crossed out. **Apply AI order**
+  puts the suggestions at the top of your shared list. It asks before
+  replacing a manual order and leaves notes and drafted marks alone.
+- **GPU:** check the status on your computer. Rankings appear after the
+  first run. Check the model and generation time on a team page or pick
+  list to see how recent the advice is.
+
+**Settings → AI insights** starts on. On the hosted site, a team admin can
+change it. Switching it off stops new runs, not Parallax match scouting.
+The last results stay visible.
+
+The agent computes the numbers. The model suggests an order and writes the
+reasons. Check those reasons against the numbers, pit notes and match video
+before you pick. If the model can't give a usable order, the dashboard can
+show the computed baseline instead.
+
 ## Ways to run it
 
 | | What you need | Best for |
@@ -87,8 +115,8 @@ The short version:
 2. On the dashboard, an admin picks **Our own computer** under
    **Settings → GPUs** (agent keys only show in that mode), then makes an
    agent key under **Settings → Parallax → Create agent key**. It's shown once, with the
-   commands to run. The key can only write GPU status and AI results; it can't
-   read or change people's reports.
+   commands to run. The agent can read team data for insights. It can write
+   GPU status and AI results, but can't change people's reports.
 3. Start the Resonance agent on the GPU machine. It sends the GPU's status every
    15 seconds while Parallax is analysing a match (once a minute while it waits,
    or straight away when something changes) and copies Parallax's results into

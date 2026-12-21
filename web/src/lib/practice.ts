@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { demoReports, demoPits, demoAi, demoAiMatches } from "./demo";
+import { demoReports, demoPits, demoAi, demoAiInsights, demoAiMatches } from "./demo";
 import { planSchema } from "./events";
 import type { ReportFeed } from "./useReports";
 import type { Outbox } from "./useOutbox";
@@ -32,6 +32,7 @@ export function simulation(now: number): ReportFeed {
     pits: demoPits(now).map((p) => ({ ...p, event })),
     ai: demoAi(now).map((a) => ({ ...a, event })),
     aiMatches: demoAiMatches(now).map((m) => ({ ...m, event })),
+    aiInsights: [demoAiInsights(now, event)],
     gpus: [],
     settings: null,
     usb: null,

@@ -1,4 +1,5 @@
 import { useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import { insightsHint } from "../components/insights";
 import { TimeChart, type TimePoint } from "../components/charts";
 import {
   Card,
@@ -179,7 +180,8 @@ export function Gpu({
   const heading = (
     <PageHeading
       title="GPU"
-      subtitle="The machines running Parallax for AI match scouting. Readings update every 15 seconds."
+      subtitle={"The machines running Parallax for AI match scouting. Readings update every 15 seconds." +
+        (feed.loaded && !feed.aiInsights.length && !feed.gpus.some((g) => g.insights) ? " " + insightsHint(feed) : "")}
       trailing={machines.length > 0 || cloudDoc ? <StatusPill text={headPill.text} color={headPill.color} icon={<Dot color={headPill.color} pulse={headPill.pulse} />} /> : undefined}
     />
   );
@@ -204,6 +206,7 @@ export function Gpu({
       liveText={cloud.info.online ? "Runner online" : "Runner offline"}
       r={{ ...(cloudDoc?.runner ?? cloudPlaceholder(cloud.info)), limits: cloudPlaceholder(cloud.info, cloud.prices, cloud.pricesError).limits }}
       parallax={cloudDoc?.parallax ?? null}
+      insights={cloudDoc?.insights}
       now={now}
       control={cloud.control}
     />
@@ -283,6 +286,7 @@ export function Gpu({
               liveText={gpuOnline(g, now) ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
               r={g.runner}
               parallax={g.parallax}
+              insights={g.insights}
               now={now}
               control={control}
             />
@@ -299,6 +303,7 @@ export function Gpu({
             liveText={gpuOnline(g, now) ? `Online · updated ${ago(g.updatedAt, now)}` : `Offline · last seen ${ago(g.updatedAt, now)}`}
             r={g.runner}
             parallax={g.parallax}
+            insights={g.insights}
             now={now}
             control={control}
           />
@@ -306,6 +311,17 @@ export function Gpu({
           <Machine key={g.id} g={g} now={now} />
         ),
       )}
+    </div>
+  );
+}
+
+function InsightsStatus({ status, now }: { status: GpuStatus["insights"]; now: number }) {
+  if (!status) return null;
+  const { state, message, model, device, at } = status;
+  return (
+    <div className="t-body-sm" style={{ overflowWrap: "anywhere" }}>
+      <strong>AI insights · {state}</strong>{message && ` — ${message}`}
+      <span className="c-muted">{[model, device, at !== null && ago(at, now)].filter(Boolean).map((s) => ` · ${s}`).join("")}</span>
     </div>
   );
 }
@@ -413,6 +429,7 @@ function Machine({ g, now, readingsOnly = false }: { g: GpuStatus; now: number; 
           </span>
         }
       />}
+      {!readingsOnly && <InsightsStatus status={g.insights} now={now} />}
       {g.gpuError && (
         <div className="banner" role="status">
           <div className="banner-main">
@@ -565,6 +582,7 @@ function RunnerSection({
   liveText,
   r,
   parallax,
+  insights,
   now,
   control,
 }: {
@@ -576,12 +594,14 @@ function RunnerSection({
   liveText: string;
   r: RunnerStatus;
   parallax: ParallaxStatus | null;
+  insights?: GpuStatus["insights"];
   now: number;
   control?: RunnerControl;
 }) {
   return (
     <section className="stack" style={{ gap: 16 }} aria-label={title}>
       <SectionHeading title={title} subtitle={subtitle} action={<StatusPill text={liveText} color={live ? "var(--success)" : "var(--muted)"} />} />
+      <InsightsStatus status={insights} now={now} />
       <div className="grid-2">
         <RunnerCard r={r} live={live} observedAt={observedAt} fresh={live && fresh} now={now} control={control} suggestedEvent={parallax?.event ?? null} />
         <ParallaxCard p={parallax} now={now} title={r.id === CLOUD ? "Results" : "Results on this machine"} collector />

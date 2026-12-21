@@ -48,6 +48,8 @@ export interface TeamSettings {
   brand?: string;
   color?: string;
   matchScouting: MatchScoutingMode;
+  /** Local rankings and pick suggestions are on unless explicitly disabled. */
+  aiInsights?: boolean;
   /** Where Parallax runs; "cloud" until someone picks. */
   gpuSource?: GpuSource;
   gpuSourceAt?: number | null;
@@ -296,6 +298,13 @@ export interface GpuStatus {
   memory: { usedMb: number; totalMb: number; container: boolean } | null;
   disk: { path: string; usedGb: number; totalGb: number } | null;
   parallax: ParallaxStatus | null;
+  insights?: {
+    state: "off" | "waiting" | "running" | "ok" | "skipped" | "error";
+    at: number | null;
+    message: string;
+    model: string | null;
+    device: string | null;
+  };
   /** [t (epoch s), gpuUtil %, memUsedMb, tempC, powerW, cpuUtil %], oldest first. */
   history: (number | null)[][];
   /** "coordinator" for a runner (no GPU of its own), "rented" for a GPU a runner rented. */

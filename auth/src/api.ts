@@ -631,13 +631,15 @@ export const removeMember: Handler = async (ctx) => {
 export const AGENT_ROLE = "resonance-agent";
 const MAX_AGENT_KEYS = 10;
 const AGENT_GUARD_ID = "_design/agent-guard";
-const AGENT_GUARD_VERSION = 4;
+const AGENT_GUARD_VERSION = 5;
 /**
  * validate_doc_update for team databases: agent tokens (GPU machines, often
  * rented from strangers) may only write AI results and GPU status, never
  * people's reports. Only agents write those (v3), so a member can't post
  * made-up AI numbers or a fake GPU, and the document's type must match its
- * id (v4), since the dashboard sorts documents by type. A runner's Start/Stop
+ * id (v4), since the dashboard sorts documents by type.
+ * v5 adds `ai-insights` for event rankings and pick lists.
+ * A runner's Start/Stop
  * document (`runner-*`) rents GPUs with the team's money, so only this
  * service writes it, after checking the person is a team admin.
  */
@@ -647,7 +649,7 @@ export const AGENT_GUARD = `function (newDoc, oldDoc, userCtx) {
   if (id.indexOf("runner-") === 0) {
     throw({ forbidden: "Only team admins can start or stop a Parallax runner, from the GPU page." });
   }
-  var MACHINE_TYPES = ["ai", "ai-match", "gpu"];
+  var MACHINE_TYPES = ["ai", "ai-match", "ai-insights", "gpu"];
   var isMachineType = function (doc) { return !!doc && MACHINE_TYPES.indexOf(doc.type) !== -1; };
   var agent = userCtx.roles.indexOf("${AGENT_ROLE}") !== -1;
   var machineId = id.indexOf("ai-") === 0 || id.indexOf("gpu-") === 0;

@@ -85,6 +85,45 @@ export function ModeCard({
   );
 }
 
+export function AiInsightsCard({ settings, onSave, readOnlyNote }: {
+  settings: TeamSettings | null;
+  onSave?: (enabled: boolean) => Promise<void>;
+  readOnlyNote: string;
+}) {
+  const [saving, setSaving] = useState<boolean | null>(null);
+  const [error, setError] = useState("");
+  async function change(enabled: boolean) {
+    if (!onSave || saving !== null) return;
+    setSaving(enabled);
+    setError("");
+    try {
+      await onSave(enabled);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(null);
+    }
+  }
+  return (
+    <Card title="AI insights" subtitle={!onSave ? readOnlyNote : undefined}>
+      <div className="card-body">
+        <label className={`mode-option ${onSave ? "" : "locked"}`}>
+          <input type="checkbox" role="switch" aria-label="AI insights" checked={saving ?? settings?.aiInsights ?? true}
+            disabled={!onSave || saving !== null} onChange={(e) => void change(e.target.checked)} />
+          <span className="mode-text">
+            <span className="t-label-lg">{saving !== null ? "Saving…" : "Generate rankings and pick suggestions"}</span>
+            <span className="t-body-sm c-muted">
+              Between Parallax jobs, a small model uses spare VRAM on your own GPU to rank teams and suggest partners for your robot.
+              The agent computes the numbers. The reasons are AI-written, so check them against your scouting. This isn’t available on cloud GPUs yet.
+            </span>
+          </span>
+        </label>
+        {error && <div role="alert" className="t-body-sm c-warning">{error}</div>}
+      </div>
+    </Card>
+  );
+}
+
 function AgentCommands({ env, args }: { env: string[]; args: string[] }) {
   const script = agentScriptUrl();
   const run = [...env, "python3 resonance_agent.py", ...args].join(" ");

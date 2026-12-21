@@ -1,7 +1,9 @@
 """Tests for resonance_agent.py. Run: python3 -m unittest -v (from agent/)."""
+import argparse
 import json
 import unittest
 import urllib.parse
+from unittest.mock import Mock, patch
 
 import resonance_agent as ra
 
@@ -340,6 +342,34 @@ class AgentLoop(unittest.TestCase):
         self.assertIn("ai-2026test-9068", self.servers.docs)
         self.assertEqual(self.servers.docs["ai-match-2026test-qm1"]["replay"], "r1")
         self.assertEqual(self.servers.tokens, 1)
+
+    def test_insights_only_after_import_and_status_in_heartbeat(self):
+        parser = argparse.ArgumentParser()
+        ra.add_insights_args(parser)
+        args = parser.parse_args(["--insights-python", "test-python", "--team", "123", "--insights-every", "7"])
+        args.no_results = False
+        with patch.object(ra, "detect_provider", return_value=None):
+            self.agent.configure_insights(args)
+        worker = self.agent.insights
+        self.assertEqual((worker.python, worker.team, worker.every_s), ("test-python", "123", 420))
+        worker.tick = Mock()
+        self.assertTrue(self.agent.run(once=True))
+        worker.tick.assert_not_called()
+        self.agent.import_sig = None
+        with patch.object(ra.time, "sleep", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.agent.run()
+        gpu = self.servers.docs["gpu-vast-5090"]
+        self.assertEqual(gpu["insights"]["state"], "waiting")
+        worker.tick.assert_called_once_with(gpu["parallax"])
+        self.assertEqual(worker.tick.call_args.args[0]["lastImport"]["teams"], 2)
+
+    def test_insights_off_without_python_or_on_rented_machine(self):
+        for python, provider, disabled in [(None, None, False), ("py", "runpod", False), ("py", None, True)]:
+            args = argparse.Namespace(no_insights=disabled, no_results=False, insights_python=python)
+            with patch.object(ra, "detect_provider", return_value=provider):
+                self.agent.configure_insights(args)
+            self.assertIsNone(self.agent.insights)
+            self.assertEqual(self.agent.heartbeat()[0]["insights"]["state"], "off")
 
     def test_refetches_paths_stored_by_an_older_agent(self):
         self.agent.run(once=True)

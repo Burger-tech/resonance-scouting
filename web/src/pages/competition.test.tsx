@@ -117,6 +117,37 @@ it("shares strategy changes, keeps practice in memory and can present briefings"
   expect(document.body.textContent).toContain("Saved");
   expect(writes.length).toBe(1);
 });
+it("shares the AI insights switch without replacing the active event", async () => {
+  await go("settings");
+  const toggle = input('[role="switch"][aria-label="AI insights"]');
+  expect(toggle.checked).toBe(true);
+  await act(async () => toggle.click());
+  expect(writes[0]).toMatchObject({ _id: "team-settings", activeEvent: "2026test", aiInsights: false });
+});
+
+it("sorts by AI rank and asks before replacing an existing practice order", async () => {
+  await click("Start practice");
+  await go("teams");
+  await click("AI rank");
+  const first = () => document.querySelector("tbody .team-num")?.textContent;
+  expect(first()).toBe("4499");
+  await go("strategy");
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  await click("Apply AI order");
+  const manual = () => document.querySelector('tr[draggable="true"] .team-num')?.textContent;
+  expect(confirm).not.toHaveBeenCalled();
+  expect(manual()).toBe("2240");
+  await act(async () => input('[aria-label="Move down 2240"]').click());
+  await click("Apply AI order");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(manual()).toBe("4499");
+  confirm.mockReturnValue(true);
+  await click("Apply AI order");
+  expect(manual()).toBe("2240");
+  expect(writes).toEqual([]);
+});
+
 it("saves a scoped offline copy and restores it without connectivity", async () => {
   await click("Download offline copy");
   const scope = JSON.stringify(["couch", "/couchdb", "test", "", ""]);

@@ -192,6 +192,30 @@ class Harness:
 class LocalGpu(unittest.TestCase):
     """--local-gpu: events run on this machine's GPU; nothing is rented."""
 
+    def test_insights_only_in_local_live_mode(self):
+        h = Harness(self, local=True)
+        (h.parallax / "deploy" / "runpod" / "runpod_cli.py").touch()
+        block = {"reachable": True, "event": "2026test", "job": None}
+        for local, step in [(True, "live"), (True, "calibrate"), (False, "live")]:
+            patch = unittest.mock.patch
+            with (patch.object(pr, "Runner") as runner_cls, patch.object(ra, "Agent") as agent_cls,
+                  patch.object(pr, "fetch_downloaded_weights"), patch.object(pr.signal, "signal"), patch("builtins.print"),
+                  patch.object(pr.time, "sleep", side_effect=KeyboardInterrupt)):
+                runner_cls.return_value.max_hours = 10
+                runner_cls.return_value.state = {"phase": "running", "current": step}
+                agent = agent_cls.return_value
+                agent.insights = unittest.mock.Mock() if local else None
+                agent.heartbeat.return_value = ({"parallax": block}, "raw")
+                argv = ["--parallax-dir", str(h.parallax), "--key", "rsa_test", "--insights-python", "py", "--team", "123"]
+                self.assertEqual(pr.main(argv + (["--local-gpu"] if local else [])), 0)
+                if local:
+                    args = agent.configure_insights.call_args.args[0]
+                    self.assertEqual((args.insights_python, args.team), ("py", "123"))
+                    agent.insights.tick.assert_called_once_with(block if step == "live" else None)
+                    agent.insights.shutdown.assert_called_once()
+                else:
+                    agent.configure_insights.assert_not_called()
+
     def test_start_calibrates_then_goes_live_here(self):
         h = Harness(self, local=True)
         h.swarm([h.pod("pod-a")])  # a rented run of the same event: never touched

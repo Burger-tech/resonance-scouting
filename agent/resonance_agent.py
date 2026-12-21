@@ -757,6 +757,20 @@ class Database:
                 self.revs[doc["_id"]] = doc.get("_rev", "")
         return docs
 
+    def find(self, selector: dict, fields: List[str]) -> Iterable[dict]:
+        """Project just the fields needed (not pit photos, match paths, etc.)."""
+        query = {"selector": selector, "fields": fields, "limit": 1000}
+        while True:
+            status, res = self._call("POST", "/_find", query)
+            if status != 200 or not isinstance(res, dict) or not isinstance(res.get("docs"), list):
+                raise HttpError(status, f"reading scouting data failed (HTTP {status}): {_reason(res)}")
+            yield from res["docs"]
+            if len(res["docs"]) < query["limit"]:
+                return
+            if not res.get("bookmark") or res["bookmark"] == query.get("bookmark"):
+                raise HttpError(status, "incomplete scouting data: missing CouchDB bookmark")
+            query["bookmark"] = res["bookmark"]
+
     def put(self, doc: Dict[str, Any]) -> None:
         """Create or replace a document, fetching the current revision once on a conflict."""
         doc_id = doc["_id"]
@@ -875,6 +889,16 @@ class Machine:
 # The agent loop
 # ---------------------------------------------------------------------------
 
+def add_insights_args(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_argument_group("AI insights (own GPU only)")
+    group.add_argument("--insights-python", default=os.environ.get("RESONANCE_INSIGHTS_PYTHON"),
+                       help="GPU Python for insights_llm.py (or RESONANCE_INSIGHTS_PYTHON; off if unset)")
+    group.add_argument("--insights-every", type=float, default=15, metavar="MINUTES",
+                       help="minimum minutes between insights updates (default 15)")
+    group.add_argument("--no-insights", action="store_true", help="disable local AI rankings and picks")
+    group.add_argument("--team", default=os.environ.get("RESONANCE_TEAM"), help="self-hosted team number for picks (or RESONANCE_TEAM)")
+
+
 class Agent:
     def __init__(self, db: Database, parallax: Optional[Parallax], machine: Machine, name: str,
                  cost_per_hour: Optional[float] = None, interval: float = 15.0,
@@ -900,6 +924,27 @@ class Agent:
         self.import_sig: Any = None
         self.last_import = 0.0
         self.last_import_info: Optional[Dict[str, Any]] = None
+        self.insights = None
+
+    def configure_insights(self, args: argparse.Namespace) -> None:
+        # Standalone downloads and cloud installations don't need either optional script.
+        if args.no_insights or args.no_results or not self.parallax or detect_provider():
+            message = "Disabled; insights need a local Parallax GPU and results enabled."
+        elif not args.insights_python:
+            message = "Set --insights-python or RESONANCE_INSIGHTS_PYTHON to enable local insights."
+        else:
+            try:
+                from insights import Insights
+            except ImportError as e:
+                message = f"Install insights.py alongside the agent ({e})."
+            else:
+                self.insights = Insights(self.db, self.parallax, args.insights_python, args.insights_every,
+                                         args.team, self.log, self.clock)
+                self.extras["insights"] = lambda: self.insights.status
+                return
+        self.log(f"AI insights off: {message}")
+        status = {"state": "off", "at": int(self.clock() * 1000), "message": message, "model": None, "device": None}
+        self.extras["insights"] = lambda: status
 
     def _load_history(self) -> None:
         if self.loaded:
@@ -981,7 +1026,7 @@ class Agent:
         gap_ms = doc["updatedAt"] - (int(self.last_write * 1000) if self.last_write is not None else self.started_at)
         doc["uptimeMs"] = self.uptime_ms + (gap_ms if 0 < gap_ms < max(45000, self.last_interval * 3000) else 0)
         sig = json.dumps({"parallax": block, "gpuError": gpu_error, "gpus": [g.get("name") for g in gpus or []],
-                          "intervalS": doc["intervalS"]}, sort_keys=True, default=str)
+                          "intervalS": doc["intervalS"], "insights": doc.get("insights")}, sort_keys=True, default=str)
         due = self.last_write is None or now - self.last_write >= (self.idle_interval if idle else 0) - 0.5
         if quiet_ok and idle and not due and sig == self.last_sig:
             return doc, raw
@@ -1069,12 +1114,14 @@ class Agent:
         while True:
             started = self.clock()
             try:
-                _, raw = self.heartbeat(quiet_ok=not once)
+                doc, raw = self.heartbeat(quiet_ok=not once)
                 if failures:
                     self.log("connected again")
                 failures = 0
                 if results and self.import_results(raw, force=once):
-                    self.heartbeat()  # show the import result right away
+                    doc, _ = self.heartbeat()  # show the import result right away
+                if self.insights and not once:
+                    self.insights.tick(doc["parallax"])
             except HttpError as e:
                 failures += 1
                 if once or failures == 1 or failures % 20 == 0:
@@ -1107,6 +1154,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         f"(default {IDLE_WRITE_S:g}; 0 = same as --interval)")
     p.add_argument("--once", action="store_true", help="send one update and exit (a connection test)")
     p.add_argument("--version", action="version", version=VERSION)
+    add_insights_args(p)
     args = p.parse_args(argv)
 
     if bool(args.key) == bool(args.couch):
@@ -1119,11 +1167,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     agent.log = stamp
     stamp(f"resonance-agent {VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}"
           + (f", Parallax at {parallax.url}" if parallax else ""))
+    agent.configure_insights(args)
     try:
         ok = agent.run(once=args.once, results=not args.no_results)
     except KeyboardInterrupt:
         stamp("stopped")
         return 0
+    finally:
+        if agent.insights:
+            agent.insights.shutdown()
     if ok:
         stamp(f"sent one update to {db.describe()}")
     return 0 if ok else 1

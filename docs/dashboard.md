@@ -41,8 +41,10 @@ Report a match from the browser. See
 
 ### Teams
 
-Every team, ranked by composite score. Sort by rank, team, reports, auto,
-teleop, consistency or flags, and filter by team number.
+Teams start in [Overall](scores.md#overall-ranking) order. Sort by a column
+or filter by team number. Both boards show **AI rank** when your own GPU
+runs [AI insights](ai-scouting.md#ai-insights). Hover for the reason or
+open a team's **AI analysis** to see how its rank compares with the baseline.
 
 Beside the composite, **EPA** (from Statbotics) and **OPR** (from The Blue
 Alliance) show what the official scores say. See
@@ -57,6 +59,12 @@ match on one field, and AI numbers for each match. Press **[** and **]** to step
 rankings.
 
 See [Scores and rankings](scores.md) for what the numbers mean.
+
+### Strategy
+
+Under **Pick list**, open **AI pick list** to see suggested partners for
+your robot. Drafted teams are crossed out. **Apply AI order** copies the
+suggestions to your shared order. See [Alliance selection](events.md#alliance-selection).
 
 ### Matches
 
@@ -74,13 +82,16 @@ The pit scouting checklist. See [Pit scouting](pit-scouting.md).
 
 The GPUs running Parallax, and the controls to start and stop them. See
 [Cloud GPUs](cloud-gpus.md), or [Your own GPU](own-gpu.md) for a computer of
-your own.
+your own. On your computer, the **AI insights** line shows what the agent
+is doing and when it last updated.
 
 ### Settings
 
 Your team, members, invites, alerts, the tablet login, who scouts matches,
 where Parallax runs (RunPod or your own computer), GPU and Parallax keys, and
-your profile. Most of it is for admins: see
+your profile. **AI insights** turns rankings and pick suggestions on or off
+for the team, including on a self-hosted server. Most settings on the hosted
+site are for admins: see
 [Your team and accounts](team-and-accounts.md).
 
 ### Alerts in Discord, Slack or email

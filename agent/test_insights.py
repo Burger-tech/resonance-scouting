@@ -1,0 +1,314 @@
+"""AI insights tests: no GPU, model packages, database or internet needed."""
+import json
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import insights as ins
+import resonance_agent as ra
+
+
+EVENT = "2026test"
+BLOCK = {"reachable": True, "job": None, "teams": ["1", "2", "3", "4"], "event": EVENT}
+DOC_ID = "ai-insights-2026test"
+
+
+def report(team, match, auto, teleop, special=""):
+    return {"type": "match", "event": EVENT, "robotNumber": str(team), "matchNumber": str(match),
+            "autoPerformance": str(auto), "pointScoring": str(teleop), "special": special}
+
+
+class Facts(unittest.TestCase):
+    def test_observers_then_games_and_raw_flags(self):
+        rows = [report(12, 1, 1, 3, "None"), report(12, 1, 3, 5, "Played Heavy Defense"),
+                report(12, 2, 4, 2, "Lost Connection / Died"), report(12, 2, 4, 2, "Tipped Over"),
+                report(12, 2, 4, 2, "None / Normal Operation")]
+        self.assertEqual(ins.scouting(rows), {"avgAuto": 3, "avgTeleop": 3, "composite": 2.625,
+                                              "flags": 2, "matches": 2})
+        self.assertIsNone(ins.scouting([])["composite"])
+
+    def test_percentile_ties_missing_and_singletons(self):
+        rows = ins.baseline([{"team": "5"}, {"team": "2", "composite": 4, "epa": 10, "cyclesTeleop": 0},
+                             {"team": "1", "composite": 3, "epa": 20}, {"team": "3", "composite": 3},
+                             {"team": "4", "epa": 15}])
+        self.assertEqual([r["team"] for r in rows], ["2", "1", "4", "3", "5"])
+        self.assertEqual([r["score"] for r in rows], [75, 50, 50, 25, None])
+        self.assertEqual([r["baselineRank"] for r in rows], [1, 2, 3, 4, 5])
+
+    def test_roster_pits_event_isolation_and_parallax(self):
+        docs = [{"type": "event", "event": EVENT, "roster": ["6"]}, report(1, 1, 4, 5),
+                {"type": "pit", "team": "1", "timestamp": 2, "drivetrain": "Swerve", "scoring": "Shoots\nfar",
+                 "autoRoutines": "A", "autoStarts": ["Left"], "endgame": "L3", "notes": "private"},
+                {"type": "pit", "team": "1", "timestamp": 1, "drivetrain": "Tank"},
+                {"type": "ai", "event": EVENT, "team": "2", "summary": {"cyclesTeleop": 6, "cyclesAuto": 1,
+                                                                         "oppSideS": 14.5, "autoRoutines": 4}},
+                {"type": "pick", "event": EVENT, "team": "2", "selected": True},
+                {"type": "pick", "event": EVENT, "team": "1", "selected": False},
+                {"type": "pick", "event": "else", "team": "1", "selected": True},
+                {"type": "pit", "event": "else", "team": "42"}, dict(report(1, 2, 1, 1), event="else")]
+        rows, drafted = ins.team_facts(EVENT, docs, ["frc3"], {"3": 7, "4": 9}, "season", None)
+        facts = {r["team"]: r for r in rows}
+        self.assertEqual(set(facts), {"1", "2", "3", "6"})
+        self.assertEqual(drafted, {"2"})
+        self.assertEqual(facts["1"]["matches"], 1)
+        self.assertEqual(facts["1"]["pit"], "drivetrain=Swerve; scoring=Shoots far; endgame=L3; autoStarts=Left; autoRoutines=A")
+        self.assertEqual([facts["2"][k] for k in ins.AI_FIELDS], [6, 1, 14.5, 4])
+        self.assertEqual(facts["3"]["epa"], 7)
+        self.assertEqual(ins.team_facts(EVENT, [], [], {"1": 9}, "event", None)[0][0]["team"], "1")
+
+    def test_epa_event_season_and_failure(self):
+        request = Mock(return_value=(200, [{"team": 5, "epa": {"total_points": {"mean": 0}}}]))
+        self.assertEqual(ins.fetch_epa(EVENT, request), ({"5": 0}, "event"))
+        self.assertIn("team_events?event=2026test&limit=1000", request.call_args.args[1])
+        request.side_effect = [(200, [{"team": 1}]), (200, [{"team": "frc3", "epa_end": 4}] * 1000),
+                               (200, [{"team": 4, "epa": {"breakdown": {"total_points": 10}}}])]
+        self.assertEqual(ins.fetch_epa(EVENT, request), ({"3": 4, "4": 10}, "season"))
+        self.assertIn("team_years?year=2026&limit=1000&offset=1000", request.call_args.args[1])
+        request.side_effect = ra.HttpError(0, "offline")
+        self.assertEqual(ins.fetch_epa(EVENT, request), ({}, ""))
+
+    def test_database_projects_and_pages(self):
+        request = Mock(side_effect=[(200, {"docs": [{"team": "1"}] * 1000, "bookmark": "next"}),
+                                    (200, {"docs": [{"team": "2"}]})])
+        db = ra.Database(couch="https://db.test", db="scouting", request=request)
+        docs = list(db.find({"type": "match"}, ["team"]))
+        self.assertEqual(len(docs), 1001)
+        self.assertEqual(docs[-1], {"team": "2"})
+        self.assertEqual(request.call_args.args[:2], ("POST", "https://db.test/scouting/_find"))
+        self.assertEqual(request.call_args.args[2]["bookmark"], "next")
+
+
+class Responses(unittest.TestCase):
+    rows = ins.baseline([{"team": str(t), "epa": 100 - t} for t in range(1, 5)])
+
+    def test_prompts(self):
+        messages = ins.prompt(self.rows, "season")
+        self.assertEqual([m["role"] for m in messages], ["system", "user"])
+        self.assertIn("never invent", messages[0]["content"])
+        self.assertIn('"rankings"', messages[1]["content"])
+        self.assertIn("EPA: season", messages[1]["content"])
+        self.assertIn("|99|", messages[1]["content"])
+        picks = ins.prompt(self.rows, "event", {"team": "5", "pit": "drivetrain=Swerve"})[1]["content"]
+        for phrase in ("complementary", "weaknesses", "reliability", "redundant", "Swerve", '"picks"', "first, second or either"):
+            self.assertIn(phrase, picks)
+
+    def test_unknowns_duplicates_fences_and_model_ranks(self):
+        data = {"rankings": [{"team": "999"}, {"team": 4, "rank": -1, "baselineRank": 42, "reason": "a" * 220},
+                             {"team": "04", "reason": "ignored"}, {"team": "3", "reason": 42}, None], "summary": "b" * 500}
+        reply = "An intro {not JSON}\n```json\n" + json.dumps(data) + "\n```"
+        rows, source, summary = ins.validate(reply, self.rows)
+        self.assertEqual((source, summary), ("llm", "b" * 400))
+        self.assertEqual([r["team"] for r in rows], ["4", "3", "1", "2"])
+        self.assertEqual(rows[0], {"team": "4", "rank": 1, "reason": "a" * 200, "baselineRank": 4})
+        self.assertEqual([r["reason"] for r in rows[1:]], ["", "", ""])
+        self.assertEqual([r["rank"] for r in rows], [1, 2, 3, 4])
+
+    def test_bad_or_sparse_reply_falls_back(self):
+        for reply in ("garbage", "[]", '{"rankings":null}', '{"rankings":[{"team":3},{"team":3},{"team":99}]}'):
+            rows, source, summary = ins.validate(reply, self.rows)
+            self.assertEqual((source, summary), ("baseline", ""))
+            self.assertEqual([r["team"] for r in rows], ["1", "2", "3", "4"])
+            self.assertTrue(all(not r["reason"] for r in rows))
+
+    def test_pick_cap_threshold_and_roles(self):
+        rows = ins.baseline([{"team": str(t)} for t in range(1, 80)])
+        reply = {"picks": [{"team": t, "role": "second" if t == 20 else "invalid"} for t in range(20, 28)]}
+        picks, source, _ = ins.validate(json.dumps(reply), rows, picks=True)
+        self.assertEqual((source, len(picks)), ("llm", 16))
+        self.assertEqual(picks[0], {"team": "20", "role": "second", "rank": 1, "reason": ""})
+        self.assertEqual(picks[1]["role"], "either")
+        self.assertEqual(len(ins.validate("", rows)[0]), 60)
+
+
+class Subprocess(unittest.TestCase):
+    def fake(self, code, timeout=5):
+        with tempfile.TemporaryDirectory() as d:
+            script = Path(d) / "insights_llm.py"
+            script.write_text(code)
+            return ins.run_llm(sys.executable, [{"role": "user", "content": "test"}], 128, lambda: None,
+                               timeout=timeout, script=script)
+
+    def test_protocol(self):
+        result = self.fake('''import json, sys
+assert sys.argv[1:] == ["--max-new-tokens", "128"]
+req = json.load(sys.stdin)
+assert req["messages"][0]["content"] == "test" and req["json"] is True
+assert isinstance(req["temperature"], float)
+print(json.dumps(dict(ok=True, text="reply", model="fake", device="cpu", seconds=2.5)))''')
+        self.assertEqual(result["text"], "reply")
+
+    def test_bad_protocol_crash_timeout_and_low_vram(self):
+        with self.assertRaises(ValueError):
+            self.fake('print("not json")')
+        with self.assertRaises(ValueError):
+            self.fake('print(\'{"ok":true}\')')
+        with self.assertRaisesRegex(RuntimeError, "code 2"):
+            self.fake('raise SystemExit(2)')
+        with self.assertRaises(TimeoutError):
+            self.fake('import time; time.sleep(30)', timeout=0.05)
+        with self.assertRaisesRegex(RuntimeError, "no_vram"):
+            self.fake('print(\'{"ok":false,"reason":"no_vram","message":"full"}\')')
+
+
+class Schedule(unittest.TestCase):
+    def setUp(self):
+        self.now = 1800000000.0
+        self.docs = {"team-settings": {"activeEvent": EVENT}}
+        self.inputs = [report(i, 1, 4, i) for i in range(1, 5)] + [
+            {"type": "pit", "team": "1", "event": EVENT, "scoring": "Our shooter"},
+            {"type": "pick", "team": "3", "event": EVENT, "selected": True}]
+        self.db = Mock(team="1")
+        self.db.get.side_effect = self.docs.get
+        self.db.find.return_value = self.inputs
+        self.db.put.side_effect = lambda d: self.docs.update({d["_id"]: d})
+        self.parallax = Mock()
+        self.parallax.get.return_value = {"job_id": None}
+        self.worker = ins.Insights(self.db, self.parallax, "fake", team="42", log=lambda _: None, clock=lambda: self.now)
+        self.addCleanup(self.worker.shutdown)
+        epa = patch.object(ins, "fetch_epa", return_value=({}, ""))
+        epa.start()
+        self.addCleanup(epa.stop)
+        llm = patch.object(ins, "run_llm", side_effect=self.reply)
+        self.llm = llm.start()
+        self.addCleanup(llm.stop)
+
+    def reply(self, python, messages, tokens, check_idle):
+        check_idle()
+        key = "picks" if '"picks"' in messages[1]["content"] else "rankings"
+        items = [{"team": i, "role": "first", "reason": "4 auto"} for i in (1, 2, 3, 4)]
+        return {"ok": True, "text": json.dumps({key: items, "summary": "ok"}), "model": "fake", "device": "cuda", "seconds": 1.5}
+
+    def tick(self, block=BLOCK):
+        self.worker.tick(block)
+        if self.worker.thread:
+            self.worker.thread.join(timeout=3)
+            self.assertFalse(self.worker.thread.is_alive())
+
+    def test_exact_doc_and_drafted_or_own_never_suggested(self):
+        self.tick()
+        doc = self.docs[DOC_ID]
+        self.assertEqual(set(doc), {"_id", "type", "version", "event", "ownTeam", "generatedAt", "model", "device",
+                                    "seconds", "inputsHash", "source", "rankings", "picks", "summary", "notes"})
+        self.assertEqual([doc[k] for k in ("type", "version", "event", "ownTeam", "generatedAt", "model", "device", "seconds", "source")],
+                         ["ai-insights", 1, EVENT, "1", int(self.now * 1000), "fake", "cuda", 3, "llm"])
+        self.assertEqual(doc["rankings"][0], {"team": "1", "rank": 1, "baselineRank": 4, "reason": "4 auto"})
+        self.assertEqual([r["team"] for r in doc["picks"]], ["2", "4"])
+        self.assertEqual(doc["picks"][0], {"team": "2", "rank": 1, "role": "first", "reason": "4 auto"})
+        self.assertIsInstance(doc["inputsHash"], str)
+        self.assertTrue(doc["notes"])
+        self.assertEqual(set(self.worker.status), {"state", "at", "message", "model", "device"})
+        self.assertEqual(self.worker.status["state"], "ok")
+        prompt = self.llm.call_args.args[1][1]["content"]
+        self.assertIn("Our shooter", prompt)
+        candidates = prompt.split("Candidates:")[-1]
+        self.assertNotIn("\n1|", candidates)
+        self.assertNotIn("\n3|", candidates)
+        self.assertNotIn("photo", self.db.find.call_args_list[0].args[1])
+
+    def test_recheck_draft_and_opt_out_before_publish(self):
+        self.db.find.side_effect = [self.inputs, [{"team": "2", "selected": True}]]
+        self.tick()
+        self.assertEqual(self.docs[DOC_ID]["picks"], [{"team": "4", "rank": 1, "role": "first", "reason": "4 auto"}])
+        self.now += 900
+        self.db.find.side_effect = None
+        self.db.get.side_effect = [{"activeEvent": EVENT}, None, {"aiInsights": False}]
+        self.tick()
+        self.db.put.assert_called_once()
+        self.assertEqual(self.worker.status["state"], "skipped")
+
+    def test_local_team_unknown_and_event_fallback(self):
+        self.db.team = None
+        self.docs.clear()
+        self.tick()
+        self.assertEqual(self.docs[DOC_ID]["ownTeam"], "42")
+        self.worker.team = None
+        self.now += 900
+        self.tick()
+        self.assertIsNone(self.docs[DOC_ID]["ownTeam"])
+        self.assertEqual(self.docs[DOC_ID]["picks"], [])
+        self.assertEqual(self.llm.call_count, 3)
+
+    def test_interval_and_hash_even_after_restart(self):
+        self.tick()
+        self.db.find.reset_mock()
+        self.now += 899
+        self.tick()
+        self.db.find.assert_not_called()
+        self.worker.next_at = 0  # restart: respect the timestamp in CouchDB
+        self.tick()
+        self.db.find.assert_not_called()
+        self.now += 1
+        self.inputs.reverse()
+        self.tick()
+        self.assertEqual(self.worker.status["message"], "Inputs unchanged.")
+        self.assertEqual(self.llm.call_count, 2)
+        self.inputs.append(report(1, 2, 5, 4))
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.db.put.call_count, 2)
+
+    def test_busy_off_or_unreachable(self):
+        self.tick(dict(BLOCK, job={"id": "j1"}))
+        self.tick({"reachable": False})
+        self.db.get.assert_not_called()
+        self.docs["team-settings"]["aiInsights"] = False
+        self.tick()
+        self.assertEqual(self.worker.status["state"], "off")
+        self.db.find.assert_not_called()
+        self.llm.assert_not_called()
+
+    def test_job_appears_after_gather(self):
+        self.parallax.get.return_value = {"job_id": "j1"}
+        self.tick()
+        self.assertEqual(self.worker.status["state"], "waiting")
+        self.db.put.assert_not_called()
+
+    def test_background_worker_single_flight_and_yields(self):
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow(*args):
+            started.set()
+            release.wait(3)
+            return self.reply(*args)
+        self.llm.side_effect = slow
+        self.worker.tick(BLOCK)
+        self.assertTrue(started.wait(2))
+        self.assertEqual(self.worker.status["state"], "running")
+        self.worker.tick(BLOCK)
+        self.worker.tick(dict(BLOCK, job={"id": 1}))
+        release.set()
+        self.worker.thread.join(timeout=3)
+        self.assertEqual(self.worker.status["state"], "waiting")
+        self.llm.assert_called_once()
+        self.db.put.assert_not_called()
+
+    def test_error_backs_off_ten_minutes(self):
+        self.llm.side_effect = RuntimeError("no_vram")
+        self.tick()
+        self.assertEqual(self.worker.status["state"], "error")
+        self.now += 599
+        self.tick()
+        self.llm.assert_called_once()
+        self.db.put.assert_not_called()
+        self.now += 1
+        self.llm.side_effect = self.reply
+        self.tick()
+        self.db.put.assert_called_once()
+
+    def test_bad_generation_writes_baseline_not_invented_stats(self):
+        self.llm.side_effect = None
+        self.llm.return_value = {"text": "bad JSON", "model": "fake", "seconds": 1, "device": "cpu"}
+        self.tick()
+        doc = self.docs[DOC_ID]
+        self.assertEqual(doc["source"], "baseline")
+        self.assertEqual([r["team"] for r in doc["rankings"]], ["4", "3", "2", "1"])
+        self.assertEqual([r["team"] for r in doc["picks"]], ["4", "2"])
+        self.assertTrue(all(not r["reason"] for r in doc["rankings"] + doc["picks"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

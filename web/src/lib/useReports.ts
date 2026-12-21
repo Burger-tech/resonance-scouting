@@ -2,8 +2,8 @@ import { get, set, del } from "idb-keyval";
 import { readPlan, readPick, readTablet, type Plan, type PickEntry, type Tablet } from "./events";
 import { useEffect, useRef, useState } from "react";
 import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
-import { demoAi, demoAiMatches, demoGpus, demoPits, demoReports } from "./demo";
-import { toAiMatch, toAiStats, toGpuStatus, toPitReport, toTeamSettings, toUsbSync } from "./teamdocs";
+import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoReports } from "./demo";
+import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toGpuStatus, toPitReport, toTeamSettings, toUsbSync } from "./teamdocs";
 import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
 
 export type FeedStatus = "unconfigured" | "connecting" | "live" | "reconnecting" | "error" | "demo";
@@ -23,6 +23,8 @@ export interface ReportFeed {
   ai: AiStats[];
   /** Parallax's robot paths, one per analysed match. */
   aiMatches: AiMatchPaths[];
+  /** Agent rankings and suggested partners, one per event before scoping. */
+  aiInsights: AiInsights[];
   /** GPU machines running the Resonance agent. */
   gpus: GpuStatus[];
   /** The team settings document, once someone has saved one. */
@@ -60,6 +62,7 @@ const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
   pits: [],
   ai: [],
   aiMatches: [],
+  aiInsights: [],
   gpus: [],
   settings: null,
   usb: null,
@@ -106,6 +109,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
         pits: demoPits(now),
         ai: demoAi(now),
         aiMatches: demoAiMatches(now),
+        aiInsights: [demoAiInsights(now)],
         gpus: demoGpus(now),
         lastSync: now,
       });
@@ -136,6 +140,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
                 picks: snapshot?.picks,
                 ai: snapshot?.ai ?? [],
                 aiMatches: snapshot?.aiMatches ?? [],
+                aiInsights: snapshot?.aiInsights ?? [],
                 snapshotAt: snapshot?.snapshotAt,
                 loaded: true,
               },
@@ -190,7 +195,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
   return feed.scope === scope ? feed : { ...blank("connecting", false), scope };
 }
 
-type Kind = "reports" | "pits" | "ai" | "aiMatches" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets";
+type Kind = "reports" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets";
 
 const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] = [
   ["settings", toTeamSettings],
@@ -201,6 +206,7 @@ const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] =
   ["pits", toPitReport],
   ["ai", toAiStats],
   ["aiMatches", toAiMatch],
+  ["aiInsights", toAiInsights],
   ["gpus", toGpuStatus],
   ["reports", toMatchReport],
 ];
@@ -219,6 +225,7 @@ export class TeamDocs {
     pits: new Map(),
     ai: new Map(),
     aiMatches: new Map(),
+    aiInsights: new Map(),
     gpus: new Map(),
     settings: new Map(),
     usb: new Map(),
@@ -251,7 +258,7 @@ export class TeamDocs {
     return (this.cache[kind] ??= [...this.maps[kind].values()]) as T[];
   }
 
-  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "aiMatches" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
+  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
     return {
       plans: this.list<Plan>("plans"),
       picks: this.list<PickEntry>("picks"),
@@ -260,6 +267,7 @@ export class TeamDocs {
       pits: this.list<PitReport>("pits"),
       ai: this.list<AiStats>("ai"),
       aiMatches: this.list<AiMatchPaths>("aiMatches"),
+      aiInsights: this.list<AiInsights>("aiInsights"),
       gpus: this.list<GpuStatus>("gpus"),
       settings: this.list<TeamSettings>("settings")[0] ?? null,
       usb: this.list<UsbSync>("usb")[0] ?? null,

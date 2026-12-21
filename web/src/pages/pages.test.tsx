@@ -5,7 +5,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { OfflineCard } from "../components/offline";
 import { RatingChart } from "../components/charts";
 import { AuthShell, Shell } from "../components/Shell";
-import { demoAi, demoAiMatches, demoGpus, demoPits, demoReports } from "../lib/demo";
+import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoReports } from "../lib/demo";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
 import { scopeFeed } from "../lib/events";
@@ -26,6 +26,8 @@ import { Settings } from "./Settings";
 import { needsSetup, Setup, setupSteps } from "./Setup";
 import { InvitePage } from "./Invite";
 import { Teams } from "./Teams";
+import { Strategy } from "./Strategy";
+import { simulation } from "../lib/practice";
 
 // Strip the <!-- --> markers React puts between adjacent text nodes.
 const render = (el: ReactElement) => rts(el).replaceAll("<!-- -->", "");
@@ -38,6 +40,7 @@ const live: ReportFeed = {
   pits: demoPits(NOW),
   ai: demoAi(NOW),
   aiMatches: demoAiMatches(NOW),
+  aiInsights: [demoAiInsights(NOW)],
   gpus: demoGpus(NOW),
   settings: null,
   usb: null,
@@ -46,7 +49,7 @@ const live: ReportFeed = {
   errorStatus: null,
   lastSync: NOW,
 };
-const empty: ReportFeed = { status: "unconfigured", reports: [], pits: [], ai: [], aiMatches: [], gpus: [], settings: null, usb: null, loaded: true, error: null, errorStatus: null, lastSync: null };
+const empty: ReportFeed = { status: "unconfigured", reports: [], pits: [], ai: [], aiMatches: [], aiInsights: [], gpus: [], settings: null, usb: null, loaded: true, error: null, errorStatus: null, lastSync: null };
 const loading: ReportFeed = { ...empty, status: "connecting", loaded: false };
 const teams = teamRows(reports);
 const leader = teams[0]!.robotNumber;
@@ -88,6 +91,42 @@ describe("pages render", () => {
     expect(render(<Teams feed={live} teams={teams} team="00000" now={NOW} />)).toContain("No reports for this team");
     expect(detail).toContain("Pit report");
     expect(detail).toContain("AI match stats");
+  });
+
+  it("shows AI rank beside Overall on both boards and credits the analysis on team pages", () => {
+    const data = live.aiInsights[0]!;
+    const entry = data.rankings[0]!;
+    for (const mode of ["people", "ai"] as const) {
+      const table = render(<Teams feed={live} teams={teams} now={NOW} mode={mode} />);
+      expect(table).toContain("AI rank");
+      expect(table).toContain(`title="${entry.reason}">${entry.rank}</td>`);
+      const detail = render(<Teams feed={live} teams={mode === "ai" ? [] : teams} team={entry.team} now={NOW} mode={mode} />);
+      for (const text of ["AI analysis", "AI rank #1", "Baseline rank #2", entry.reason, data.model, "Generated", "AI-written — check it against the numbers"])
+        expect(detail).toContain(text);
+    }
+    const noData = render(<Teams feed={{ ...live, aiInsights: [] }} teams={teams} now={NOW} />);
+    expect(noData).toContain("your own GPU");
+    expect(noData).toContain('<td class="num">—</td>');
+    const baseline = render(<Teams feed={{ ...live, aiInsights: [{ ...data, source: "baseline" }] }} teams={teams} team={entry.team} now={NOW} />);
+    expect(baseline).toContain("Computed baseline");
+    expect(baseline).not.toContain("AI-written");
+  });
+
+  it("strategy: ordered partners, roles, drafted marks, own-team exclusion and empty states", () => {
+    const feed = simulation(NOW);
+    const data = feed.aiInsights[0]!;
+    data.picks.reverse().push({ rank: 4, team: "9068", role: "first", reason: "Own robot" });
+    feed.picks = [{ type: "pick", team: "2240", event: data.event, selected: true }];
+    const html = render(<Strategy feed={feed} team="9068" write={async () => {}} />);
+    const panel = html.split("</details>")[0]!;
+    for (const text of ["AI pick list", "For team 9068", data.model, "Generated", "First", "Second", "Either", 'class="drafted"', "Drafted", "Apply AI order"])
+      expect(panel).toContain(text);
+    expect(panel).toContain(data.picks[0]!.reason);
+    expect(panel.indexOf("#/teams/2240")).toBeLessThan(panel.indexOf("#/teams/6391"));
+    expect(panel).not.toContain("Own robot");
+    expect(render(<Strategy feed={feed} team="9068" />)).not.toContain("Apply AI order");
+    expect(render(<Strategy feed={empty} team="" />)).toContain("your own GPU");
+    expect(render(<Strategy feed={{ ...feed, aiInsights: [{ ...data, ownTeam: null }] }} team="" />)).toContain("doesn’t know your team number yet");
   });
 
   it("teams: AI board and AI-only team pages", () => {
@@ -330,10 +369,12 @@ describe("pages render", () => {
       intervalS: 15,
       gpus: [{ index: 0, name: "AMD Radeon RX 7800 XT", util: 41, memUsedMb: 10240, memTotalMb: 16368, tempC: 61, powerW: 187 }],
       parallax: { url: "http://127.0.0.1:8004", reachable: true, event: "2026cocc", analysed: 3, teams: [] },
+      insights: { state: "ok", at: NOW - 120_000, model: "Qwen", device: "cuda", message: "12 ranked" },
       runner: { id: "team-pc", mode: "local", state: "idle", limits: { gpus: [], maxPods: 1, maxHours: 12, local: true }, pods: [] },
     })!;
     expect(pc.runner?.mode).toBe("local");
     const idle = render(<Gpu feed={{ ...live, settings: own, gpus: [pc] }} hosted now={NOW} control={admin} cloud={{ info, control: admin }} />);
+    for (const text of ["AI insights · ok", "12 ranked", "Qwen · cuda · 2 min ago"]) expect(idle).toContain(text);
     for (const s of ["Team PC", "Runner · runs Parallax on this computer&#x27;s GPU", "Event run", "Event key", "Start", "analyses them on this computer", "RX 7800 XT", "10.0 GB"])
       expect(idle).toContain(s);
     for (const s of ["How many", "RunPod", "Connect your computer", "Cloud GPUs"]) expect(idle).not.toContain(s);
@@ -448,7 +489,7 @@ describe("pages render", () => {
     const html = render(
       <Settings settings={connected} feed={{ ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard", setupAt: null, setupBy: "" } }} onSave={() => {}} onSaveMode={async () => {}} now={NOW} />,
     );
-    for (const s of ["Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", 'href="docs/"']) expect(html).toContain(s);
+    for (const s of ["AI insights", "spare VRAM", "Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", 'href="docs/"']) expect(html).toContain(s);
     expect(html).toMatch(/checked=""[^>]*\/?>\s*<span class="mode-text"><span class="t-label-lg">AI does matches/);
     // No USB sync on this server: how to get it, and how to set up a tablet.
     for (const s of ["Tablets over USB", "Not running", "USB_SYNC=on", "python3 usb/resonance_usb.py", "USB debugging", 'href="docs/self-hosting/#getting-reports-off-the-tablets"'])
@@ -531,8 +572,9 @@ describe("pages render", () => {
     const team = { number: 9068, name: "Resonance", role: "admin" as const, db: "team-9068" };
     const me = { user: { id: "u_1", name: "Ada", email: "ada@example.com", logins: ["email" as const] }, team, request: null };
     const html = render(
-      <Account session={session} me={me} feed={live} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} />,
+      <Account session={session} me={me} feed={live} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} onSaveAiInsights={async () => {}} />,
     );
+    expect(html).toMatch(/<input[^>]*role="switch" aria-label="AI insights" checked=""/);
     for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Invite teammates", "Send invite", "#/signup", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches"]) {
       expect(html).toContain(s);
     }
@@ -546,8 +588,9 @@ describe("pages render", () => {
     expect(html).toContain("Not set yet, so it&#x27;s People and AI.");
     expect(html).toContain('href="docs/" target="_blank"');
     const member = render(
-      <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} />,
+      <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} onSaveAiInsights={async () => {}} />,
     );
+    expect(member).toMatch(/<input[^>]*role="switch" aria-label="AI insights" disabled=""/);
     expect(member).not.toContain("Rename team");
     expect(member).not.toContain("Setup guide");
     expect(member).not.toContain("Send invite");

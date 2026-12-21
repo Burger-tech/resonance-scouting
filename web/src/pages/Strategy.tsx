@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { Card, PageHeading } from "../components/ui";
 import { AutoMap } from "../components/ai";
 import { download, type Patch, type Write, type PickEntry } from "../lib/events";
-import { autoRisks, candidates, confidence, prediction, starts, type Candidate } from "../lib/strategy";
+import { aiOrderPatch, autoRisks, candidates, confidence, prediction, starts, suggestedPicks, type Candidate } from "../lib/strategy";
+import { InsightsCredit, insightsHint } from "../components/insights";
 import { isFlagged } from "../lib/stats";
 import type { ReportFeed } from "../lib/useReports";
 import { outsideLine } from "../components/official";
@@ -139,6 +140,65 @@ function Briefing({ feed, all, team, outside }: { feed: ReportFeed; all: Candida
   );
 }
 
+function AiPickList({ feed, team, save }: { feed: ReportFeed; team: string; save?: Write }) {
+  const [saving, setSaving] = useState(false);
+  const data = feed.aiInsights[0];
+  const plan = feed.plan;
+  if (!data || !data.ownTeam) {
+    return (
+      <Card>
+        <strong>AI pick list</strong> · <small>{data ? "The agent doesn’t know your team number yet." : insightsHint(feed)}</small>
+      </Card>
+    );
+  }
+  const picks = suggestedPicks(data, team);
+  const drafted = new Set(feed.picks?.filter((p) => p.selected).map((p) => p.team));
+  async function apply() {
+    if (!save || !plan || !data || saving) return;
+    if (plan.order.length && !window.confirm("Replace your team’s manual pick order with this list? Unlisted teams stay at the end. Notes and drafted marks won’t change.")) return;
+    setSaving(true);
+    try {
+      await save("event-" + plan.event, aiOrderPatch(plan, data, team));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <Card>
+      <details style={{ border: 0, padding: 0 }}>
+        <summary><strong>AI pick list</strong> · For team {data.ownTeam}</summary>
+        <InsightsCredit data={data} />
+        {data.summary && <p>{data.summary}</p>}
+        {data.notes.length > 0 && <p>{data.notes.join(" ")}</p>}
+        {picks.length === 0 ? <p>No partners suggested yet.</p> : (
+          <>
+            <div className="table-wrap">
+              <table className="data">
+                <thead><tr><th>Rank</th><th>Team</th><th>Role</th><th>Reason</th></tr></thead>
+                <tbody>
+                  {picks.map((p) => (
+                    <tr key={p.team} className={drafted.has(p.team) ? "drafted" : ""}>
+                      <td>{p.rank}</td>
+                      <td><a className="team-num" href={"#/teams/" + p.team}>{p.team}</a>{drafted.has(p.team) && " · Drafted"}</td>
+                      <td>{p.role === "first" ? "First" : p.role === "second" ? "Second" : "Either"}</td>
+                      <td style={{ overflowWrap: "anywhere" }}>{p.reason || "No reason supplied."}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="work-row">
+              {save && plan && !plan.archived && plan.event === data.event ? (
+                <button onClick={apply} disabled={saving}>{saving ? "Saving…" : "Apply AI order"}</button>
+              ) : <small>{!plan ? "Set up an event to apply this order." : "Read only"}</small>}
+            </div>
+          </>
+        )}
+      </details>
+    </Card>
+  );
+}
+
 export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Write; team: string }) {
   const [tab, change] = useState("Pick list");
   const [auto, setAuto] = useState(75),
@@ -223,6 +283,8 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
           </button>
         ))}
       </div>
+      {tab === "Pick list" && feed.loaded && <AiPickList feed={feed} team={team} save={write && save} />}
+      {error && <p role="alert">{error}</p>}
       <Card>
         <div className="work-row">
           <label>
@@ -269,7 +331,6 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
           {outsideStatus(outside).length ? " " + outsideStatus(outside).join(" ") : ""}
         </small>
       </Card>
-      {error && <p role="alert">{error}</p>}
       {tab === "Match briefing" ? (
         <Briefing feed={feed} all={all} team={team} outside={outside} />
       ) : tab === "Compare" ? (

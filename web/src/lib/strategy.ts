@@ -1,9 +1,28 @@
 import { FIELD_2026, poseAt, timeline, type Pt } from "../components/field";
-import { roster } from "./events";
+import { CouchError } from "./couch";
+import { readPlan, roster, type Plan } from "./events";
 import { perMatch, isFlagged, processRobotStats } from "./stats";
-import { latestPits } from "./teamdocs";
+import { latestPits, type AiInsights } from "./teamdocs";
 import type { AiMatchPaths, PitReport } from "./types";
 import type { ReportFeed } from "./useReports";
+
+export function suggestedPicks(data: AiInsights, team: string) {
+  return data.picks.filter((p) => p.team !== data.ownTeam && p.team !== team).sort((a, b) => a.rank - b.rank);
+}
+
+/** Only replace the order the coordinator saw. Keep unlisted partners in their original order. */
+export function aiOrderPatch(plan: Plan, data: AiInsights, team: string) {
+  return (current: Record<string, unknown> | null) => {
+    const latest = readPlan(current);
+    if (!latest || latest.event !== plan.event || latest.event !== data.event || latest.archived ||
+        latest.order.length !== plan.order.length || latest.order.some((t, i) => t !== plan.order[i])) {
+      throw new CouchError("The event or pick order changed. Review the latest list and try again.", 409);
+    }
+    const suggested = suggestedPicks(data, team).map((p) => p.team);
+    const rest = latest.order.filter((t) => t !== team && t !== data.ownTeam && !suggested.includes(t));
+    return { order: [...suggested, ...rest] };
+  };
+}
 
 export const confidence = (n: number) => (n >= 5 ? "High" : n >= 3 ? "Medium" : n ? "Low" : "No data");
 export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWeight = 100) {

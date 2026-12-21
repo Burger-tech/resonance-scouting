@@ -16,7 +16,7 @@ const CACHE = `resonance-${VERSION}`;
 /** How long a page waits for the network before using the saved copy. */
 const NETWORK_WAIT_MS = 4000;
 /** Never served from the cache: live data and the GPU agent. */
-const LIVE = [/^couchdb\//, /^resonance-agent\.py$/, /^selfhost\//, /^install\.sh$/];
+const LIVE = [/^couchdb\//, /^resonance-agent\.py$/, /^insights(-llm)?\.py$/, /^selfhost\//, /^install\.sh$/];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

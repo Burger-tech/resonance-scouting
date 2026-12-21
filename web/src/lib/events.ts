@@ -4,11 +4,11 @@ const byTeamNumber = (a: string, b: string) => a.localeCompare(b, undefined, { n
 
 export const seats = ["R1", "R2", "R3", "B1", "B2", "B3"];
 export const eventKey = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,39}$/);
-const team = z.string().regex(/^[1-9]\d{0,4}$/);
+export const teamNumber = z.string().regex(/^[1-9]\d{0,4}$/);
 const lineup = z.object({
   match: z.string().regex(/^[a-z0-9]{1,12}$/),
   teams: z
-    .array(team)
+    .array(teamNumber)
     .length(6)
     .refine((a) => new Set(a).size === 6),
   time: z.number().optional(),
@@ -27,18 +27,18 @@ export const planSchema = z.object({
   type: z.literal("event"),
   event: eventKey,
   title: z.string().default(""),
-  roster: z.array(team).default([]),
+  roster: z.array(teamNumber).default([]),
   schedule: z.array(lineup).default([]),
   shifts: z.array(shiftSchema).default([]),
   fields: z.array(fieldSchema).default([]),
-  order: z.array(team).default([]),
+  order: z.array(teamNumber).default([]),
   archived: z.boolean().default(false),
 });
 export type Plan = z.infer<typeof planSchema>;
 const pickSchema = z.object({
   type: z.literal("pick"),
   event: z.string(),
-  team,
+  team: teamNumber,
   favorite: z.boolean().optional(),
   selected: z.boolean().optional(),
   preference: z.enum(["First", "Second", "Any"]).optional(),
@@ -131,7 +131,10 @@ export function scopeFeed(raw: ReportFeed, event: string): ReportFeed {
   if (raw.status === "demo") return { ...raw, reports };
   const active = raw.settings?.activeEvent;
   // Keep the existing newest-AI-event behavior until a coordinator selects an event.
-  const latest = event || (!active ? [...raw.ai, ...raw.aiMatches].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.event : undefined);
+  const latest = event || (!active ? (
+    [...raw.ai, ...raw.aiMatches].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.event ??
+    [...raw.aiInsights].sort((a, b) => b.generatedAt - a.generatedAt)[0]?.event
+  ) : undefined);
   const keepAi = (a: { event: string }) => (latest ? a.event === latest : !active);
   return {
     ...raw,
@@ -142,6 +145,7 @@ export function scopeFeed(raw: ReportFeed, event: string): ReportFeed {
     pits: raw.pits.filter((r) => (r.event ?? "") === event),
     ai: raw.ai.filter(keepAi),
     aiMatches: raw.aiMatches.filter(keepAi),
+    aiInsights: raw.aiInsights.filter(keepAi),
     gpus: raw.gpus.map((g) => (g.parallax?.event && !keepAi({ event: g.parallax.event }) ? { ...g, parallax: null } : g)),
   };
 }
@@ -156,7 +160,7 @@ export function roster(feed: ReportFeed) {
       ...feed.ai.map((a) => a.team),
     ]),
   ]
-    .filter((t) => team.safeParse(t).success)
+    .filter((t) => teamNumber.safeParse(t).success)
     .sort(byTeamNumber);
 }
 
@@ -184,7 +188,7 @@ export function scheduleFromTba(matches: unknown, keys: unknown) {
     )
     .sort((a, b) => (a.time ?? 0) - (b.time ?? 0) || byTeamNumber(a.match, b.match));
   const roster = [...new Set([...z.array(z.string()).parse(keys).map(number), ...schedule.flatMap((m) => m.teams)])].sort(byTeamNumber);
-  return { schedule, roster: z.array(team).min(1).parse(roster) };
+  return { schedule, roster: z.array(teamNumber).min(1).parse(roster) };
 }
 export async function importEvent(event: string, key: string) {
   const get = async (path: string) => {

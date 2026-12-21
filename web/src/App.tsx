@@ -157,6 +157,10 @@ export function App({ config }: { config: AppConfig }) {
     return (source: GpuSource) => writeTarget.upsert(SETTINGS_ID, { gpuSource: source, gpuSourceAt: Date.now(), gpuSourceBy: by });
   }, [demo, writeTarget, hosted, signedIn, me]);
   const admin = hosted && signedIn && me.team?.role === "admin";
+  const saveAiInsights = useMemo(() => {
+    if (demo || !writeTarget || (hosted && !admin)) return undefined;
+    return (aiInsights: boolean) => writeTarget.upsert(SETTINGS_ID, { aiInsights });
+  }, [demo, writeTarget, hosted, admin]);
   // The setup guide: finished (or dismissed) once for the whole team.
   const markSetupDone = useMemo(() => {
     if (demo || !writeTarget || !admin) return undefined;
@@ -547,6 +551,7 @@ export function App({ config }: { config: AppConfig }) {
                   onSignOut={signOut}
                   onSaveMode={saveMode}
                   onSaveGpuSource={saveGpuSource}
+                  onSaveAiInsights={saveAiInsights}
                   cloud={cloud}
                   offline={offline}
                   onNewSession={auth.signIn}
@@ -571,7 +576,7 @@ export function App({ config }: { config: AppConfig }) {
                 </div>
               )
             ) : (
-              <Settings settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} now={now} offline={offline} />
+              <Settings settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} onSaveAiInsights={saveAiInsights} now={now} offline={offline} />
             ))}
         </main>
 

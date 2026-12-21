@@ -82,6 +82,26 @@ event.
 The GPU is busy for the whole run, so don't game on the computer at the same
 time.
 
+## AI insights
+
+Between Parallax jobs, a small language model uses spare GPU memory to rank
+teams, explain the rankings and suggest a pick list for your robot. It gives
+back the memory after each request. Your scouting data and the results stay on
+this computer and in your team's database. No AI service sees them.
+
+The connect command downloads one Qwen2.5 Instruct model from Hugging Face,
+using about **1–6 GB** of extra disk space. It chooses by total GPU memory;
+each request checks what's free: **3B** needs 7.5 GB, **1.5B** needs 4 GB and
+**0.5B** needs 2 GB. If the selected model isn't cached or there's too little
+memory, insights wait rather than downloading during an event. To install a
+smaller model, add `--insights-model Qwen/Qwen2.5-1.5B-Instruct` on Linux or
+set `$env:RESONANCE_INSIGHTS_MODEL='Qwen/Qwen2.5-1.5B-Instruct'` in PowerShell.
+
+To turn insights off, use the dashboard's **AI insights** switch (`aiInsights`).
+To skip the model download and disable insights on this computer, add
+`--no-insights` to the Linux connect command or set `$env:RESONANCE_NO_INSIGHTS='1'`
+before running the Windows command.
+
 ## How it works
 
 The connect command runs `connect-gpu.sh`, or `connect-gpu.ps1` on Windows, which

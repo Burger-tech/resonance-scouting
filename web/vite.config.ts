@@ -16,6 +16,8 @@ const agentFile = (name: string) => fileURLToPath(new URL(`../agent/${name}`, im
 const AGENT_FILES: Record<string, { path: string; type: string }> = {
   "resonance-agent.py": { path: agentFile("resonance_agent.py"), type: "text/x-python" },
   "parallax-runner.py": { path: agentFile("parallax_runner.py"), type: "text/x-python" },
+  "insights.py": { path: agentFile("insights.py"), type: "text/x-python" },
+  "insights-llm.py": { path: agentFile("insights_llm.py"), type: "text/x-python" },
   "connect-gpu.sh": { path: agentFile("connect-gpu.sh"), type: "text/x-shellscript" },
   "connect-gpu.ps1": { path: agentFile("connect-gpu.ps1"), type: "text/plain" },
 };

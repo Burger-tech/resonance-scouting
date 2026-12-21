@@ -52,8 +52,8 @@ Python 3.10+ standard library, and you can download it from the dashboard:
    **Our own computer** (agent keys only show in that mode), then
    **Settings → Parallax → Create agent key**.
    Admins only. The key is shown once, with the exact commands to run. It can
-   only write GPU status and AI results to your team's database; it can't read
-   or change people's reports. Self-hosted servers don't need a key; see
+   read team data for insights, but can only write GPU status and AI results;
+   it can't change people's reports. Self-hosted servers don't need a key; see
    [Self-hosted server](#self-hosted-server).
 5. **Rehearse.** Parallax's README has a rehearsal mode that replays a past
    event at high speed. Run it once with the agent attached and watch the GPU
@@ -343,6 +343,32 @@ python3 resonance_agent.py --couch http://192.168.1.20:5984 --db scouting \
 Add `--user` and `--password` (or `RESONANCE_COUCH_PASSWORD`) if your CouchDB
 needs a login. **Settings** on the self-hosted dashboard shows these commands
 with your server's address filled in.
+
+## AI insights
+
+On your **own GPU**, a small local model ranks up to 60 teams and suggests up
+to 16 undrafted partners for your robot. The agent calculates the numbers, not
+the model. Its baseline weighs scouting at 50%, Statbotics EPA at 25% and
+Parallax teleop cycles at 25%, dropping missing measures. The model orders
+teams and explains its choices. If it returns too few valid teams, you get the
+baseline order instead. Check the reasons against your scouts' reports.
+
+The standalone agent checks between Parallax jobs. The runner does this only
+during a `--local-gpu` live run, never on RunPod. A new match takes priority.
+Updates require changed inputs and run at most every 15 minutes
+(`--insights-every MINUTES`). The agent uses the dashboard's active event,
+otherwise Parallax's event. The GPU page shows the status.
+
+For manual setup, put `insights.py` and `insights_llm.py` beside
+`resonance_agent.py`. Set `--insights-python PATH` or `RESONANCE_INSIGHTS_PYTHON`
+to the Python with GPU PyTorch, Transformers and a cached model. Without it,
+insights are off. Use `--no-insights` to disable them, or turn them off in
+team settings. Hosted keys supply your team number. Self-hosted, give
+`--team NUMBER` or `RESONANCE_TEAM` for picks; without it you get rankings only.
+
+Your scouting data, prompts and results stay on your machine and in your team
+database. Only the public event key or year goes to Statbotics to look up EPA.
+No reports go to a model service.
 
 ## Options
 

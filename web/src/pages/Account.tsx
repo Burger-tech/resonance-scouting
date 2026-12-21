@@ -1,7 +1,7 @@
 import { OfflineCard } from "../components/offline";
 import type { OfflineSupport } from "../lib/offline";
 import { useState, type FormEvent } from "react";
-import { AgentKeys, CloudGpuKeys, GpuSourceCard, ModeCard, OwnGpuConnect, TbaKeyCard } from "../components/parallax";
+import { AiInsightsCard, AgentKeys, CloudGpuKeys, GpuSourceCard, ModeCard, OwnGpuConnect, TbaKeyCard } from "../components/parallax";
 import { gpuSource } from "../lib/teamdocs";
 import { Avatar, InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
@@ -27,6 +27,7 @@ export function Account({
   authUrl,
   onSignOut,
   onSaveMode,
+  onSaveAiInsights,
   onSaveGpuSource,
   cloud,
   offline,
@@ -41,6 +42,7 @@ export function Account({
   onSignOut: () => void;
   /** Saves who scouts matches into the team settings document. */
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
+  onSaveAiInsights?: (enabled: boolean) => Promise<void>;
   /** Saves where Parallax runs (RunPod or the team's own computer). */
   onSaveGpuSource?: (source: GpuSource) => Promise<void>;
   /** Cloud GPUs, when the site offers them. */
@@ -90,6 +92,7 @@ export function Account({
       <Tablets session={session} me={me} couchUrl={couchUrl} />
       {offline && <OfflineCard state={offline} hosted />}
       <GpuSourceCard settings={feed.settings} canEdit={admin && !!onSaveGpuSource && feed.loaded} onSave={onSaveGpuSource ?? (async () => {})} now={now} />
+      <AiInsightsCard settings={feed.settings} onSave={admin && feed.loaded ? onSaveAiInsights : undefined} readOnlyNote="A team admin can change this." />
       {/* Agent keys only connect a team's own computer; RunPod runs get their database tokens from the server. */}
       {gpuSource(feed.settings) === "own" ? (
         <>

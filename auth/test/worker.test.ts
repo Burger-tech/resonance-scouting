@@ -447,7 +447,7 @@ describe("agent keys", () => {
     expect(made.status).toBe(201);
     expect(made.data.key).toMatch(/^rsa_[0-9a-f]{16}_[\w-]{16,}$/);
     expect(made.data.agent).toMatchObject({ name: "Vast 5090", lastUsedAt: null });
-    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 4 });
+    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 5 });
     expect(couch.doc("team-2102", "_design/agent-guard")?.validate_doc_update).toContain("resonance-agent");
     // The self-test write is cleaned up.
     expect([...couch.dbs.get("team-2102")!.docs.keys()].filter((id) => id.startsWith("guard-check"))).toEqual([]);
@@ -486,6 +486,11 @@ describe("agent keys", () => {
       fetch(`${couch.url}/team-2102/${id}`, { method: "PUT", headers: { Authorization: `Bearer ${tok.data.accessToken}` }, body: JSON.stringify({ type }) });
     expect((await typed("ai-2026test-2", "match")).status).toBe(403);
     expect((await typed("gpu-home", "gpu")).status).toBe(201);
+
+    // Only agents can publish event rankings and pick lists (v5).
+    expect((await asMember("ai-insights-2026test", "ai-insights")).status).toBe(403);
+    expect((await asMember("m-3-254-1-abcdef", "ai-insights")).status).toBe(403);
+    expect((await typed("ai-insights-2026test", "ai-insights")).status).toBe(201);
 
     const id = made.data.agent.id;
     expect((await call("DELETE", `/teams/2102/agents/${id}`, { token: t })).status).toBe(200);
@@ -582,7 +587,7 @@ describe("agent keys", () => {
     const guard = couch.doc<Record<string, unknown>>("team-2109", "_design/agent-guard")!;
     couch.dbs.get("team-2109")!.docs.set("_design/agent-guard", { ...guard, version: 1 } as never);
     expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(200);
-    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 4 });
+    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 5 });
   });
 
   it("puts the previous guard back if an upgrade would block members", async () => {
@@ -1643,6 +1648,6 @@ describe("integrations", () => {
     couch.dbs.get("team-4005")!.docs.delete("_design/agent-guard");
     const { sweepAgentGuards } = await import("../src/api");
     await sweepAgentGuards(env);
-    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 4 });
+    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 5 });
   });
 });

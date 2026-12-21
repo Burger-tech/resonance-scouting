@@ -1,3 +1,4 @@
+import type { AiInsights } from "./teamdocs";
 import { NORMAL_STATUS, type AiHeatmap, type AiMatchPaths, type AiStats, type GpuStatus, type MatchReport, type PitReport } from "./types";
 
 const TEAMS = ["9068", "1619", "2240", "3289", "4499", "5493", "6391", "7485", "8334", "1157", "2083", "3200"];
@@ -160,6 +161,36 @@ export function demoAi(now = Date.now()): AiStats[] {
       .forEach((r, i) => (r.ranks[metric] = { rank: i + 1, of: rows.length }));
   }
   return rows;
+}
+
+/** A short sample, with gaps on the board for teams the agent hasn't ranked. */
+export function demoAiInsights(now = Date.now(), event = DEMO_EVENT): AiInsights {
+  return {
+    _id: `ai-insights-${event}`,
+    type: "ai-insights",
+    version: 1,
+    event,
+    ownTeam: "9068",
+    generatedAt: now - 3 * 60_000,
+    model: "Qwen3-4B",
+    device: "cuda",
+    seconds: 18,
+    inputsHash: "demo",
+    source: "llm",
+    rankings: [
+      { team: "4499", rank: 1, baselineRank: 2, reason: "Can shoot from across the zone and leave the close shots to a partner." },
+      { team: "9068", rank: 2, baselineRank: 1, reason: "Flexible shooting range gives the drive team several ways around traffic." },
+      { team: "2240", rank: 3, baselineRank: 3, reason: "Experienced drivers can keep partners supplied from midfield." },
+      { team: "6391", rank: 4, baselineRank: 4, reason: "Spends more time on the far side than most. Check the replay for defense." },
+    ],
+    picks: [
+      { team: "2240", rank: 1, role: "first", reason: "Can feed from midfield while 9068 stays in scoring range." },
+      { team: "4499", rank: 2, role: "either", reason: "Another shooter if we split the zone. Check auto lanes first." },
+      { team: "6391", rank: 3, role: "second", reason: "Could cover defense while 9068 scores." },
+    ],
+    summary: "Look for a partner who can feed our shooter without crossing its path.",
+    notes: ["Check starting positions with the drivers."],
+  };
 }
 
 /** One busy rented RTX 5090 with half an hour of history. */

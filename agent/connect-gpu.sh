@@ -24,6 +24,8 @@
 #                        this script came from, else https://scout.chatfieldrobotics.org)
 #   --parallax-dir DIR   Parallax checkout (default ~/parallax/frc-vision-scorer)
 #   --max-hours N        longest run the GPU page may start (default 12)
+#   --no-insights        skip the local AI insights model and disable insights [RESONANCE_NO_INSIGHTS=1]
+#   --insights-model ID  Hugging Face model instead of automatic Qwen sizing [RESONANCE_INSIGHTS_MODEL]
 #   --no-services        set everything up but don't install or start the services
 set -euo pipefail
 
@@ -39,6 +41,8 @@ SITE="${RESONANCE_SITE:-https://scout.chatfieldrobotics.org}"
 PARALLAX_DIR="$HOME/parallax/frc-vision-scorer"
 PARALLAX_REPO="https://github.com/Burger-tech/frc-vision-scorer.git"
 MAX_HOURS=12
+NO_INSIGHTS="${RESONANCE_NO_INSIGHTS:-0}"
+INSIGHTS_MODEL="${RESONANCE_INSIGHTS_MODEL:-}"
 SERVICES=1
 RUNNER_DIR="$HOME/.local/share/resonance-runner"
 CONFIG_DIR="$HOME/.config/resonance-runner"
@@ -57,8 +61,15 @@ while [ $# -gt 0 ]; do
     --site) SITE="$2"; shift 2 ;;
     --parallax-dir) PARALLAX_DIR="$2"; shift 2 ;;
     --max-hours) MAX_HOURS="$2"; shift 2 ;;
+    --no-insights) NO_INSIGHTS=1; shift ;;
+    --insights-model) INSIGHTS_MODEL="$2"; shift 2 ;;
     --no-services) SERVICES=0; shift ;;
-    -h|--help) sed -n '2,33p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help)
+      if [ -f "$0" ]; then sed -n '2,/^set -/p' "$0"
+      else printf '%s\n' 'connect-gpu.sh [--name NAME] [--key KEY | --couch URL --db NAME --user USER]' \
+        '  [--auth-url URL] [--site URL] [--parallax-dir DIR] [--max-hours N] [--no-services]' \
+        '  [--no-insights | --insights-model HUGGING_FACE_ID]'; fi
+      exit 0 ;;
     *) echo "Unknown option: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -315,11 +326,42 @@ fi
 # -- 5. the runner ----------------------------------------------------------------------------
 say "The Resonance runner ($SITE)"
 mkdir -p "$RUNNER_DIR" "$CONFIG_DIR"
-for f in resonance-agent.py parallax-runner.py; do
+for f in resonance-agent.py parallax-runner.py insights.py insights-llm.py; do
   curl -fsSL "$SITE/$f" -o "$RUNNER_DIR/${f//-/_}.new" || die "couldn't download $SITE/$f. Pass --site with your dashboard's address."
   head -1 "$RUNNER_DIR/${f//-/_}.new" | grep -q python || die "$SITE/$f isn't the Python file (is --site right?)."
   mv -f "$RUNNER_DIR/${f//-/_}.new" "$RUNNER_DIR/${f//-/_}"
 done
+
+# Reuse a GPU Python rather than changing Parallax's pins. Cache one model now; no need for
+# internet or a Hugging Face token in the runner, and no model stays loaded between requests.
+setup_insights() {
+  local ipy
+  local insights_ok='import sys, torch, transformers; sys.exit(0 if torch.cuda.is_available() else 1)'
+  say "AI insights (about 1–6 GB the first time)"
+  for ipy in "$PARALLAX_DIR/.venv-gemma4/bin/python" "$PY"; do
+    if [ -x "$ipy" ] && "$ipy" -I -c "$insights_ok" 2>/dev/null; then
+      HF_TOKEN="$(envget HF_TOKEN || true)" "$ipy" -I - "$RUNNER_DIR" "$INSIGHTS_MODEL" <<'PYEOF' || return 1
+import os, sys, torch
+from huggingface_hub import snapshot_download
+sys.path.insert(0, sys.argv[1])
+from insights_llm import choose_model
+repo = sys.argv[2] or choose_model(torch.cuda.mem_get_info()[1] / 2**30)
+if not repo:
+    sys.exit("Not enough GPU memory for AI insights")
+print("    model", repo, "->", snapshot_download(repo, token=os.environ.get("HF_TOKEN") or None))
+PYEOF
+      INSIGHTS_ARGS=(--insights-python "$ipy")
+      return 0
+    fi
+  done
+  note "neither Parallax Python has both GPU PyTorch and transformers"
+  return 1
+}
+INSIGHTS_ARGS=(--no-insights)
+if [ "$NO_INSIGHTS" != 1 ]; then
+  setup_insights || note "AI insights stay off; run this script again to retry"
+fi
+
 umask 077
 {
   [ -z "$KEY" ] || printf 'RESONANCE_AGENT_KEY=%s\n' "$KEY"
@@ -377,8 +419,9 @@ fi
 # A launcher, so names with spaces or quotes survive (systemd's own quoting differs from the shell's).
 {
   echo '#!/usr/bin/env bash'
+  [ -z "$INSIGHTS_MODEL" ] || printf 'export RESONANCE_INSIGHTS_MODEL=%q\n' "$INSIGHTS_MODEL"
   printf 'exec python3 %s\n' "$(printf '%q ' "$RUNNER_DIR/parallax_runner.py" --parallax-dir "$PARALLAX_DIR" --name "$NAME" \
-    --local-gpu --max-hours "$MAX_HOURS" ${WHERE[@]+"${WHERE[@]}"} ${GPU_CMD[@]+"${GPU_CMD[@]}"})"
+    --local-gpu --max-hours "$MAX_HOURS" "${INSIGHTS_ARGS[@]}" ${WHERE[@]+"${WHERE[@]}"} ${GPU_CMD[@]+"${GPU_CMD[@]}"})"
 } > "$RUNNER_DIR/run-runner.sh"
 chmod 755 "$RUNNER_DIR/run-runner.sh"
 

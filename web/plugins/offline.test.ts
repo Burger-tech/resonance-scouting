@@ -73,6 +73,8 @@ const files = {
   "favicon.svg": "<svg/>",
   "docs/index.html": "<html>docs</html>",
   "resonance-agent.py": "print()",
+  "insights.py": "print()",
+  "insights-llm.py": "print()",
 };
 
 describe("offline service worker", () => {
@@ -112,6 +114,8 @@ describe("offline service worker", () => {
     // Reports and the database go straight to the network.
     expect(await sw.get("couchdb/scouting/_changes")).toBeUndefined();
     expect(await sw.get("resonance-agent.py")).toBeUndefined();
+    expect(await sw.get("insights.py")).toBeUndefined();
+    expect(await sw.get("insights-llm.py")).toBeUndefined();
     expect(await sw.get("https://db.example.org/team-1/_changes")).toBeUndefined();
   });
 

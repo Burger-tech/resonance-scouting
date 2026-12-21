@@ -206,9 +206,9 @@ interactions, so the bot needs no permissions in the server.
   expire (15 minutes). Sessions end before the new password is saved, so a
   failure halfway leaves the old password and no sessions, never the reverse.
 - Team databases carry a `validate_doc_update` guard (`AGENT_GUARD` in
-  `api.ts`, v4): agent keys write only `ai-*` and `gpu-*` documents of types
-  `ai`, `ai-match` and `gpu`; only agents write those ids or types; only this
-  service writes `runner-*`. It's added when a team is registered, and the
+  `api.ts`, v5): agent keys write only `ai-*` and `gpu-*` documents of types
+  `ai`, `ai-match`, `ai-insights` and `gpu`. Only agents write those ids or
+  types; only this service writes `runner-*`. It's added when a team is registered, and the
   10-minute cron upgrades a few older databases per run. An upgrade that fails
   its test write puts the previous guard back.
 - Known limits: the attempt counters are read-then-written CouchDB documents,

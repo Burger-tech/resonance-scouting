@@ -1,4 +1,5 @@
-import { eventKey, metadata, type Extra, type Plan } from "./events";
+import { z } from "zod";
+import { eventKey, teamNumber, metadata, type Extra, type Plan } from "./events";
 import { canonicalNumber } from "./couch";
 import type {
   AiHeatmap,
@@ -64,6 +65,46 @@ export function toPitReport(doc: Record<string, unknown> | undefined): PitReport
     notes: text(doc.notes),
   };
 }
+
+const rank = z.number().int().positive();
+const rankedTeam = z.object({ team: teamNumber, rank, reason: z.string().trim() });
+const uniqueRanks = (rows: { team: string; rank: number }[]) =>
+  new Set(rows.map((r) => r.team)).size === rows.length && new Set(rows.map((r) => r.rank)).size === rows.length;
+const timestamp = z.number().int().nonnegative().max(8.64e15);
+const insightsSchema = z.object({
+  _id: z.string(),
+  type: z.literal("ai-insights"),
+  version: z.literal(1),
+  event: eventKey,
+  ownTeam: teamNumber.nullable(),
+  generatedAt: timestamp,
+  model: z.string(),
+  device: z.enum(["cuda", "cpu"]),
+  seconds: z.number().nonnegative(),
+  inputsHash: z.string(),
+  source: z.enum(["llm", "baseline"]),
+  rankings: z.array(rankedTeam.extend({ baselineRank: rank })).refine(uniqueRanks),
+  picks: z.array(rankedTeam.extend({ role: z.enum(["first", "second", "either"]) })).refine(uniqueRanks),
+  summary: z.string(),
+  notes: z.array(z.string()),
+});
+export type AiInsights = z.infer<typeof insightsSchema>;
+
+export function toAiInsights(doc: Record<string, unknown> | undefined): AiInsights | null {
+  if (doc?.type !== "ai-insights") return null;
+  const data = insightsSchema.safeParse(doc).data;
+  // The agent's slug collapses runs of punctuation to one hyphen.
+  if (!data || data._id !== "ai-insights-" + data.event.replace(/[-_]+/g, "-").replace(/-$/, "")) return null;
+  return data;
+}
+
+const insightsStatus = z.object({
+  state: z.enum(["off", "waiting", "running", "ok", "skipped", "error"]),
+  at: timestamp.nullable(),
+  message: z.string(),
+  model: z.string().nullable(),
+  device: z.string().nullable(),
+});
 
 function aiRow(v: unknown): AiMatchRow | null {
   const r = obj(v);
@@ -297,6 +338,7 @@ export function toGpuStatus(doc: Record<string, unknown> | undefined): GpuStatus
     memory: mem && num(mem.usedMb) !== null && num(mem.totalMb) ? { usedMb: num(mem.usedMb)!, totalMb: num(mem.totalMb)!, container: mem.container === true } : null,
     disk: disk && num(disk.usedGb) !== null && num(disk.totalGb) ? { path: text(disk.path), usedGb: num(disk.usedGb)!, totalGb: num(disk.totalGb)! } : null,
     parallax: parallaxBlock(doc.parallax),
+    insights: insightsStatus.safeParse(doc.insights).data,
     history: (Array.isArray(doc.history) ? doc.history : [])
       .filter((h): h is unknown[] => Array.isArray(h) && typeof h[0] === "number")
       .map((h) => h.map((x) => (typeof x === "number" && Number.isFinite(x) ? x : null))),
@@ -381,6 +423,7 @@ export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSe
     ...(typeof doc.brand==="string"?{brand:doc.brand.slice(0,32)}:{}),
     ...(typeof doc.color==="string"&&/^#[0-9a-f]{6}$/i.test(doc.color)?{color:doc.color}:{}),
     matchScouting: isMode(doc.matchScouting) ? doc.matchScouting : "both",
+    aiInsights: doc.aiInsights !== false,
     gpuSource: doc.gpuSource === "own" ? "own" : "cloud",
     gpuSourceAt: num(doc.gpuSourceAt),
     gpuSourceBy: text(doc.gpuSourceBy),

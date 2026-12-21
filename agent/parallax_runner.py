@@ -1195,6 +1195,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--interval", type=float, default=15.0, help="seconds between status updates (default 15)")
     p.add_argument("--no-results", action="store_true", help="don't copy Parallax results to the team board")
     p.add_argument("--version", action="version", version=ra.VERSION)
+    ra.add_insights_args(p)
     args = p.parse_args(argv)
 
     try:
@@ -1217,6 +1218,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     machine = ra.Machine(gpu_cmd=args.gpu_cmd, has_gpu=args.local_gpu)
     agent = ra.Agent(db, ra.Parallax(args.app), machine, args.name, None, interval, log=stamp, role="coordinator")
     agent.extras["runner"] = runner.block
+    if args.local_gpu:
+        agent.configure_insights(args)
     what = "this machine's GPU" if args.local_gpu else f"up to {runner.max_pods} x {', '.join(runner.gpus)}"
     stamp(f"parallax-runner {ra.VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}; "
           f"Parallax in {args.parallax_dir}; {what} for {runner.max_hours:g} h")
@@ -1233,13 +1236,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                 runner.tick()
             except ra.HttpError as e:
                 stamp(f"control: {e}")
+            # On an own-GPU machine, Stop must also stop inference. Don't compete with calibration.
+            live = runner.state.get("phase") == "running" and runner.state.get("current") == "live"
+            if agent.insights and not live:
+                agent.insights.tick(None)
             if started - last_beat >= interval:
                 last_beat = started
                 try:
-                    _, raw = agent.heartbeat()
+                    doc, raw = agent.heartbeat()
                     runner.report_pods()
                     if not args.no_results:
                         agent.import_results(raw)
+                    if agent.insights and live:
+                        agent.insights.tick(doc["parallax"])
                     if failures:
                         stamp("connected again")
                     failures = 0
@@ -1249,6 +1258,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                         stamp(f"couldn't update {db.describe()}: {e}")
             time.sleep(max(0.5, TICK_S - (time.time() - started)))
     except KeyboardInterrupt:
+        if agent.insights:
+            agent.insights.shutdown()
         runner.shutdown()
         if runner.state.get("phase") in ACTIVE:
             stamp(f"stopped in the middle of {runner.state.get('event')}: rented GPUs keep running (and billing) "
