@@ -24,6 +24,7 @@ const pages: Item[] = [
   { key: "p-pit", group: "Pages", title: "Pit", detail: "Visit checklist", route: { name: "pit" } },
   { key: "p-gpu", group: "Pages", title: "GPU", detail: "Parallax and cloud GPUs", route: { name: "gpu" } },
   { key: "p-settings", group: "Pages", title: "Settings", detail: "Connection & account", route: { name: "settings" } },
+  { key: "p-insights", group: "Pages", title: "AI insights", detail: "Settings · Parallax, RunPod, installer and keys", route: { name: "settings", page: "ai-insights" } },
   { key: "p-docs", group: "Pages", title: "Docs", detail: "Help and how-to guides", route: { name: "overview" }, url: docsUrl() },
 ];
 

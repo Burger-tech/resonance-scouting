@@ -43,7 +43,7 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   output; each rented GPU then shows up as its own machine until it's given
   back. On the hosted site only team admins can press Start or Stop. The
   hosted site also has **Cloud GPUs** at the top: once an admin has saved the
-  team's keys in Settings → Cloud GPUs, Start rents GPUs on the team's own
+  team's keys in Settings → AI insights → RunPod, Start rents GPUs on the team's own
   RunPod account with no computer of the team's needed (see
   [Cloud GPUs](../agent/README.md#cloud-gpus-hosted-site)).
 - **AI results**: when Parallax results arrive, the team board gets a

@@ -31,7 +31,7 @@ function Connect-ResonanceGpu {
 
     # -- the agent key --------------------------------------------------------------------------
     if (-not $env:RESONANCE_AGENT_KEY) {
-        Write-Host 'This needs an agent key: Settings -> Parallax -> Connect your computer on the dashboard.'
+        Write-Host 'This needs an agent key: Settings -> AI insights -> Our own computer on the dashboard.'
         $secure = Read-Host '    Agent key (rsa_...)' -AsSecureString
         $env:RESONANCE_AGENT_KEY = [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
     }

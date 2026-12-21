@@ -183,7 +183,12 @@ export function Gpu({
       title="GPU"
       subtitle={"The machines running Parallax for AI match scouting. Readings update every 15 seconds." +
         (feed.loaded && !feed.aiInsights.length && !feed.gpus.some((g) => g.insights) ? " " + insightsHint(feed) : "")}
-      trailing={machines.length > 0 || cloudDoc ? <StatusPill text={headPill.text} color={headPill.color} icon={<Dot color={headPill.color} pulse={headPill.pulse} />} /> : undefined}
+      trailing={
+        <div className="toolbar">
+          {(machines.length > 0 || cloudDoc) && <StatusPill text={headPill.text} color={headPill.color} icon={<Dot color={headPill.color} pulse={headPill.pulse} />} />}
+          <a className="text-action" href="#/settings/ai-insights">AI insights settings →</a>
+        </div>
+      }
     />
   );
 
@@ -224,7 +229,7 @@ export function Gpu({
         </>
       }
     >
-      <PrimaryButton href="#/settings">Open setup</PrimaryButton>
+      <PrimaryButton href="#/settings/ai-insights">Open setup</PrimaryButton>
     </EmptyStateCard>
   );
 
@@ -244,7 +249,7 @@ export function Gpu({
         {heading}
         {cloudSection}
         <div className="t-body-sm c-muted">
-          Or run Parallax on a GPU of your own: in Settings, under GPUs, choose "Our own computer", then connect it.
+          Or run Parallax on a GPU of your own: choose “Our own computer” in <a className="text-link" href="#/settings/ai-insights">AI insights settings</a>.
         </div>
       </div>
     );
@@ -260,11 +265,11 @@ export function Gpu({
             <>
               Rent a GPU and start Parallax on it, then run the Resonance agent beside it. The agent reports the GPU here and sends Parallax's match results to
               your team's database. Or run the Parallax runner on an always-on computer, and start and stop RunPod GPUs for an event from this page.{" "}
-              {hosted ? 'To connect one, choose "Our own computer" in Settings, under GPUs.' : "Open Settings → AI insights to connect a computer."}
+              {hosted ? "Open Settings → AI insights to connect a computer or set up RunPod." : "Open Settings → AI insights to connect a computer."}
             </>
           }
         >
-          <PrimaryButton href="#/settings">Set up Parallax</PrimaryButton>
+          <PrimaryButton href="#/settings/ai-insights">Set up Parallax</PrimaryButton>
         </EmptyStateCard>
       </div>
     );

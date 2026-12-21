@@ -89,14 +89,21 @@ when it last updated.
 
 ### Settings
 
-Your team, members, invites, alerts, the tablet login, who scouts matches,
-where Parallax runs (RunPod or your own computer), GPU and Parallax keys, and
-your profile. **AI insights** allows new rankings and pick suggestions for
-the team, including on a self-hosted server. If you skipped setup, turning it
-on opens the guide to [connect a computer](own-gpu.md#connect-it) or prepare
-RunPod. It never opts a rental in automatically. Most settings on the hosted
-site are for admins: see
-[Your team and accounts](team-and-accounts.md).
+Settings covers your team, members, invites, alerts, tablet login, match
+scouting mode, Blue Alliance key and profile. Most settings on the hosted
+site are for admins: see [Your team and accounts](team-and-accounts.md).
+
+### AI insights settings
+
+Open **Settings → AI insights** or search for **AI insights** with Ctrl/⌘K.
+This page brings together GPU selection, downloads, keys and connection checks.
+Choose **Our own computer** to [connect a computer](own-gpu.md#connect-it)
+or **RunPod** to [prepare cloud GPUs](cloud-gpus.md#save-the-keys).
+
+Selecting a source previews its setup. **Use for Parallax only** switches to
+that source without generating rankings. **Enable AI insights** requires a
+verified setup and also saves your source. Neither action starts a rental.
+Once configured, use the switch on this page to pause or resume insights.
 
 ### Alerts in Discord, Slack or email
 

@@ -24,8 +24,8 @@ see [Your own GPU](own-gpu.md).
 
 ## Save the keys
 
-An admin enters the RunPod and Hugging Face keys under **Settings → Cloud
-GPUs**, and The Blue Alliance key under **Settings → The Blue Alliance** (the
+An admin enters the RunPod and Hugging Face keys under **Settings → AI insights →
+RunPod**, and The Blue Alliance key under **Settings → The Blue Alliance** (the
 dashboard uses that one for official scores and the Overall ranking too), and
 chooses **Check and save**. You can also do this in the setup guide.
 
@@ -169,7 +169,7 @@ few minutes. RunPod's bill is what counts.
 
 If the list only shows Parallax's choice and says why, the RunPod key may have
 been revoked or RunPod may be down. Save the key again under **Settings →
-Cloud GPUs**, or try again later.
+AI insights → RunPod**, or try again later.
 
 ## Stop a run
 

@@ -18,8 +18,7 @@ hour. The computer has to stay on and awake while the event runs.
 
 ## Connect it
 
-Open **AI insights** in your team's setup guide or **Settings → AI insights →
-Set up AI insights**. On the hosted site, use a team admin account. Choose
+Open **AI insights** in your team's setup guide or **Settings → AI insights**. On the hosted site, use a team admin account. Choose
 **Our own computer**. Leave the dashboard open while you set up the computer.
 An already connected computer with insights installed can skip straight to
 verification.
@@ -166,8 +165,8 @@ systemctl --user stop resonance-runner parallax-app
 
 On Windows, the desktop installer uses `wsl -d Resonance-GPU -u resonance --` before these diagnostics.
 
-To disconnect the computer, revoke its key under **Settings → Parallax** (before
-switching GPUs back to RunPod, which hides the card), then run
+To disconnect the computer, revoke its key under **Settings → AI insights →
+Our own computer**, then run
 `systemctl --user disable --now resonance-runner parallax-app`. The runner's
 files are in `~/.local/share/resonance-runner` and its settings in
 `~/.config/resonance-runner`. On Windows, also delete `resonance-setup-wsl.vbs` (or `resonance-gpu-wsl.vbs` for the older script)

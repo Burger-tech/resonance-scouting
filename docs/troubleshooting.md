@@ -158,7 +158,7 @@ so nothing is charged. The first one is the exception:
   the Parallax folder.
 - **No stock**: RunPod ran out of the card you picked. Pick another card, or
   **Any free 48 GB card**. See [Choosing a GPU](cloud-gpus.md#choosing-a-gpu).
-- **The key**: save the RunPod key again under **Settings → Cloud GPUs**.
+- **The key**: save the RunPod key again under **Settings → AI insights → RunPod**.
 
 ### Start does nothing, and a yellow note says a card isn't free
 

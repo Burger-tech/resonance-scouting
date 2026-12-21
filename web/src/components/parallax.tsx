@@ -2,8 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api, type AgentKeyInfo, type CloudInfo, type GpuKeyName, type GpuKeys, type Session } from "../lib/session";
 import { formatReportTime } from "../lib/stats";
 import { MODES } from "../lib/teamdocs";
-import { gpuSource } from "../lib/teamdocs";
-import type { GpuSource, MatchScoutingMode, TeamSettings } from "../lib/types";
+import type { MatchScoutingMode, TeamSettings } from "../lib/types";
 import { Card, CopyBox, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
 
 /** Where the dashboard serves the agent script (built in from agent/resonance_agent.py). */
@@ -100,118 +99,6 @@ function AgentCommands({ env, args }: { env: string[]; args: string[] }) {
         text={`${run} --name "Vast 5090" --parallax http://localhost:8014 \\\n  --gpu-cmd "rp ssh -- nvidia-smi --query-gpu=\\$QUERY --format=csv,noheader,nounits"`}
       />
     </div>
-  );
-}
-
-/** Parallax connection for a hosted team: agent keys an admin can create and revoke. */
-export function AgentKeys({ session, team, admin, authUrl, now }: { session: Session; team: number; admin: boolean; authUrl: string; now: number }) {
-  const [keys, setKeys] = useState<AgentKeyInfo[] | null>(null);
-  const [created, setCreated] = useState<{ name: string; key: string } | null>(null);
-  const [name, setName] = useState("GPU");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      setKeys((await api.agents(session, team)).agents);
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }, [session, team]);
-  useEffect(() => {
-    if (admin) void load();
-  }, [admin, load]);
-
-  async function create(e: FormEvent) {
-    e.preventDefault();
-    if (busy || !name.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await api.createAgent(session, team, name.trim());
-      setCreated({ name: res.agent.name, key: res.key });
-      await load();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function revoke(k: AgentKeyInfo) {
-    if (!window.confirm(`Revoke "${k.name}"? An agent using it stops reporting within 15 minutes.`)) return;
-    setError(null);
-    try {
-      await api.deleteAgent(session, team, k.id);
-      if (created && keys?.length === 1) setCreated(null);
-      await load();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
-  const defaultAuth = "https://auth.chatfieldrobotics.org";
-  const authArg = authUrl.replace(/\/+$/, "") === defaultAuth ? [] : [`--auth-url ${authUrl}`];
-
-  return (
-    <Card
-      title="Parallax"
-      subtitle={
-        admin
-          ? "The Resonance agent runs beside Parallax on your GPU machine. It reports the GPU on the GPU page and copies Parallax's match results into your team's database."
-          : "A team admin can connect a Parallax GPU machine here."
-      }
-      action={<TextAction href="#/gpu">GPU page →</TextAction>}
-    >
-      {admin && (
-        <div className="card-body stack" style={{ gap: 12 }}>
-          {created ? (
-            <div className="secret-box">
-              <div className="t-body-sm c-muted">
-                Key for "{created.name}". Copy it now; it won't be shown again. It can only write AI results and GPU status, never reports or settings.
-              </div>
-              <CopyBox label="Agent key" text={created.key} />
-              <AgentCommands env={[`RESONANCE_AGENT_KEY=${shellQuote(created.key)}`]} args={authArg} />
-              <div className="t-body-sm c-muted">
-                Rented machines can be read by their host, so revoke the key when the event is over.
-              </div>
-              <div>
-                <SecondaryButton small onClick={() => setCreated(null)}>
-                  Done
-                </SecondaryButton>
-              </div>
-            </div>
-          ) : (
-            <form className="inline-form" onSubmit={create}>
-              <Field label="Machine name" value={name} onChange={setName} placeholder="GPU" />
-              <PrimaryButton type="submit" disabled={busy || !name.trim() || (keys?.length ?? 0) >= 10}>
-                {busy ? "Creating…" : "Create agent key"}
-              </PrimaryButton>
-            </form>
-          )}
-          {keys && keys.length > 0 && (
-            <div>
-              {keys.map((k) => (
-                <div className="kv" key={k.id}>
-                  <span className="kv-label">
-                    <span className="c-silver">{k.name}</span>
-                    <span className="ai-hint">
-                      Made {formatReportTime(Date.parse(k.createdAt), now)}
-                      {k.lastUsedAt ? ` · last used ${formatReportTime(Date.parse(k.lastUsedAt), now)}` : " · never used"}
-                    </span>
-                  </span>
-                  <DangerButton small onClick={() => void revoke(k)}>
-                    Revoke
-                  </DangerButton>
-                </div>
-              ))}
-            </div>
-          )}
-          {keys && keys.length === 0 && !created && <div className="t-body-sm c-muted">No agent keys yet.</div>}
-          {error && <div className="t-body-sm c-warning">{error}</div>}
-        </div>
-      )}
-    </Card>
   );
 }
 
@@ -346,7 +233,7 @@ export function CloudGpuKeys({
               {busy ? "Checking…" : "Check and save"}
             </PrimaryButton>
             {keys?.ready && <TextAction href="#/gpu">GPU page →</TextAction>}
-            {keys && Object.values(keys.keys).some((k) => k.set) && (
+            {keys && GPU_KEY_FIELDS.some((f) => keys.keys[f.name].set) && (
               <DangerButton small onClick={() => void remove("all")}>
                 Remove all
               </DangerButton>
@@ -388,75 +275,6 @@ export function SelfHostAgent({ couchUrl, db }: { couchUrl: string; db: string }
   );
 }
 
-const GPU_SOURCES: { id: GpuSource; label: string; detail: string }[] = [
-  {
-    id: "cloud",
-    label: "Rent GPUs on RunPod",
-    detail: "Start and stop GPUs for an event from the GPU page. RunPod bills your team by the hour while they run.",
-  },
-  {
-    id: "own",
-    label: "Our own computer",
-    detail: "Parallax runs on a computer of yours with an NVIDIA or AMD GPU (16 GB or more). Nothing to rent; the computer has to stay on during the event.",
-  },
-];
-
-/** Where Parallax runs: RunPod, or a computer of the team's own. Saved in the team database. */
-export function GpuSourceCard({
-  settings,
-  canEdit,
-  onSave,
-  now,
-}: {
-  settings: TeamSettings | null;
-  canEdit: boolean;
-  onSave: (source: GpuSource) => Promise<void>;
-  now: number;
-}) {
-  const current = gpuSource(settings);
-  const [saving, setSaving] = useState<GpuSource | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  async function pick(source: GpuSource) {
-    if (!canEdit || source === current || saving) return;
-    setSaving(source);
-    setError(null);
-    try {
-      await onSave(source);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSaving(null);
-    }
-  }
-
-  return (
-    <Card title="GPUs" subtitle={canEdit ? "Where Parallax analyses match videos." : "A team admin can change this."}>
-      <div className="card-body">
-        <div className="mode-options" role="radiogroup" aria-label="Where Parallax runs">
-          {GPU_SOURCES.map((m) => (
-            <label key={m.id} className={`mode-option ${canEdit ? "" : "locked"}`}>
-              <input type="radio" name="gpu-source" checked={(saving ?? current) === m.id} disabled={!canEdit || !!saving} onChange={() => void pick(m.id)} />
-              <span className="mode-text">
-                <span className="t-label-lg">{m.label}</span>
-                <span className="t-body-sm c-muted">{m.detail}</span>
-              </span>
-            </label>
-          ))}
-        </div>
-        <div className="t-body-sm c-muted" style={{ marginTop: 10 }}>
-          {saving
-            ? "Saving…"
-            : settings?.gpuSourceAt
-              ? `Set ${formatReportTime(settings.gpuSourceAt, now)}${settings.gpuSourceBy ? ` by ${settings.gpuSourceBy}` : ""}.`
-              : "Not set yet, so it's RunPod."}
-        </div>
-        {error && <div className="t-body-sm c-warning" style={{ marginTop: 6 }}>{error}</div>}
-      </div>
-    </Card>
-  );
-}
-
 /** The commands that connect a computer, for a fresh key. Exported for tests. */
 export function connectCommands(key: string, name: string, authUrl: string) {
   const defaultAuth = "https://auth.chatfieldrobotics.org";
@@ -478,24 +296,62 @@ export function connectCommands(key: string, name: string, authUrl: string) {
 
 const downloads = "https://scout.chatfieldrobotics.org/downloads/Resonance-Setup-";
 export function SetupDownloads() {
-  return <div className="stack t-body-sm">
-    <div className="toolbar">
-      <SecondaryButton small href={downloads + "Windows-x64.exe"}>Windows · .exe</SecondaryButton>
-      <SecondaryButton small href={downloads + "Debian-amd64.deb"}>Debian / Ubuntu · .deb</SecondaryButton>
-      <SecondaryButton small href={downloads + "Arch-x86_64.pkg.tar.zst"}>Arch · .pkg.tar.zst</SecondaryButton>
+  return (
+    <div className="stack t-body-sm">
+      <div className="toolbar">
+        <SecondaryButton small href={downloads + "Windows-x64.exe"}>
+          Windows · .exe
+        </SecondaryButton>
+        <SecondaryButton small href={downloads + "Debian-amd64.deb"}>
+          Debian / Ubuntu · .deb
+        </SecondaryButton>
+        <SecondaryButton small href={downloads + "Arch-x86_64.pkg.tar.zst"}>
+          Arch · .pkg.tar.zst
+        </SecondaryButton>
+      </div>
+      <span>
+        Windows: open the app, approve WSL if prompted, then restart and reopen if needed. Linux: open the package in your software manager,
+        then launch Resonance Setup.
+      </span>
+      <span className="c-muted">
+        No package manager? Download the{" "}
+        <a className="text-link" href={downloads + "Linux-x86_64"} download>
+          portable Linux app
+        </a>
+        , allow execution in Properties → Permissions and double-click it.
+      </span>
     </div>
-    <span>Windows: open the app, approve WSL if prompted, then restart and reopen if needed. Linux: open the package in your software manager, then launch Resonance Setup.</span>
-    <span className="c-muted">No package manager? Download the <a className="text-link" href={downloads + "Linux-x86_64"} download>portable Linux app</a>, allow execution in Properties → Permissions and double-click it.</span>
-  </div>;
+  );
 }
 
-export function OwnGpuConnect({ session, team, admin, authUrl, onCreated }: {
-  session: Session; team: number; admin: boolean; authUrl: string; onCreated?: (name: string) => void;
+/** One key per computer, whether the admin uses the installer or the command line. */
+export function OwnGpuConnect({
+  session,
+  team,
+  now,
+  onCreated,
+}: {
+  session: Session;
+  team: number;
+  now: number;
+  onCreated: (name: string | null) => void;
 }) {
+  const [keys, setKeys] = useState<AgentKeyInfo[] | null>(null);
+  const [created, setCreated] = useState<{ id: string; name: string; key: string } | null>(null);
   const [name, setName] = useState("Team PC");
-  const [created, setCreated] = useState<{ name: string; key: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setKeys((await api.agents(session, team)).agents);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, [session, team]);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   async function create(e: FormEvent) {
     e.preventDefault();
@@ -504,8 +360,9 @@ export function OwnGpuConnect({ session, team, admin, authUrl, onCreated }: {
     setError(null);
     try {
       const res = await api.createAgent(session, team, name.trim());
-      setCreated({ name: res.agent.name, key: res.key });
-      onCreated?.(res.agent.name);
+      setCreated({ id: res.agent.id, name: res.agent.name, key: res.key });
+      onCreated(res.agent.name);
+      await load();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -513,52 +370,91 @@ export function OwnGpuConnect({ session, team, admin, authUrl, onCreated }: {
     }
   }
 
+  async function revoke(k: AgentKeyInfo) {
+    if (!window.confirm(`Revoke "${k.name}"? An agent using it stops reporting within 15 minutes.`)) return;
+    setError(null);
+    try {
+      await api.deleteAgent(session, team, k.id);
+      if (created?.id === k.id) {
+        setCreated(null);
+        onCreated(null);
+      }
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  const authUrl = session.client.base;
+  const defaultAuth = "https://auth.chatfieldrobotics.org";
+  const authArg = authUrl.replace(/\/+$/, "") === defaultAuth ? [] : [`--auth-url ${shellQuote(authUrl)}`];
+
   const cmds = created ? connectCommands(created.key, created.name, authUrl) : null;
   return (
     <Card
       title="Connect your computer"
-      subtitle={
-        admin
-          ? "Open Resonance Setup on the GPU computer. Choose Hosted and paste the key you create below."
-          : "A team admin can connect the team's GPU computer here."
-      }
+      subtitle="Open Resonance Setup on the GPU computer. Choose Hosted and paste the key you create below."
       action={<TextAction href="#/gpu">GPU page →</TextAction>}
     >
-      {admin && (
-        <div className="card-body stack" style={{ gap: 12 }}>
-          <SetupDownloads />
-          {cmds && created ? (
-            <div className="secret-box">
-              <div className="t-body-sm c-muted">
-                Copy this private key for "{created.name}" now; it won't be shown again. The key can only write AI results and GPU
-                status, never reports or settings.
-              </div>
-              <CopyBox label={`Agent key for ${created.name}`} text={created.key} />
-              <details><summary>Advanced: terminal commands</summary>
-                <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
-                <CopyBox label="Windows (PowerShell; sets up WSL Ubuntu first)" text={cmds.windows} />
-              </details>
-              <div className="t-body-sm c-muted">
-                Setup takes 20 to 40 minutes the first time (about 20 GB of downloads). Once it's done, the computer shows up on the GPU page with a Start button.
-                To disconnect it, revoke the key under Settings → Parallax.
-              </div>
-              <div>
-                <SecondaryButton small onClick={() => setCreated(null)}>
-                  Done
-                </SecondaryButton>
-              </div>
+      <div className="card-body stack" style={{ gap: 12 }}>
+        <SetupDownloads />
+        {cmds && created ? (
+          <div className="secret-box">
+            <div className="t-body-sm c-muted">
+              Copy this private key for "{created.name}" now; it won't be shown again. The key can only write AI results and GPU status,
+              never reports or settings.
             </div>
-          ) : (
-            <form className="inline-form" onSubmit={create}>
-              <Field label="Computer name" value={name} onChange={setName} placeholder="Team PC" />
-              <PrimaryButton type="submit" disabled={busy || !name.trim()}>
-                {busy ? "Creating…" : "Create connection key"}
-              </PrimaryButton>
-            </form>
-          )}
-          {error && <div className="t-body-sm c-warning">{error}</div>}
-        </div>
-      )}
+            <CopyBox label={`Agent key for ${created.name}`} text={created.key} />
+            <details>
+              <summary>Advanced: terminal commands</summary>
+              <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
+              <CopyBox label="Windows (PowerShell; sets up WSL Ubuntu first)" text={cmds.windows} />
+            </details>
+            <details>
+              <summary>Advanced: standalone Parallax agent</summary>
+              <AgentCommands env={[`RESONANCE_AGENT_KEY=${shellQuote(created.key)}`]} args={authArg} />
+            </details>
+            <div className="t-body-sm c-muted">
+              Setup takes 20 to 40 minutes the first time (about 20 GB of downloads). Once it's done, the computer shows up on the GPU page
+              with a Start button. To disconnect, revoke the key in the list below.
+            </div>
+            <div>
+              <SecondaryButton small onClick={() => setCreated(null)}>
+                Done
+              </SecondaryButton>
+            </div>
+          </div>
+        ) : (
+          <form className="inline-form" onSubmit={create}>
+            <Field label="Computer name" value={name} onChange={setName} placeholder="Team PC" />
+            <PrimaryButton type="submit" disabled={busy || !name.trim() || (keys?.length ?? 0) >= 10}>
+              {busy ? "Creating…" : "Create connection key"}
+            </PrimaryButton>
+          </form>
+        )}
+        {keys && keys.length > 0 && (
+          <div>
+            <div className="t-label c-silver">Agent keys · {keys.length} of 10</div>
+            {keys.map((k) => (
+              <div className="kv" key={k.id}>
+                <span className="kv-label">
+                  <span className="c-silver">{k.name}</span>
+                  <span className="ai-hint">
+                    Made {formatReportTime(Date.parse(k.createdAt), now)}
+                    {k.lastUsedAt ? ` · last used ${formatReportTime(Date.parse(k.lastUsedAt), now)}` : " · never used"}
+                  </span>
+                </span>
+                <DangerButton small onClick={() => void revoke(k)}>
+                  Revoke
+                </DangerButton>
+              </div>
+            ))}
+          </div>
+        )}
+        {keys && keys.length === 0 && !created && <div className="t-body-sm c-muted">No agent keys yet.</div>}
+        {keys && keys.length >= 10 && <span className="t-body-sm c-warning">Revoke an unused key before creating another.</span>}
+        {error && <div className="t-body-sm c-warning">{error}</div>}
+      </div>
     </Card>
   );
 }

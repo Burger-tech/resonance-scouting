@@ -12,6 +12,7 @@ import { scopeFeed } from "../lib/events";
 import { toTeamSettings, blankPitForm, buildPitDoc, toGpuStatus } from "../lib/teamdocs";
 import type { ReportFeed } from "../lib/useReports";
 import { Account } from "./Account";
+import { InsightsSettings } from "./InsightsSettings";
 import { AuthClient, Session, type Me } from "../lib/session";
 import { AuthCallback, ForgotPassword, Login, ResetPassword, SignUp } from "./Auth";
 import { AlertsCard } from "../components/alerts";
@@ -406,9 +407,9 @@ describe("pages render", () => {
     expect(disabled).toContain("AI insights are off in Settings");
 
     const noKeys = render(
-      <Gpu feed={empty} hosted now={NOW} cloud={{ info, control: { blocked: "Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings, under Cloud GPUs, first.", send: admin.send } }} />,
+      <Gpu feed={empty} hosted now={NOW} cloud={{ info, control: { blocked: "Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings → AI insights → RunPod first.", send: admin.send } }} />,
     );
-    expect(noKeys).toContain("under Cloud GPUs, first.");
+    expect(noKeys).toContain("Settings → AI insights → RunPod first.");
     expect(noKeys).not.toContain("Event key");
     const offline = render(<Gpu feed={empty} hosted now={NOW} cloud={{ info: { ...info, online: false }, control: admin }} />);
     expect(offline).toContain("Runner offline");
@@ -501,7 +502,10 @@ describe("pages render", () => {
     const html = render(
       <Settings settings={connected} feed={{ ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard", setupAt: null, setupBy: "" } }} onSave={() => {}} onSaveMode={async () => {}} now={NOW} />,
     );
-    for (const s of ["AI insights", "Finish setup", "Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", 'href="docs/"']) expect(html).toContain(s);
+    for (const s of ["AI insights", 'href="#/settings/ai-insights"', "Match scouting", "by Dashboard", 'href="docs/"']) expect(html).toContain(s);
+    expect(html).not.toContain("resonance-agent.py");
+    const insights = render(<InsightsSettings feed={live} local={connected} onSave={async () => {}} />);
+    for (const s of ["--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", "Back to Settings"]) expect(insights).toContain(s);
     expect(html).toMatch(/checked=""[^>]*\/?>\s*<span class="mode-text"><span class="t-label-lg">AI does matches/);
     // No USB sync on this server: how to get it, and how to set up a tablet.
     for (const s of ["Tablets over USB", "Not running", "USB_SYNC=on", "python3 usb/resonance_usb.py", "USB debugging", 'href="docs/self-hosting/#getting-reports-off-the-tablets"'])
@@ -584,31 +588,35 @@ describe("pages render", () => {
     const team = { number: 9068, name: "Resonance", role: "admin" as const, db: "team-9068" };
     const me = { user: { id: "u_1", name: "Ada", email: "ada@example.com", logins: ["email" as const] }, team, request: null };
     const html = render(
-      <Account session={session} me={me} feed={live} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} onSaveAiInsights={async () => {}} />,
+      <Account session={session} me={me} feed={live} couchUrl="https://db.example/" onSignOut={() => {}} onSaveMode={async () => {}} />,
     );
     expect(html).toContain("Set up AI insights");
     for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Invite teammates", "Send invite", "#/signup", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches"]) {
       expect(html).toContain(s);
     }
-    // Agent keys only show once the team runs Parallax on its own computer.
-    expect(html).not.toContain("Create agent key");
+    expect(html).toContain('href="#/settings/ai-insights"');
+    expect(html).not.toContain("Create connection key");
     const ownFeed = { ...live, settings: { matchScouting: "ai" as const, gpuSource: "own" as const, updatedAt: 0, updatedBy: "", setupAt: null, setupBy: "" } };
     const ownHtml = render(
-      <Account session={session} me={me} feed={ownFeed} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} />,
+      <Account session={session} me={me} feed={ownFeed} couchUrl="https://db.example/" onSignOut={() => {}} onSaveMode={async () => {}} />,
     );
-    for (const s of ["Connect your computer", "Parallax", "Create agent key"]) expect(ownHtml).toContain(s);
+    expect(ownHtml).not.toContain("Connect your computer");
+    const localSetup = render(<InsightsSettings hosted={{ session, team: 9068, admin: true }} feed={ownFeed} onSave={async () => {}} />);
+    for (const s of ["Connect your computer", "Parallax", "Create connection key"]) expect(localSetup).toContain(s);
+    expect(localSetup).not.toContain("RunPod API key");
     expect(html).toContain("Not set yet, so it&#x27;s People and AI.");
     expect(html).toContain('href="docs/" target="_blank"');
     const member = render(
-      <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} onSaveAiInsights={async () => {}} />,
+      <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" onSignOut={() => {}} />,
     );
-    expect(member).toMatch(/<input[^>]*role="switch" aria-label="AI insights" disabled=""/);
+    expect(member).toContain("View AI insights");
+    expect(member).not.toContain('role="switch" aria-label="AI insights"');
     expect(member).not.toContain("Rename team");
     expect(member).not.toContain("Setup guide");
     expect(member).not.toContain("Send invite");
     expect(member).toContain("Send people the sign-up link");
     expect(member).not.toContain("team-9068-sync");
-    expect(member).not.toContain("Create agent key");
+    expect(member).not.toContain("Create connection key");
     expect(member).toContain("A team admin can change this.");
 
     // Cloud GPUs, when the site offers them.
@@ -626,18 +634,20 @@ describe("pages render", () => {
       updatedBy: "Ada",
     };
     const cloud = { info, keys, reloadKeys: () => {}, setKeys: () => {}, prices: null, pricesError: null };
-    const withCloud = render(
-      <Account session={session} me={me} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} cloud={cloud} />,
-    );
+    const main = render(<Account session={session} me={me} feed={live} couchUrl="https://db.example" onSignOut={() => {}} cloud={cloud} />);
+    expect(main).not.toContain("RunPod API key");
+    expect(main).toContain("The Blue Alliance key");
+    const withCloud = render(<InsightsSettings hosted={{ session, team: 9068, admin: true, cloud }} feed={live} onSave={async () => {}} />);
     for (const s of ["Cloud GPUs", "Needs keys", "RunPod API key · saved, ends in Y123", "Account ada-hf", "The Blue Alliance key", "Jev token (optional)", "Check and save", "Remove all"])
       expect(withCloud).toContain(s);
     expect(withCloud).not.toContain("rpa_");
     const memberCloud = render(
-      <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} cloud={{ ...cloud, keys: null }} />,
+      <InsightsSettings hosted={{ session, team: 9068, admin: false, cloud }} feed={live} onSave={async () => {}} />,
     );
-    expect(memberCloud).toContain("A team admin can set up cloud GPUs here.");
+    expect(memberCloud).toContain("A team admin can change this.");
+    expect(memberCloud).not.toContain("RunPod API key");
     expect(memberCloud).not.toContain("Check and save");
-    expect(render(<Account session={session} me={me} feed={live} couchUrl="https://db.example" authUrl="https://auth.example" onSignOut={() => {}} />)).not.toContain("Cloud GPUs");
+    expect(render(<Account session={session} me={me} feed={live} couchUrl="https://db.example" onSignOut={() => {}} />)).not.toContain("Cloud GPUs");
   });
 
   it("setup guide: scouting, tablets, team, cloud GPUs, done", () => {

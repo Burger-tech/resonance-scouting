@@ -21,6 +21,7 @@ describe("router", () => {
       { name: "pit", team: "new" },
       { name: "gpu" },
       { name: "settings" },
+      { name: "settings", page: "ai-insights" },
       { name: "setup" },
       { name: "setup", step: "tablets" },
       { name: "invite", token: "rsi_0123456789abcdef_secret-part" },
@@ -32,6 +33,7 @@ describe("router", () => {
     expect(parseHash("#/teams")).toEqual({ name: "teams", team: undefined });
     expect(parseHash("#/settings")).toEqual({ name: "settings", discord: undefined });
     expect(href({ name: "settings" })).toBe("#/settings");
+    expect(parseHash("#/settings/ai-insights")).toEqual({ name: "settings", page: "ai-insights" });
   });
 
   it("reads the OAuth return", () => {

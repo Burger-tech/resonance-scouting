@@ -33,6 +33,7 @@ import { Overview } from "./pages/Overview";
 import { Pit } from "./pages/Pit";
 import { Scout } from "./pages/Scout";
 import { Settings } from "./pages/Settings";
+import { InsightsSettings } from "./pages/InsightsSettings";
 import { needsSetup, Setup } from "./pages/Setup";
 import { Teams } from "./pages/Teams";
 
@@ -159,7 +160,7 @@ export function App({ config }: { config: AppConfig }) {
       const n = me.team.number;
       return async (gpuSource: GpuSource) => { await liveSession.api("POST", `/teams/${n}/insights`, { gpuSource }); };
     }
-    return (source: GpuSource) => writeTarget.upsert(SETTINGS_ID, { gpuSource: source, gpuSourceAt: Date.now(), gpuSourceBy: by });
+    return (source: GpuSource) => writeTarget.upsert(SETTINGS_ID, { gpuSource: source, gpuSourceAt: Date.now(), gpuSourceBy: by, aiInsights: false });
   }, [demo, writeTarget, hosted, signedIn, me, liveSession]);
   const admin = hosted && signedIn && me.team?.role === "admin";
   const saveAiInsights = useMemo(() => {
@@ -224,7 +225,7 @@ export function App({ config }: { config: AppConfig }) {
     else if (me.team.role !== "admin")
       control = no("Only team admins can start or stop cloud GPUs, since they're billed to the team's RunPod account.");
     else if (cloud.keys && !cloud.keys.ready)
-      control = no("Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings, under Cloud GPUs, first.");
+      control = no("Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings → AI insights → RunPod first.");
     else {
       const n = me.team.number;
       control = { blocked: null, send: async (runner, command) => (await api.runnerCommand(session, n, runner, command)).command.id };
@@ -557,7 +558,17 @@ export function App({ config }: { config: AppConfig }) {
           )}
           {practice.data && (route.name==="gpu"||route.name==="settings") && <div className="page"><Card>End practice to manage the live team or its GPUs.</Card></div>}
           {!practice.data && route.name === "gpu" && <Gpu feed={raw} hosted={hosted} control={runnerControl} cloud={cloudGpu} />}
-          {!practice.data && route.name === "settings" &&
+          {!practice.data && route.name === "settings" && route.page === "ai-insights" && (
+            <InsightsSettings
+              key={raw.scope}
+              feed={raw}
+              hosted={hosted && signedIn && me.team ? { session, team: me.team.number, cloud, admin } : undefined}
+              local={!hosted && !demo && writeTarget ? settings : undefined}
+              onSave={saveAiInsights}
+              onSaveSource={saveGpuSource}
+            />
+          )}
+          {!practice.data && route.name === "settings" && !route.page &&
             (hosted ? (
               signedIn && me.team ? (
                 <Account
@@ -565,11 +576,8 @@ export function App({ config }: { config: AppConfig }) {
                   me={{ ...me, team: me.team }}
                   feed={feed}
                   couchUrl={config.couchUrl}
-                  authUrl={config.authUrl}
                   onSignOut={signOut}
                   onSaveMode={saveMode}
-                  onSaveGpuSource={saveGpuSource}
-                  onSaveAiInsights={saveAiInsights}
                   cloud={cloud}
                   offline={offline}
                   onNewSession={auth.signIn}
@@ -594,7 +602,7 @@ export function App({ config }: { config: AppConfig }) {
                 </div>
               )
             ) : (
-              <Settings settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} onSaveAiInsights={saveAiInsights} now={now} offline={offline} />
+              <Settings settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} now={now} offline={offline} />
             ))}
         </main>
 

@@ -28,6 +28,7 @@ const choose = async (i: number) => act(async () => document.querySelectorAll<HT
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   save.mockClear();
+  vi.spyOn(api, "agents").mockResolvedValue({ agents: [] });
   document.body.innerHTML = '<div id="root"></div>';
   root = createRoot(document.querySelector("#root")!);
 });
@@ -37,19 +38,18 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("skipping onboarding doesn't opt in, and the first toggle opens setup instead of enabling", async () => {
+it("skipping onboarding requires verification in Settings instead of a direct toggle", async () => {
   const next = vi.fn();
   await act(async () => root.render(<InsightsSetup hosted={hosted} feed={feed} onSave={save} onNext={next} />));
   await act(async () => button("Skip for now").click());
   expect(next).toHaveBeenCalledOnce();
   await act(async () => root.render(<InsightsSetup key="settings" hosted={hosted} feed={feed} onSave={save} />));
-  expect(toggle().checked).toBe(false);
-  await act(async () => toggle().click());
+  expect(toggle()).toBeNull();
   expect(button("Enable AI insights").disabled).toBe(true);
   await choose(0);
   for (const ext of [".exe", ".deb", ".pkg.tar.zst"]) expect(document.querySelector(`a[href$="${ext}"]`)).toBeTruthy();
-  await act(async () => button("Cancel").click());
-  expect(toggle().checked).toBe(false);
+  expect(document.querySelector('a[href="#/settings"]')?.textContent).toBe("Back to Settings");
+  expect(toggle()).toBeNull();
   expect(save).not.toHaveBeenCalled();
 });
 
@@ -62,9 +62,9 @@ it("creates a connection key only on demand and waits for the local runner", asy
       root.render(<InsightsSetup hosted={hosted} feed={{ ...feed, gpus: [machine(Date.now() - age, state)] }} onSave={save} />),
     );
   await render(100_000);
-  await act(async () => button("Set up AI insights").click());
   await choose(0);
   expect(create).not.toHaveBeenCalled();
+  expect(document.querySelectorAll("form")).toHaveLength(1);
   await act(async () => button("Create connection key").click());
   expect(create).toHaveBeenCalledWith(session, 9068, "Team PC");
   expect(document.querySelector('a[href*="rsa_TEST"]')).toBeNull();
@@ -109,7 +109,6 @@ it("requires a ready RunPod setup and never starts a rental", async () => {
       ),
     );
   await render(false);
-  await act(async () => toggle().click());
   await choose(1);
   expect(button("Enable AI insights").disabled).toBe(true);
   await render(true);
@@ -122,8 +121,21 @@ it("allows a completed source to resume; members can't start setup", async () =>
   const settings = toTeamSettings({ _id: "team-settings", gpuSource: "own", aiInsightsSetup: "own", aiInsights: false });
   await act(async () => root.render(<InsightsSetup feed={{ ...feed, settings }} hosted={hosted} onSave={save} />));
   await act(async () => toggle().click());
-  expect(save).toHaveBeenCalledWith(true, undefined, undefined);
+  expect(save).toHaveBeenCalledWith(true);
   await act(async () => root.render(<InsightsSetup feed={feed} hosted={hosted} />));
-  expect(toggle().disabled).toBe(true);
-  expect(button("Set up AI insights")).toBeUndefined();
+  expect(toggle()).toBeNull();
+  expect(button("Enable AI insights").disabled).toBe(true);
+});
+
+it("manages existing machine keys without creating another one", async () => {
+  const revoke = vi.spyOn(api, "deleteAgent").mockResolvedValue({ ok: true });
+  const agent = { id: "agent-1", name: "Spare laptop", createdAt: new Date().toISOString(), lastUsedAt: null };
+  vi.mocked(api.agents).mockResolvedValueOnce({ agents: [agent] });
+  vi.stubGlobal("confirm", () => true);
+  await act(async () => root.render(<InsightsSetup hosted={hosted} feed={feed} onSave={save} initial="own" />));
+  expect(document.body.textContent).toContain(agent.name);
+  await act(async () => button("Revoke").click());
+  expect(revoke).toHaveBeenCalledWith(session, 9068, agent.id);
+  expect(document.body.textContent).not.toContain(agent.name);
+  expect(save).not.toHaveBeenCalled();
 });

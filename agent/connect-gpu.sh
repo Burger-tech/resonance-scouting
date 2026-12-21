@@ -16,7 +16,7 @@
 # Re-running it is safe: finished steps are skipped, and it updates the runner to this dashboard's
 # version. Options (or the environment variables in brackets):
 #   --name NAME          name on the GPU page [RESONANCE_AGENT_NAME] (default: the hostname)
-#   --key KEY            agent key from Settings → Parallax [RESONANCE_AGENT_KEY]
+#   --key KEY            agent key from Settings → AI insights → Our own computer [RESONANCE_AGENT_KEY]
 #   --auth-url URL       sign-in service, for a hosted site other than the default [RESONANCE_AUTH_URL]
 #   --couch URL          a self-hosted server's CouchDB instead of a key (with --db, --user;
 #                        password in RESONANCE_COUCH_PASSWORD)
@@ -142,7 +142,7 @@ fi
 WSL=0; grep -qi microsoft /proc/version 2>/dev/null && WSL=1
 [ -n "$NAME" ] || NAME="$(cat /etc/hostname 2>/dev/null || echo 'My GPU')"
 if [ -z "$COUCH" ] && [ -z "$KEY" ]; then
-  echo "This needs an agent key: Settings → Parallax → Connect your computer on the dashboard."
+  echo "This needs an agent key: Settings → AI insights → Our own computer → Connect your computer on the dashboard."
   ask KEY "Agent key (rsa_…)" secret
 fi
 [ -n "$COUCH" ] || [[ "$KEY" == rsa_* ]] || die "that doesn't look like an agent key (they start with rsa_)."
@@ -574,7 +574,7 @@ $(printf '\033[32m')Connected.$(printf '\033[0m') "$NAME" shows up on the dashbo
 
   Logs:        journalctl --user -u resonance-runner -f     (Parallax: -u parallax-app)
   Stop:        systemctl --user stop resonance-runner parallax-app
-  Disconnect:  revoke the key in Settings → Parallax, then
+  Disconnect:  revoke the key in Settings → AI insights → Our own computer, then
                systemctl --user disable --now resonance-runner parallax-app
 EOF
 }

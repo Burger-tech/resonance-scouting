@@ -121,19 +121,18 @@ The short version:
 
 1. Set up Parallax on a laptop and rent a GPU, following Parallax's README.
 2. On the dashboard, an admin picks **Our own computer** under
-   **Settings → GPUs** (agent keys only show in that mode), then makes an
-   agent key under **Settings → Parallax → Create agent key**. It's shown once, with the
-   commands to run. The agent can read team data for insights. It can write
+   **Settings → AI insights** and clicks **Create connection key**. It's shown
+   once. Expand **Advanced: standalone Parallax agent** for the commands. The agent can read team data for insights. It can write
    GPU status and AI results, but can't change people's reports.
 3. Start the Resonance agent on the GPU machine. It sends the GPU's status every
    15 seconds while Parallax is analysing a match (once a minute while it waits,
    or straight away when something changes) and copies Parallax's results into
    your team's database.
 4. When the event is over, stop the GPU (it bills until you do) and revoke the
-   key under **Settings → Parallax**.
+   key under **Settings → AI insights → Our own computer**.
 
-Self-hosted servers don't need an agent key; **Settings** on the dashboard
-shows the command with your server's address.
+Self-hosted servers don't need an agent key; **Settings → AI insights →
+Advanced: standalone Parallax agent** shows the command with your server’s address.
 
 ## Choosing AI for matches
 

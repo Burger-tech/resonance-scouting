@@ -6,18 +6,18 @@ import type { Cloud } from "../lib/useCloud";
 import { serverUrl } from "../lib/couch";
 import { gpuOnline, gpuSource } from "../lib/teamdocs";
 import { useNow } from "../lib/useNow";
-import { CloudGpuKeys, OwnGpuConnect, SetupDownloads, TbaKeyCard } from "./parallax";
+import { CloudGpuKeys, OwnGpuConnect, SelfHostAgent, SetupDownloads, TbaKeyCard } from "./parallax";
 import { Card, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
 
 export type SaveInsights = (enabled: boolean, setup?: GpuSource, runner?: string) => Promise<void>;
-interface Props {
+export interface InsightsProps {
   feed: ReportFeed;
   hosted?: { session: Session; team: number; cloud?: Cloud };
   local?: { url: string; db: string; teamNumber: string };
   onSave?: SaveInsights;
   onNext?: () => void;
   initial?: GpuSource;
-  onOpenChange?: (open: boolean) => void;
+  onSaveSource?: (source: GpuSource) => Promise<void>;
 }
 
 function readyRunner(g: GpuStatus, now: number) {
@@ -28,22 +28,31 @@ function readyRunner(g: GpuStatus, now: number) {
 
 function safeAddress(url?: string) {
   try {
-    const { origin, pathname } = new URL(serverUrl(url ?? ""));
-    return origin + pathname;
+    const address = new URL(serverUrl(url ?? ""));
+    // The bundled dashboard's /couchdb proxy doesn't allow the agent's _find requests.
+    if (url?.startsWith("/") && address.pathname === "/couchdb") return `http://${address.hostname}:5984`;
+    return address.origin + address.pathname;
   } catch {
     return "shown by your server";
   }
 }
 
-/** The same walkthrough lives inside onboarding and the Settings card. No key goes in a link. */
-export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, onOpenChange }: Props) {
+/** Onboarding and the dedicated Settings page share this walkthrough. No key goes in a link. */
+export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, onSaveSource }: InsightsProps) {
   const settings = feed.settings;
   const enabled = !!settings?.aiInsights;
-  const configured = !!settings?.aiInsightsSetup && settings.aiInsightsSetup === gpuSource(settings);
-  const [open, setOpen] = useState(!!onNext);
-  const [source, setSource] = useState<GpuSource | undefined>(initial);
+  const current = gpuSource(settings);
+  const configured = settings?.aiInsightsSetup === current;
+  const [choice, setChoice] = useState<GpuSource>();
+  // A fresh team has no saved preference. Don't assume a rental or show
+  // cloud key fields until someone chooses RunPod or already uses it.
+  const hasSource = enabled || configured || settings?.gpuSourceAt || current === "own" || hosted?.cloud?.keys?.keys.runpod.set;
+  const source = choice ?? initial ?? (!onNext && hasSource ? current : undefined);
+  const changingSource = !!source && source !== current;
+  const canToggle = !onNext && (enabled || configured) && !changingSource;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const now = useNow(5000);
   const [pairing, setPairing] = useState<{ name: string; since: number }>();
   const cloud = hosted?.cloud;
@@ -51,30 +60,29 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
     (g) => g.runner?.mode === "local" && readyRunner(g, now) && (!pairing || (g.name === pairing.name && g.updatedAt >= pairing.since)),
   );
   const privateRunner = feed.gpus.find((g) => g.runner?.mode === "runpod" && g.runner.id !== "cloud" && readyRunner(g, now));
-  const hostedCloud = !!cloud?.info && !!hosted && !(privateRunner && !cloud.keys?.ready);
-  const runner = source === "own" ? localRunner : source === "cloud" && !hostedCloud ? privateRunner : undefined;
+  const hostedCloud = !!cloud?.info && !!hosted;
+  const runner = source === "own" ? localRunner : source === "cloud" && !cloud?.keys?.ready ? privateRunner : undefined;
   const ready = feed.status === "live" && (!!runner || (source === "cloud" && hostedCloud && cloud.keys?.ready));
   const locked = !onSave || busy;
 
-  function show() {
-    setOpen(true);
-    onOpenChange?.(true);
-  }
-  function close() {
-    onOpenChange?.(false);
-    setPairing(undefined);
-    setOpen(false);
-    setSource(undefined);
-    setError("");
-  }
-  async function save(value: boolean, setup?: GpuSource) {
-    if (!onSave || busy) return;
+  async function save(action: "toggle" | "enable" | "source") {
+    if (locked || !onSave) return;
     setBusy(true);
     setError("");
+    setNotice("");
     try {
-      await onSave(value, setup, setup ? runner?.id : undefined);
-      close();
-      onNext?.();
+      if (action === "source") {
+        if (!source || !onSaveSource) return;
+        await onSaveSource(source);
+      } else if (action === "toggle") {
+        await onSave(!enabled);
+      } else {
+        if (!source || !ready) return;
+        await onSave(true, source, runner?.id);
+      }
+      if (onNext) onNext();
+      else if (action === "source") setNotice("GPU source saved. AI insights are off.");
+      else if (action === "enable") setNotice("AI insights enabled. Start an event separately on the GPU page.");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -86,51 +94,36 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
       {error}
     </div>
   );
-  if (!open)
-    return (
-      <Card
-        title="AI insights"
-        subtitle={!onSave ? (hosted ? "A team admin can change this." : "Connect to the database to change AI insights.") : undefined}
-      >
-        <div className="card-body stack">
-          <label className={`mode-option ${locked ? "locked" : ""}`}>
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label="AI insights"
-              checked={enabled}
-              disabled={locked}
-              onChange={() => (!enabled && !configured ? show() : void save(!enabled))}
-            />
-            <span className="mode-text">
-              <span className="t-label-lg">Generate rankings and pick suggestions</span>
-              <span className="t-body-sm c-muted">
-                {enabled
-                  ? "Check the AI-written reasons against your reports. Turning this off keeps the last results."
-                  : configured
-                    ? "Setup complete. Turn this on to resume generating insights."
-                    : "Finish setup before turning this on. Parallax can scout without it."}
-              </span>
-            </span>
-          </label>
-          {onSave && (
-            <div>
-              <SecondaryButton small disabled={busy} onClick={show}>
-                {configured || enabled ? "Review setup" : "Set up AI insights"}
-              </SecondaryButton>
-            </div>
-          )}
-          {issue}
-        </div>
-      </Card>
-    );
   return (
     <div className="stack" style={{ gap: 14 }}>
       <Card
-        title="Set up AI insights"
-        subtitle="A small model ranks teams and suggests alliance partners based on your robot. It runs between Parallax jobs. Check its reasons against your scouting."
+        title={onNext ? "Set up AI insights" : "GPU source"}
+        subtitle="A small model ranks teams and suggests partners between matches. Check its reasons against your scouting."
+        action={!onNext && <StatusPill text={enabled ? "On" : "Off"} color={enabled ? "var(--success)" : "var(--muted)"} />}
       >
         <div className="card-body stack">
+          {canToggle && (
+            <label className="mode-option">
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label="AI insights"
+                checked={enabled}
+                disabled={locked}
+                onChange={() => void save("toggle")}
+              />
+              <span className="mode-text">
+                <span className="t-label-lg">Generate rankings and pick suggestions</span>
+                <span className="t-body-sm c-muted">
+                  {enabled
+                    ? "Turning this off keeps the last results and doesn't stop Parallax."
+                    : "Setup complete. Turn this on to resume generating insights."}
+                  {current === "cloud" && " Each rental still needs your approval on the GPU page."}
+                </span>
+              </span>
+            </label>
+          )}
+          {canToggle && issue}
           <div className="t-label c-silver">1 · Where should Parallax and insights run?</div>
           {(["own", "cloud"] as const).map((option) => (
             <label className="mode-option" key={option}>
@@ -140,7 +133,9 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                 checked={source === option}
                 disabled={locked}
                 onChange={() => {
-                  setSource(option);
+                  setChoice(option);
+                  setNotice("");
+                  setPairing(undefined);
                   setError("");
                 }}
               />
@@ -154,6 +149,12 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
               </span>
             </label>
           ))}
+          {changingSource && !onNext && (
+            <span className="t-body-sm c-muted">
+              Currently using {current === "own" ? "your own computer" : "RunPod"}. Use for Parallax only saves the new source and leaves
+              insights off.
+            </span>
+          )}
           {!onSave && <div role="status">Connect to the live team database to configure insights.</div>}
         </div>
       </Card>
@@ -190,9 +191,8 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
             <OwnGpuConnect
               session={hosted.session}
               team={hosted.team}
-              admin
-              authUrl={hosted.session.client.base}
-              onCreated={(name) => setPairing({ name, since: Date.now() })}
+              now={now}
+              onCreated={(name) => setPairing(name ? { name, since: Date.now() } : undefined)}
             />
           ) : (
             <Card title="Connect your computer">
@@ -236,7 +236,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
       )}
       {source && onSave && (
         <Card
-          title="3 · Verify and enable"
+          title={canToggle ? "Connection status" : "3 · Verify and enable"}
           action={<StatusPill text={ready ? "Ready" : "Waiting"} color={ready ? "var(--success)" : "var(--warning)"} />}
         >
           <div className="card-body stack t-body-sm" role="status">
@@ -247,15 +247,22 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                   ? "All required keys are saved."
                   : "Waiting for the required keys."
                 : `Waiting for ${pairing ? pairing.name : "a runner with insights installed"} to connect. This updates automatically. Check the computer’s connection if it doesn’t appear.`}
-            <span>
-              Enabling sets your GPU source to {source === "own" ? "your own computer" : "RunPod"}. Start an event on the GPU page
-              {source === "cloud" ? " and check “AI insights on this run” for each rental" : ""}. See AI rank under Teams and suggestions
-              under Strategy.
-            </span>
+            {!canToggle && (
+              <span>
+                Enabling sets your GPU source to {source === "own" ? "your own computer" : "RunPod"}. Start an event on the GPU page
+                {source === "cloud" ? " and check “AI insights on this run” for each rental" : ""}. See AI rank under Teams and suggestions
+                under Strategy.
+              </span>
+            )}
           </div>
         </Card>
       )}
-      {issue}
+      {!canToggle && issue}
+      {notice && (
+        <div className="t-body-sm c-success" role="status">
+          {notice}
+        </div>
+      )}
       <div className="wizard-nav">
         {onNext ? (
           <TextAction
@@ -266,15 +273,28 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
             {enabled ? "Keep current setup" : "Skip for now"}
           </TextAction>
         ) : (
-          <SecondaryButton disabled={busy} onClick={close}>
-            Cancel
+          <SecondaryButton href="#/settings" disabled={busy}>
+            Back to Settings
           </SecondaryButton>
         )}
         <span className="spacer" />
-        <PrimaryButton disabled={locked || !ready} onClick={() => void save(true, source)}>
-          {busy ? "Saving…" : "Enable AI insights"}
-        </PrimaryButton>
+        {changingSource && onSaveSource && (
+          <SecondaryButton disabled={locked} onClick={() => void save("source")}>
+            Use for Parallax only
+          </SecondaryButton>
+        )}
+        {!canToggle && (
+          <PrimaryButton disabled={locked || !ready} onClick={() => void save("enable")}>
+            {busy ? "Saving…" : "Enable AI insights"}
+          </PrimaryButton>
+        )}
       </div>
+      {!onNext && local && onSave && (
+        <details>
+          <summary className="text-action">Advanced: standalone Parallax agent</summary>
+          <SelfHostAgent couchUrl={safeAddress(local.url)} db={local.db} />
+        </details>
+      )}
     </div>
   );
 }

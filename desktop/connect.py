@@ -418,7 +418,7 @@ def gui(smoke=False):
                     text('Wait for this computer to appear in the setup guide, then choose Enable AI insights. Start an event separately from the GPU page.')
                     ttk.Button(panel, text='View local activity', command=monitor).pack(anchor='w')
                     if hosted.get():
-                        button('Open Settings', lambda: webbrowser.open(SITE + '#/settings'), False)
+                        button('Open AI insights', lambda: webbrowser.open(SITE + '#/settings/ai-insights'), False)
                     button('Done', root.destroy)
                 return
             root.after(200, poll)

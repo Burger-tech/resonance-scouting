@@ -121,12 +121,32 @@ it("shares strategy changes, keeps practice in memory and can present briefings"
   expect(document.body.textContent).toContain("Saved");
   expect(writes.length).toBe(1);
 });
-it("shares the AI insights switch without replacing the active event", async () => {
+it("keeps insights on a separate Settings route and preserves the active event", async () => {
   await go("settings");
+  expect(document.querySelector('[role="switch"][aria-label="AI insights"]')).toBeNull();
+  const link = document.querySelector('main a[href="#/settings/ai-insights"]')!;
+  expect(link.textContent).toBe("Manage AI insights");
+  await go(link.getAttribute("href")!.slice(2));
+  expect(document.querySelector("main h1")?.textContent).toBe("AI insights");
+  expect(document.querySelector('main .crumbs a')?.getAttribute('href')).toBe("#/settings");
+  expect(document.body.textContent).not.toContain("Stands database");
   const toggle = input('[role="switch"][aria-label="AI insights"]');
   expect(toggle.checked).toBe(true);
   await act(async () => toggle.click());
   expect(writes[0]).toMatchObject({ _id: "team-settings", activeEvent: "2026test", aiInsights: false });
+  await go("settings");
+  expect(document.body.textContent).toContain("Stands database");
+});
+
+it("previews another GPU source without saving until explicitly requested", async () => {
+  await go("settings/ai-insights");
+  await act(async () => input('input[name="insights-source"]').click());
+  expect(document.querySelector('main a[href$=".exe"]')).toBeTruthy();
+  expect(document.body.textContent).toContain(`http://${window.location.hostname}:5984`);
+  expect(writes).toHaveLength(0);
+  await click("Use for Parallax only");
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ _id: "team-settings", gpuSource: "own", aiInsights: false, activeEvent: "2026test" });
 });
 
 it.each([false, true])("sends a self-hosted RunPod Start with per-run insights opt-in: %s", async (optIn) => {

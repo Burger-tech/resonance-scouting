@@ -752,7 +752,7 @@ export const agentToken: Handler = async (ctx) => {
   const key = typeof b.key === "string" ? b.key : "";
   const agent = key ? await ctx.store.agentForKey(key) : null;
   if (!agent || !(await ctx.store.getTeam(agent.team))) {
-    throw new HttpError(401, "That agent key isn't valid. It may have been revoked; make a new one in Settings → Parallax.", "unauthorized");
+    throw new HttpError(401, "That agent key isn't valid. It may have been revoked; make a new one in Settings → AI insights → Our own computer.", "unauthorized");
   }
   const now = Math.floor(Date.now() / 1000);
   const exp = now + ACCESS_TTL_S;

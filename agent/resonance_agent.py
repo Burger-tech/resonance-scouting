@@ -12,7 +12,7 @@ tablets show next to people's reports.
 Nothing here touches Parallax's code or data: it only reads Parallax's local
 HTTP API. Standard library only, Python 3.10+.
 
-Hosted (scout.chatfieldrobotics.org), with a key from Settings → Parallax:
+Hosted (scout.chatfieldrobotics.org), with a key from Settings → AI insights → Our own computer:
     python3 resonance_agent.py --key rsa_...
 
 Self-hosted server (talks to CouchDB directly):
@@ -1127,7 +1127,7 @@ class Agent:
                 if once or failures == 1 or failures % 20 == 0:
                     self.log(f"couldn't update {self.db.describe()}: {e}")
                 if e.status in (401, 403) and self.db.key and failures in (1, 3):
-                    self.log("the agent key was refused; make a new one in Settings → Parallax")
+                    self.log("the agent key was refused; make a new one in Settings → AI insights → Our own computer")
             if once:
                 return failures == 0
             time.sleep(max(1.0, self.interval - (self.clock() - started)))
@@ -1136,7 +1136,7 @@ class Agent:
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="GPU status and Parallax results for Resonance Scouting.")
     where = p.add_argument_group("where to write (pick one)")
-    where.add_argument("--key", default=os.environ.get("RESONANCE_AGENT_KEY"), help="agent key from Settings → Parallax (hosted site); or set RESONANCE_AGENT_KEY")
+    where.add_argument("--key", default=os.environ.get("RESONANCE_AGENT_KEY"), help="agent key from Settings → AI insights → Our own computer (hosted site); or set RESONANCE_AGENT_KEY")
     where.add_argument("--auth-url", default=os.environ.get("RESONANCE_AUTH_URL", DEFAULT_AUTH_URL), help=f"sign-in server (default {DEFAULT_AUTH_URL})")
     where.add_argument("--couch", help="CouchDB URL of a self-hosted server, e.g. http://192.168.1.20:5984")
     where.add_argument("--db", default="scouting", help="database on --couch (default scouting)")

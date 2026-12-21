@@ -1270,7 +1270,7 @@ def add_results_args(p: argparse.ArgumentParser) -> None:
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Starts and stops RunPod GPUs running Parallax for an event, from the Resonance dashboard.")
     where = p.add_argument_group("where to write (pick one)")
-    where.add_argument("--key", default=os.environ.get("RESONANCE_AGENT_KEY"), help="agent key from Settings → Parallax (hosted site); or set RESONANCE_AGENT_KEY")
+    where.add_argument("--key", default=os.environ.get("RESONANCE_AGENT_KEY"), help="agent key from Settings → AI insights → Our own computer (hosted site); or set RESONANCE_AGENT_KEY")
     where.add_argument("--auth-url", default=os.environ.get("RESONANCE_AUTH_URL", ra.DEFAULT_AUTH_URL))
     where.add_argument("--couch", help="CouchDB URL of a self-hosted server")
     where.add_argument("--db", default="scouting")

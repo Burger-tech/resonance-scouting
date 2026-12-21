@@ -368,7 +368,7 @@ export const cloudCommand: Handler = async (ctx) => {
     const keys = await ctx.store.couch.get<GpuKeysDoc>(ctx.store.db, keysId(n));
     const missing = REQUIRED.filter((k) => !keys?.sealed[k]);
     if (missing.length) {
-      throw new HttpError(409, `Add the team's ${missing.map((k) => LABEL[k]).join(", ")} in Settings → Cloud GPUs first.`, "keys_missing");
+      throw new HttpError(409, `Add the team's ${missing.map((k) => LABEL[k]).join(", ")} in Settings → AI insights → RunPod first.`, "keys_missing");
     }
     if (!online(service)) throw new HttpError(503, "The cloud runner is offline right now, so nothing was started.", "runner_offline");
     const l = service!.limits;
@@ -590,7 +590,7 @@ export async function runpodGpuOptions(key: string, cloud: Cloud): Promise<GpuOp
     "get its GPU prices",
   );
   if (res.status === 401 || res.status === 403) {
-    throw new HttpError(409, "RunPod no longer accepts the team's API key. Save it again in Settings → Cloud GPUs.", "bad_key");
+    throw new HttpError(409, "RunPod no longer accepts the team's API key. Save it again in Settings → AI insights → RunPod.", "bad_key");
   }
   if (!res.ok) throw new HttpError(502, `RunPod answered ${res.status} for its GPU prices. Try again in a minute.`, "upstream");
   const gpus = ((await res.json().catch(() => null)) as { gpus?: unknown } | null)?.gpus;
@@ -641,7 +641,7 @@ export const getGpuOptions: Handler = async (ctx) => {
   requireConfigured(ctx.env);
   const service = await serviceDoc(ctx.store);
   const keys = await ctx.store.couch.get<GpuKeysDoc>(ctx.store.db, keysId(n));
-  if (!keys?.sealed.runpod) throw new HttpError(409, "Add the team's RunPod API key in Settings → Cloud GPUs first.", "keys_missing");
+  if (!keys?.sealed.runpod) throw new HttpError(409, "Add the team's RunPod API key in Settings → AI insights → RunPod first.", "keys_missing");
   const l: ServiceLimits = service
     ? { ...service.limits, memory: service.limits.memory ?? null, cloud: service.limits.cloud ?? "SECURE" }
     : { gpus: [], memory: null, cloud: "SECURE", maxPods: 1, maxHours: 10, maxRuns: 1 };

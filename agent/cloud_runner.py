@@ -2,7 +2,7 @@
 """Resonance cloud runner: Parallax on RunPod for any team on the hosted site.
 
 One always-on machine runs this for everyone. A team admin saves the team's
-RunPod, Hugging Face and The Blue Alliance keys in Settings → Cloud GPUs and
+RunPod, Hugging Face and The Blue Alliance keys in Settings → AI insights → RunPod and
 presses Start on the GPU page; the GPUs are rented on the team's own RunPod
 account. For each team with a run, this service keeps:
 

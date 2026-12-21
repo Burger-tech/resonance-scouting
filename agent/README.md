@@ -48,9 +48,8 @@ Python 3.10+ standard library, and you can download it from the dashboard:
    - **People and AI** (the default): both, shown side by side.
 
    Tablets pick up the change at their next sync.
-4. **Make an agent key** (hosted site only): in **Settings → GPUs**, pick
-   **Our own computer** (agent keys only show in that mode), then
-   **Settings → Parallax → Create agent key**.
+4. **Make an agent key** (hosted site only): in **Settings → AI insights**, pick
+   **Our own computer**, then **Create connection key**.
    Admins only. The key is shown once, with the exact commands to run. It can
    read team data for insights, but can only write GPU status and AI results;
    it can't change people's reports. Self-hosted servers don't need a key; see
@@ -123,7 +122,7 @@ second one and start an agent with a different `--name` on it.
 1. Stop the machine from your Parallax checkout (`rp terminate`, see its
    README). Rented GPUs keep billing until you do. The GPU page shows the
    machine offline within a minute.
-2. Revoke the key: **Settings → Parallax → Revoke**. Make a fresh one for the
+2. Revoke the key: **Settings → AI insights → Our own computer → Revoke**. Make a fresh one for the
    next event.
 
 The AI results stay in your team's database with the event key in their ids, so
@@ -173,8 +172,8 @@ longer.
    the first time it runs detection, which never happens here.
 2. Install `ffmpeg` and `deno`, which the video downloads need. Make an SSH key
    for the pods: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/resonance_runpod`.
-3. Make an agent key (hosted): pick **Our own computer** under **Settings → GPUs**,
-   then **Settings → Parallax** for a machine called, for example, "Home server".
+3. Make an agent key (hosted): pick **Our own computer** under **Settings → AI insights**,
+   then **Create connection key** for a machine called, for example, "Home server".
 4. Copy `parallax_runner.py`, `pod_videos.py`, `resonance_agent.py`, `insights.py`,
    `insights_llm.py` and `pod_insights.py` into one folder (`~/parallax/runner`
    in the example units), then start Parallax's app and the runner. The
@@ -248,7 +247,7 @@ to give back.
 `connect-gpu.sh` (Linux, WSL) and `connect-gpu.ps1` (Windows) set this up from
 scratch: Parallax, its keys, and systemd user services for the app and the
 runner. The dashboard serves both scripts and gives the exact command under
-**Settings → GPUs → Our own computer**. See [Your own GPU](../docs/own-gpu.md).
+**Settings → AI insights → Our own computer**. See [Your own GPU](../docs/own-gpu.md).
 
 ### Limits and safety
 
@@ -281,7 +280,7 @@ runner. The dashboard serves both scripts and gives the exact command under
 ## Cloud GPUs (hosted site)
 
 On the hosted site a team doesn't need a computer of its own. A team admin saves
-the team's keys in **Settings → Cloud GPUs**:
+the team's keys in **Settings → AI insights → RunPod**:
 
 - a RunPod API key (read and write), which pays for the GPUs,
 - a Hugging Face token whose account has been let into
@@ -404,7 +403,7 @@ local insights are off.
 
 | Option | What |
 | --- | --- |
-| `--key` / `RESONANCE_AGENT_KEY` | Agent key from Settings → Parallax (hosted site, with GPUs set to Our own computer) |
+| `--key` / `RESONANCE_AGENT_KEY` | Agent key from Settings → AI insights → Our own computer (hosted site) |
 | `--couch URL --db NAME` | Write to a self-hosted CouchDB instead (`--user`, `--password` if needed) |
 | `--auth-url` | Sign-in server, if not `https://auth.chatfieldrobotics.org` |
 | `--parallax URL` | Parallax's API (default `http://127.0.0.1:8004`; `http://localhost:8014` through `rp tunnel`) |
