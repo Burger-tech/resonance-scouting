@@ -136,7 +136,7 @@ fun processRobotStats(matches: List<MatchData>): List<RobotStats> {
         val totalPerformance = (avgAuto * 0.75f + avgTeleop) / 2f
         RobotStats(
             robotNumber = robotNum,
-            matches = robotMatches.sortedBy { it.matchNumber.toIntOrNull() ?: 0 },
+            matches = robotMatches.sortedWith(compareBy<MatchData>({ matchRank(it.matchNumber) }, { it.timestamp })),
             avgAuto = avgAuto,
             avgTeleop = avgTeleop,
             totalPerformance = totalPerformance,

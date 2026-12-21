@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Card, PageHeading } from "../components/ui";
 import { AutoMap } from "../components/ai";
-import { download, type Write, type PickEntry } from "../lib/events";
+import { download, type Patch, type Write, type PickEntry } from "../lib/events";
 import { autoRisks, candidates, confidence, prediction, starts, type Candidate } from "../lib/strategy";
 import { isFlagged } from "../lib/stats";
 import type { ReportFeed } from "../lib/useReports";
@@ -165,7 +165,7 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
     "Teleop 4+": (c) => (c.stats?.avgTeleop ?? 0) >= 4,
   };
   const visible = ranked.filter((c) => filters.every((f) => tests[f]!(c)));
-  const save = async (id: string, patch: Record<string, unknown>) => {
+  const save = async (id: string, patch: Patch) => {
     setError("");
     try {
       await write?.(id, patch);
@@ -182,7 +182,18 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
     if (i < 0 || j < 0 || i === j) return;
     next.splice(i, 1);
     next.splice(j, 0, from);
-    void save("event-" + feed.event, { order: next });
+    // Moved within the newest saved order, so another coordinator's move just before isn't undone.
+    void save("event-" + feed.event, (cur) => {
+      const saved = Array.isArray(cur?.order) ? (cur.order as unknown[]).filter((t): t is string => typeof t === "string") : [];
+      const shown = ranked.map((c) => c.team); // as on screen, before this move
+      const base = [...saved.filter((t) => shown.includes(t)), ...shown.filter((t) => !saved.includes(t))];
+      const a = base.indexOf(from),
+        b = base.indexOf(to);
+      if (a < 0 || b < 0) return { order: next };
+      base.splice(a, 1);
+      base.splice(b, 0, from);
+      return { order: base };
+    });
   }
   const sortable = !!write && !!feed.plan;
   return (

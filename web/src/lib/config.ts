@@ -52,7 +52,8 @@ export function mergeConfig(base: AppConfig, override: unknown): AppConfig {
 export async function loadConfig(): Promise<AppConfig> {
   const base = envConfig();
   try {
-    const res = await fetch("./config.json", { cache: "no-store" });
+    // Venue Wi-Fi can connect and then never answer: fall back to the built-in settings rather than wait.
+    const res = await fetch("./config.json", { cache: "no-store", signal: AbortSignal.timeout?.(4_000) });
     if (!res.ok) return base;
     return mergeConfig(base, await res.json());
   } catch {

@@ -169,6 +169,24 @@ class SyncLogicTest {
         assertEquals("1", suggestNextMatch(emptyList(), "", emptyMap()))
     }
 
+    @Test fun playoffsFollowQualificationsInPlayingOrder() {
+        val none = MatchSchedule("", emptyList(), emptyList())
+        val registry = listOf("79", "80", "sf2m1", "sf1m1", "f1m1", "sf13m1").associateWith { none }
+        val order = scheduleOrder(registry)
+        assertEquals(listOf("79", "80", "sf1m1", "sf2m1", "sf13m1", "f1m1"), order)
+        // After the last qualification comes the first playoff, not a made-up match 81.
+        assertEquals("sf1m1", nextMatchNumber("80", order))
+        assertEquals("sf13m1", nextMatchNumber("sf2m1", order))
+        assertEquals("80", previousMatchNumber("sf1m1", order))
+        // Past the end of the schedule: blank, for the scout to type, rather than a guess.
+        assertEquals("", nextMatchNumber("f1m1", order))
+        assertEquals("12", previousMatchNumber("13"))
+        // A scout who just did a playoff is sent to the next one.
+        fun report(match: String) = MatchData(match, "Ava", "9068", "254", "3", "3", "None / Normal Operation", "")
+        assertEquals("sf2m1", suggestNextMatch(listOf(report("79"), report("sf1m1")), "Ava", registry))
+        assertTrue(matchRank("sf1m1") > matchRank("80") && matchRank("f1m1") > matchRank("sf13m1"))
+    }
+
     @Test fun pluralizesMatches() {
         assertEquals("1 match", pluralize(1, "match"))
         assertEquals("9 matches", pluralize(9, "match"))

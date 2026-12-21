@@ -72,7 +72,11 @@ later**. A good routine is to plug each tablet in when its scout comes back to
 the pits.
 
 The dashboard's **Settings → Tablets over USB** lists the tablets plugged in,
-how many reports each has and how many were new.
+how many reports each has and how many were new. A tablet shows **Synced** only
+once every report on it is in the database. If some couldn't be copied (a file
+that can't be read, or one the database refused), it shows how many instead:
+keep it plugged in while it tries again, and don't wipe the tablet until it
+says **Synced**.
 
 > [!TIP]
 > A powered USB hub lets you plug in several tablets at once.

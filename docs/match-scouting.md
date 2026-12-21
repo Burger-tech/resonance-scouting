@@ -69,6 +69,11 @@ moves to the next match and clears the ratings, ready for the next robot. If
 you're staying on the same match, tap **Edit match #** in the banner to go
 back to it.
 
+With the event's schedule on the tablet, "next" follows the schedule into the
+playoffs (Q80, then SF1-1, SF2-1, …, then the finals). Past the last scheduled
+match the field is left blank for you to type the match, such as `sf3m1`; the
+keyboard switches to letters once playoffs are on the schedule.
+
 Reports save on the tablet first, so you can keep scouting with no Wi-Fi. See
 [Tablets and the app](tablets.md#syncing).
 

@@ -312,7 +312,7 @@ export interface UsbTablet {
   /** A short hash of the tablet's serial number. */
   key: string;
   model: string;
-  /** connecting, ready, unauthorized, offline, no-permissions, no-app, no-reports or error. */
+  /** connecting, ready, partial (some reports not copied yet), unauthorized, offline, no-permissions, no-app, no-reports or error. */
   state: string;
   connected: boolean;
   lastSeen: number;
@@ -320,6 +320,8 @@ export interface UsbTablet {
   /** Report files on the tablet, and how many of them came off it since it was plugged in. */
   reports: number;
   added: number;
+  /** Reports still on the tablet that aren't in the database (unreadable, or refused). */
+  missing: number;
   message: string;
   /** The app's own route to the database over the cable (adb reverse) is open. */
   tunnel: boolean;

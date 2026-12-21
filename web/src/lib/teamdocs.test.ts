@@ -340,6 +340,8 @@ describe("USB sync status", () => {
       { text: "Tap Allow on the tablet", tone: "warning" },
       { text: "Unplugged", tone: "muted" },
     ]);
+    // Some reports still only on the tablet: never "Synced".
+    expect(usbTabletState({ ...usb.tablets[0]!, state: "partial", missing: 2 })).toEqual({ text: "2 not copied", tone: "warning" });
   });
 });
 

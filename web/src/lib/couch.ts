@@ -141,15 +141,25 @@ export function getChanges(
   });
 }
 
-/** Creates a document. CouchDB answers 409 when the id already exists. */
-export const putDoc = (conn: Connection, doc: { _id: string }, signal?: AbortSignal) =>
-  couchFetch<{ ok: boolean; id: string; rev: string }>(`${dbUrl(conn)}/${encodeURIComponent(doc._id)}`, {
+/**
+ * Creates or updates a document. CouchDB answers 409 when the id already
+ * exists. Only CouchDB's own `{ok: true, id}` for this document counts as
+ * saved: a Wi-Fi sign-in page or proxy can answer 200 with other JSON, and
+ * the outbox would otherwise drop a report that never arrived.
+ */
+export async function putDoc(conn: Connection, doc: { _id: string }, signal?: AbortSignal) {
+  const res = await couchFetch<{ ok?: unknown; id?: unknown; rev?: unknown }>(`${dbUrl(conn)}/${encodeURIComponent(doc._id)}`, {
     method: "PUT",
     signal,
     body: JSON.stringify(doc),
     creds: conn,
     notFound: missingDb(conn.db),
   });
+  if (res?.ok !== true || res.id !== doc._id || typeof res.rev !== "string") {
+    throw new CouchError("The server answered, but didn't confirm it saved this. It'll be sent again.");
+  }
+  return { ok: true as const, id: res.id, rev: res.rev };
+}
 
 /** Reads a document, or null when it doesn't exist yet. */
 export async function getDoc<T extends object = Record<string, unknown>>(conn: Connection, id: string): Promise<(T & { _id: string; _rev: string }) | null> {
@@ -165,9 +175,15 @@ export async function getDoc<T extends object = Record<string, unknown>>(conn: C
  * Writes `patch` over the newest version of a document (creating it if
  * needed), re-reading and trying again if someone else saved it in between.
  */
-export async function upsertDoc(conn: Connection, id: string, patch: Record<string, unknown>) {
+export async function upsertDoc(
+  conn: Connection,
+  id: string,
+  change: Record<string, unknown> | ((current: Record<string, unknown> | null) => Record<string, unknown>),
+) {
   for (let attempt = 0; ; attempt++) {
     const cur = await getDoc(conn, id);
+    // A function is worked out again from each fresh read, so a list someone else just added to keeps their entry.
+    const patch = typeof change === "function" ? change(cur) : change;
     if ("_rev" in patch && (!cur || patch._rev !== cur._rev)) throw new Error("Report changed. Review the latest values and try again.");
     try {
       return await putDoc(conn, { ...(cur ?? {}), ...patch, _id: id, ...(cur ? { _rev: cur._rev } : {}) });

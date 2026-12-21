@@ -309,13 +309,19 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.couch.bulk_calls, 1)  # all three are done
 
     def test_half_written_files_are_tried_again(self):
-        self.adb.plug("S1", {"1.json": '{"matchNumber": "1", "robot'})
+        self.adb.plug("S1", {"1.json": '{"matchNumber": "1", "robot', "2.json": match_file("2", id="m-2")})
         self.sync.tick()
-        self.assertEqual(self.status()["tablets"][0]["added"], 0)
+        tablet = self.status()["tablets"][0]
+        self.assertEqual(tablet["added"], 1)
+        # Not "ready" (the dashboard's "Synced") while a report is still only on the tablet.
+        self.assertEqual((tablet["state"], tablet["missing"]), ("partial", 1))
+        self.assertIn("1 report couldn't be copied", tablet["message"])
         self.adb.files["S1"]["1.json"] = match_file("1", id="m-1")
         self.clock.t += usb.REPULL_MS
         self.sync.tick()
         self.assertIn("m-1", self.couch.docs)
+        tablet = self.status()["tablets"][0]
+        self.assertEqual((tablet["state"], tablet["missing"]), ("ready", 0))
 
     def test_tablet_states(self):
         self.adb.plug("S1", {}, state="unauthorized")

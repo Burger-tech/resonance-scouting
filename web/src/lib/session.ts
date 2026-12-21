@@ -138,6 +138,9 @@ export interface InvitePreview {
   expiresAt: number;
 }
 
+/** How long an auth request may take before it's treated as no connection. */
+export const AUTH_TIMEOUT_MS = 15_000;
+
 /** Thin client for the auth service's JSON API. */
 export class AuthClient {
   readonly base: string;
@@ -156,6 +159,8 @@ export class AuthClient {
         method,
         headers,
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        // A connection that never answers counts as offline, not as loading forever.
+        signal: AbortSignal.timeout?.(AUTH_TIMEOUT_MS),
       });
     } catch {
       throw new AuthError("Can't reach the sign-in server. Check your connection and try again.", 0, "offline");

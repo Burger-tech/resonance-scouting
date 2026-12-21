@@ -216,7 +216,14 @@ export function csv(rows: unknown[][]) {
   );
 }
 
-export type Write = (id: string, patch: Record<string, unknown>) => Promise<void>;
+/**
+ * What to write over a shared document: fields, or a function of the newest
+ * version (null if it doesn't exist yet). Use the function for anything built
+ * from what's there, like adding to a list: it's applied again if someone
+ * else saved in between, so their change isn't overwritten.
+ */
+export type Patch = Record<string, unknown> | ((current: Record<string, unknown> | null) => Record<string, unknown>);
+export type Write = (id: string, patch: Patch) => Promise<void>;
 export function download(name: string, rows: unknown[][]) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv(rows)], { type: "text/csv;charset=utf-8" }));

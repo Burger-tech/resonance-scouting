@@ -26,6 +26,8 @@ export interface HostedAuth {
 }
 
 const OFFLINE_RETRY_MS = 30_000;
+/** How long the dashboard waits on the sign-in server before opening with the saved profile. */
+export const SLOW_START_MS = 4_000;
 
 export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
   const client = useMemo(() => new AuthClient(authUrl), [authUrl]);
@@ -85,13 +87,23 @@ export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
     }
     setPhase("loading");
     const s = start(stored);
+    // Slow to answer (venue Wi-Fi that connects but goes nowhere): open with the profile saved last time
+    // and carry on signing in behind it, so scouting doesn't wait.
+    const slow = setTimeout(() => {
+      const saved = loadSavedMe();
+      if (current.current !== s || !saved) return;
+      setMe(saved);
+      setPhase((p) => (p === "loading" ? "offline" : p));
+    }, SLOW_START_MS);
     s.refresh().then(
       () => {
+        clearTimeout(slow);
         if (current.current !== s) return;
         setError(null);
         setPhase("signed-in");
       },
       (err: unknown) => {
+        clearTimeout(slow);
         if (current.current !== s) return;
         if (err instanceof AuthError && err.status === 401) return; // onExpired already signed out
         setError((err as Error).message);
@@ -99,6 +111,7 @@ export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
         setPhase("offline");
       },
     );
+    return () => clearTimeout(slow);
   }, [enabled, start, attempt]);
 
   const signIn = useCallback(

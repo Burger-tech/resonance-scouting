@@ -455,7 +455,7 @@ describe("pages render", () => {
 
   it("local settings: tablets plugged in by USB", () => {
     const connected = { ...defaultSettings(), source: "couch" as const, url: "/couchdb", db: "scouting" };
-    const tablet = { key: "1a2b3c4d", model: "SM X210", state: "ready", connected: true, lastSeen: NOW - 2_000, lastPull: NOW - 5_000, reports: 14, added: 3, message: "", tunnel: true };
+    const tablet = { key: "1a2b3c4d", model: "SM X210", state: "ready", connected: true, lastSeen: NOW - 2_000, lastPull: NOW - 5_000, reports: 14, added: 3, missing: 0, message: "", tunnel: true };
     const usb = {
       updatedAt: NOW - 20_000,
       intervalS: 60,

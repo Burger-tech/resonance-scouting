@@ -321,6 +321,7 @@ function usbTablet(v: unknown): UsbTablet | null {
     lastPull: num(t.lastPull),
     reports: num(t.reports) ?? 0,
     added: num(t.added) ?? 0,
+    missing: num(t.missing) ?? 0,
     message: text(t.message),
     tunnel: t.tunnel === true,
   };
@@ -352,6 +353,8 @@ export function usbTabletState(t: UsbTablet): { text: string; tone: Tone } {
   switch (t.state) {
     case "ready":
       return { text: "Synced", tone: "success" };
+    case "partial":
+      return { text: t.missing ? `${t.missing} not copied` : "Not all copied", tone: "warning" };
     case "no-reports":
       return { text: "No reports yet", tone: "muted" };
     case "unauthorized":

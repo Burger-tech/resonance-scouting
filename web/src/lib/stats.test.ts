@@ -120,3 +120,11 @@ describe("dashboard views", () => {
     expect(issueBreakdown(reports)).toEqual([{ label: "Tipped Over", count: 1 }]);
   });
 });
+
+describe("match order", () => {
+  it("puts playoffs after qualifications, in playing order", async () => {
+    const { matchRank } = await import("./stats");
+    const order = ["f1m1", "sf13m1", "80", "sf1m1", "2", "sf2m1"].sort((a, b) => matchRank(a) - matchRank(b));
+    expect(order).toEqual(["2", "80", "sf1m1", "sf2m1", "sf13m1", "f1m1"]);
+  });
+});

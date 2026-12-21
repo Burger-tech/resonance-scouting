@@ -1,11 +1,22 @@
 import { NORMAL_STATUS, type MatchReport, type MatchSummary, type RobotStats } from "./types";
 
-const matchOrder = (m: MatchReport) => {
-  const n = Number.parseInt(m.matchNumber, 10);
-  return Number.isNaN(n) ? 0 : n;
-};
+const PLAYOFF_LEVELS = ["ef", "qf", "sf", "f"];
 
-export const sortByMatch = (reports: MatchReport[]) => [...reports].sort((a, b) => matchOrder(a) - matchOrder(b) || a.timestamp - b.timestamp);
+/**
+ * Where a match falls in an event: qualifications by number ("12"), then
+ * playoffs ("sf2m1", as imported from The Blue Alliance) by round, set and
+ * game; anything else after those. The tablet app orders matches the same way.
+ */
+export function matchRank(match: string): number {
+  const m = match.trim().toLowerCase();
+  if (/^\d+$/.test(m)) return Number(m);
+  const po = /^(ef|qf|sf|f)(\d+)m(\d+)$/.exec(m);
+  if (!po) return Number.MAX_SAFE_INTEGER;
+  return 1_000_000 + PLAYOFF_LEVELS.indexOf(po[1]!) * 100_000 + Number(po[2]) * 100 + Number(po[3]);
+}
+
+export const sortByMatch = (reports: MatchReport[]) =>
+  [...reports].sort((a, b) => matchRank(a.matchNumber) - matchRank(b.matchNumber) || a.timestamp - b.timestamp);
 
 export const averageRating = (values: string[]) => {
   const nums = values.map(Number.parseFloat).filter((n) => !Number.isNaN(n));
@@ -69,7 +80,7 @@ export function summarizeMatches(reports: MatchReport[]): MatchSummary[] {
       flagged: list.filter(isFlagged).length,
       latest: Math.max(...list.map((r) => r.timestamp)),
     }))
-    .sort((a, b) => (Number.parseInt(b.matchNumber, 10) || 0) - (Number.parseInt(a.matchNumber, 10) || 0));
+    .sort((a, b) => matchRank(b.matchNumber) - matchRank(a.matchNumber));
 }
 
 export const isFlagged = (r: MatchReport) =>

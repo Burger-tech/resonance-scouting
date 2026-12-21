@@ -194,21 +194,65 @@ fun robotAt(schedule: MatchSchedule?, station: String?): String? {
     return teams.getOrNull(index)?.takeIf { it.isNotBlank() }
 }
 
-/** "12" -> "13"; anything non-numeric stays as it is. */
-fun nextMatchNumber(matchNumber: String): String = matchNumber.trim().toIntOrNull()?.plus(1)?.toString() ?: matchNumber
+private val PLAYOFF = Regex("^(ef|qf|sf|f)(\\d+)m(\\d+)$")
+private val PLAYOFF_LEVELS = listOf("ef", "qf", "sf", "f")
 
 /**
- * The match a scout should do next: one past the highest match they've reported,
- * else the first match on the schedule, else match 1.
+ * Where a match falls in an event: qualifications by number ("12"), then
+ * playoffs ("sf2m1", as imported from The Blue Alliance) by round, set and
+ * game; anything else after those. The dashboard orders matches the same way.
+ */
+fun matchRank(match: String): Long {
+    val m = match.trim().lowercase()
+    m.toLongOrNull()?.let { return it }
+    val po = PLAYOFF.matchEntire(m) ?: return Long.MAX_VALUE
+    return 1_000_000L + PLAYOFF_LEVELS.indexOf(po.groupValues[1]) * 100_000L +
+        po.groupValues[2].toLong() * 100L + po.groupValues[3].toLong()
+}
+
+/** The schedule's matches in the order they're played. */
+fun scheduleOrder(registry: Map<String, MatchSchedule>): List<String> =
+    registry.keys.sortedWith(compareBy<String>({ matchRank(it) }, { it }))
+
+/**
+ * The match after this one: the next on the schedule when there is one
+ * (playoffs included; blank past its end rather than a made-up match),
+ * otherwise "12" -> "13". Anything else stays as it is.
+ */
+fun nextMatchNumber(matchNumber: String, order: List<String> = emptyList()): String {
+    val current = matchNumber.trim()
+    if (order.isNotEmpty()) {
+        val rank = if (current.isEmpty()) Long.MIN_VALUE else matchRank(current)
+        return order.firstOrNull { matchRank(it) > rank }.orEmpty()
+    }
+    return current.toIntOrNull()?.plus(1)?.toString() ?: current
+}
+
+/** The match before this one, the same way. */
+fun previousMatchNumber(matchNumber: String, order: List<String> = emptyList()): String {
+    val current = matchNumber.trim()
+    if (order.isNotEmpty()) {
+        val rank = if (current.isEmpty()) Long.MAX_VALUE else matchRank(current)
+        return order.lastOrNull { matchRank(it) < rank } ?: current
+    }
+    return current.toIntOrNull()?.takeIf { it > 1 }?.minus(1)?.toString() ?: current
+}
+
+/**
+ * The match a scout should do next: the one after the latest match they've
+ * reported (in playing order, playoffs included), else the first match on the
+ * schedule, else match 1.
  */
 fun suggestNextMatch(matches: List<MatchData>, scout: String, registry: Map<String, MatchSchedule>): String {
     val name = scout.trim()
+    val order = scheduleOrder(registry)
     val last = matches.asSequence()
         .filter { name.isNotEmpty() && it.scouterName.trim().equals(name, ignoreCase = true) }
-        .mapNotNull { it.matchNumber.trim().toIntOrNull() }
-        .maxOrNull()
-    if (last != null) return (last + 1).toString()
-    return registry.keys.mapNotNull { it.trim().toIntOrNull() }.minOrNull()?.toString() ?: "1"
+        .map { it.matchNumber.trim() }
+        .filter { it.isNotEmpty() && matchRank(it) != Long.MAX_VALUE }
+        .maxByOrNull { matchRank(it) }
+    if (last != null) return nextMatchNumber(last, order).ifEmpty { nextMatchNumber(last) }
+    return order.firstOrNull() ?: "1"
 }
 
 private data class SavedReport(val match: MatchData)
@@ -302,7 +346,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
     val schedule = matchRegistry[matchNumber.trim()]
 
     fun selectMatch(value: String) {
-        matchNumber = value.filter(Char::isLetterOrDigit).take(8)
+        matchNumber = value.filter(Char::isLetterOrDigit).lowercase().take(8)
         val scheduled = matchRegistry[matchNumber]
         robotNumber = robotAt(scheduled, plan.seat(matchNumber, scoutName) ?: station) ?: if (scheduled != null) "" else robotNumber
         saved = null
@@ -373,7 +417,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                     saveError = null
                     showErrors = false
                     // Ready for the next match: same seat, next robot.
-                    val next = nextMatchNumber(match.matchNumber)
+                    val next = nextMatchNumber(match.matchNumber, scheduleOrder(matchRegistry))
                     matchNumber = next
                     robotNumber = robotAt(matchRegistry[next], station).orEmpty()
                     auto = null
@@ -414,6 +458,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                             schedule = schedule,
                             station = assignment ?: station,
                             showErrors = showErrors,
+                            order = scheduleOrder(matchRegistry),
                             onMatchNumberChange = ::selectMatch,
                             onRobotNumberChange = {
                                 robotNumber = it.filter(Char::isDigit).trimStart('0').take(5)
@@ -586,6 +631,8 @@ private fun MatchPanel(
     schedule: MatchSchedule?,
     station: String?,
     showErrors: Boolean,
+    /** The event's matches in playing order (empty without a schedule). */
+    order: List<String>,
     onMatchNumberChange: (String) -> Unit,
     onRobotNumberChange: (String) -> Unit,
     onStationChange: (String?) -> Unit,
@@ -593,13 +640,15 @@ private fun MatchPanel(
 ) {
     BrandCard(modifier = modifier) {
         val bigNumber = TextStyle(fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 28.sp)
+        val playoffKeys = order.any { it.toIntOrNull() == null } || matchNumber.trim().let { it.isNotEmpty() && it.toIntOrNull() == null } ||
+            (order.isNotEmpty() && matchNumber.isBlank())
         val matchField = @Composable { fieldModifier: Modifier ->
             Column(fieldModifier) {
                 Text("MATCH", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
                 Spacer(Modifier.height(6.dp))
                 Row(Modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-                    StepButton("−", enabled = (matchNumber.toIntOrNull() ?: 0) > 1) {
-                        onMatchNumberChange(((matchNumber.toIntOrNull() ?: 2) - 1).toString())
+                    StepButton("−", enabled = previousMatchNumber(matchNumber, order) != matchNumber.trim()) {
+                        onMatchNumberChange(previousMatchNumber(matchNumber, order))
                     }
                     Spacer(Modifier.width(8.dp))
                     BrandTextField(
@@ -608,12 +657,13 @@ private fun MatchPanel(
                         label = null,
                         placeholder = "#",
                         textStyle = bigNumber.copy(textAlign = TextAlign.Center),
-                        keyboardType = KeyboardType.Number,
+                        // Letters too once playoffs come ("sf2m1"), or past the end of the schedule.
+                        keyboardType = if (playoffKeys) KeyboardType.Ascii else KeyboardType.Number,
                         isError = showErrors && matchNumber.isBlank(),
                         modifier = Modifier.weight(1f).semantics { contentDescription = "Match number" },
                     )
                     Spacer(Modifier.width(8.dp))
-                    StepButton("+") { onMatchNumberChange(nextMatchNumber(matchNumber.ifBlank { "0" })) }
+                    StepButton("+") { onMatchNumberChange(if (order.isEmpty()) nextMatchNumber(matchNumber.ifBlank { "0" }) else nextMatchNumber(matchNumber, order)) }
                 }
             }
         }

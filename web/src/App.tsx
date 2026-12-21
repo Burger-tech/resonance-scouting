@@ -129,9 +129,12 @@ export function App({ config }: { config: AppConfig }) {
   const outbox = practice.data ? practice.outbox : { ...queue, pending: queue.pending.filter((d) => (d.event ?? "") === event) };
   const canSave = !!practice.data || (!archive && !demo && !!writeTarget && feed.loaded && ![401, 403].includes(feed.errorStatus ?? 0));
   const write: Write | undefined = practice.data
-    ? async (id, patch) => {
+    ? async (id, change) => {
         practice.set((d) => {
           if (!d) return d;
+          // Practice keeps the plan and picks in memory; a function patch works from them the same way.
+          const current = id === "event-practice" ? (d.plan as Record<string, unknown> | undefined) : d.picks?.find((p) => "pick-" + p.event + "-" + p.team === id);
+          const patch = typeof change === "function" ? change((current as Record<string, unknown> | undefined) ?? null) : change;
           if (id === "event-practice" && Array.isArray(patch.order) && d.plan) return { ...d, plan: { ...d.plan, order: patch.order } };
           const picks = d.picks ?? [];
           const p = readPick({ ...picks.find((p) => p.team === patch.team), ...patch });

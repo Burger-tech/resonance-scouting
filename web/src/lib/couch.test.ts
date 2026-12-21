@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyChanges, dbUrl, getChanges, getDbInfo, toMatchReport } from "./couch";
+import { applyChanges, dbUrl, getChanges, getDbInfo, putDoc, toMatchReport, upsertDoc } from "./couch";
 
 const tabletDoc = {
   _id: "12_2026-03-01_10-15_Avery",
@@ -108,5 +108,49 @@ describe("couchFetch", () => {
     } finally {
       globalThis.fetch = real;
     }
+  });
+});
+
+describe("putDoc", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const conn = { url: "https://couch.example", db: "scouting", username: "", password: "" };
+
+  it("only counts CouchDB's own confirmation as saved", async () => {
+    const answer = (body: unknown) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body))));
+    answer({ ok: true, id: "m-1", rev: "1-a" });
+    await expect(putDoc(conn as never, { _id: "m-1" })).resolves.toEqual({ ok: true, id: "m-1", rev: "1-a" });
+    // A captive portal or proxy answering 200 with some other JSON: not saved, so the outbox keeps it.
+    for (const body of [{ ok: false }, {}, { ok: true, id: "other", rev: "1-a" }, { status: "ok" }]) {
+      answer(body);
+      await expect(putDoc(conn as never, { _id: "m-1" })).rejects.toThrow("didn't confirm");
+    }
+  });
+});
+
+describe("upsertDoc", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const conn = { url: "https://couch.example", db: "scouting", username: "", password: "" };
+
+  it("works a list change out again from the newest version, keeping another coordinator's addition", async () => {
+    // Someone else adds shift B between this browser's read and its write.
+    const versions = [
+      { _id: "event-x", _rev: "1-a", shifts: ["A"] },
+      { _id: "event-x", _rev: "2-b", shifts: ["A", "B"] },
+    ];
+    let reads = 0;
+    const puts: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit = {}) => {
+        if (init.method === "PUT") {
+          const doc = JSON.parse(String(init.body));
+          puts.push(doc);
+          return doc._rev === "1-a" ? new Response(JSON.stringify({ error: "conflict" }), { status: 409 }) : Response.json({ ok: true, id: doc._id, rev: "3-c" });
+        }
+        return Response.json(versions[Math.min(reads++, 1)]);
+      }),
+    );
+    await upsertDoc(conn as never, "event-x", (cur) => ({ shifts: [...((cur?.shifts as string[]) ?? []), "C"] }));
+    expect(puts.at(-1)).toMatchObject({ _rev: "2-b", shifts: ["A", "B", "C"] });
   });
 });

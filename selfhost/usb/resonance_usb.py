@@ -394,6 +394,8 @@ class Tablet:
     last_pull: Optional[int] = None
     reports: int = 0
     added: int = 0
+    #: Reports on the tablet not in the database after the last pass.
+    missing: int = 0
     message: str = ""
     tunnel: bool = False
     # Not published: files already in the database, and when to look again.
@@ -411,6 +413,7 @@ class Tablet:
             "lastPull": self.last_pull,
             "reports": self.reports,
             "added": self.added,
+            "missing": self.missing,
             "message": self.message,
             "tunnel": self.tunnel,
         }
@@ -557,8 +560,19 @@ class UsbSync:
                         t.done.add(docs[doc_id])
                         added += result == "added"
             t.added += added
-            t.state = "ready" if names else "no-reports"
-            t.message = "" if names else MESSAGES["no-reports"]
+            # "Synced" only when every report is in the database: one that couldn't be read or
+            # was refused stays on the tablet, and unplugging it could lose the only copy.
+            left = [n for n in names if n not in t.done]
+            t.missing = len(left)
+            if not names:
+                t.state, t.message = "no-reports", MESSAGES["no-reports"]
+            elif left:
+                t.state = "partial"
+                t.message = (f"{len(left)} report{'s' if len(left) != 1 else ''} couldn't be copied yet "
+                             "(unreadable, or the database refused it). Keep the tablet plugged in; "
+                             "it tries again. If this stays, copy the reports off another way before wiping the tablet.")
+            else:
+                t.state, t.message = "ready", ""
             t.last_pull = now
             if added:
                 log(f"{t.model} ({t.key}): {added} new report{'s' if added != 1 else ''} saved")

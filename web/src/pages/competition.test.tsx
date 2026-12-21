@@ -60,8 +60,10 @@ beforeEach(async () => {
     vi.fn(async (url: string, init: RequestInit) => {
       if (url.includes("feed=longpoll")) return new Promise(() => {});
       if (init.method === "PUT") {
-        writes.push(JSON.parse(String(init.body)));
-        return Response.json({ ok: true });
+        const doc = JSON.parse(String(init.body));
+        writes.push(doc);
+        // As CouchDB answers: anything less doesn't count as saved (see putDoc).
+        return Response.json({ ok: true, id: doc._id, rev: "1-a" });
       }
       if (url.includes("_changes")) return Response.json({ last_seq: 5, results: docs.map((doc, i) => ({ id: doc._id, seq: i, doc })) });
       return Response.json(docs.find((d) => url.endsWith(d._id)) ?? {});
@@ -214,7 +216,7 @@ it("keeps scouting during a slow upload and preserves another tab's queued repor
   const other = { ...queue[0], target: "other-db" };
   localStorage.setItem("resonance.outbox", JSON.stringify([...queue, other]));
   await act(async () => input("#scout-auto").click());
-  await act(async () => finish(Response.json({ ok: true })));
+  await act(async () => finish(Response.json({ ok: true, id: queue[0].doc._id, rev: "1-a" })));
   expect(input("#scout-auto").checked).toBe(true);
   expect(document.body.textContent).not.toContain("Saved in this browser");
   expect(JSON.parse(localStorage.getItem("resonance.outbox")!)).toEqual([other]);
@@ -266,8 +268,9 @@ it("drains a second save made during an upload and retries after reconnecting", 
     });
     await click("Save report");
   }
-  expect(JSON.parse(localStorage.getItem("resonance.outbox")!)).toHaveLength(2);
-  await act(async () => finish(Response.json({ ok: true })));
+  const queued = JSON.parse(localStorage.getItem("resonance.outbox")!);
+  expect(queued).toHaveLength(2);
+  await act(async () => finish(Response.json({ ok: true, id: queued[0].doc._id, rev: "1-a" })));
   expect(JSON.parse(localStorage.getItem("resonance.outbox")!)).toHaveLength(1);
   expect(document.body.textContent).toContain("Retry now");
   await act(async () => {

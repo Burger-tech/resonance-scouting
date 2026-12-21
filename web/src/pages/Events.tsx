@@ -119,7 +119,13 @@ function Setup({ raw, write, run }: { raw: ReportFeed; write: Write; run: Run })
   );
 }
 function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Run; raw: ReportFeed }) {
-  const save = (patch: Partial<Plan>) => write("event-" + plan!.event, patch);
+  // The newest saved plan, as read just before writing (this page's copy if it can't be read).
+  const current = (cur: Record<string, unknown> | null): Plan => {
+    const parsed = planSchema.safeParse(cur);
+    return parsed.success ? parsed.data : plan!;
+  };
+  const save = (patch: Partial<Plan> | ((current: Plan) => Partial<Plan>)) =>
+    write("event-" + plan!.event, typeof patch === "function" ? (cur) => patch(current(cur)) : patch);
   return (
     <>
       {plan && (
@@ -139,7 +145,7 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
                   {seats[i]} · {n || "Open"}
                 </span>
               ))}
-              <button onClick={() => run(() => save({ shifts: plan.shifts.filter((x) => x !== s) }))}>Remove</button>
+              <button onClick={() => run(() => save((cur) => ({ shifts: cur.shifts.filter((x) => x.from !== s.from || x.to !== s.to) })))}>Remove</button>
             </div>
           ))}
           <form
@@ -152,9 +158,13 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
                   to: Number(f.get("to")),
                   names: seats.map((s) => f.get(s)),
                 }).data;
-                if (!shift || plan.shifts.some((s) => s.from <= shift.to && s.to >= shift.from))
-                  throw Error("Check the match range, overlapping shifts or duplicate names.");
-                await save({ shifts: [...plan.shifts, shift].sort((a, b) => a.from - b.from) });
+                const overlaps = (shifts: Plan["shifts"]) => !shift || shifts.some((s) => s.from <= shift.to && s.to >= shift.from);
+                if (overlaps(plan.shifts)) throw Error("Check the match range, overlapping shifts or duplicate names.");
+                await save((cur) => {
+                  // Checked again against the newest plan: another coordinator may have just added one.
+                  if (overlaps(cur.shifts)) throw Error("Another coordinator just added an overlapping shift. Check the list and try again.");
+                  return { shifts: [...cur.shifts, shift!].sort((a, b) => a.from - b.from) };
+                });
               });
             }}
           >
@@ -182,7 +192,7 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
                 onChange={(e) => {
                   const other = raw.plans?.find((p) => p.event === e.target.value);
                   if (other)
-                    run(() => save({ fields: [...plan.fields, ...other.fields.filter((q) => !plan.fields.some((x) => x.label === q.label))] }));
+                    run(() => save((cur) => ({ fields: [...cur.fields, ...other.fields.filter((q) => !cur.fields.some((x) => x.label === q.label))] })));
                 }}
               >
                 <option value="">Choose event</option>
@@ -200,7 +210,7 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
             <div key={q.label} className="work-row">
               <strong>{q.label}</strong>
               {q.form} · {q.kind}
-              <button onClick={() => run(() => save({ fields: plan.fields.filter((x) => x !== q) }))}>Remove</button>
+              <button onClick={() => run(() => save((cur) => ({ fields: cur.fields.filter((x) => x.label !== q.label) })))}>Remove</button>
             </div>
           ))}
           <form
@@ -211,7 +221,7 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
               run(async () => {
                 const q = fieldSchema.parse(Object.fromEntries(f));
                 if (plan.fields.some((x) => x.label === q.label)) throw Error("Choose a unique question.");
-                await save({ fields: [...plan.fields, q] });
+                await save((cur) => ({ fields: [...cur.fields.filter((x) => x.label !== q.label), q] }));
               });
             }}
           >

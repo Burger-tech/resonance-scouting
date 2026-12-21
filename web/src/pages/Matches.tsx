@@ -4,7 +4,7 @@ import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction, Tiles } from "../components/ui";
 import { href } from "../lib/router";
-import { perMatch, averageRating, formatAverage, formatReportTime, pluralize, summarizeMatches } from "../lib/stats";
+import { perMatch, averageRating, formatAverage, formatReportTime, matchRank, pluralize, summarizeMatches } from "../lib/stats";
 import { currentAi } from "../lib/teamdocs";
 import type { AiMatchPaths, AiStats, MatchSummary } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
@@ -26,7 +26,7 @@ export function Matches({ feed, match, fresh, now }: { feed: ReportFeed; match?:
     const extra = [...aiMatches.values()]
       .filter((m) => !have.has(m.match))
       .map((m): MatchSummary => ({ matchNumber: m.match, reports: [], robots: m.robots.map((r) => r.team), scouts: [], flagged: 0, latest: m.updatedAt }));
-    return [...summaries, ...extra].sort((a, b) => (Number.parseInt(b.matchNumber, 10) || 0) - (Number.parseInt(a.matchNumber, 10) || 0));
+    return [...summaries, ...extra].sort((a, b) => matchRank(b.matchNumber) - matchRank(a.matchNumber));
   }, [summaries, aiMatches]);
   if (match !== undefined) {
     return <MatchDetail match={match} summary={summaries.find((s) => s.matchNumber === match)} feed={feed} fresh={fresh} now={now} />;

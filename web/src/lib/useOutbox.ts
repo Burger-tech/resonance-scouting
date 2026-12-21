@@ -1,3 +1,4 @@
+import type { Patch } from "./events";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { OUTBOX_KEY, flushOutbox, loadOutbox, saveOutbox, type KeyValueStore, type OutboxDoc, type OutboxEntry } from "./scout";
 
@@ -7,7 +8,7 @@ export interface WriteTarget {
   key: string;
   put: (doc: OutboxDoc) => Promise<void>;
   /** Writes `patch` over the current version of a shared document (e.g. team settings). Not queued. */
-  upsert: (id: string, patch: Record<string, unknown>) => Promise<void>;
+  upsert: (id: string, patch: Patch) => Promise<void>;
 }
 
 export interface Outbox {
