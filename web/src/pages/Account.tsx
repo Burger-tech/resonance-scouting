@@ -74,12 +74,15 @@ export function Account({
       <Tablets session={session} me={me} couchUrl={couchUrl} />
       {offline && <OfflineCard state={offline} hosted />}
       <GpuSourceCard settings={feed.settings} canEdit={admin && !!onSaveGpuSource && feed.loaded} onSave={onSaveGpuSource ?? (async () => {})} now={now} />
+      {/* Agent keys only connect a team's own computer; RunPod runs get their database tokens from the server. */}
       {gpuSource(feed.settings) === "own" ? (
-        <OwnGpuConnect session={session} team={me.team.number} admin={admin} authUrl={authUrl} />
+        <>
+          <OwnGpuConnect session={session} team={me.team.number} admin={admin} authUrl={authUrl} />
+          <AgentKeys session={session} team={me.team.number} admin={admin} authUrl={authUrl} now={now} />
+        </>
       ) : (
         cloud?.info && <CloudGpuKeys session={session} team={me.team.number} admin={admin} info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
       )}
-      <AgentKeys session={session} team={me.team.number} admin={admin} authUrl={authUrl} now={now} />
       <Profile session={session} me={me} />
       {admin && alone && <DeleteTeam session={session} team={me.team.number} />}
     </div>

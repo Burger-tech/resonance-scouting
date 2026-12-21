@@ -240,7 +240,7 @@ export function Gpu({
         {heading}
         {cloudSection}
         <div className="t-body-sm c-muted">
-          Or run Parallax on a GPU of your own with the Resonance agent: make an agent key in Settings, under Parallax.
+          Or run Parallax on a GPU of your own: in Settings, under GPUs, choose "Our own computer", then connect it.
         </div>
       </div>
     );
@@ -256,7 +256,7 @@ export function Gpu({
             <>
               Rent a GPU and start Parallax on it, then run the Resonance agent beside it. The agent reports the GPU here and sends Parallax's match results to
               your team's database. Or run the Parallax runner on an always-on computer, and start and stop RunPod GPUs for an event from this page.{" "}
-              {hosted ? "Make an agent key" : "The command to run is"} in Settings, under Parallax.
+              {hosted ? 'To connect one, choose "Our own computer" in Settings, under GPUs.' : "The command to run is in Settings, under Parallax."}
             </>
           }
         >

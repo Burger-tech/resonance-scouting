@@ -48,8 +48,9 @@ Python 3.10+ standard library, and you can download it from the dashboard:
    - **People and AI** (the default): both, shown side by side.
 
    Tablets pick up the change at their next sync.
-4. **Make an agent key** (hosted site only): **Account → Parallax → Create
-   agent key**.
+4. **Make an agent key** (hosted site only): in **Settings → GPUs**, pick
+   **Our own computer** (agent keys only show in that mode), then
+   **Settings → Parallax → Create agent key**.
    Admins only. The key is shown once, with the exact commands to run. It can
    only write GPU status and AI results to your team's database; it can't read
    or change people's reports. Self-hosted servers don't need a key; see
@@ -122,7 +123,7 @@ second one and start an agent with a different `--name` on it.
 1. Stop the machine from your Parallax checkout (`rp terminate`, see its
    README). Rented GPUs keep billing until you do. The GPU page shows the
    machine offline within a minute.
-2. Revoke the key: **Account → Parallax → Revoke**. Make a fresh one for the
+2. Revoke the key: **Settings → Parallax → Revoke**. Make a fresh one for the
    next event.
 
 The AI results stay in your team's database with the event key in their ids, so
@@ -172,8 +173,8 @@ longer.
    the first time it runs detection, which never happens here.
 2. Install `ffmpeg` and `deno`, which the video downloads need. Make an SSH key
    for the pods: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/resonance_runpod`.
-3. Make an agent key: **Account → Parallax** (hosted) for a machine called, for
-   example, "Home server".
+3. Make an agent key (hosted): pick **Our own computer** under **Settings → GPUs**,
+   then **Settings → Parallax** for a machine called, for example, "Home server".
 4. Copy `parallax_runner.py`, `pod_videos.py` and `resonance_agent.py` into one
    folder, then start Parallax's app and the runner. The `systemd/` folder here has user
    units for both:
@@ -347,7 +348,7 @@ with your server's address filled in.
 
 | Option | What |
 | --- | --- |
-| `--key` / `RESONANCE_AGENT_KEY` | Agent key from Account → Parallax (hosted site) |
+| `--key` / `RESONANCE_AGENT_KEY` | Agent key from Settings → Parallax (hosted site, with GPUs set to Our own computer) |
 | `--couch URL --db NAME` | Write to a self-hosted CouchDB instead (`--user`, `--password` if needed) |
 | `--auth-url` | Sign-in server, if not `https://auth.chatfieldrobotics.org` |
 | `--parallax URL` | Parallax's API (default `http://127.0.0.1:8004`; `http://localhost:8014` through `rp tunnel`) |

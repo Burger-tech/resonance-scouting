@@ -84,8 +84,9 @@ The second and third ways are covered step by step in the
 The short version:
 
 1. Set up Parallax on a laptop and rent a GPU, following Parallax's README.
-2. On the dashboard, an admin makes an agent key under
-   **Settings → Parallax → Create agent key**. It's shown once, with the
+2. On the dashboard, an admin picks **Our own computer** under
+   **Settings → GPUs** (agent keys only show in that mode), then makes an
+   agent key under **Settings → Parallax → Create agent key**. It's shown once, with the
    commands to run. The key can only write GPU status and AI results; it can't
    read or change people's reports.
 3. Start the Resonance agent on the GPU machine. It sends the GPU's status every

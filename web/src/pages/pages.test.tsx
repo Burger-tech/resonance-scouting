@@ -516,9 +516,16 @@ describe("pages render", () => {
     const html = render(
       <Account session={session} me={me} feed={live} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} />,
     );
-    for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Invite teammates", "Send invite", "#/signup", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches", "Parallax", "Create agent key"]) {
+    for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Invite teammates", "Send invite", "#/signup", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches"]) {
       expect(html).toContain(s);
     }
+    // Agent keys only show once the team runs Parallax on its own computer.
+    expect(html).not.toContain("Create agent key");
+    const ownFeed = { ...live, settings: { matchScouting: "ai" as const, gpuSource: "own" as const, updatedAt: 0, updatedBy: "", setupAt: null, setupBy: "" } };
+    const ownHtml = render(
+      <Account session={session} me={me} feed={ownFeed} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} />,
+    );
+    for (const s of ["Connect your computer", "Parallax", "Create agent key"]) expect(ownHtml).toContain(s);
     expect(html).toContain("Not set yet, so it&#x27;s People and AI.");
     expect(html).toContain('href="docs/" target="_blank"');
     const member = render(

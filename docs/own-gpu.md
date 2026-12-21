@@ -22,7 +22,9 @@ hour. The computer has to stay on and awake while the event runs.
    change this. The GPU page then hides the RunPod card.
 2. Under **Connect your computer**, enter a name for the computer and press
    **Get the connect command**. Copy the command for the computer's system. It
-   contains a new agent key, which is shown only once.
+   contains a new agent key, which is shown only once. Agent keys, and the
+   **Parallax** card that lists them, only show while GPUs is set to **Our own
+   computer**.
 3. Run it on the computer:
    - **Linux:** paste the Linux command into a terminal.
    - **Windows:** paste the Windows command into PowerShell (not as
@@ -117,7 +119,8 @@ systemctl --user stop resonance-runner parallax-app
 On Windows, run these inside Ubuntu: put `wsl -d Ubuntu --` in front, using your
 distro's name from `wsl -l`.
 
-To disconnect the computer, revoke its key under **Settings → Parallax**, then run
+To disconnect the computer, revoke its key under **Settings → Parallax** (before
+switching GPUs back to RunPod, which hides the card), then run
 `systemctl --user disable --now resonance-runner parallax-app`. The runner's
 files are in `~/.local/share/resonance-runner` and its settings in
 `~/.config/resonance-runner`. On Windows, also delete `resonance-gpu-wsl.vbs`

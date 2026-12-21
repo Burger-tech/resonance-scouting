@@ -53,7 +53,8 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   the AI leaders.
 - **Match scouting**: Account (hosted) or Settings (self-hosted) sets whether
   people, AI or both scout matches. The tablets follow it. Account also holds
-  the Parallax agent keys and, for admins, the team's cloud GPU keys (checked
+  the Parallax agent keys (only when GPUs is set to the team's own computer)
+  and, for admins, the team's cloud GPU keys (checked
   when saved, never shown again).
 - **Search**: `Ctrl K` / `⌘K` or `/` jumps to any team, match or page.
 
