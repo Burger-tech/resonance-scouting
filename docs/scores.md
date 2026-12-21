@@ -57,12 +57,36 @@ about each team at the event:
 | **Event rank** | The Blue Alliance | The official qualification ranking and win-loss-tie record. |
 
 EPA and OPR are in points, and the composite is a rating out of 4.38, so
-compare teams within a column and don't compare columns with each other.
+don't compare those columns with each other directly. The **Overall** score
+does that for you.
+
+### Overall ranking
+
+The Teams page, team pages and the Strategy pick list rank teams by
+**Overall**, out of 100. It puts your scouting together with the outside
+numbers:
+
+- each measure becomes a percentile at the event (100 is the event's best,
+  0 its worst), so ratings out of five and points can be weighed together;
+- the composite counts half, EPA and OPR a quarter each;
+- a measure a team doesn't have (Statbotics down, no TBA key yet) drops out,
+  and the others carry its weight. With neither, Overall is your scouting alone.
+
+Hover an Overall score to see its three percentiles. **Rank by → Scouting
+only** on the Teams page goes back to the composite order the tablets show
+(the tablets always rank by composite). On the Strategy page, the **EPA
+weight** and **OPR weight** sliders set how much each counts against your
+scouting (which counts 100); set both to 0 to rank by scouting alone. On the
+AI board, Parallax's teleop cycles stand in for your scouting.
+
+### The Blue Alliance key
 
 Statbotics needs no key, so EPA appears on every dashboard. The Blue
-Alliance needs a read key. On the hosted site an admin saves it once in
-**Settings**, and the whole team uses it. Self-hosted, type a TBA read key
-into a team's page or **Events → Accuracy** once. It's kept in that browser.
+Alliance needs a read key (thebluealliance.com/account → Read API Keys). On
+the hosted site an admin saves it once in **Settings → The Blue Alliance**,
+and the whole team uses it (cloud GPU runs use the same key). Self-hosted,
+save it in **Settings → The Blue Alliance** on each laptop; it's kept in that
+browser.
 
 The numbers refresh every few minutes. When either site is down, its columns
 show — and the rest of the dashboard carries on. They only appear for a real

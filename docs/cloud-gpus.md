@@ -24,8 +24,10 @@ see [Your own GPU](own-gpu.md).
 
 ## Save the keys
 
-An admin enters them under **Settings → Cloud GPUs** and chooses **Check and
-save**. You can also do this in the setup guide.
+An admin enters the RunPod and Hugging Face keys under **Settings → Cloud
+GPUs**, and The Blue Alliance key under **Settings → The Blue Alliance** (the
+dashboard uses that one for official scores and the Overall ranking too), and
+chooses **Check and save**. You can also do this in the setup guide.
 
 - Each key is checked with its service before it's saved.
 - Keys are stored encrypted and never shown again. Settings only shows that a

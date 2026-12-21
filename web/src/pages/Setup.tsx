@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../components/icons";
-import { CloudGpuKeys } from "../components/parallax";
+import { CloudGpuKeys, TbaKeyCard } from "../components/parallax";
 import { InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, type Roster, type SyncLoginState } from "../components/team";
 import { Card, CopyBox, PageHeading, PrimaryButton, SecondaryButton, TextAction } from "../components/ui";
 import { docsUrl, href, navigate } from "../lib/router";
@@ -114,6 +114,7 @@ export function Setup({
               </li>
             </ul>
           </Card>
+          <TbaKeyCard session={session} team={team} admin keys={cloud.keys} onSaved={cloud.setKeys} />
           <CloudGpuKeys session={session} team={team} admin info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
           <Nav back={back}>
             <PrimaryButton onClick={next}>{cloud.keys?.ready ? "Continue" : "Skip for now"}</PrimaryButton>

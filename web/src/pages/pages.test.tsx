@@ -79,6 +79,8 @@ describe("pages render", () => {
 
   it("teams: sortable table and team detail", () => {
     const table = render(<Teams feed={live} teams={teams} now={NOW} />);
+    // Ranked overall by default (scouting alone until EPA and OPR load), with the switch and the columns.
+    for (const s of ["Rank by", "Scouting only", "Overall", "EPA", "OPR", "ranked overall"]) expect(table).toContain(s);
     expect(table).toContain("Composite");
     expect(table).toContain('aria-sort="ascending"');
     const detail = render(<Teams feed={live} teams={teams} team={leader} now={NOW} />);
@@ -468,6 +470,8 @@ describe("pages render", () => {
       ],
     };
     const html = render(<Settings settings={connected} feed={{ ...live, status: "live", usb }} onSave={() => {}} now={NOW} />);
+    expect(html).toContain("The Blue Alliance");
+    expect(html).toContain("Kept in this browser only");
     for (const s of [
       "Running",
       "SM X210",

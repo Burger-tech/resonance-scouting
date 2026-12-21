@@ -8,6 +8,7 @@ import type { ReportFeed } from "../lib/useReports";
 import { outsideLine } from "../components/official";
 import { formatEpa } from "../lib/statbotics";
 import { useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
+import { DEFAULT_WEIGHTS, eventMeasures, formatOverall, overallRanks } from "../lib/overall";
 
 function Detail({ c, outside }: { c: Candidate; outside: OutsideNumbers }) {
   const stats = c.stats;
@@ -142,14 +143,29 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
   const [tab, change] = useState("Pick list");
   const [auto, setAuto] = useState(75),
     [tele, setTele] = useState(100),
+    [epaWeight, setEpaWeight] = useState(DEFAULT_WEIGHTS.epa * 2),
+    [oprWeight, setOprWeight] = useState(DEFAULT_WEIGHTS.opr * 2),
     [recent, setRecent] = useState(0);
   const [filters, setFilters] = useState<string[]>([]);
   const [compare, setCompare] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [drag, setDrag] = useState("");
-  const all = useMemo(() => candidates(feed, recent, auto, tele), [feed, recent, auto, tele]);
+  const scouted = useMemo(() => candidates(feed, recent, auto, tele), [feed, recent, auto, tele]);
   const outside = useOutsideNumbers(feed);
   const epa = outside.epa.status === "ok" ? outside.epa.data : null;
+  const standings = outside.standings.status === "ok" ? outside.standings.data : null;
+  // Score order: scouting weighed with Statbotics EPA and TBA OPR (each a percentile at the event).
+  // Scouting counts 100; the sliders set the outside numbers against it.
+  const overall = useMemo(() => {
+    const m = eventMeasures(epa, standings);
+    return overallRanks(
+      scouted.map((c) => ({ team: c.team, scouting: c.score })),
+      m.epa,
+      m.opr,
+      { scouting: auto + tele > 0 ? 100 : 0, epa: epaWeight, opr: oprWeight },
+    );
+  }, [scouted, epa, standings, auto, tele, epaWeight, oprWeight]);
+  const all = useMemo(() => [...scouted].sort((a, b) => overall.get(a.team)!.rank - overall.get(b.team)!.rank), [scouted, overall]);
   const order = feed.plan?.order ?? [];
   const ranked = [...all].sort(
     (a, b) => (order.includes(a.team) ? order.indexOf(a.team) : Infinity) - (order.includes(b.team) ? order.indexOf(b.team) : Infinity),
@@ -225,10 +241,20 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
             Teleop weight · {tele}
             <input type="range" value={tele} onChange={(e) => setTele(+e.target.value)} />
           </label>
+          <label title="How much Statbotics' EPA counts against your scouting (which counts 100)">
+            EPA weight · {epaWeight}
+            <input type="range" value={epaWeight} onChange={(e) => setEpaWeight(+e.target.value)} />
+          </label>
+          <label title="How much The Blue Alliance's OPR counts against your scouting (which counts 100)">
+            OPR weight · {oprWeight}
+            <input type="range" value={oprWeight} onChange={(e) => setOprWeight(+e.target.value)} />
+          </label>
           <button
             onClick={() => {
               setAuto(75);
               setTele(100);
+              setEpaWeight(DEFAULT_WEIGHTS.epa * 2);
+              setOprWeight(DEFAULT_WEIGHTS.opr * 2);
               setRecent(0);
             }}
           >
@@ -238,7 +264,9 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
         <small>
           {auto + tele
             ? "Scores use a weighted average out of five. Confidence is low for 1–2 matches, medium for 3–4 and high from 5."
-            : "Increase a weight to see ratings."}
+            : "Increase a weight to see ratings."}{" "}
+          The list is ranked by Overall: your score with Statbotics EPA and TBA OPR, each as a percentile at the event, weighed by the sliders (scouting counts 100).
+          {!epa && !standings ? " Neither is available yet, so it's your scouting alone." : !epa ? " Statbotics isn't available right now." : !standings ? " Add a Blue Alliance key in Settings to include OPR." : ""}
         </small>
       </Card>
       {error && <p role="alert">{error}</p>}
@@ -285,11 +313,14 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
             <button
               onClick={() =>
                 download("picks-" + (feed.event || "legacy"), [
-                  ["Rank", "Team", "Score", "Matches", "Auto", "Teleop", "Cycles", "Issues", "Defense", "Favorite", "Pick", "Selected", "Notes"],
+                  ["Rank", "Team", "Overall", "Score", "EPA", "OPR", "Matches", "Auto", "Teleop", "Cycles", "Issues", "Defense", "Favorite", "Pick", "Selected", "Notes"],
                   ...visible.map((c) => [
                     ranked.indexOf(c) + 1,
                     c.team,
+                    overall.get(c.team)?.score == null ? "" : Math.round(overall.get(c.team)!.score!),
                     c.score,
+                    epa?.get(c.team)?.total ?? "",
+                    standings?.get(c.team)?.opr?.opr ?? "",
                     c.games.length,
                     c.stats?.avgAuto,
                     c.stats?.avgTeleop,
@@ -308,7 +339,7 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
             </button>
             {sortable && order.length > 0 && <button onClick={() => save("event-" + feed.event, { order: [] })}>Return to score order</button>}
             <small>
-              {order.length ? "Manual order" : "Score order · AI cycles break ties"}
+              {order.length ? "Manual order" : "Overall order (scouting, EPA and OPR) · AI cycles break ties"}
               {sortable ? " · Drag or use arrows to reorder" : !feed.plan ? " · Set up an event for manual ordering" : " · Read only"}
             </small>
           </div>
@@ -317,7 +348,7 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
               <table className="data">
                 <thead>
                   <tr>
-                    {["Rank", "Team", "Score / 5", "Confidence", "Issues", "Favorite", "Pick", "Drafted", "Shared notes"].map((t) => (
+                    {["Rank", "Team", "Overall", "Score / 5", "Confidence", "Issues", "Favorite", "Pick", "Drafted", "Shared notes"].map((t) => (
                       <th key={t}>{t}</th>
                     ))}
                   </tr>
@@ -358,10 +389,16 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
                           {c.team}
                         </a>
                       </td>
+                      <td title="Out of 100: your score, EPA and OPR as percentiles at this event, weighed by the sliders">
+                        {formatOverall(overall.get(c.team))}
+                      </td>
                       <td>
                         {c.score?.toFixed(2) ?? "—"}
                         {c.ai && <small> · {c.cycles ?? "—"} cycles</small>}
                         {epa?.get(c.team)?.total != null && <small title="Statbotics EPA"> · EPA {formatEpa(epa.get(c.team)!.total)}</small>}
+                        {standings?.get(c.team)?.opr?.opr != null && (
+                          <small title="The Blue Alliance OPR"> · OPR {formatEpa(standings.get(c.team)!.opr!.opr)}</small>
+                        )}
                       </td>
                       <td>
                         {confidence(c.games.length || c.trackedCount)} · {c.games.length || c.trackedCount}

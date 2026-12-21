@@ -223,11 +223,6 @@ const GPU_KEY_FIELDS: { name: GpuKeyName; label: string; hint: string; optional?
     hint: "huggingface.co → Settings → Access Tokens (read). Request access to facebook/sam3 with the same account first; Parallax's tracker needs it.",
   },
   {
-    name: "tba",
-    label: "The Blue Alliance key",
-    hint: "thebluealliance.com/account → Read API Keys. Parallax uses it to follow the event and find match videos, and the dashboard uses it for official scores, OPR, rankings and Scouting accuracy.",
-  },
-  {
     name: "jev",
     label: "Jev token",
     hint: "Optional. Without it, Parallax reads robot numbers with its own model on the GPU, which takes a few more minutes to set up.",
@@ -282,7 +277,7 @@ export function CloudGpuKeys({
 
   async function remove(name: GpuKeyName | "all") {
     const what = name === "all" ? "all of the team's cloud GPU keys" : `the ${GPU_KEY_FIELDS.find((f) => f.name === name)!.label}`;
-    if (!window.confirm(`Remove ${what}? Cloud GPUs can't be started without the RunPod, Hugging Face and The Blue Alliance keys.`)) return;
+    if (!window.confirm(`Remove ${what}? Cloud GPUs can't be started without the RunPod and Hugging Face keys. (The Blue Alliance key stays.)`)) return;
     setError(null);
     try {
       const names = name === "all" ? GPU_KEY_FIELDS.map((f) => f.name) : [name];
@@ -360,6 +355,11 @@ export function CloudGpuKeys({
           <div className="t-body-sm c-muted">
             Keys are checked with each service, stored encrypted, and never shown again. The Hugging Face and The Blue Alliance keys are copied onto your
             team's GPUs (which only your RunPod account can reach); the RunPod key never leaves Resonance's runner.
+          </div>
+          <div className={`t-body-sm ${keys?.keys.tba?.set ? "c-muted" : "c-warning"}`}>
+            {keys?.keys.tba?.set
+              ? "Runs also use the team's Blue Alliance key, from the card above."
+              : "Runs also need the team's Blue Alliance key: add it in The Blue Alliance card above."}
           </div>
         </form>
       )}
@@ -553,22 +553,40 @@ export function OwnGpuConnect({ session, team, admin, authUrl }: { session: Sess
  * keys (Parallax on their own computer, or a site without cloud GPUs). The
  * dashboard reads official scores, OPR and rankings with it.
  */
-export function TbaKeyCard({ session, team, admin }: { session: Session; team: number; admin: boolean }) {
-  const [keys, setKeys] = useState<GpuKeys | null>(null);
+export function TbaKeyCard({
+  session,
+  team,
+  admin,
+  keys: shared,
+  onSaved,
+}: {
+  session: Session;
+  team: number;
+  admin: boolean;
+  /** The team's keys when another card already loaded them (the cloud GPU card), kept in step with it. */
+  keys?: GpuKeys | null;
+  onSaved?: (keys: GpuKeys) => void;
+}) {
+  const [own, setOwn] = useState<GpuKeys | null>(null);
+  const keys = shared ?? own;
+  const setKeys = (k: GpuKeys) => {
+    setOwn(k);
+    onSaved?.(k);
+  };
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (!admin) return;
+    if (!admin || shared) return;
     let live = true;
     api.gpuKeys(session, team).then(
-      (k) => live && setKeys(k),
+      (k) => live && setOwn(k),
       (e: unknown) => live && setError((e as Error).message),
     );
     return () => {
       live = false;
     };
-  }, [session, team, admin]);
+  }, [session, team, admin, shared]);
   const saved = keys?.keys.tba;
 
   async function save(e: FormEvent, next: string | null) {

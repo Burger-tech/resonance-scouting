@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { loadTbaKey, onTbaKeyChange, saveTbaKey } from "../lib/tba";
 import { ModeCard, SelfHostAgent } from "../components/parallax";
 import { OfflineCard } from "../components/offline";
 import { UsbSyncCard } from "../components/usb";
@@ -161,6 +162,8 @@ export function Settings({
         </>
       )}
 
+      <LocalTbaKey />
+
       <Card>
         <SectionHeading
           title="Demo data"
@@ -197,5 +200,49 @@ headers = accept, authorization, content-type`}</pre>
         </div>
       </Card>
     </div>
+  );
+}
+
+/**
+ * The Blue Alliance key on a self-hosted dashboard. There's no server to keep
+ * it, so it stays in this browser; each laptop that wants official scores,
+ * OPR and rankings enters it once.
+ */
+function LocalTbaKey() {
+  const saved = useSyncExternalStore(onTbaKeyChange, loadTbaKey, () => "");
+  const [value, setValue] = useState("");
+  return (
+    <Card>
+      <SectionHeading
+        title="The Blue Alliance"
+        subtitle="Official scores, OPR and rankings beside your scouting, the Overall ranking, and Scouting accuracy on the Events page."
+        action={saved ? <StatusPill text={`Key saved · …${saved.slice(-4)}`} color="var(--success)" /> : undefined}
+      />
+      <form
+        className="stack"
+        style={{ gap: 10 }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value.trim()) saveTbaKey(value);
+          setValue("");
+        }}
+      >
+        <Field
+          label="Read API key"
+          type="password"
+          autoComplete="off"
+          value={value}
+          onChange={setValue}
+          placeholder={saved ? "Paste a new one to replace it" : "Paste it here"}
+          hint="thebluealliance.com/account → Read API Keys. Kept in this browser only."
+        />
+        <div className="toolbar">
+          <PrimaryButton type="submit" disabled={!value.trim()}>
+            Save
+          </PrimaryButton>
+          {saved && <SecondaryButton onClick={() => saveTbaKey("")}>Remove</SecondaryButton>}
+        </div>
+      </form>
+    </Card>
   );
 }

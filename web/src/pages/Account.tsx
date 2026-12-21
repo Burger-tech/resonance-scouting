@@ -78,6 +78,14 @@ export function Account({
       <Members session={session} me={me} roster={roster} />
       <InviteTeammates session={session} team={me.team.number} admin={admin} signupUrl={`${dashboardUrl()}#/signup`} onChange={() => void roster.reload()} />
       {admin && <AlertsCard session={session} team={me.team.number} discordResult={discordResult} />}
+      {/* Official scores, OPR and rankings for everyone, whatever runs Parallax (and cloud runs use the same key). */}
+      <TbaKeyCard
+        session={session}
+        team={me.team.number}
+        admin={admin}
+        keys={gpuSource(feed.settings) !== "own" && cloud?.info ? cloud.keys : undefined}
+        onSaved={cloud?.info ? cloud.setKeys : undefined}
+      />
       <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
       <Tablets session={session} me={me} couchUrl={couchUrl} />
       {offline && <OfflineCard state={offline} hosted />}
@@ -91,8 +99,7 @@ export function Account({
       ) : (
         cloud?.info && <CloudGpuKeys session={session} team={me.team.number} admin={admin} info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
       )}
-      {/* The cloud GPU card holds the TBA key; without it showing, the key still has a home. */}
-      {(gpuSource(feed.settings) === "own" || !cloud?.info) && <TbaKeyCard session={session} team={me.team.number} admin={admin} />}
+
       <Profile session={session} me={me} onNewSession={onNewSession} />
       {admin && alone && <DeleteTeam session={session} team={me.team.number} />}
     </div>
