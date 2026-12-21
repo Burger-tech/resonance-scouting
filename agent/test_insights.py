@@ -295,6 +295,44 @@ class Schedule(unittest.TestCase):
         self.assertEqual(self.docs[DOC_ID]["picks"], [])
         self.assertEqual(self.llm.call_count, 3)
 
+    def test_local_cooldown_checks_settings_only_and_switches_events_promptly(self):
+        self.tick()
+        initial = self.worker.snapshot()
+        self.assertEqual(initial['lastResult'], {'at': int(self.now * 1000), 'ranked': 4, 'picks': 2})
+        self.db.get.reset_mock()
+        self.db.find.reset_mock()
+        self.now += 15
+        self.tick()
+        self.db.get.assert_not_called()
+        self.now += 15
+        self.tick()
+        self.db.get.assert_called_once_with('team-settings')
+        self.db.find.assert_not_called()
+        self.assertEqual(self.worker.snapshot(), initial)
+        self.docs['team-settings']['activeEvent'] = '2026other'
+        self.now += 30
+        self.tick()
+        self.assertIsNone(self.worker.snapshot()['lastResult'])
+        self.assertEqual(self.worker.event, '2026other')
+        self.assertEqual(self.worker.status['state'], 'waiting')
+        self.inputs.extend(dict(report(i, 1, 3, 4), event='2026third') for i in range(1, 5))
+        self.docs['team-settings']['activeEvent'] = '2026third'
+        self.now += 30
+        self.tick()
+        self.assertIn('ai-insights-2026third', self.docs)
+        self.assertEqual(self.db.put.call_count, 2)
+        self.docs['team-settings']['aiInsights'] = False
+        self.now += 30
+        self.tick()
+        self.assertEqual(self.worker.snapshot()['state'], 'off')
+        self.assertIsNone(self.worker.snapshot()['lastResult'])
+        self.docs['team-settings'].update(aiInsights=True, activeEvent=EVENT)
+        self.now += 30
+        self.tick()
+        self.assertEqual(self.worker.snapshot()['lastResult'], initial['lastResult'])
+        self.assertEqual(self.worker.snapshot()['nextAt'], initial['nextAt'])
+        self.assertEqual(self.db.put.call_count, 2)
+
     def test_interval_and_hash_even_after_restart(self):
         self.tick()
         self.db.find.reset_mock()

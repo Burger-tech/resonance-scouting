@@ -274,6 +274,7 @@ def read_activity():
 
 def gui(smoke=False):
     import tkinter as tk
+    from history import UsageHistory, readings
     from tkinter import filedialog, messagebox, simpledialog, ttk
     root = tk.Tk()
     version = (ROOT if getattr(sys, 'frozen', False) else Path(__file__).parent) / 'VERSION'
@@ -811,27 +812,16 @@ def gui(smoke=False):
             text(notice)
         adapter = ttk.Label(panel, text='Waiting for usage readings', font=(family, 10, 'bold'), wraplength=528)
         adapter.pack(anchor='w', pady=(0, 6))
-        cards = tk.Frame(panel, bg=card)
-        cards.pack(fill='x')
-        tiles = []
-        for index, name in enumerate(('GPU load', 'VRAM', 'WSL CPU' if WINDOWS else 'CPU', 'WSL RAM' if WINDOWS else 'RAM')):
-            cards.columnconfigure(index, weight=1, uniform='metric')
-            tile = tk.Frame(cards, bg=surface, padx=8, pady=6, highlightbackground=border, highlightthickness=1)
-            tile.grid(row=0, column=index, sticky='nsew', padx=(0 if index == 0 else 3, 0 if index == 3 else 3))
-            tk.Label(tile, text=name, anchor='w', font=(family, 9), bg=surface, fg=silver).pack(fill='x')
-            metric = tk.Label(tile, text='—', anchor='w', font=(family, 13, 'bold'), bg=surface, fg=white)
-            metric.pack(fill='x')
-            detail = tk.Label(tile, text='', anchor='w', font=(family, 9), bg=surface, fg=muted)
-            detail.pack(fill='x')
-            tiles.append((metric, detail))
+        names = ('GPU load', 'VRAM', 'WSL CPU' if WINDOWS else 'CPU', 'WSL RAM' if WINDOWS else 'RAM')
+        history = UsageHistory(panel, names, family, surface, border, white, muted)
         sample = ttk.Label(panel, foreground=muted, wraplength=528)
         sample.pack(anchor='w', pady=(5, 10))
+        ttk.Label(panel, text='AI INSIGHTS', font=(family, 9, 'bold')).pack(anchor='w')
+        model = text('')
         ttk.Label(panel, text='PARALLAX', font=(family, 9, 'bold')).pack(anchor='w')
         match = text('Waiting for status…')
         bar = ttk.Progressbar(panel, mode='determinate', maximum=100)
         bar.pack(fill='x', pady=(0, 10))
-        ttk.Label(panel, text='AI INSIGHTS', font=(family, 9, 'bold')).pack(anchor='w')
-        model = text('')
         fresh = ttk.Label(panel, foreground=muted, wraplength=528)
         fresh.pack(anchor='w')
         retry_after = time.monotonic() + 30
@@ -864,9 +854,9 @@ def gui(smoke=False):
                 now = time.time() * 1000
                 idle = (isinstance(doc, dict) and doc.get('phase') in ('idle', 'error') and doc.get('reachable')
                         and not doc.get('job') and (doc.get('insights') or {}).get('state') != 'running')
-                result = describe(doc, now), performance(doc, now), idle, doc is None
+                result = describe(doc, now), performance(doc, now), idle, doc is None, readings(doc, now), (doc or {}).get('intervalS')
             except (SetupError, OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
-                result = describe(None, 0), performance(None, 0), False, True
+                result = describe(None, 0), performance(None, 0), False, True, [], None
             responses.put(result)
 
         def check():
@@ -883,7 +873,9 @@ def gui(smoke=False):
             if responses.empty():
                 schedule(100, poll)
                 return
-            (event, task, percent, info, age), (gpu, readings, sampled), idle, unavailable = responses.get_nowait()
+            activity, counters, idle, unavailable, samples, interval = responses.get_nowait()
+            event, task, percent, info, age = activity
+            gpu, values_now, sampled = counters
             if WINDOWS:
                 if unavailable and state != 'failed':
                     wake.pack(anchor='w', pady=(8, 0))
@@ -896,9 +888,7 @@ def gui(smoke=False):
                 return
             adapter.configure(text=gpu)
             sample.configure(text=sampled)
-            for (value, detail), (amount, note) in zip(tiles, readings):
-                value.configure(text=amount)
-                detail.configure(text=note)
+            history.update(values_now, samples, time.time() * 1000, interval)
             title.configure(text=event)
             match.configure(text=task if percent is None else f'{percent:.0f}% · {task}')
             if percent is not None:
@@ -912,7 +902,7 @@ def gui(smoke=False):
             schedule(3000, check)
 
         if smoke:
-            responses.put((describe(None, 0), performance(None, 0), False, True))
+            responses.put((describe(None, 0), performance(None, 0), False, True, [], None))
             poll()
         else:
             check()

@@ -125,8 +125,12 @@ On a connected computer the app opens the **Performance dashboard**. You can
 also choose it from Setup. It shows GPU load, VRAM, CPU, RAM and disk usage,
 plus GPU temperature and power when available. CPU, RAM and disk on Windows
 refer to WSL, not the whole PC. Readings come from the runner's heartbeat
-(normally every 15 seconds). Missing or stale readings appear as dashes,
-not zeroes. The display shows the current event,
+(normally every 15 seconds). Select a tile to graph the last ten minutes.
+Hover over a point or focus the chart and use the left and right arrow keys
+for exact readings. **Table** lists all four counters, newest first. Missing
+readings leave gaps, not zeroes. History starts over when the runner restarts.
+
+The display shows the current event,
 camera calibration, match and processing stage, and match progress when
 Parallax provides it. It also shows when the model is loading, ranking teams,
 choosing partners, or waiting for Parallax. Text generation has no known

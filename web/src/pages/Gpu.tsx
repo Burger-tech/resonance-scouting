@@ -258,7 +258,7 @@ export function Gpu({
     );
   }
 
-  if (machines.length === 0 && !cloudSection) {
+  if (machines.length === 0 && !cloudSection && !hybrid) {
     return (
       <div className="page">
         {heading}
@@ -281,14 +281,7 @@ export function Gpu({
   return (
     <div className="page">
       {heading}
-      {hybrid && <div className="banner" role="status">
-        <div className="banner-main">
-          <div className="t-title">RunPod video · Local AI insights</div>
-          <div className="t-body-sm">Start runs Parallax only. {feed.settings?.aiInsights
-            ? feed.settings.activeEvent ? `Your computer ranks teams for ${feed.settings.activeEvent}, even without a rental.` : "Choose an active event under Events to start local rankings."
-            : "Local insights are off in Settings."}</div>
-        </div>
-      </div>}
+      {hybrid && <HybridStatus feed={feed} machines={machines} now={now} />}
       {cloudSection}
       {connectOwn}
       {machines.map((g) =>
@@ -336,13 +329,57 @@ export function Gpu({
   );
 }
 
-function InsightsStatus({ status, now }: { status: GpuStatus["insights"]; now: number }) {
+function HybridStatus({ feed, machines, now }: { feed: ReportFeed; machines: GpuStatus[]; now: number }) {
+  const event = feed.settings?.activeEvent;
+  const result = event && feed.aiInsights.find((doc) => doc.event === event);
+  const pcs = machines.filter((g) => g.runner?.mode === "local");
+  const online = pcs.filter((g) => gpuOnline(g, now));
+  const pc = online.find((g) => g.insights?.state === "running") ?? online.find((g) => g.insights?.installed !== false && g.insights) ?? online[0];
+  const ai = pc?.insights;
+  const settings = <a className="text-link" href="#/settings/ai-insights">AI insights settings</a>;
+
+  function status() {
+    if (!feed.settings?.aiInsights) return <>Local insights are off. Enable them in {settings}.</>;
+    if (!event) return <>Select an active event under <a className="text-link" href="#/events">Events</a> to start ranking.</>;
+    if (!pcs.length) return <>No local computer connected. Connect one in {settings}.</>;
+    if (!pc) return <>Local AI offline. Open Resonance on {pcs[0]!.name} and check its connection.</>;
+    if (!ai || ai.installed === false) return <>Open the latest installer on {pc.name} to set up AI insights.</>;
+    if (ai.event && ai.event !== event) return <>{pc.name} last reported {ai.event}. Waiting for it to pick up {event}.</>;
+    if (ai.state === "error") return <>AI needs attention on {pc.name}. Check the runner details below.</>;
+    if (ai.state === "running") return <>{pc.name} · {ai.message || "Generating rankings"}</>;
+    if (ai.state === "ok" || (ai.state === "skipped" && result && ["Inputs unchanged.", "Recently generated."].includes(ai.message))) {
+      return <>{pc.name} is up to date. The GPU stays idle until the next check.</>;
+    }
+    if (ai.state === "off") return <>{pc.name} has not picked up the local AI setting yet. Check for desktop updates.</>;
+    return <>{pc.name} · {ai.message || "Waiting for the next check."}</>;
+  }
+
+  return (
+    <Card title="RunPod video · Local AI insights" subtitle="Start rents GPUs for Parallax video only. Rankings do not require a rental.">
+      <div className="card-body stack t-body-sm">
+        <div role="status">{status()}</div>
+        {event && <div className="toolbar">
+          <a className="text-link" href="#/events">{event}</a>
+          {result ? <>
+            <span className="c-muted">{result.source === "baseline" ? "Baseline" : "Last result"} · {ago(result.generatedAt, now)}</span>
+            <a className="text-link" href="#/teams">{result.rankings.length} ranked</a>
+            <a className="text-link" href="#/strategy">{result.picks.length} picks</a>
+          </> : <span className="c-muted">No results yet</span>}
+        </div>}
+      </div>
+    </Card>
+  );
+}
+
+function InsightsStatus({ status, now, live }: { status: GpuStatus["insights"]; now: number; live: boolean }) {
   if (!status) return null;
-  const { state, message, model, device, at } = status;
+  const { state, message, model, device, at, nextAt } = status;
+  if (!live) return <div className="t-body-sm c-muted">AI insights · No recent runner update</div>;
+  const next = state !== "running" && state !== "off" && nextAt && nextAt > now ? `Next check in ${duration(nextAt - now)}` : null;
   return (
     <div className="t-body-sm" style={{ overflowWrap: "anywhere" }}>
       <strong>AI insights · {state}</strong>{message && ` — ${message}`}
-      <span className="c-muted">{[model, device, at !== null && ago(at, now)].filter(Boolean).map((s) => ` · ${s}`).join("")}</span>
+      <span className="c-muted">{[model, device, at !== null && ago(at, now), next].filter(Boolean).map((s) => ` · ${s}`).join("")}</span>
     </div>
   );
 }
@@ -450,7 +487,7 @@ function Machine({ g, now, readingsOnly = false, insightsOnly = false }: { g: Gp
           </span>
         }
       />}
-      {!readingsOnly && <InsightsStatus status={g.insights} now={now} />}
+      {!readingsOnly && <InsightsStatus status={g.insights} now={now} live={live} />}
       {g.gpuError && (
         <div className="banner" role="status">
           <div className="banner-main">
@@ -624,7 +661,7 @@ function RunnerSection({
   return (
     <section className="stack" style={{ gap: 16 }} aria-label={title}>
       <SectionHeading title={title} subtitle={subtitle} action={<StatusPill text={liveText} color={live ? "var(--success)" : "var(--muted)"} />} />
-      {(insightsEnabled !== "local" || r.mode === "local") && <InsightsStatus status={insights} now={now} />}
+      {(insightsEnabled !== "local" || r.mode === "local") && <InsightsStatus status={insights} now={now} live={live && fresh} />}
       <div className="grid-2">
         <RunnerCard r={r} live={live} observedAt={observedAt} fresh={live && fresh} now={now} control={control}
           insightsEnabled={insightsEnabled} suggestedEvent={parallax?.event ?? null} />

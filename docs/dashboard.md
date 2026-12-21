@@ -99,7 +99,10 @@ Open **Settings → AI insights** or search for **AI insights** with Ctrl/⌘K.
 This page brings together GPU selection, downloads, keys and connection checks.
 Choose **RunPod video + local AI insights** to keep your rankings on a local PC.
 Select the active event under **Events**. The PC can run without a rental, and
-the **Start** button on RunPod runs only Parallax.
+the **Start** button on RunPod runs only Parallax. The **GPU** page shows
+whether the local computer is offline, waiting, working or up to date, and links
+to rankings and picks for the active event. You don't need to start a rental
+to refresh those results.
 Choose **Our own computer** to [connect a computer](own-gpu.md#connect-it)
 or **RunPod** to [prepare cloud GPUs](cloud-gpus.md#save-the-keys).
 

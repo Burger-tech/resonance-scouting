@@ -100,6 +100,8 @@ export function toAiInsights(doc: Record<string, unknown> | undefined): AiInsigh
 
 const insightsStatus = z.object({
   installed: z.boolean().optional(),
+  event: eventKey.nullish().catch(undefined),
+  nextAt: timestamp.nullish().catch(undefined),
   state: z.enum(["off", "waiting", "running", "ok", "skipped", "error"]),
   at: timestamp.nullable(),
   message: z.string(),

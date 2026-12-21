@@ -411,6 +411,28 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(h.runner.state['phase'], 'idle')
         self.assertIn('RunPod', h.runner.state['message'])
 
+    def test_history_uses_only_distinct_fresh_heartbeats_and_preserves_missing_values(self):
+        h = Harness(self, local=True)
+        path = h.state_dir / 'activity.json'
+        first = int(h.now * 1000)
+        beat = dict(updatedAt=first, gpus=[dict(util=0), dict(util=12, memUsedMb=1234)], cpu=dict(util=0))
+        status = dict(state='ok', lastResult=dict(at=first, ranked=7, picks=6, prompt='private'))
+        h.runner.desktop_activity(beat, status)
+        h.now += 5
+        h.runner.desktop_activity(beat, status)
+        h.now += 10
+        h.runner.desktop_activity(dict(updatedAt=first + 15000, memory=dict(usedMb=20)), status)
+        doc = json.loads(path.read_text())
+        self.assertEqual(doc['samples'], [[first, 12, 1234, 0, None], [first + 15000, None, None, None, 20]])
+        self.assertEqual(doc['insights']['lastResult'], dict(at=first, ranked=7, picks=6))
+        self.assertNotIn('private', path.read_text())
+        h.now += 590
+        h.runner.desktop_activity(None, status)
+        self.assertEqual(len(json.loads(path.read_text())['samples']), 1)
+        h.now += 15
+        h.runner.desktop_activity(None, status)
+        self.assertEqual(json.loads(path.read_text())['samples'], [])
+
     def test_desktop_activity_has_job_progress_not_logs_or_secrets(self):
         h = Harness(self, local=True)
         h.command("start", event="2026cocc", hours=4)

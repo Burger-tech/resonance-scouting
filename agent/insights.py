@@ -351,6 +351,9 @@ class Insights:
         self.thread: threading.Thread | None = None
         self.cancel = threading.Event()
         self.next_at = 0
+        self.settings_at = 0
+        self.selection = None
+        self.last_result = None
         self.event = None
         self.hybrid = False
         self._status("waiting", "Waiting for an idle GPU.")
@@ -367,7 +370,10 @@ class Insights:
             if busy:
                 self.cancel.set()
             return
-        if self.clock() < self.next_at:
+        # A local runner can change events independently of the video run.
+        # Recheck only the small settings doc during a generation cooldown.
+        now = self.clock()
+        if now < self.next_at and (self.remote or busy or now < self.settings_at):
             return
         if busy:
             if self.status["state"] != "waiting":
@@ -399,8 +405,16 @@ class Insights:
                            "model": phase["model"], "device": phase["device"]}
         return run_llm(self.python, messages, tokens, self._check_idle, report=report)
 
+    def snapshot(self) -> dict:
+        """Local status is shared with the desktop and team dashboard, never the prompt or results."""
+        return dict(self.status, installed=True, event=self.event, nextAt=int(self.next_at * 1000),
+                    lastResult=self.last_result, hybrid=self.hybrid)
+
     def _run(self, block: dict) -> None:
-        self.next_at = self.clock() + min(60, self.every_s)
+        if self.remote:
+            self.next_at = self.clock() + min(60, self.every_s)
+        else:
+            self.settings_at = self.clock() + 30
         try:
             self._generate(block)
         except Busy as e:
@@ -422,14 +436,23 @@ class Insights:
 
     def _generate(self, block: dict) -> None:
         settings = self.db.get("team-settings") or {}
-        self.event = None
         self.hybrid = settings.get("aiInsightsSetup") == "hybrid" and settings.get("gpuSource") == "cloud"
-        if not self._enabled(settings):
+        fallback = None if block.get("idle") or self.hybrid else block.get("event")
+        event = settings.get("activeEvent") or fallback
+        enabled = self._enabled(settings)
+        if not self.remote:
+            selected = (enabled, event, settings.get("aiInsightsSetup"), settings.get("gpuSource"))
+            if selected == self.selection and self.clock() < self.next_at:
+                return
+            self.selection = selected
+            self.next_at = self.clock() + min(60, self.every_s)
+        if self.event != event or not enabled:
+            self.last_result = None
+        self.event = None
+        if not enabled:
             self._status("off", "Disabled in team settings." if self.remote else
                          "Enable local AI insights in Settings → AI insights.")
             return
-        fallback = None if block.get("idle") or self.hybrid else block.get("event")
-        event = settings.get("activeEvent") or fallback
         if self.remote and event != block["event"]:
             self._status("skipped", "The active event doesn't match this run.")
             return
@@ -440,6 +463,10 @@ class Insights:
         doc_id = f"ai-insights-{ra.slug(event)}"
         last = self.db.get(doc_id) or {}
         generated = number(last.get("generatedAt"))
+        self.last_result = None
+        if (generated and 0 < generated <= self.clock() * 1000 and last.get("event") == event
+                and isinstance(last.get("rankings"), list) and isinstance(last.get("picks"), list)):
+            self.last_result = {"at": int(generated), "ranked": len(last["rankings"]), "picks": len(last["picks"])}
         if generated and 0 <= self.clock() - generated / 1000 < self.every_s:
             self.next_at = generated / 1000 + self.every_s
             self._status("skipped", "Recently generated.", last)
@@ -493,10 +520,12 @@ class Insights:
             self._status("skipped", "Team settings changed during generation.")
             return
         self._check_idle()  # Stop, a new assignment or a replaced pod while checking drafts/settings
+        published = int(self.clock() * 1000)
         self.db.put({"_id": doc_id, "type": "ai-insights", "version": 1, "event": event, "ownTeam": own,
-                     "generatedAt": int(self.clock() * 1000), "model": result["model"], "device": result["device"],
+                     "generatedAt": published, "model": result["model"], "device": result["device"],
                      "seconds": seconds, "inputsHash": digest, "source": source, "rankings": rankings,
                      "picks": picks, "summary": summary, "notes": notes})
+        self.last_result = {"at": published, "ranked": len(rankings), "picks": len(picks)}
         self.next_at = self.clock() + self.every_s
         self._status("ok", f"{event}: {len(rankings)} ranked, {len(picks)} picks ({source}).", result)
 

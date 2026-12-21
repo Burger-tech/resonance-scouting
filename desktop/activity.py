@@ -97,11 +97,13 @@ def describe(doc, now):
     """Return event, Parallax task, measured match %, AI task, and freshness. Times in ms."""
     if not isinstance(doc, dict) or not isinstance(doc.get('at'), (float, int)):
         return 'Waiting for the runner', 'Install and connect this computer first.', None, 'No activity reported.', 'Checking again automatically.'
-    age = max(0, now - doc['at'])
+    age = now - doc['at']
     event = str(doc.get('event') or 'No active event')
-    fresh = f'Last update: {int(age / 1000)}s ago'
-    if age > 45000:
-        return event, 'No recent runner updates.', None, 'Current activity unknown.', fresh
+    fresh = f'Runner update: {int(age / 1000)}s ago' if age >= 0 else 'Check the computer clock.'
+    if not 0 <= age <= 45000:
+        return event, 'No recent runner updates.', None, 'Current activity unknown. Check that the runner is running.', fresh
+    if 'sampledAt' in doc and doc['sampledAt'] is None:
+        return event, 'No fresh team heartbeat.', None, 'Waiting for the team database. Check your connection and agent key.', fresh
     phase, step, job = doc.get('phase'), doc.get('step'), doc.get('job')
     percent = None
     if phase in ('stopping', 'finishing', 'error'):
@@ -140,13 +142,23 @@ def describe(doc, now):
     elif doc.get('reachable') is not True:
         info = 'Waiting for a fresh connection to Parallax.'
     else:
-        info = str(ai.get('message') or 'Waiting for insights.')[:220]
+        message = str(ai.get('message') or 'Waiting for insights.')[:220]
+        info = {'Inputs unchanged.': 'Up to date · No new scouting inputs.',
+                'Recently generated.': 'Up to date · Rankings are still fresh.',
+                'Choose an active event.': 'Select an active event on the Events page to start ranking.',
+                'Waiting for scouting data.': 'Waiting for scouting, pit, EPA or video results for this event.'}.get(message, message)
         if ai.get('state') == 'running' and isinstance(ai.get('at'), (float, int)):
             info += ' · ' + elapsed((now - ai['at']) / 1000) + ' elapsed'
         if ai.get('model'):
             device = 'GPU' if ai.get('device') == 'cuda' else 'CPU'
             info += f"\n{ai['model']} · {device}"
     due = ai.get('nextAt')
-    if ai.get('state') not in ('running', 'off') and isinstance(due, (int, float)) and due > now:
+    if not job and ai.get('state') not in ('running', 'off') and isinstance(due, (int, float)) and due > now:
         info += ' · Next check in ' + elapsed((due - now) / 1000)
+    last = ai.get('lastResult')
+    if (isinstance(last, dict) and all(type(last.get(k)) is int for k in ('at', 'ranked', 'picks'))
+            and 0 < last['at'] <= now and ai.get('state') != 'off'):
+        minutes = int((now - last['at']) / 60000)
+        ago = 'just now' if minutes == 0 else f'{minutes} min ago' if minutes < 60 else f'{minutes // 60} h ago'
+        fresh = f"Last result · {last['ranked']} ranked · {last['picks']} picks · {ago}     |     {fresh}"
     return event, current, percent, info, fresh

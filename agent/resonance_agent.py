@@ -43,7 +43,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 USER_AGENT = f"resonance-agent/{VERSION}"
 DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
 DEFAULT_PARALLAX = "http://127.0.0.1:8004"
@@ -940,7 +940,8 @@ class Agent:
             else:
                 self.insights = Insights(self.db, self.parallax, args.insights_python, args.insights_every,
                                          args.team, self.log, self.clock)
-                self.extras["insights"] = lambda: dict(self.insights.status, installed=True)
+                # Standalone installations may still have the pre-1.4 helper.
+                self.extras["insights"] = getattr(self.insights, "snapshot", lambda: dict(self.insights.status, installed=True))
                 return
         self.log(f"AI insights off: {message}")
         status = {"state": "off", "at": int(self.clock() * 1000), "message": message, "model": None, "device": None}

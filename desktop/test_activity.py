@@ -52,6 +52,17 @@ class ProgressTests(unittest.TestCase):
         doc['insights'] = dict(state='error', reason='no_vram')
         self.assertIn('VRAM', activity.describe(doc, 100000)[3])
 
+    def test_status_distinguishes_unchanged_inputs_from_a_lost_connection(self):
+        ai = dict(state='skipped', message='Inputs unchanged.', nextAt=770000,
+                  lastResult=dict(at=10000, ranked=48, picks=16))
+        doc = dict(at=709000, sampledAt=704000, phase='idle', insightsOnly=True, reachable=True, insights=ai)
+        _, _, _, info, fresh = activity.describe(doc, 710000)
+        self.assertIn('Up to date', info)
+        self.assertIn('Next check in 1:00', info)
+        self.assertIn('48 ranked · 16 picks · 11 min ago', fresh)
+        self.assertIn('team database', activity.describe(dict(doc, sampledAt=None), 710000)[3])
+        self.assertNotIn('Up to date', activity.describe(doc, 800000)[3])
+
     def test_job_and_insights_are_distinct_and_expire(self):
         doc = dict(at=100000, event='2026test', phase='running', step='live', reachable=True,
                    job=dict(match='qm4', message='Tracking robots', progress=0.45, startedAt=35000),
@@ -142,6 +153,38 @@ class WizardTests(unittest.TestCase):
         with patch.object(tk, 'Tk', return_value=root), patch.object(root, 'mainloop', side_effect=drive), \
                 patch.object(connect, 'install', side_effect=install), patch.object(connect, 'read_activity', return_value=doc):
             self.assertEqual(connect.gui(), 0)
+
+    def test_history_hover_keyboard_gaps_table_and_expiry(self):
+        import tkinter as tk
+        from history import UsageHistory, readings
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        root.geometry('620x340')
+        chart = UsageHistory(root, ('GPU', 'VRAM', 'CPU', 'RAM'), 'Arial', '#131417', '#30323a', '#f3f4f5', '#9ca2af')
+        rows = readings({'samples': [[1, 70, 500, 99, 50], [660000, 0, 1024, None, 1024],
+                                      [675000, 40, 2048, 25, 512], [690000, None, 2048, 10, 0],
+                                      [750000, 71, 2048, 20, 10], [750000, 81, 3000, 50, 50],
+                                      [780000, 20, 4096, 42, 66], [800000, 0, 0, 0, 0]]}, 780000)
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[0][1:], (0, 1, None, 1))
+        chart.update([('—', '')] * 4, rows, 780000, 15)
+        root.update()
+        self.assertEqual(len(chart.plot.find_withtag('endpoint')), 3)
+        chart.plot.event_generate('<Motion>', x=int(chart.x(675000)), y=25)
+        root.update()
+        self.assertIn('40%', chart.caption.cget('text'))
+        chart.step(-1)
+        self.assertIn('0%', chart.caption.cget('text'))
+        chart.select(1)
+        chart.step(0)
+        self.assertIn('4.0 GiB', chart.caption.cget('text'))
+        chart.toggle.invoke()
+        self.assertEqual(chart.grid.get_children()[0], '780000')
+        self.assertEqual(chart.grid.set('690000', 'GPU'), '—')
+        chart.update([('—', '')] * 4, [], 1400000, 15)
+        self.assertFalse(chart.grid.get_children())
+        chart.toggle.invoke()
+        self.assertFalse(chart.plot.find_withtag('endpoint'))
 
     def test_packaged_app_opens_dashboard_and_upgrades_without_pairing(self):
         import tkinter as tk

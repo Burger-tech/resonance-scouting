@@ -438,6 +438,7 @@ class Runner:
         self.step: Optional[Step] = None
         self.pod_insights = None
         self.state: Dict[str, Any] = self._load_state()
+        self.desktop_samples = deque(maxlen=121)  # ten minutes at the fastest (5 s) heartbeat
         self.pod_history: Dict[str, List[List[Any]]] = {}
         self.pod_docs: set = set()
         self.cleaned = False
@@ -482,11 +483,23 @@ class Runner:
         metrics = {key: {k: (beat.get(key) or {}).get(k) for k in keys} for key, keys in fields.items()}
         gpu_fields = ("name", "util", "memUsedMb", "memTotalMb", "tempC", "powerW")
         metrics["gpus"] = [{k: g.get(k) for k in gpu_fields} for g in beat.get("gpus") or []]
+        # The activity file refreshes more frequently than the underlying counters.
+        # Keep exactly one reading per heartbeat, including gaps for missing devices.
+        samples = self.desktop_samples
+        while samples and (samples[0][0] < now - 600000 or samples[-1][0] > now):
+            samples.popleft()
+        if beat and (not samples or beat["updatedAt"] > samples[-1][0]):
+            gpu = max(metrics["gpus"], key=lambda g: -1 if g["util"] is None else g["util"], default={})
+            samples.append([beat["updatedAt"], gpu.get("util"), gpu.get("memUsedMb"),
+                            metrics["cpu"]["util"], metrics["memory"]["usedMb"]])
         job = p.get("job") or {}
         step = s.get("current") or s.get("next")
         status = insights or {}
         # Failed inference can include a library exception. Don't persist that text here.
         summary = {k: status.get(k) for k in ("state", "at", "model", "device", "nextAt", "event")}
+        last = status.get("lastResult")
+        if isinstance(last, dict) and all(type(last.get(k)) is int for k in ("at", "ranked", "picks")):
+            summary["lastResult"] = {k: last[k] for k in ("at", "ranked", "picks")}
         if status.get("state") != "error":
             summary["message"] = status.get("message")
         else:
@@ -496,6 +509,7 @@ class Runner:
         event = s.get("event") if s.get("phase") != "idle" else summary["event"]
         data = {"at": now, "phase": s.get("phase", "idle"), "step": step, "event": event,
                 "sampledAt": beat.get("updatedAt"), "metrics": metrics, "runnerVersion": ra.VERSION,
+                "samples": list(samples), "intervalS": self.interval,
                 "insightsOnly": only or bool(status.get("hybrid")),
                 "reachable": True if only else p.get("reachable"), "analysed": p.get("analysed"), "scheduled": p.get("scheduled"),
                 "job": {k: job.get(k) for k in ("match", "status", "message", "progress", "startedAt")} if job else None,
@@ -1408,11 +1422,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     if failures == 1 or failures % 20 == 0:
                         stamp(f"couldn't update {db.describe()}: {e}")
             if args.local_gpu:
-                status = agent.extras["insights"]()
-                if agent.insights:
-                    status = dict(status, nextAt=int(agent.insights.next_at * 1000), event=agent.insights.event,
-                                  hybrid=agent.insights.hybrid)
-                runner.desktop_activity(doc, status)
+                runner.desktop_activity(doc, agent.extras["insights"]())
             time.sleep(max(0.5, TICK_S - (time.time() - started)))
     except KeyboardInterrupt:
         if agent.insights:

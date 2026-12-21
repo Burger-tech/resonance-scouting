@@ -306,6 +306,8 @@ export interface GpuStatus {
   parallax: ParallaxStatus | null;
   insights?: {
     installed?: boolean;
+    event?: string | null;
+    nextAt?: number | null;
     state: "off" | "waiting" | "running" | "ok" | "skipped" | "error";
     at: number | null;
     message: string;

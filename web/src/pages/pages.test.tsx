@@ -381,6 +381,18 @@ describe("pages render", () => {
     expect(split).not.toContain("AI insights on this run");
     expect(split).not.toContain("analyses them on this computer");
     expect(split.match(/>Start</g)).toHaveLength(1);
+    const result = { ...live.aiInsights[0]!, event: hybrid.activeEvent };
+    const caughtUp = { ...pc, insights: { ...pc.insights!, state: "skipped" as const, message: "Inputs unchanged.", nextAt: NOW + 120_000 } };
+    const status = render(<Gpu feed={{ ...live, settings: hybrid, aiInsights: [result], gpus: [caughtUp] }} now={NOW} hosted />);
+    for (const label of ["Team PC is up to date", "Next check in 2 min", `${result.rankings.length} ranked`, `${result.picks.length} picks`]) {
+      expect(status).toContain(label);
+    }
+    const offline = render(<Gpu feed={{ ...live, settings: hybrid, gpus: [{ ...ranking, updatedAt: NOW - 600_000 }] }} now={NOW} hosted />);
+    expect(offline).toContain("Local AI offline");
+    expect(offline).not.toContain("AI insights · running");
+    const noEvent = render(<Gpu feed={{ ...live, settings: { ...hybrid, activeEvent: "" }, gpus: [pc] }} now={NOW} hosted />);
+    expect(noEvent).toContain('href="#/events"');
+    expect(noEvent).not.toContain("ranked</a>");
     const idle = render(<Gpu feed={{ ...live, settings: own, gpus: [pc] }} hosted now={NOW} control={admin} cloud={{ info, control: admin }} />);
     for (const text of ["AI insights · ok", "12 ranked", "Qwen · cuda · 2 min ago"]) expect(idle).toContain(text);
     for (const s of ["Team PC", "Runner · runs Parallax on this computer&#x27;s GPU", "Event run", "Event key", "Start", "analyses them on this computer", "RX 7800 XT", "10.0 GB"])
