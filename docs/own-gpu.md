@@ -86,8 +86,10 @@ time.
 
 Between Parallax jobs, a small language model uses spare GPU memory to rank
 teams, explain the rankings and suggest a pick list for your robot. It gives
-back the memory after each request. Your scouting data and the results stay on
-this computer and in your team's database. No AI service sees them.
+back the memory after each request. For these local insights, your scouting
+data and the results stay on this computer and in your team's database.
+[RunPod insights](cloud-gpus.md#ai-insights-on-runpod) are a separate choice
+when starting a rented run.
 
 The connect command downloads one Qwen2.5 Instruct model from Hugging Face,
 using about **1–6 GB** of extra disk space. It chooses by total GPU memory;

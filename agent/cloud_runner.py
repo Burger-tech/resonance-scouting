@@ -387,6 +387,8 @@ class Team:
         self.agent = ra.Agent(self.db, None, ra.Machine(has_gpu=False), NAME, None, o["interval"], log=self.log,
                               clock=service.clock, role="coordinator")
         self.agent.doc_id = f"gpu-{SLUG}"
+        self.runner.configure_pod_insights(self.agent, enabled=not (o.get("no_insights") or o.get("no_results")),
+                                           every=o.get("insights_every", 15), team=str(team))
         self.agent.extras.update({"runner": self.runner.block, "host": lambda: None, "provider": lambda: "runpod",
                                   "cpu": lambda: None, "memory": lambda: None, "disk": lambda: None})
         self.service = service
@@ -418,10 +420,12 @@ class Team:
             except ra.HttpError as e:
                 errors.append(e)
         try:
-            _, raw = self.agent.heartbeat()
+            doc, raw = self.agent.heartbeat()
             self.runner.report_pods()
-            if self.agent.parallax:
+            if self.agent.parallax and not self.service.opts.get("no_results"):
                 self.agent.import_results(raw)
+            if self.runner.pod_insights:
+                self.runner.pod_insights.tick(doc["parallax"])
         except ra.HttpError as e:
             errors.append(e)
         if errors:
@@ -479,6 +483,9 @@ class Service:
             raise error
 
     def shutdown(self) -> None:
+        # Signal every worker before waiting on any team's Parallax processes.
+        for team in self.teams.values():
+            team.runner.cancel_pod_insights()
         for team in self.teams.values():
             team.runner.shutdown()
             team.app.stop()
@@ -501,6 +508,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--port-base", type=int, default=8100, help="teams' Parallax apps listen on 127.0.0.1 from this port")
     p.add_argument("--state-dir", type=Path, default=Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "resonance-cloud")
     p.add_argument("--interval", type=float, default=15.0)
+    pr.add_results_args(p)
     p.add_argument("--version", action="version", version=ra.VERSION)
     args = p.parse_args(argv)
     # Out of the environment, so Parallax's processes (and the team's GPUs) never see it.
@@ -517,7 +525,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     opts = {"parallax_dir": args.parallax_dir.resolve(), "workspaces": args.workspaces, "gpus": args.gpu or [pr.DEFAULT_GPU],
             "max_pods": max(1, args.max_pods), "max_hours": max(0.5, args.max_hours), "max_runs": max(1, args.max_runs),
             "cloud": args.cloud, "gpu_memory": gpu_memory, "ssh_key": args.ssh_key, "port_base": args.port_base, "state_dir": args.state_dir,
-            "interval": max(5.0, args.interval)}
+            "interval": max(5.0, args.interval), "no_results": args.no_results,
+            "no_insights": args.no_insights, "insights_every": args.insights_every}
     # Teams' workspaces copy the main checkout, so one download serves every team.
     pr.fetch_downloaded_weights(opts["parallax_dir"], log=stamp)
     service = Service(ServiceApi(args.auth_url, token), opts, log=stamp)

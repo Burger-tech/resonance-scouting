@@ -175,9 +175,10 @@ longer.
    for the pods: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/resonance_runpod`.
 3. Make an agent key (hosted): pick **Our own computer** under **Settings → GPUs**,
    then **Settings → Parallax** for a machine called, for example, "Home server".
-4. Copy `parallax_runner.py`, `pod_videos.py` and `resonance_agent.py` into one
-   folder, then start Parallax's app and the runner. The `systemd/` folder here has user
-   units for both:
+4. Copy `parallax_runner.py`, `pod_videos.py`, `resonance_agent.py`, `insights.py`,
+   `insights_llm.py` and `pod_insights.py` into one folder (`~/parallax/runner`
+   in the example units), then start Parallax's app and the runner. The
+   `systemd/` folder here has user units for both:
 
    ```sh
    mkdir -p ~/.config/systemd/user ~/.config/resonance-runner
@@ -297,8 +298,9 @@ and never shown again.
 ### Running the cloud runner (site operators)
 
 `cloud_runner.py` does this for every team from one always-on Linux machine.
-It needs the four Python files here (`cloud_runner.py`, `parallax_runner.py`,
-`pod_videos.py`, `resonance_agent.py`), a Parallax checkout with its `.venv` (as in the
+It needs `cloud_runner.py`, `parallax_runner.py`, `pod_videos.py`,
+`resonance_agent.py`, `insights.py`, `insights_llm.py` and `pod_insights.py` in
+one folder, a Parallax checkout with its `.venv` (as in the
 runner setup above, but with no `.env`: each team's keys come from the sign-in
 service), `ffmpeg` and `deno`, and an SSH key for the pods. Each team with a run
 gets its own workspace (a copy of the checkout's code, about 140 MB, with the
@@ -320,8 +322,8 @@ systemctl --user enable --now resonance-cloud
 | `--max-pods`, `--max-hours`, `--gpu`, `--gpu-memory` | What a team may rent, as for the runner. Prices come from RunPod with the team's own key |
 | `--workspaces`, `--port-base` | Where teams' workspaces go (`~/parallax/teams`), and their apps' first port (8100) |
 
-The sign-in service hands a team's keys and a database token (AI results and
-GPU status only) to the runner only while that team has a run. After a run the
+The sign-in service hands a team's keys and a database token (read team data,
+write AI results and GPU status only) to the runner only while that team has a run. After a run the
 workspace's `.env` is deleted. If the runner goes quiet for 30
 minutes during a run, or a run goes 3 hours past its limit, the sign-in
 service terminates the team's GPUs itself with the team's RunPod key. A Stop
@@ -346,29 +348,53 @@ with your server's address filled in.
 
 ## AI insights
 
-On your **own GPU**, a small local model ranks up to 60 teams and suggests up
+On your **own GPU** or an **idle GPU in your RunPod run**, a small model ranks up to 60 teams and suggests up
 to 16 undrafted partners for your robot. The agent calculates the numbers, not
 the model. Its baseline weighs scouting at 50%, Statbotics EPA at 25% and
 Parallax teleop cycles at 25%, dropping missing measures. The model orders
 teams and explains its choices. If it returns too few valid teams, you get the
 baseline order instead. Check the reasons against your scouts' reports.
 
-The standalone agent checks between Parallax jobs. The runner does this only
-during a `--local-gpu` live run, never on RunPod. A new match takes priority.
 Updates require changed inputs and run at most every 15 minutes
-(`--insights-every MINUTES`). The agent uses the dashboard's active event,
-otherwise Parallax's event. The GPU page shows the status.
+(`--insights-every MINUTES`). The GPU page shows the status. Disable new
+insights in **Settings → AI insights** or with `--no-insights` on the runner.
+`--no-results` disables both results imports and insights. Hosted credentials
+supply your team number. Self-hosted, give `--team NUMBER` or `RESONANCE_TEAM`
+for picks; without it you get rankings only. Only the public event key or year
+goes to Statbotics for EPA. No reports go to a model service.
+
+### RunPod
+
+Check **AI insights on this run** before **Start** (hosted: team admins only).
+Both the cloud runner and the standalone RunPod runner require the Start
+command's `runpodInsights: true` for **each run**. The choice survives a
+runner restart. If the dashboard's active event differs from the live run,
+insights wait until they match.
+
+The runner sends summarized stats and fixed-choice pit answers for that event
+only over SSH to one idle pod in the team's swarm, not raw notes, photos or
+Resonance credentials. The GPU downloads and caches the model there. Setup
+can use billed time. No extra pod is rented, no GPU or `--insights-python` is
+needed on the coordinator, and a match assignment or Stop takes priority.
+A busy run may never produce insights. Failures don't stop scouting.
+
+**Updating an existing runner:** between runs, copy all six files from the
+[runner setup](#setting-up-the-computer) together from the same release,
+including `insights.py`, `insights_llm.py` and `pod_insights.py`. Include
+`cloud_runner.py` too for the hosted service. Restart the matching service
+(`systemctl --user restart resonance-runner` or `systemctl --user restart resonance-cloud`).
+Older installs without the helpers can still scout, but can't generate RunPod insights.
+
+### Own GPU
+
+The standalone agent checks between Parallax jobs. The `--local-gpu` runner
+checks only during a live run. Both use the dashboard's active event, otherwise
+Parallax's event. Your prompts stay on your machine.
 
 For manual setup, put `insights.py` and `insights_llm.py` beside
 `resonance_agent.py`. Set `--insights-python PATH` or `RESONANCE_INSIGHTS_PYTHON`
 to the Python with GPU PyTorch, Transformers and a cached model. Without it,
-insights are off. Use `--no-insights` to disable them, or turn them off in
-team settings. Hosted keys supply your team number. Self-hosted, give
-`--team NUMBER` or `RESONANCE_TEAM` for picks; without it you get rankings only.
-
-Your scouting data, prompts and results stay on your machine and in your team
-database. Only the public event key or year goes to Statbotics to look up EPA.
-No reports go to a model service.
+local insights are off.
 
 ## Options
 

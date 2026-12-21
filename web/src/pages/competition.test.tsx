@@ -38,6 +38,10 @@ const docs = [
   },
   { _id: "event-2025old", type: "event", event: "2025old" },
   { _id: "pick-2026test-1", type: "pick", team: "1", event: "2026test", favorite: true, note: "Reliable" },
+  {
+    _id: "gpu-server", type: "gpu", role: "coordinator", updatedAt: Date.now(),
+    runner: { id: "server", state: "idle", event: "2026test", limits: { gpus: ["default"], maxPods: 1, maxHours: 6 } },
+  },
 ];
 const writes: Record<string, unknown>[] = [];
 async function go(name: string) {
@@ -123,6 +127,27 @@ it("shares the AI insights switch without replacing the active event", async () 
   expect(toggle.checked).toBe(true);
   await act(async () => toggle.click());
   expect(writes[0]).toMatchObject({ _id: "team-settings", activeEvent: "2026test", aiInsights: false });
+});
+
+it.each([false, true])("sends a self-hosted RunPod Start with per-run insights opt-in: %s", async (optIn) => {
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  await go("gpu");
+  const checkbox = input('[aria-label="AI insights on this run"]');
+  expect(checkbox.checked).toBe(false);
+  if (optIn) await act(async () => checkbox.click());
+  await click("Start");
+  expect(writes[0]).toMatchObject({
+    _id: "runner-server",
+    command: { action: "start", event: "2026test", gpu: "default", count: 1, hours: 6 },
+  });
+  if (optIn) {
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("scouting summaries"));
+    expect(writes[0]?.command).toHaveProperty("runpodInsights", true);
+  } else {
+    expect(writes[0]?.command).not.toHaveProperty("runpodInsights");
+  }
+  expect(checkbox.checked).toBe(false);
 });
 
 it("sorts by AI rank and asks before replacing an existing practice order", async () => {

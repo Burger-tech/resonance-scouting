@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Own-GPU insights. Only the short-lived insights_llm.py child needs ML packages."""
+"""Team insights. Only the short-lived insights_llm.py child needs ML packages."""
 from __future__ import annotations
 
 import hashlib
@@ -172,13 +172,36 @@ def team_facts(event: str, docs: Iterable[dict], roster: list, epa: dict, scope:
     return baseline(facts), drafted
 
 
-def gather(db: ra.Database, event: str, roster: list, own: str | None) -> tuple[list[dict], set[str], str]:
-    selector = {"$or": [{"event": event, "type": {"$in": ["event", "match", "ai", "pick", "pit"]}},
-                        {"type": "pit", "event": {"$exists": False}}]}
+# Only fixed-choice pit answers on rented hardware. In particular, scoring is free text.
+POD_CHOICES = {"drivetrain": ("Swerve", "Tank", "Mecanum", "Other"), "autoStarts": ("Left", "Center", "Right"),
+               "autoRoutines": ("None", "1", "2", "3+"), "endgame": ("None", "Park", "Low climb", "Mid climb", "High climb")}
+
+
+def pod_inputs(event: str, docs: Iterable[dict]) -> Iterable[dict]:
+    for doc in docs:
+        if doc.get("event") != event:
+            continue  # no old, event-less pit reports either
+        if doc.get("type") == "pit":
+            pit = {k: doc.get(k) for k in ("type", "event", "team", "timestamp")}
+            for key, choices in POD_CHOICES.items():
+                value = doc.get(key)
+                if key == "autoStarts" and isinstance(value, list):
+                    pit[key] = [s for s in value if s in choices]
+                elif value in choices:
+                    pit[key] = value
+            yield pit
+        else:
+            yield doc
+
+
+def gather(db: ra.Database, event: str, roster: list, own: str | None, *, remote: bool = False) -> tuple[list[dict], set[str], str]:
+    scoped = {"event": event, "type": {"$in": ["event", "match", "ai", "pick", "pit"]}}
+    selector = scoped if remote else {"$or": [scoped, {"type": "pit", "event": {"$exists": False}}]}
     fields = ["type", "event", "roster", "team", "robotNumber", "matchNumber", "autoPerformance", "pointScoring",
-              "special", "selected", "summary", "timestamp", *PIT_FIELDS]
+              "special", "selected", "summary", "timestamp", *(POD_CHOICES if remote else PIT_FIELDS)]
     epa, scope = fetch_epa(event)
-    facts, drafted = team_facts(event, db.find(selector, fields), roster, epa, scope, own)
+    docs = db.find(selector, fields)
+    facts, drafted = team_facts(event, pod_inputs(event, docs) if remote else docs, roster, epa, scope, own)
     return facts, drafted, scope
 
 
@@ -304,9 +327,11 @@ def run_llm(python: str, messages: list[dict], tokens: int, check_idle: Callable
 
 
 class Insights:
-    """One background worker per own-GPU agent. tick() never waits for I/O or inference."""
+    """One background worker per agent. tick() never waits for I/O or inference."""
 
-    def __init__(self, db: ra.Database, parallax: ra.Parallax, python: str, every: float = 15,
+    remote = False
+
+    def __init__(self, db: ra.Database, parallax: ra.Parallax | None, python: str, every: float = 15,
                  team: str | None = None, log=print, clock=time.time):
         self.db, self.parallax, self.python = db, parallax, python
         self.every_s, self.team = max(1, every * 60), team_number(team)
@@ -317,6 +342,8 @@ class Insights:
         self._status("waiting", "Waiting for an idle GPU.")
 
     def _status(self, state: str, message: str, result: dict | None = None) -> None:
+        if self.remote:
+            message = f"RunPod: {message}"
         self.status = {"state": state, "at": int(self.clock() * 1000), "message": message,
                        "model": (result or {}).get("model"), "device": (result or {}).get("device")}
 
@@ -348,12 +375,17 @@ class Insights:
         if self.cancel.is_set() or (active or {}).get("job_id"):
             raise Busy
 
+    def _infer(self, messages: list[dict], tokens: int) -> dict:
+        return run_llm(self.python, messages, tokens, self._check_idle)
+
     def _run(self, block: dict) -> None:
         self.next_at = self.clock() + min(60, self.every_s)
         try:
             self._generate(block)
-        except Busy:
-            self._status("waiting", "Yielded the GPU to Parallax.")
+        except Busy as e:
+            if self.remote:
+                self.next_at = self.clock() + min(15, self.every_s)
+            self._status("waiting", str(e) or "Yielded the GPU to Parallax.")
         except Exception as e:  # A failed optional job must never interrupt scouting.
             self.next_at = self.clock() + BACKOFF_S
             self._status("error", text(str(e), 200) or type(e).__name__)
@@ -365,6 +397,9 @@ class Insights:
             self._status("off", "Disabled in team settings.")
             return
         event = settings.get("activeEvent") or block.get("event")
+        if self.remote and event != block["event"]:
+            self._status("skipped", "The active event doesn't match this run.")
+            return
         if not isinstance(event, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{1,39}", event):
             self._status("waiting", "Choose an active event.")
             return
@@ -377,7 +412,7 @@ class Insights:
             return
         own = team_number(self.db.team) or self.team
         roster = (block.get("teams") or []) if block.get("event") == event else []
-        facts, drafted, scope = gather(self.db, event, roster, own)
+        facts, drafted, scope = gather(self.db, event, roster, own, remote=self.remote)
         if not any(r["score"] is not None or r["pit"] or any(r[k] is not None for k in AI_FIELDS) for r in facts):
             self._status("waiting", "Waiting for scouting data.")
             return
@@ -391,7 +426,7 @@ class Insights:
             self._status("skipped", "Inputs unchanged.", last)
             return
         self._status("running", f"Ranking {len(rows)} teams at {event}.")
-        result = run_llm(self.python, prompt(rows, scope), 4096, self._check_idle)
+        result = self._infer(prompt(rows, scope), 4096)
         rankings, source, summary = validate(result["text"], rows)
         seconds, picks = result["seconds"], []
         notes = ["Reasons are AI-written; numbers come from scouting, Parallax and available Statbotics EPA."
@@ -404,7 +439,7 @@ class Insights:
             reply = ""
             if source == "llm":
                 self._status("running", f"Choosing partners for {own}.", result)
-                choice = run_llm(self.python, prompt(candidates, scope, robot), 1536, self._check_idle)
+                choice = self._infer(prompt(candidates, scope, robot), 1536)
                 seconds += choice["seconds"]
                 reply = choice["text"]
             picks, pick_source, _ = validate(reply, candidates, picks=True)
@@ -421,9 +456,66 @@ class Insights:
         if current.get("aiInsights") is False or (current.get("activeEvent") or block.get("event")) != event:
             self._status("skipped", "Team settings changed during generation.")
             return
+        if self.remote:
+            self._check_idle()  # Stop, a new assignment or a replaced pod while checking drafts/settings
         self.db.put({"_id": doc_id, "type": "ai-insights", "version": 1, "event": event, "ownTeam": own,
                      "generatedAt": int(self.clock() * 1000), "model": result["model"], "device": result["device"],
                      "seconds": seconds, "inputsHash": digest, "source": source, "rankings": rankings,
                      "picks": picks, "summary": summary, "notes": notes})
         self.next_at = self.clock() + self.every_s
         self._status("ok", f"{event}: {len(rankings)} ranked, {len(picks)} picks ({source}).", result)
+
+
+class PodInsights(Insights):
+    """A runner's live swarm supplies the GPU; its local Parallax app supplies at most a roster."""
+
+    remote = True
+
+    def __init__(self, runner, every: float, team: str | None):
+        super().__init__(runner.db, None, "", every, team, runner.log, runner.clock)
+        self.runner = runner
+        self.run = None
+
+    def tick(self, block: dict | None) -> None:
+        run = self.runner.insights_run()
+        if self.thread and self.thread.is_alive():
+            if run != self.run:
+                self.cancel.set()
+            return
+        if not run:
+            return
+        if run != self.run:
+            self.run, self.next_at = run, 0
+        event = run[0]
+        roster = block.get("teams") if block and block.get("event") == event else []
+        super().tick({"reachable": True, "event": event, "teams": roster})
+
+    def _generate(self, block: dict) -> None:
+        # Pin both prompts to one pod. Never silently follow a new plan, address or job.
+        pods = self.runner.idle_pods()
+        if not pods:
+            raise Busy("Waiting for an idle GPU in this run.")
+        self.pod, self.member = next(iter(pods.items()))
+        self._check_idle()
+        super()._generate(block)
+
+    def _check_idle(self) -> None:
+        if (self.cancel.is_set() or self.runner.insights_run() != self.run
+                or self.pod not in self.runner.idle_pods()):
+            raise Busy("The run changed or Parallax needs the GPU.")
+
+    def _infer(self, messages: list[dict], tokens: int) -> dict:
+        try:
+            from pod_insights import run_pod_llm
+        except ImportError as e:
+            raise RuntimeError("Install pod_insights.py alongside the runner.") from e
+        # Gathering the facts and the first generation can both take minutes.
+        self._check_idle()
+        settings = self.db.get("team-settings") or {}
+        if settings.get("aiInsights") is False or (settings.get("activeEvent") or self.run[0]) != self.run[0]:
+            raise Busy("Team settings changed during generation.")
+        self._check_idle()
+        key = self.runner.ssh_key or (Path(os.environ["RUNPOD_SSH_KEY"]) if os.environ.get("RUNPOD_SSH_KEY") else None)
+        result = run_pod_llm(self.member, key, messages, tokens, self._check_idle, checkout=self.runner.dir)
+        self._check_idle()
+        return result

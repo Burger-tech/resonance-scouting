@@ -377,7 +377,7 @@ describe("pages render", () => {
     for (const text of ["AI insights · ok", "12 ranked", "Qwen · cuda · 2 min ago"]) expect(idle).toContain(text);
     for (const s of ["Team PC", "Runner · runs Parallax on this computer&#x27;s GPU", "Event run", "Event key", "Start", "analyses them on this computer", "RX 7800 XT", "10.0 GB"])
       expect(idle).toContain(s);
-    for (const s of ["How many", "RunPod", "Connect your computer", "Cloud GPUs"]) expect(idle).not.toContain(s);
+    for (const s of ["How many", "RunPod", "Connect your computer", "Cloud GPUs", "AI insights on this run"]) expect(idle).not.toContain(s);
 
     const running = toGpuStatus({ ...(pc as unknown as Record<string, unknown>), _id: "gpu-team-pc", type: "gpu",
       runner: { id: "team-pc", mode: "local", state: "running", event: "2026cocc", startedAt: NOW - 3_600_000, endedAt: null, hours: 8, limits: { maxPods: 1, maxHours: 12, local: true }, pods: [] } })!;
@@ -396,6 +396,12 @@ describe("pages render", () => {
     for (const s of ["Cloud GPUs", "Rented on your team&#x27;s RunPod account", "Runner online", "Event run", "Start", "48 GB card (Parallax picks)", "RTX 5090", "2 GPUs", "Or run Parallax on a GPU of your own"])
       expect(first).toContain(s);
     expect(first).not.toContain("No GPU machine connected");
+    expect(first).toMatch(/<input[^>]*aria-label="AI insights on this run"(?![^>]*(checked|disabled))/);
+    for (const s of ["No extra GPU", "over SSH", "1–6 GB", "Setup time may be billed"]) expect(first).toContain(s);
+    const settings = toTeamSettings({ _id: "team-settings", aiInsights: false });
+    const disabled = render(<Gpu feed={{ ...empty, settings }} hosted now={NOW} cloud={{ info, control: admin }} />);
+    expect(disabled).toMatch(/<input[^>]*aria-label="AI insights on this run"[^>]*disabled/);
+    expect(disabled).toContain("AI insights are off in Settings");
 
     const noKeys = render(
       <Gpu feed={empty} hosted now={NOW} cloud={{ info, control: { blocked: "Add the team's RunPod, Hugging Face and The Blue Alliance keys in Settings, under Cloud GPUs, first.", send: admin.send } }} />,
@@ -422,7 +428,7 @@ describe("pages render", () => {
       "RTX 5090 · 32 GB · $0.89/h",
       "RTX PRO 4500 · 32 GB · $0.64/h · few free",
       "A40 · 48 GB · $0.59/h · none free now",
-      "Up to about $10.90 for 1 × 10 h",
+      "About $10.90 for 1 × 10 h",
     ])
       expect(priced).toContain(s);
     expect(priced).toMatch(/<option value="NVIDIA A40" disabled="">/);
@@ -454,6 +460,7 @@ describe("pages render", () => {
       intervalS: 15,
       gpus: [],
       parallax: { url: "http://127.0.0.1:8100", reachable: true, event: "2026cocc", analysed: 4, teams: [] },
+      insights: { state: "waiting", at: NOW - 60_000, model: "Qwen", device: "cuda", message: "Waiting for an idle pod" },
       runner: {
         id: "cloud",
         state: "running",
@@ -468,6 +475,9 @@ describe("pages render", () => {
     })!;
     const running = render(<Gpu feed={{ ...live, gpus: [doc, ...live.gpus] }} hosted now={NOW} cloud={{ info, control: admin }} />);
     for (const s of ["Cloud GPUs", "Running", "1 of 1 × A40", "Stop and give the GPUs back", "Results", "4", "Vast RTX 5090"]) expect(running).toContain(s);
+    expect(running).toContain("AI insights · waiting");
+    expect(running).toContain("Waiting for an idle pod");
+    expect(running).not.toContain("AI insights on this run");
     expect(running.indexOf("Cloud GPUs")).toBeLessThan(running.indexOf("Vast RTX 5090"));
     expect(running.match(/Event run/g)).toHaveLength(1);
 

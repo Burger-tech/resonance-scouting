@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type FormEvent } from "react";
+import { useId, useMemo, useState, type CSSProperties, type FormEvent } from "react";
 import { insightsHint } from "../components/insights";
 import { TimeChart, type TimePoint } from "../components/charts";
 import {
@@ -150,6 +150,7 @@ export function Gpu({
   const now = fixedNow ?? ticking;
   // A team that runs Parallax on its own computer doesn't see the RunPod card (unless a cloud run is still going).
   const own = gpuSource(feed.settings) === "own";
+  const insightsEnabled = feed.settings?.aiInsights !== false;
   // Runners first: that's where an event is started and stopped. The cloud one has its own card.
   const cloudDoc = cloud ? (feed.gpus.find((g) => g.runner?.id === CLOUD) ?? null) : null;
   const showCloud = !!cloud && (!own || (!!cloudDoc?.runner && runNow(cloudDoc.runner, gpuOnline(cloudDoc, now)).kind !== "idle"));
@@ -207,6 +208,7 @@ export function Gpu({
       r={{ ...(cloudDoc?.runner ?? cloudPlaceholder(cloud.info)), limits: cloudPlaceholder(cloud.info, cloud.prices, cloud.pricesError).limits }}
       parallax={cloudDoc?.parallax ?? null}
       insights={cloudDoc?.insights}
+      insightsEnabled={insightsEnabled}
       now={now}
       control={cloud.control}
     />
@@ -287,6 +289,7 @@ export function Gpu({
               r={g.runner}
               parallax={g.parallax}
               insights={g.insights}
+              insightsEnabled={insightsEnabled}
               now={now}
               control={control}
             />
@@ -304,6 +307,7 @@ export function Gpu({
             r={g.runner}
             parallax={g.parallax}
             insights={g.insights}
+            insightsEnabled={insightsEnabled}
             now={now}
             control={control}
           />
@@ -583,6 +587,7 @@ function RunnerSection({
   r,
   parallax,
   insights,
+  insightsEnabled,
   now,
   control,
 }: {
@@ -595,6 +600,7 @@ function RunnerSection({
   r: RunnerStatus;
   parallax: ParallaxStatus | null;
   insights?: GpuStatus["insights"];
+  insightsEnabled: boolean;
   now: number;
   control?: RunnerControl;
 }) {
@@ -603,7 +609,8 @@ function RunnerSection({
       <SectionHeading title={title} subtitle={subtitle} action={<StatusPill text={liveText} color={live ? "var(--success)" : "var(--muted)"} />} />
       <InsightsStatus status={insights} now={now} />
       <div className="grid-2">
-        <RunnerCard r={r} live={live} observedAt={observedAt} fresh={live && fresh} now={now} control={control} suggestedEvent={parallax?.event ?? null} />
+        <RunnerCard r={r} live={live} observedAt={observedAt} fresh={live && fresh} now={now} control={control}
+          insightsEnabled={insightsEnabled} suggestedEvent={parallax?.event ?? null} />
         <ParallaxCard p={parallax} now={now} title={r.id === CLOUD ? "Results" : "Results on this machine"} collector />
       </div>
     </section>
@@ -617,6 +624,7 @@ function RunnerCard({
   fresh,
   now,
   control,
+  insightsEnabled,
   suggestedEvent,
 }: {
   r: RunnerStatus;
@@ -625,6 +633,7 @@ function RunnerCard({
   fresh: boolean;
   now: number;
   control?: RunnerControl;
+  insightsEnabled: boolean;
   suggestedEvent: string | null;
 }) {
   const [sent, setSent] = useState<string | null>(null);
@@ -799,7 +808,7 @@ function RunnerCard({
         ) : winding ? (
           <div className="t-body-sm c-muted">{local ? "Finishing up." : "Collecting the last results and giving the GPUs back."}</div>
         ) : (
-          <StartForm r={r} busy={busy || waiting} suggestedEvent={suggestedEvent} onStart={(c) => void send(c)} />
+          <StartForm r={r} busy={busy || waiting} insightsEnabled={insightsEnabled} suggestedEvent={suggestedEvent} onStart={(c) => void send(c)} />
         )}
       </div>
 
@@ -880,11 +889,13 @@ function NowLine({ r, fresh, observedAt, now, burn }: { r: RunnerStatus; fresh: 
 function StartForm({
   r,
   busy,
+  insightsEnabled,
   suggestedEvent,
   onStart,
 }: {
   r: RunnerStatus;
   busy: boolean;
+  insightsEnabled: boolean;
   suggestedEvent: string | null;
   onStart: (c: RunnerCommand) => void;
 }) {
@@ -899,6 +910,10 @@ function StartForm({
   const [count, setCount] = useState(String(Math.min(r.count ?? 1, maxPods)));
   const [hours, setHours] = useState(String(Math.min(r.hours ?? maxHours, maxHours)));
   const [problem, setProblem] = useState<string | null>(null);
+  const [runpodInsights, setRunpodInsights] = useState(false);
+  const insightsHintId = useId();
+  // Don't restore an earlier opt-in if the team switch is turned off and back on.
+  if (!insightsEnabled && runpodInsights) setRunpodInsights(false);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -913,11 +928,14 @@ function StartForm({
       return onStart({ action: "start", event: key, gpu: null, count: 1, hours: h });
     }
     const what = `${n} × ${gpuChoice(gpu)}`;
-    const cost = choice?.price ? ` At ${perHour(choice.price)} a GPU, that's up to about $${(choice.price * n * h).toFixed(2)}.` : "";
-    if (!window.confirm(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.${cost}`)) {
+    const cost = choice?.price ? ` At ${perHour(choice.price)} a GPU, that's about $${(choice.price * n * h).toFixed(2)} for ${h} hours.` : "";
+    const optIn = insightsEnabled && runpodInsights;
+    const notice = optIn ? " AI insights will send scouting summaries to the pod. Model setup time may be billed." : "";
+    if (!window.confirm(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.${cost}${notice}`)) {
       return;
     }
-    onStart({ action: "start", event: key, gpu: gpu || null, count: n, hours: h });
+    setRunpodInsights(false);
+    onStart({ action: "start", event: key, gpu: gpu || null, count: n, hours: h, ...(optIn && { runpodInsights: true }) });
   };
 
   return (
@@ -947,6 +965,25 @@ function StartForm({
       {r.limits.optionsError && (
         <div className="t-body-sm c-muted">Only Parallax's own choice for now: {r.limits.optionsError}</div>
       )}
+      {r.mode !== "local" && (
+        <label className={`mode-option${busy || !insightsEnabled ? " locked" : ""}`}>
+          <input type="checkbox" aria-label="AI insights on this run" aria-describedby={insightsHintId} autoComplete="off"
+            checked={runpodInsights} disabled={busy || !insightsEnabled} onChange={(e) => setRunpodInsights(e.target.checked)} />
+          <span className="mode-text">
+            <span className="t-label-lg">AI insights on this run</span>
+            <span id={insightsHintId} className="t-body-sm c-muted">
+              {insightsEnabled ? (
+                <>
+                  Rank teams and suggest picks on an idle RunPod GPU. Parallax takes priority. No extra GPU is rented.
+                  The runner sends scouting summaries for your robot and other teams (ratings, issues, cycles, EPA and selected pit fields)
+                  over SSH, not raw notes, photos or credentials. The pod downloads and caches Qwen (about 1–6 GB).
+                  Setup time may be billed. Requires an updated server runner.
+                </>
+              ) : "AI insights are off in Settings. Turn them on there to enable this option."}
+            </span>
+          </span>
+        </label>
+      )}
       {problem && (
         <div className="t-body-sm c-warning" role="alert">
           {problem}
@@ -966,10 +1003,10 @@ function StartForm({
   );
 }
 
-/** "Up to about $X" for the whole run, at list price. */
+/** Estimate for the requested hours at list price, not a billing cap. */
 function estimate(price: number | null, n: number, h: number): string | null {
   if (!price || !(n > 0) || !(h > 0)) return null;
-  return `Up to about $${(price * n * h).toFixed(2)} for ${n} × ${h} h, at RunPod's list price`;
+  return `About $${(price * n * h).toFixed(2)} for ${n} × ${h} h at RunPod's list price, before setup`;
 }
 
 function ParallaxCard({

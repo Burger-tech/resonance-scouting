@@ -49,6 +49,13 @@ from the same page. Self-hosted, see the
 [runner](agent/README.md#runner-runpod-gpus-from-the-gpu-page) on an always-on
 computer.
 
+**AI insights** explain team rankings and suggest alliance partners for your
+robot. On RunPod, opt in on the GPU page before pressing **Start**. The runner
+sends scouting summaries to an idle pod from that run, not to a separate AI
+service. It never rents an extra pod for insights. The model download and
+inference use paid time on the existing rental. On your own GPU, the model
+runs locally instead. See [AI scouting](docs/ai-scouting.md).
+
 Both apps share Chatfield Robotics' colors and the Resonance mark (the team
 logo in a scouting viewfinder, see [`assets/`](assets)), the same report format,
 and the same composite score, so numbers match everywhere. The layouts differ:

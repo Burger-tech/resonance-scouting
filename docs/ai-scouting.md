@@ -68,10 +68,20 @@ of auto), and says so under the field.
 
 ## AI insights
 
-If you run Parallax on [your own GPU](own-gpu.md), the agent can also rank
-teams and suggest partners for your robot. A small language model runs on
-that computer between Parallax jobs, using spare GPU memory. Cloud GPUs
-can scout matches, but they don't run AI insights yet.
+Between Parallax jobs, a small language model can rank teams and suggest
+partners for your robot. **Settings → AI insights** is on by default. On the
+hosted site, a team admin can change it. Turning it off stops new insights,
+not Parallax match scouting. The last results stay visible.
+
+- **[Your own GPU](own-gpu.md#ai-insights):** the agent uses spare GPU memory
+  on that computer. You don't need to opt in for each event.
+- **[RunPod](cloud-gpus.md#ai-insights-on-runpod):** check **AI insights on
+  this run** before pressing **Start** on the GPU page. It's unchecked for
+  every new run. An updated runner sends scouting summaries to a GPU you're
+  already renting. Model setup time may be billed. If Parallax keeps the GPU
+  busy, you may not get new insights that run.
+
+Where to find the results:
 
 - **Teams:** sort either board by **AI rank** or hover over a rank for the
   reason. Open a team to see **AI analysis**, including its baseline rank
@@ -81,13 +91,9 @@ can scout matches, but they don't run AI insights yet.
   this. Teams you've marked as drafted are crossed out. **Apply AI order**
   puts the suggestions at the top of your shared list. It asks before
   replacing a manual order and leaves notes and drafted marks alone.
-- **GPU:** check the status on your computer. Rankings appear after the
-  first run. Check the model and generation time on a team page or pick
-  list to see how recent the advice is.
-
-**Settings → AI insights** starts on. On the hosted site, a team admin can
-change it. Switching it off stops new runs, not Parallax match scouting.
-The last results stay visible.
+- **GPU:** check the **AI insights** line under the runner for progress.
+  Rankings appear after the first completed analysis. Check the model and
+  generation time on a team page or pick list to see how recent the advice is.
 
 The agent computes the numbers. The model suggests an order and writes the
 reasons. Check those reasons against the numbers, pit notes and match video

@@ -4,10 +4,13 @@ import json
 import signal
 import subprocess
 import tempfile
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+import insights
 import parallax_runner as pr
 import resonance_agent as ra
 
@@ -189,10 +192,171 @@ class Harness:
                 "gpu_name": "NVIDIA GeForce RTX 5090", "ssh_host": "1.2.3.4", "ssh_port": 22001, **kw}
 
 
+class RunPodInsights(unittest.TestCase):
+    def setUp(self):
+        self.h = h = Harness(self)
+        self.event = "2026cocc"
+        self.members = [h.pod("a"), h.pod("b")]
+        self.run = {"event": self.event, "policy": "live", "plan_id": "live-1", "open": True,
+                    "current": {"a": None, "b": None}}
+        h.db.team = None
+        h.db.find = Mock(return_value=[{"type": "ai", "event": self.event, "team": str(t), "summary": {"cyclesAuto": 1}}
+                                      for t in (1, 2)])
+        self.agent = Mock(extras={})
+        self.llm = Mock(return_value={"text": '{"rankings":[{"team":1},{"team":2}]}',
+                                      "model": "fake", "device": "cuda", "seconds": 1})
+        for p in (patch.dict("sys.modules", pod_insights=Mock(run_pod_llm=self.llm)),
+                  patch.object(insights, "fetch_epa", return_value=({}, ""))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.configure()
+
+    def configure(self):
+        self.h.runner.configure_pod_insights(self.agent, enabled=True, team="1", every=2)
+        self.worker = self.h.runner.pod_insights
+        self.addCleanup(self.worker.shutdown)
+
+    def start(self, **fields):
+        self.h.command("start", event=self.event, **fields)
+        self.h.swarm(self.members, self.run)
+        self.h.finish()
+        self.assertEqual(self.h.step(), "live")
+
+    def tick(self):
+        self.worker.tick({"event": "else", "teams": ["999"]})
+        if self.worker.thread:
+            self.worker.thread.join(timeout=2)
+            self.assertFalse(self.worker.thread.is_alive())
+
+    def test_only_explicit_true_persists_for_one_run(self):
+        h = self.h
+        self.start(runpodInsights=True)
+        h.runner.shutdown(wait_s=0)
+        h.runner = h.make()
+        self.configure()
+        h.runner.tick()
+        self.tick()
+        self.assertEqual(h.step(), "live")
+        self.assertEqual(self.llm.call_count, 2)
+        self.assertEqual(self.worker.every_s, 120)
+        for call in self.llm.call_args_list:
+            self.assertNotIn("\n999|", call.args[2][1]["content"])
+        doc = h.db.docs["ai-insights-2026cocc"]
+        self.assertEqual((doc["event"], doc["ownTeam"], doc["picks"][0]["team"]), (self.event, "1", "2"))
+        self.assertIn("RunPod", self.agent.extras["insights"]()["message"])
+        h.swarm([])
+        h.finish()
+        self.llm.reset_mock()
+        h.db.find.reset_mock()
+        for i, fields in enumerate(({}, {"runpodInsights": "true"}, {"runpodInsights": 1}, {"runpodInsights": False})):
+            self.start(cid=f"next-{i}", **fields)
+            self.tick()
+            self.assertFalse(h.runner.state["runpodInsights"])
+            self.assertEqual(self.agent.extras["insights"]()["state"], "off")
+            h.swarm([])
+            h.finish()
+        h.db.find.assert_not_called()
+        self.llm.assert_not_called()
+
+    def test_skips_setup_missing_address_and_calibration_then_yields_on_assignment(self):
+        h = self.h
+        self.members = [h.pod("setup", "bootstrapping"), h.pod("missing", ssh_host=None), h.pod("dead"),
+                        h.pod("not-in-run"), h.pod("local", backend="local"), *self.members]
+        self.run.update(current={"setup": None, "missing": None, "dead": None, "local": None,
+                                 "a": "qm1", "b": None}, dead=["dead"])
+        self.start(runpodInsights=True)
+
+        def assign(member, key, messages, tokens, check_idle, *, checkout):
+            self.assertEqual(checkout, h.parallax)
+            self.run["current"]["b"] = "qm2"  # before Parallax has a job id
+            h.swarm(self.members, self.run)
+            check_idle()
+        self.llm.side_effect = assign
+        self.tick()
+        self.assertEqual(self.llm.call_args.args[:2], (self.members[-1], Path("/keys/runpod")))
+        self.assertEqual(self.worker.status["state"], "waiting")
+        self.assertNotIn("ai-insights-2026cocc", h.db.docs)
+        h.now += 20
+        self.tick()
+        self.llm.assert_called_once()
+        self.assertIn("idle", self.worker.status["message"])
+
+    def test_settings_and_event_must_agree_before_either_prompt(self):
+        h = self.h
+        self.start(runpodInsights=True)
+        for settings, state in (({"aiInsights": False}, "off"), ({"activeEvent": "else"}, "skipped")):
+            h.db.docs["team-settings"] = settings
+            self.tick()
+            self.assertEqual(self.worker.status["state"], state)
+            h.now += 60
+        h.db.find.assert_not_called()
+        self.llm.assert_not_called()
+        h.db.docs["team-settings"] = {}
+
+        def disable(*args, checkout):
+            h.db.docs["team-settings"] = {"aiInsights": False}
+            return self.llm.return_value
+        self.llm.side_effect = disable
+        self.tick()
+        self.llm.assert_called_once()
+        self.assertNotIn("ai-insights-2026cocc", h.db.docs)
+
+    def test_recheck_run_and_pod_even_if_transport_returns_success(self):
+        h = self.h
+        self.start(runpodInsights=True)
+        for change in (lambda: self.members[0].update(status="lost"), lambda: self.run.update(plan_id="other"),
+                       lambda: self.run.update(event="else"), lambda: h.runner.state.update(startedAt=123)):
+            self.members[0]["status"] = "ready"
+            self.run.update(plan_id="live-1", event=self.event)
+            h.swarm(self.members, self.run)
+
+            def replace(*args, checkout):
+                change()
+                h.swarm(self.members, self.run)
+                return self.llm.return_value
+            self.llm.side_effect = replace
+            self.tick()
+            self.assertEqual(self.worker.status["state"], "waiting")
+            self.assertNotIn("ai-insights-2026cocc", h.db.docs)
+            h.now += 20
+        self.assertEqual(self.llm.call_count, 4)
+
+    def test_stop_never_waits_for_the_model(self):
+        self.start(runpodInsights=True)
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def wait(*args, checkout):
+            started.set()
+            release.wait(3)
+            return self.llm.return_value
+        self.llm.side_effect = wait
+        self.worker.tick(None)
+        self.assertTrue(started.wait(2))
+        self.h.command("stop", cid="stop")
+        self.h.finish()
+        self.assertEqual(self.h.step(), "pull")
+        self.assertTrue(self.worker.cancel.is_set())
+        self.assertTrue(self.worker.thread.is_alive())
+        release.set()
+        self.worker.thread.join(timeout=2)
+        self.assertFalse(self.worker.thread.is_alive())
+        self.assertNotIn("ai-insights-2026cocc", self.h.db.docs)
+
+    def test_transport_not_installed_does_not_interrupt_scouting(self):
+        self.start(runpodInsights=True)
+        with patch.dict("sys.modules", pod_insights=None):
+            self.tick()
+        self.assertEqual(self.h.step(), "live")
+        self.assertEqual(self.worker.status["state"], "error")
+        self.assertIn("pod_insights.py", self.worker.status["message"])
+        self.llm.assert_not_called()
+
+
 class LocalGpu(unittest.TestCase):
     """--local-gpu: events run on this machine's GPU; nothing is rented."""
 
-    def test_insights_only_in_local_live_mode(self):
+    def test_local_insights_only_in_local_live_mode(self):
         h = Harness(self, local=True)
         (h.parallax / "deploy" / "runpod" / "runpod_cli.py").touch()
         block = {"reachable": True, "event": "2026test", "job": None}
@@ -215,6 +379,8 @@ class LocalGpu(unittest.TestCase):
                     agent.insights.shutdown.assert_called_once()
                 else:
                     agent.configure_insights.assert_not_called()
+                    runner_cls.return_value.configure_pod_insights.assert_called_once_with(agent, enabled=True, every=15, team=None)
+                    runner_cls.return_value.pod_insights.tick.assert_called_once_with(block)
 
     def test_start_calibrates_then_goes_live_here(self):
         h = Harness(self, local=True)

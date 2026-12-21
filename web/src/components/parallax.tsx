@@ -113,8 +113,9 @@ export function AiInsightsCard({ settings, onSave, readOnlyNote }: {
           <span className="mode-text">
             <span className="t-label-lg">{saving !== null ? "Saving…" : "Generate rankings and pick suggestions"}</span>
             <span className="t-body-sm c-muted">
-              Between Parallax jobs, a small model uses spare VRAM on your own GPU to rank teams and suggest partners for your robot.
-              The agent computes the numbers. The reasons are AI-written, so check them against your scouting. This isn’t available on cloud GPUs yet.
+              Between Parallax jobs, a small model uses spare VRAM on your own GPU to rank teams and suggest partners.
+              On RunPod, you must also check “AI insights on this run” on the GPU page each time. Turning this off stops new insights on both.
+              Check AI-written reasons against your scouting.
             </span>
           </span>
         </label>

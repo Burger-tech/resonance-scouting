@@ -48,7 +48,7 @@ export interface TeamSettings {
   brand?: string;
   color?: string;
   matchScouting: MatchScoutingMode;
-  /** Local rankings and pick suggestions are on unless explicitly disabled. */
+  /** Team-wide master switch, on by default. RunPod also needs a per-run opt-in. */
   aiInsights?: boolean;
   /** Where Parallax runs; "cloud" until someone picks. */
   gpuSource?: GpuSource;
@@ -277,7 +277,9 @@ export interface GpuPrices {
   parallaxPrice: { min: number; max: number } | null;
 }
 
-export type RunnerCommand = { action: "start"; event: string; gpu: string | null; count: number; hours: number } | { action: "stop" };
+export type RunnerCommand =
+  | { action: "start"; event: string; gpu: string | null; count: number; hours: number; runpodInsights?: true }
+  | { action: "stop" };
 
 /** One GPU machine's status (doc `gpu-<name>`), refreshed every ~15 s by the agent. */
 export interface GpuStatus {

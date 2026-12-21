@@ -46,6 +46,7 @@ On the **GPU** page, under **Cloud GPUs**, fill in **Start an event run**:
 | **GPU** | Which card to rent, with RunPod's price per GPU-hour. See [Choosing a GPU](#choosing-a-gpu). |
 | **How many** | One L40S is enough for most events. It takes about 8 minutes a match, and quals come about every 7, so it falls about 10 minutes behind per hour of play, then catches up over lunch and overnight. Qualification data is usually all in before alliance selection, because lunch comes between the last qual and picks. Rent a second only for very tight schedules (6-minute cycles, a short lunch) or as a spare if a pod fails mid-event. An L40S costs about $1.09 an hour, about $11 for a 10-hour day. |
 | **Follow the event for (hours)** | How long Parallax keeps watching for new match videos. |
+| **AI insights on this run** | Optional. Use an idle rented GPU for rankings and pick suggestions. [What the runner sends and what it costs](#ai-insights-on-runpod). |
 
 After you confirm, the GPUs start, Parallax sets itself up on them, and the
 card shows the run's progress, each GPU, what it has cost so far, and when it
@@ -120,6 +121,28 @@ different machine. You only pay for the minutes the first one ran.
 Press **Start** at least 20 minutes before the first match you want
 analysed, so the GPUs are ready when its video comes out.
 
+## AI insights on RunPod
+
+On the **GPU** page, check **AI insights on this run** before **Start**. This
+is optional for each run on both the hosted cloud runner and a standalone
+RunPod runner. The box starts unchecked and is unavailable when the team's
+**Settings → AI insights** switch is off. You need an updated server runner.
+If you operate your own, [update the runner](../agent/README.md#runner-runpod-gpus-from-the-gpu-page)
+and restart it before the event.
+
+- **Cost:** the runner never rents another GPU for insights. It uses an idle
+  pod from this run and stops the analysis when Parallax needs it. The pod
+  downloads and caches Qwen (about **1–6 GB**). RunPod may bill for setup
+  and download time. A busy run may leave no time for insights.
+- **Data:** the runner sends summaries over SSH to the rented pod: team
+  numbers, ratings, issues, cycles, EPA and selected pit fields. For pick
+  suggestions, these include your robot and eligible partners. The insights
+  request doesn't include raw notes, photos or credentials. Parallax still
+  needs the [keys described above](#save-the-keys) for match scouting.
+- **Results:** check the **AI insights** status under the runner on the GPU
+  page. Rankings appear on **Teams** and partner suggestions under
+  **Strategy → Pick list**, just as they do with [local insights](ai-scouting.md#ai-insights).
+
 ## Choosing a GPU
 
 The **GPU** list shows every NVIDIA card with 32 to 48 GB of memory that
@@ -136,9 +159,9 @@ Each comes with RunPod's price for one GPU-hour, cheapest first.
 - **32 GB cards** (RTX 5090, RTX PRO 4500) work. Parallax spots the smaller
   card and analyses in smaller pieces, so a match can take a little longer.
 
-Under the list, the form shows the most the run can cost: the price ×
-how many GPUs × the hours. A run usually costs less, because the GPUs are
-given back once the last match is done. The prices are RunPod's list prices
+Under the list, the form estimates the price × how many GPUs × the hours.
+This isn't a cap: setup and finishing the last matches can add time, and
+returning GPUs early can cost less. The prices are RunPod's list prices
 on its secure cloud, looked up with your team's RunPod key and refreshed every
 few minutes. RunPod's bill is what counts.
 

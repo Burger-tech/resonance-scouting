@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import urllib.parse
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import cloud_runner as cr
 import parallax_runner as pr
@@ -146,6 +147,9 @@ class World:
         if u.netloc == "couch.test":
             db, _, rest = u.path.lstrip("/").partition("/")
             assert headers["Authorization"] == f"Bearer tok-{db.split('-')[1]}"
+            if rest == "_find":
+                selector = body["selector"]
+                return 200, {"docs": [d for (name, _), d in list(self.docs.items()) if name == db and d.get("event") == selector["event"]]}
             if rest == "_all_docs":
                 prefix = json.loads(urllib.parse.parse_qs(u.query)["startkey"][0])
                 return 200, {"rows": [{"doc": d} for k, d in sorted(self.docs.items()) if k[0] == db and k[1].startswith(prefix)]}
@@ -192,10 +196,99 @@ class World:
     def ws(self, team):
         return self.root / "teams" / f"team-{team}" / "frc-vision-scorer"
 
-    def swarm(self, team, members):
+    def swarm(self, team, members, run=None):
         path = self.ws(team) / "deploy" / "runpod" / ".swarm" / "rs-2026cocc.json"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"members": members}))
+        path.write_text(json.dumps({"members": members, "run": run}))
+
+
+class CloudInsights(unittest.TestCase):
+    def setUp(self):
+        self.w = World(self)
+        self.llm = Mock(return_value={"text": "{}", "model": "fake", "device": "cuda", "seconds": 1})
+        for p in (patch.dict("sys.modules", pod_insights=Mock(run_pod_llm=self.llm)),
+                  patch("insights.fetch_epa", return_value=({}, "")),
+                  patch("insights.run_llm", side_effect=AssertionError("no local inference"))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def live(self, team, partner, **fields):
+        w = self.w
+        w.start(team, **fields)
+        w.service.tick()
+        pod = f"pod-{team}"
+        w.swarm(team, [{"pod_id": pod, "status": "ready", "ssh_host": "1.2.3.4"}],
+                {"event": "2026cocc", "current": {pod: None}})
+        w.docs[(f"team-{team}", "ai")] = {"type": "ai", "event": "2026cocc", "team": str(partner), "summary": {"cyclesAuto": 3}}
+        w.step_proc().code = 0
+        w.service.tick()
+        return w.service.teams[team]
+
+    def test_same_event_different_databases_pods_and_picks(self):
+        w = self.w
+        w.service.opts["insights_every"] = 9
+        self.live(254, 123, runpodInsights=True)
+        self.live(9068, 456, runpodInsights=True)
+        self.assertEqual(w.steps(), ["up", "live", "up", "live"])
+        w.now += 20
+        w.service.tick()
+        for team, partner in ((254, "123"), (9068, "456")):
+            worker = w.service.teams[team].runner.pod_insights
+            self.assertEqual(worker.every_s, 540)
+            worker.thread.join(timeout=2)
+            self.assertEqual(worker.status["state"], "ok", worker.status)
+            doc = w.docs[(f"team-{team}", "ai-insights-2026cocc")]
+            self.assertEqual(doc["ownTeam"], str(team))
+            self.assertEqual([p["team"] for p in doc["picks"]], [partner])
+        self.assertEqual(self.llm.call_count, 2)
+        for call in self.llm.call_args_list:
+            member, key, messages, _, _ = call.args
+            self.assertEqual(key, Path("/keys/runpod"))
+            self.assertEqual(call.kwargs["checkout"], w.ws(int(member["pod_id"].split("-")[1])))
+            own, other = ("123", "456") if member["pod_id"] == "pod-254" else ("456", "123")
+            self.assertIn(f"\n{own}|", messages[1]["content"])
+            self.assertNotIn(f"\n{other}|", messages[1]["content"])
+            self.assertNotIn("tok-", str(messages))
+        w.now += 20
+        w.service.tick()
+        for team in (254, 9068):
+            status = w.docs[(f"team-{team}", "gpu-cloud")]["insights"]
+            self.assertEqual(status["state"], "ok")
+            self.assertIn("RunPod", status["message"])
+        w.service.shutdown()
+        self.assertTrue(all(t.runner.pod_insights.cancel.is_set() for t in w.service.teams.values()))
+
+    def test_old_command_and_transport_error_never_interrupt_release(self):
+        w = self.w
+        self.llm.side_effect = TimeoutError("Pod inference timed out")
+        old = self.live(254, 123)
+        opted = self.live(9068, 456, runpodInsights=True)
+        w.now += 20
+        w.service.tick()
+        worker = opted.runner.pod_insights
+        worker.thread.join(timeout=2)
+        self.assertEqual(worker.status["state"], "error")
+        self.assertIn("timed out", worker.status["message"])
+        self.assertIsNone(old.runner.pod_insights.thread)
+        self.llm.assert_called_once()
+        w.set_command(9068, {"id": "c2", "action": "stop"})
+        w.service.tick()
+        self.assertEqual(w.steps()[-1], "pull")
+        self.assertTrue(old.active())
+        self.assertNotIn(("team-9068", "ai-insights-2026cocc"), w.docs)
+
+    def test_operator_can_disable_insights_or_all_results(self):
+        for option in ("no_insights", "no_results"):
+            self.w = World(self)
+            self.w.service.opts[option] = True
+            team = self.live(254, 123, runpodInsights=True)
+            self.w.now += 20
+            with patch.object(team.agent, "import_results") as results:
+                self.w.service.tick()
+                self.assertEqual(results.called, option != "no_results")
+            self.assertIsNone(team.runner.pod_insights)
+            self.assertEqual(self.w.docs[("team-254", "gpu-cloud")]["insights"]["state"], "off")
+        self.llm.assert_not_called()
 
 
 class CloudService(unittest.TestCase):

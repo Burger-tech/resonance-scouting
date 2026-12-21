@@ -4,7 +4,7 @@ import type { ReportFeed } from "../lib/useReports";
 export function insightsHint(feed: ReportFeed) {
   return feed.settings?.aiInsights === false
     ? "AI insights are off in Settings."
-    : "AI insights appear after the agent’s first run on your own GPU. They aren’t available on cloud GPUs yet.";
+    : "AI insights appear after the first analysis on your own GPU or RunPod. For RunPod, enable insights on the GPU page before pressing Start.";
 }
 
 export function InsightsCredit({ data }: { data: AiInsights }) {

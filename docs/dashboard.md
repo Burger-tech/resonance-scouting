@@ -42,9 +42,9 @@ Report a match from the browser. See
 ### Teams
 
 Teams start in [Overall](scores.md#overall-ranking) order. Sort by a column
-or filter by team number. Both boards show **AI rank** when your own GPU
-runs [AI insights](ai-scouting.md#ai-insights). Hover for the reason or
-open a team's **AI analysis** to see how its rank compares with the baseline.
+or filter by team number. Both boards show **AI rank** when your own GPU or
+RunPod generates [AI insights](ai-scouting.md#ai-insights). Hover for the
+reason or open a team's **AI analysis** to compare its rank with the baseline.
 
 Beside the composite, **EPA** (from Statbotics) and **OPR** (from The Blue
 Alliance) show what the official scores say. See
@@ -82,15 +82,18 @@ The pit scouting checklist. See [Pit scouting](pit-scouting.md).
 
 The GPUs running Parallax, and the controls to start and stop them. See
 [Cloud GPUs](cloud-gpus.md), or [Your own GPU](own-gpu.md) for a computer of
-your own. On your computer, the **AI insights** line shows what the agent
-is doing and when it last updated.
+your own. For RunPod, check **AI insights on this run** before **Start**
+to [use an idle rented GPU](cloud-gpus.md#ai-insights-on-runpod) for rankings
+and picks. On either runner, the **AI insights** line shows progress and
+when it last updated.
 
 ### Settings
 
 Your team, members, invites, alerts, the tablet login, who scouts matches,
 where Parallax runs (RunPod or your own computer), GPU and Parallax keys, and
-your profile. **AI insights** turns rankings and pick suggestions on or off
-for the team, including on a self-hosted server. Most settings on the hosted
+your profile. **AI insights** allows new rankings and pick suggestions for
+the team, including on a self-hosted server. It starts on, but doesn't opt
+any RunPod run in automatically. Most settings on the hosted
 site are for admins: see
 [Your team and accounts](team-and-accounts.md).
 

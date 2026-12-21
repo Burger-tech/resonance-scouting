@@ -764,7 +764,7 @@ export const agentToken: Handler = async (ctx) => {
 const EVENT_KEY = /^20\d\d[a-z0-9]{2,16}$/;
 const RUNNER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-export type RunnerCommandBody = { action?: unknown; event?: unknown; gpu?: unknown; count?: unknown; hours?: unknown };
+export type RunnerCommandBody = { action?: unknown; event?: unknown; gpu?: unknown; count?: unknown; hours?: unknown; runpodInsights?: unknown };
 
 /** A Start or Stop from the dashboard, checked, with who sent it and when. */
 export function parseRunnerCommand(b: RunnerCommandBody, user: User): Record<string, unknown> {
@@ -779,7 +779,11 @@ export function parseRunnerCommand(b: RunnerCommandBody, user: User): Record<str
     const hours = Number(b.hours ?? 10);
     if (!Number.isFinite(hours) || hours <= 0 || hours > 24) throw new HttpError(400, "Run for up to 24 hours.", "bad_request");
     const gpu = b.gpu === undefined || b.gpu === null || b.gpu === "" ? null : str(b.gpu, "gpu", 80);
+    if (b.runpodInsights !== undefined && typeof b.runpodInsights !== "boolean") {
+      throw new HttpError(400, "runpodInsights must be a boolean.", "bad_request");
+    }
     Object.assign(command, { action: "start", event, gpu, count, hours });
+    if (b.runpodInsights === true) command.runpodInsights = true;
   } else {
     throw new HttpError(400, "The action is start or stop.", "bad_request");
   }

@@ -435,6 +435,7 @@ class Runner:
         self.ssh_run = ssh_run or self._ssh_run
         self.tail: Deque[str] = deque(maxlen=40)
         self.step: Optional[Step] = None
+        self.pod_insights = None
         self.state: Dict[str, Any] = self._load_state()
         self.pod_history: Dict[str, List[List[Any]]] = {}
         self.pod_docs: set = set()
@@ -555,6 +556,7 @@ class Runner:
             "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
             "swarm": self.swarm_for(event), "startedAt": int(self.clock() * 1000), "endedAt": None,
             "pauses": {}, "gone": {}, "cost": None,
+            "runpodInsights": not self.local and cmd.get("runpodInsights") is True,
             # Each run calibrates its own event from scratch: tries and confirmations from the last
             # event would otherwise stop this one's cameras being confirmed.
             "calib": {},
@@ -581,6 +583,7 @@ class Runner:
             return
         was = self.step.name if self.step else self.state.get("next")
         self.state["phase"] = "stopping"
+        self.cancel_pod_insights()
         self.state["message"] = why
         self.log(why)
         # Nothing ran on the GPUs before live mode, so there's nothing to pull. A local run's results
@@ -589,6 +592,66 @@ class Runner:
         if self.step:
             self.step.interrupted_at = self.clock()
             self.step.signal(signal.SIGINT)
+
+    # -- optional RunPod insights ----------------------------------------------
+    def configure_pod_insights(self, agent: ra.Agent, *, enabled: bool, every: float = 15,
+                               team: Optional[str] = None) -> None:
+        if self.local:
+            return  # the local agent has its own worker and GPU checks
+        message = "Disabled by the runner."
+        if enabled:
+            try:
+                from insights import PodInsights
+                self.pod_insights = PodInsights(self, every, team)
+                message = "Enable insights at Start to use a live run's idle GPU."
+            except ImportError:
+                message = "Install the updated insights.py alongside the runner."
+                self.log(f"RunPod insights: {message}")
+        off = {"state": "off", "message": f"RunPod: {message}", "at": int(self.clock() * 1000),
+               "model": None, "device": None}
+
+        def status() -> dict:
+            worker = self.pod_insights
+            if (not worker or self.state.get("runpodInsights") is not True
+                    or self.state.get("phase") not in ("starting", "running")):
+                return off
+            if worker.run is None or worker.run != self.insights_run():
+                return dict(off, state="waiting", at=self.state.get("startedAt"), message="RunPod: Waiting for a live, idle GPU.")
+            return worker.status
+
+        agent.extras["insights"] = status
+
+    def cancel_pod_insights(self) -> None:
+        if self.pod_insights:
+            self.pod_insights.cancel.set()  # never join a worker on the Stop/release path
+
+    def insights_run(self) -> Optional[tuple]:
+        """Identity of the live process, not the last command (e.g. a rejected second Start)."""
+        s, step = self.state, self.step
+        if (self.local or s.get("runpodInsights") is not True or s.get("phase") != "running"
+                or s.get("current") != "live" or not step or step.name != "live" or step.proc.poll() is not None):
+            return None
+        return s["event"], s["swarm"], s["startedAt"], step
+
+    def idle_pods(self) -> Dict[tuple, dict]:
+        """Re-read the team's swarm on each check. Parallax sets current *before* video
+        download and calibration, even when there's no job id on the GPU yet."""
+        sw = self.swarm()
+        run = sw.get("run") or {}
+        if (sw.get("name", self.state["swarm"]) != self.state["swarm"] or run.get("event") != self.state["event"]
+                or run.get("policy", "live") != "live" or run.get("open") is False):
+            return {}
+        current = run.get("current") or {}
+        gone = set(run.get("dead") or []) | set(run.get("retired") or [])
+        idle = {}
+        for m in self._members(sw):
+            pod = m["pod_id"]
+            if (m.get("status") != "ready" or not m.get("ssh_host") or pod in gone
+                    or pod not in current or current[pod] is not None):
+                continue
+            key = (run.get("plan_id"), run.get("started_at"), pod, m["ssh_host"], m.get("ssh_port"))
+            idle[key] = m
+        return idle
 
     # -- GPU choices -----------------------------------------------------------
     def runpod_key(self) -> str:
@@ -841,6 +904,7 @@ class Runner:
                 s["next"] = "terminate"
                 self._note(s["failed"])
         elif name == "live":
+            self.cancel_pod_insights()
             if s.get("phase") == "stopping":
                 return
             # Live mode ended on its own (--hours reached, then drained): it pulls and
@@ -989,6 +1053,7 @@ class Runner:
         """The runner is going away: Ctrl-C whatever Parallax command is running, so a
         restart can pick it up again (the swarm commands re-attach) without two of
         them fighting over the swarm. Rented GPUs keep running (and billing)."""
+        self.cancel_pod_insights()
         step = self.step
         if not step:
             return
@@ -1166,6 +1231,13 @@ class Runner:
                 self.log(f"couldn't remove {doc_id}: {e}")
 
 
+def add_results_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--no-results", action="store_true", help="don't copy results or generate insights")
+    p.add_argument("--no-insights", action="store_true", help="disable AI rankings and picks even if requested at Start")
+    p.add_argument("--insights-every", type=float, default=15, metavar="MINUTES",
+                   help="minimum minutes between insights updates (default 15)")
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(description="Starts and stops RunPod GPUs running Parallax for an event, from the Resonance dashboard.")
     where = p.add_argument_group("where to write (pick one)")
@@ -1193,9 +1265,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                    "(with --local-gpu; default nvidia-smi, else rocm-smi)")
     p.add_argument("--state-dir", type=Path, default=Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "resonance-runner")
     p.add_argument("--interval", type=float, default=15.0, help="seconds between status updates (default 15)")
-    p.add_argument("--no-results", action="store_true", help="don't copy Parallax results to the team board")
+    add_results_args(p)
+    p.add_argument("--insights-python", default=os.environ.get("RESONANCE_INSIGHTS_PYTHON"),
+                   help="with --local-gpu only: GPU Python for insights_llm.py (or RESONANCE_INSIGHTS_PYTHON)")
+    p.add_argument("--team", default=os.environ.get("RESONANCE_TEAM"), help="self-hosted team number for picks (or RESONANCE_TEAM)")
     p.add_argument("--version", action="version", version=ra.VERSION)
-    ra.add_insights_args(p)
     args = p.parse_args(argv)
 
     try:
@@ -1220,6 +1294,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     agent.extras["runner"] = runner.block
     if args.local_gpu:
         agent.configure_insights(args)
+    else:
+        runner.configure_pod_insights(agent, enabled=not (args.no_insights or args.no_results),
+                                      every=args.insights_every, team=args.team if args.couch else None)
     what = "this machine's GPU" if args.local_gpu else f"up to {runner.max_pods} x {', '.join(runner.gpus)}"
     stamp(f"parallax-runner {ra.VERSION}: '{args.name}' → {'hosted team database' if args.key else db.describe()}; "
           f"Parallax in {args.parallax_dir}; {what} for {runner.max_hours:g} h")
@@ -1249,6 +1326,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                         agent.import_results(raw)
                     if agent.insights and live:
                         agent.insights.tick(doc["parallax"])
+                    if runner.pod_insights:
+                        runner.pod_insights.tick(doc["parallax"])
                     if failures:
                         stamp("connected again")
                     failures = 0

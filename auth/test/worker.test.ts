@@ -544,11 +544,25 @@ describe("agent keys", () => {
     const doc = couch.doc<{ command: Record<string, unknown> }>("team-2107", "runner-home-server");
     expect(doc?.command).toMatchObject({ action: "start", event: "2026cocc", gpu: "NVIDIA GeForce RTX 5090", count: 2, hours: 9, requestedBy: "Ada" });
     expect(typeof doc?.command.requestedAt).toBe("number");
-    const stop = await command(t, { action: "stop" });
+    expect(doc?.command).not.toHaveProperty("runpodInsights");
+
+    const run = { action: "start", event: "2026cocc" };
+    for (const runpodInsights of ["true", "false", 1, null, {}]) {
+      expect((await command(t, { ...run, runpodInsights })).status).toBe(400);
+    }
+    const disabled = await command(t, { ...run, runpodInsights: false });
+    expect(disabled.status).toBe(202);
+    expect(disabled.data.command).not.toHaveProperty("runpodInsights");
+    const optedIn = await command(t, { ...run, runpodInsights: true });
+    expect(optedIn.status).toBe(202);
+    expect(couch.doc("team-2107", "runner-home-server")).toMatchObject({ command: { ...run, runpodInsights: true } });
+
+    const stop = await command(t, { action: "stop", runpodInsights: true });
     expect(stop.status).toBe(202);
     const after = couch.doc<{ command: Record<string, unknown> }>("team-2107", "runner-home-server");
     expect(after?.command).toMatchObject({ action: "stop" });
-    expect(after?.command.id).not.toBe(doc?.command.id);
+    expect(after?.command).not.toHaveProperty("runpodInsights");
+    expect(after?.command.id).not.toBe(optedIn.data.command.id);
 
     for (const [body, error] of [
       [{ action: "start", event: "cocc" }, "bad_event"],
@@ -568,6 +582,7 @@ describe("agent keys", () => {
     await call("POST", "/teams/2107/requests", { token: bob.accessToken, body: {} });
     await call("POST", `/teams/2107/requests/${bob.me.user.id}/approve`, { token: t, body: {} });
     const bobToken = (await call("POST", "/token", { body: { refreshToken: bob.refreshToken } })).data.accessToken as string;
+    expect((await command(bobToken, { ...run, runpodInsights: true })).status).toBe(403);
     expect((await command(bobToken, { action: "stop" })).status).toBe(403);
     const other = await adminOf(2108);
     expect((await command(other, { action: "stop" })).status).toBe(403);
@@ -675,7 +690,7 @@ describe("cloud GPUs", () => {
 
   it("starts a run for the runner, which gets the keys and a token for that team only", async () => {
     const t = await adminOf(3002);
-    const start = { action: "start", event: "2026cocc", count: 2, hours: 8, gpu: null };
+    const start = { action: "start", event: "2026cocc", count: 2, hours: 8, gpu: null, runpodInsights: true };
     const cmd = (body: unknown) => call("POST", "/teams/3002/runners/cloud/command", { token: t, body });
     expect((await cmd(start)).data.error).toBe("keys_missing");
     await call("PATCH", "/teams/3002/gpu-keys", { token: t, body: GOOD });
@@ -693,9 +708,10 @@ describe("cloud GPUs", () => {
     expect((await cmd({ ...start, count: 3 })).status).toBe(400);
     expect((await cmd({ ...start, hours: 12 })).status).toBe(400);
     expect((await cmd({ ...start, gpu: "NVIDIA H100 80GB HBM3" })).status).toBe(400);
+    expect((await cmd({ ...start, runpodInsights: "true" })).status).toBe(400);
     const ok = await cmd(start);
     expect(ok.status).toBe(202);
-    expect(ok.data.command).toMatchObject({ action: "start", event: "2026cocc", count: 2, hours: 8, requestedBy: "Ada" });
+    expect(ok.data.command).toMatchObject({ ...start, requestedBy: "Ada" });
 
     // The runner's view.
     expect((await service("POST", "/service/heartbeat", {}, "wrong")).status).toBe(401);

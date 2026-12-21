@@ -59,6 +59,23 @@ class Facts(unittest.TestCase):
         self.assertEqual(facts["3"]["epa"], 7)
         self.assertEqual(ins.team_facts(EVENT, [], [], {"1": 9}, "event", None)[0][0]["team"], "1")
 
+    @patch.object(ins, "fetch_epa", return_value=({}, ""))
+    def test_pod_prompts_only_include_event_scoped_summaries(self, _):
+        db = Mock()
+        db.find.return_value = [dict(report(1, 1, 2, 5, "private"), notes="private", scouterName="private"),
+                                dict(report(999, 1, 5, 5), event="else"),
+                                {"type": "pit", "team": "1", "drivetrain": "Tank"},
+                                {"type": "pit", "event": "else", "team": "1", "scoring": "private"},
+                                {"type": "pit", "event": EVENT, "team": "2", "scoring": "private", "notes": "private",
+                                 "photo": "private", "endgame": "private", "drivetrain": "Swerve", "autoStarts": ["private", "Left"]},
+                                {"type": "ai", "event": EVENT, "team": "2", "summary": {"notes": "private", "cyclesAuto": 4}}]
+        facts, _, scope = ins.gather(db, EVENT, [], "1", remote=True)
+        selector, fields = db.find.call_args.args
+        self.assertEqual(selector["event"], EVENT)
+        self.assertFalse(set(fields) & {"notes", "photo", "scoring", "scouterName"})
+        self.assertEqual({r["team"]: r["pit"] for r in facts}, {"1": "", "2": "drivetrain=Swerve; autoStarts=Left"})
+        self.assertNotIn("private", json.dumps(ins.prompt(facts, scope)))
+
     def test_epa_event_season_and_failure(self):
         request = Mock(return_value=(200, [{"team": 5, "epa": {"total_points": {"mean": 0}}}]))
         self.assertEqual(ins.fetch_epa(EVENT, request), ({"5": 0}, "event"))

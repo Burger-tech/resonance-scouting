@@ -119,9 +119,9 @@ teams, join requests and sessions all live in CouchDB.
 | `GET`/`POST /teams/:n/sync` | Tablet login details / create or reset its password (admin) |
 | `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
 | `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
-| `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin) |
+| `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours, runpodInsights?}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin). Only `runpodInsights: true` opts this rental into AI insights. |
 | `GET /teams/:n/gpu-keys`, `PATCH /teams/:n/gpu-keys` `{runpod?, hf?, tba?, jev?}` | Which cloud GPU keys are set / check and save them (a string sets, `null` removes) (admin) |
-| `POST /teams/:n/runners/cloud/command` | Start or stop the team's cloud GPUs, same body as above (admin) |
+| `POST /teams/:n/runners/cloud/command` | Start or stop the team's cloud GPUs, same body as the runner command (admin). The team-wide AI insights switch must also be on. |
 | `GET /teams/:n/tba?path=event/<key>/<matches\|matches/simple\|teams/simple\|oprs\|coprs\|rankings>` | The Blue Alliance with the team's saved key (any member). 409 `tba_key_missing` when there's no key, or TBA stopped taking it |
 | `GET`/`PATCH /teams/:n/alerts` `{routes?: {<joins\|gpu\|usage\|picks\|underrated>: {discord?, slack?, email?}}, emailRecipients?: [user ids]}` | Which alerts go where, and which teammates get alert emails (at most 5 a day per team) (admin) |
 | `PUT /teams/:n/alerts/slack` `{webhookUrl}`, `DELETE /teams/:n/alerts/slack` | Check (by posting a hello) and save, or remove, a Slack incoming webhook (admin) |
