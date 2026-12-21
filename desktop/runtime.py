@@ -1,0 +1,199 @@
+"""Process lifetime and storage for one desktop setup. No shell command strings from form inputs."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+WINDOWS = sys.platform == 'win32'
+DISTRO = 'Resonance-GPU'
+HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+
+
+class SetupError(Exception):
+    pass
+
+
+class Cancelled(SetupError):
+    pass
+
+
+class SetupSession:
+    """Track every setup subprocess, including the initial WSL installation."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cancelled = threading.Event()
+        self.child = None
+
+    def check(self):
+        if self.cancelled.is_set():
+            raise Cancelled('Installation cancelled.')
+
+    @contextmanager
+    def process(self, cmd, **options):
+        with self.lock:
+            self.check()
+            proc = subprocess.Popen(cmd, creationflags=HIDDEN, start_new_session=not WINDOWS, **options)
+            self.child = proc
+        try:
+            with proc as child:
+                yield child
+        finally:
+            with self.lock:
+                self.child = None
+        self.check()
+
+    def cancel(self):
+        """Called off the UI thread. Linux helpers run in their own process group."""
+        self.cancelled.set()
+        with self.lock:
+            proc = self.child
+        if not proc or proc.poll() is not None:
+            return
+        try:
+            if WINDOWS:
+                proc.terminate()  # the WSL distribution itself is stopped separately
+                return
+            os.killpg(proc.pid, signal.SIGTERM)
+            end = time.monotonic() + 3
+            while time.monotonic() < end:
+                proc.poll()
+                os.killpg(proc.pid, 0)
+                time.sleep(0.1)
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+
+def run_hidden(cmd, env, *, script=None, timeout=60, session=None):
+    session = session or SetupSession()
+    with session.process(cmd, env=env, stdin=subprocess.PIPE if script else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            output, error = proc.communicate(script, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise
+        return subprocess.CompletedProcess(cmd, proc.returncode, output, error)
+
+
+def windows_dir():
+    return Path(os.environ['SystemRoot']) / 'System32'
+
+
+def running_distros(env):
+    result = run_hidden([str(windows_dir() / 'wsl.exe'), '--list', '--running', '--quiet'], env, timeout=10)
+    if result.returncode:
+        raise SetupError('Windows could not list running WSL distributions.')
+    return distro_names(result.stdout)
+
+
+def distro_names(data):
+    text = data.decode('utf-16', errors='replace') if data.startswith((b'\xff\xfe', b'\xfe\xff')) else data.replace(b'\0', b'').decode('utf-8-sig', errors='replace')
+    return {line.strip().casefold() for line in text.splitlines()}
+
+
+def stop_wsl(env):
+    """Never shut down the shared WSL VM or unregister a distribution."""
+    wsl = windows_dir() / 'wsl.exe'
+    if not wsl.exists() or DISTRO.casefold() not in running_distros(env):
+        return
+    run_hidden([str(wsl), '--terminate', DISTRO], env, timeout=30)
+    for _ in range(5):
+        if DISTRO.casefold() not in running_distros(env):
+            return
+        time.sleep(0.5)
+    raise SetupError('Windows still reports Resonance-GPU running. Retry or restart Windows after saving your work.')
+
+
+def installed_distro_dir():
+    """Read the existing location without starting WSL or moving an existing virtual disk."""
+    if not WINDOWS:
+        return None
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Lxss') as registry:
+            for index in range(winreg.QueryInfoKey(registry)[0]):
+                with winreg.OpenKey(registry, winreg.EnumKey(registry, index)) as key:
+                    if winreg.QueryValueEx(key, 'DistributionName')[0].casefold() == DISTRO.casefold():
+                        return Path(winreg.QueryValueEx(key, 'BasePath')[0].removeprefix('\\\\?\\'))
+    except OSError:
+        pass
+    return None
+
+
+def startup_file():
+    return Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu/Programs/Startup/resonance-setup-wsl.vbs'
+
+
+KEEP_ARGS = ['-d', DISTRO, '-u', 'resonance', '--exec', 'flock', '-n', '/home/resonance/.keep-alive', 'sleep', 'infinity']
+
+
+def set_startup(enabled):
+    launcher = startup_file()
+    script = f'CreateObject("WScript.Shell").Run "wsl.exe {" ".join(KEEP_ARGS)}", 0, False\n'
+    if launcher.exists() and launcher.read_text(encoding='ascii', errors='replace') != script:
+        raise SetupError('The Startup shortcut has been customized. Review it in your Windows Startup folder.')
+    if enabled:
+        launcher.write_text(script, encoding='ascii')
+    elif launcher.exists():
+        launcher.unlink()
+
+
+def keep_wsl(env):
+    # A direct, single-instance client for this session. No Startup shortcut unless opted in.
+    subprocess.Popen([str(windows_dir() / 'wsl.exe'), *KEEP_ARGS], env=env, creationflags=HIDDEN,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def preferences_file():
+    base = Path(os.environ['LOCALAPPDATA']) if WINDOWS else Path.home() / '.config'
+    return base / 'Resonance' / 'folders.json'
+
+
+@dataclass(frozen=True)
+class Folders:
+    install: str = ''
+    models: str = ''
+
+    @classmethod
+    def load(cls):
+        try:
+            saved = json.loads(preferences_file().read_text(encoding='utf-8'))
+            if isinstance(saved, dict) and all(isinstance(saved.get(k), str) for k in ('install', 'models')):
+                return cls(saved['install'], saved['models'])
+        except (OSError, ValueError):
+            pass
+        if WINDOWS:
+            return cls(str(Path(os.environ['LOCALAPPDATA']) / 'Resonance' / 'WSL'))
+        return cls(str(Path.home() / 'parallax' / 'frc-vision-scorer'))
+
+    def validate(self, existing=None):
+        for label, raw in [('installation', self.install), ('model', self.models)]:
+            if not raw and label == 'model':
+                continue  # use the existing default cache
+            path = Path(raw)
+            if (not path.is_absolute() or path.parent == path or any(ord(c) < 32 for c in raw)
+                    or (WINDOWS and (not path.drive.endswith(':') or ':' in raw[2:]))):
+                raise SetupError(f'Choose an absolute, local {label} folder, not a drive root.')
+            if path.exists() and not path.is_dir():
+                raise SetupError(f'The {label} location is a file, not a folder.')
+            if label == 'installation' and not existing and path.exists() and any(path.iterdir()):
+                if WINDOWS or not (path / 'deploy/runpod/runpod_cli.py').is_file() or not (path / '.git').is_dir():
+                    raise SetupError('Choose an empty installation folder or an existing Parallax installation.')
+        # Creating the cache inside an empty destination before a git clone or
+        # WSL install would make the destination nonempty and break setup.
+        if self.models and Path(self.models).resolve().is_relative_to(Path(self.install).resolve()):
+            raise SetupError('Choose a model folder outside the installation folder, or leave it blank for the default cache.')
+
+    def save(self):
+        path = preferences_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'install': self.install, 'models': self.models}), encoding='utf-8')

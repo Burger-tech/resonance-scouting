@@ -4,6 +4,12 @@ Team admins: follow [Your own GPU](../docs/own-gpu.md#connect-it). No terminal o
 
 **View local activity** reads a private, periodically replaced snapshot (`activity.json` in the local runner state directory) on Linux or in the dedicated Windows WSL distribution. It's read-only and expires after 45 seconds without a runner update. [Watching progress](../docs/own-gpu.md#watching-progress) explains the download and runtime displays.
 
+## Storage, shutdown and updates
+
+The Folders step saves only the two paths in `Resonance/folders.json` under the user's configuration directory. On Windows, the install location is passed to WSL only when creating the dedicated distribution. Existing virtual disks aren't moved. The Linux setup script exports the selected cache roots for both the download and service environments.
+
+[Cancel or stop WSL](../docs/own-gpu.md#cancelling-and-stopping-wsl) never invokes a global shutdown. The desktop updater checks `/downloads/VERSION`, then verifies the checksum of that metadata and the platform package against `/downloads/SHA256SUMS` over HTTPS. It doesn't use Android's GitHub releases. The checksums protect against partial or mismatched downloads, not a compromised download site. [Update instructions](../docs/own-gpu.md#updating-resonance-setup).
+
 ## Desktop release tags
 
 Set `desktop/VERSION` to the desktop version before building. Once the matching main build and downloads are verified, tag the commit with `desktop-v1.0.0` (substitute the version). Push the annotated Git tag only, not a GitHub Release. Desktop downloads live on Pages, and `v*` tags and GitHub's `/releases/latest` are reserved for Android.

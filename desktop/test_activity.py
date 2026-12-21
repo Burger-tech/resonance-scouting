@@ -66,7 +66,7 @@ class WizardTests(unittest.TestCase):
         doc = dict(at=now, event='2026test', phase='running', step='live', reachable=True,
                    job=dict(match='qm4', message='Tracking robots', progress=0.45), insights=dict(state='waiting'))
 
-        def install(payload, progress, vendor):
+        def install(payload, progress, vendor, **options):
             progress(activity.transfer('RESONANCE_DOWNLOAD ranking bytes 1000 4000'))
             if not finished.wait(8):
                 raise AssertionError('GUI did not acknowledge download progress')
@@ -90,6 +90,13 @@ class WizardTests(unittest.TestCase):
 
         def drive():
             root.update()
+            with patch.object(connect.updates, 'latest', return_value=None) as latest:
+                click('Check for updates')
+                wait_for('You have the latest version')
+                latest.assert_called_once()
+            click('Back to setup')
+            click('Continue')
+            wait_for('Choose your folders')
             click('Continue')
             widgets(ttk.Entry)[1].insert(0, FORM['key'])
             click('Continue')
@@ -97,6 +104,7 @@ class WizardTests(unittest.TestCase):
                 field.insert(0, FORM[key])
             click('Install and connect')
             wait_for('25%')
+            self.assertTrue(any('Cancel' in b.cget('text') for b in widgets(ttk.Button)))
             self.assertEqual(float(widgets(ttk.Progressbar)[0]['value']), 25)
             finished.set()
             wait_for('Finish in the dashboard')
@@ -115,4 +123,58 @@ class WizardTests(unittest.TestCase):
 
         with patch.object(tk, 'Tk', return_value=root), patch.object(root, 'mainloop', side_effect=drive), \
                 patch.object(connect, 'install', side_effect=install), patch.object(connect, 'read_activity', return_value=doc):
+            self.assertEqual(connect.gui(), 0)
+
+    def test_confirmed_windows_cancel_stops_the_installer_before_terminating_wsl(self):
+        import tkinter as tk
+        from tkinter import ttk
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        root = tk.Tk()
+        self.addCleanup(root.destroy)
+        calls = []
+        started = threading.Event()
+
+        def install(payload, progress, vendor, *, session, **kw):
+            started.set()
+            session.cancelled.wait(5)
+            calls.append('installer finished')
+            session.check()
+
+        def click(name):
+            next(b for frame in root.winfo_children() for b in frame.winfo_children()
+                 if isinstance(b, ttk.Button) and b.cget('text') == name).invoke()
+            root.update()
+
+        def fill(*keys):
+            entries = [w for frame in root.winfo_children() for w in frame.winfo_children() if isinstance(w, ttk.Entry)]
+            for field, key in zip(entries, keys):
+                if key:
+                    field.insert(0, FORM[key])
+
+        def drive():
+            click('Continue')
+            click('Continue')
+            fill(None, 'key')
+            click('Continue')
+            fill('tba', 'hf')
+            click('Install and connect')
+            self.assertTrue(started.wait(2))
+            click('Cancel & stop WSL')
+            self.assertEqual(calls, [])  # declined
+            click('Cancel & stop WSL')
+            deadline = time.monotonic() + 5
+            while not destroy.called and time.monotonic() < deadline:
+                root.update()
+                time.sleep(0.01)
+            destroy.assert_called_once()
+            self.assertEqual(calls, ['installer finished', 'terminate'])
+
+        with TemporaryDirectory() as tmp, patch.object(connect, 'WINDOWS', True), \
+                patch.object(connect, 'installed_distro_dir', return_value=None), \
+                patch.object(connect.Folders, 'load', return_value=connect.Folders(str(Path(tmp) / 'install'))), \
+                patch.object(tk, 'Tk', return_value=root), patch.object(root, 'mainloop', side_effect=drive), \
+                patch.object(root, 'destroy') as destroy, patch('tkinter.messagebox.askyesno', side_effect=[False, True]), \
+                patch.object(connect, 'install', side_effect=install), \
+                patch.object(connect, 'stop_wsl', side_effect=lambda env: calls.append('terminate')):
             self.assertEqual(connect.gui(), 0)

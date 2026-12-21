@@ -16,6 +16,7 @@ def build():
         raise SystemExit('Build on an x86-64 host.')
     name = 'Resonance-Setup-Windows-x64' if WINDOWS else 'Resonance-Setup-Linux-x86_64'
     resources = ['--add-data', f'{HERE / "VERSION"}:.']
+    resources += ['--add-data', f'{HERE.parent / "web/public/apple-touch-icon.png"}:.']
     with tempfile.TemporaryDirectory() as work:
         for f in FILES:
             # Windows checkouts can have CRLF. The same Bash script runs in WSL.

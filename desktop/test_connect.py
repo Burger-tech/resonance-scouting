@@ -97,7 +97,8 @@ exit 0
             fake.chmod(0o755)
             for command in 'sudo curl id uv deno nvidia-smi git systemctl loginctl sleep journalctl apt-get'.split():
                 (commands / command).symlink_to(fake)
-            checkout = home / 'parallax/frc-vision-scorer'
+            checkout = home / 'Parallax files 100% $test'
+            models = home / 'Models and weights'
             (checkout / '.git').mkdir(parents=True)
             (checkout / '.venv/bin').mkdir(parents=True)
             (checkout / '.venv/bin/python').symlink_to(fake)
@@ -105,7 +106,8 @@ exit 0
             for hosted in [False, True]:
                 result = subprocess.run(['/bin/bash', str(connect.ROOT / 'connect-gpu.sh'), '--desktop'],
                                         input=connect.form_bytes(dict(FORM, jev='jev-example'), hosted),
-                                        env=dict(HOME=tmp, PATH=f'{commands}:/usr/bin:/bin', USER='scout'),
+                                        env=dict(HOME=tmp, PATH=f'{commands}:/usr/bin:/bin', USER='scout',
+                                                 RESONANCE_INSTALL_DIR=str(checkout), RESONANCE_MODEL_DIR=str(models)),
                                         capture_output=True, timeout=10)
                 output = (result.stdout + result.stderr).decode()
                 self.assertEqual(result.returncode, 0, output)
@@ -118,6 +120,21 @@ exit 0
                 for secret in ('key', 'password', 'hf', 'tba'):
                     self.assertNotIn(FORM[secret], output + launcher)
                 self.assertIn('--insights-python', launcher)
+                for variable, subdir in [('HF_HOME', 'huggingface'), ('HF_HUB_CACHE', 'huggingface/hub'),
+                                         ('TORCH_HOME', 'torch'), ('EASYOCR_MODULE_PATH', 'easyocr')]:
+                    self.assertIn(f'{variable}="{models / subdir}"', cfg)
+                self.assertTrue(models.is_dir())
+                for service in ('parallax-app', 'resonance-runner'):
+                    unit = (home / f'.config/systemd/user/{service}.service').read_text()
+                    self.assertIn('EnvironmentFile=%h/.config/resonance-runner/env', unit)
+                    self.assertNotIn(str(checkout), unit)
+                app = home / '.local/share/resonance-runner/run-parallax.sh'
+                (checkout / '.venv/bin/python').unlink()
+                (checkout / '.venv/bin/python').write_text('#!/bin/bash\npwd\n')
+                (checkout / '.venv/bin/python').chmod(0o755)
+                self.assertEqual(subprocess.check_output(['/bin/bash', app], text=True).strip(), str(checkout))
+                (checkout / '.venv/bin/python').unlink()
+                (checkout / '.venv/bin/python').symlink_to(fake)
 
     def test_no_installer_overrides_inherited(self):
         with patch.dict(os.environ, {'RESONANCE_SITE': 'bad', 'LD_LIBRARY_PATH': 'bundle', 'LD_LIBRARY_PATH_ORIG': 'system'}):

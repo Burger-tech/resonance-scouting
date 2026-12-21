@@ -310,7 +310,7 @@ export function SetupDownloads() {
         </SecondaryButton>
       </div>
       <span>
-        Windows: open the app, approve WSL if prompted, then restart and reopen if needed. Linux: open the package in your software manager,
+        Windows: choose where to install the WSL disk and models. Approve WSL if prompted, then restart and reopen if needed. Linux: open the package in your software manager,
         then launch Resonance Setup.
       </span>
       <span className="c-muted">

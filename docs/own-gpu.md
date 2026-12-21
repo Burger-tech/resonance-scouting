@@ -36,16 +36,27 @@ verification.
      use the portable Linux download and enable execution under **Properties →
      Permissions** before double-clicking it. Linux needs a graphical desktop,
      systemd, sudo access and the NVIDIA driver or AMD ROCm installed.
-2. Choose **Hosted**. In the dashboard choose **Create connection key**, then
+2. Pick **Hosted** or **Self-hosted**, then choose your folders:
+   - **Installation folder**: an empty folder for Parallax on Linux, or the
+     location of the new `Resonance-GPU` virtual disk on Windows. An existing
+     Windows distribution stays where it is. Linux can reuse an existing
+     Parallax checkout. Tracking weights from Git LFS stay with Parallax.
+   - **Model downloads**: a separate folder for Hugging Face (including
+     Qwen, Gemma and Whisper), Torch and EasyOCR caches. Leave blank to use
+     the default cache in your Linux home or inside WSL. Changing folders
+     does not move old files. The services and installer share this location.
+   - On Windows, **Start Resonance when I sign in** is optional and starts off.
+     To start it manually, use **View local activity → Start Resonance**.
+3. For **Hosted**, in the dashboard choose **Create connection key**, then
    copy the computer name and agent key to the app. The key is shown once;
    keep it private. Don't send the key to teammates or paste it in a command.
    On a [self-hosted server](self-hosting.md), choose **Self-hosted** instead.
    Use the full CouchDB address reachable from that computer, database name,
    team number (for picks) and login, if required.
-3. Enter the service keys below and click **Install and connect**. This
+4. Enter the service keys below and click **Install and connect**. This
    installs packages, downloads models and starts background services. Accept
    the Linux permission dialogs. On Windows, Ubuntu setup runs automatically.
-4. Wait for your computer to appear under **Verify and enable**. Click
+5. Wait for your computer to appear under **Verify and enable**. Click
    **Enable AI insights** back on the dashboard. This selects your own GPU
    for Parallax. Start the event separately on the **GPU** page.
 
@@ -81,9 +92,34 @@ Parallax provides it. It also shows when the model is loading, ranking teams,
 choosing partners, or waiting for Parallax. Text generation has no known
 finish percentage, so the app shows the task and elapsed time instead.
 
-Closing this view doesn't stop a run. Use the dashboard's **GPU** page to
-start or stop it, and to check RunPod activity. Older installations need an
-update before they can report local activity.
+Closing the activity view doesn't stop a run. Use the dashboard's **GPU**
+page to start or stop it, and to check RunPod activity. Older installations
+need an update before they can report local activity.
+
+## Cancelling and stopping WSL
+
+During installation, choose **Cancel & exit** on Linux or **Cancel & stop WSL**
+on Windows. Closing the window during setup asks for the same confirmation.
+Partial downloads remain. Interrupting a system package installation can
+require repairs; let that step finish if possible.
+
+On Windows, **Done** leaves the services running. Use **Stop WSL & exit**
+from the welcome, activity or completion screen to stop `Resonance-GPU` and
+exit. This interrupts any match in progress. It doesn't uninstall anything,
+stop Docker or shut down other distributions. WSL memory is shared, so Windows
+may still show `vmmemWSL` if other workloads are using it. Checking activity
+doesn't start a stopped distribution.
+
+## Updating Resonance Setup
+
+Choose **Check for updates** on the first screen. Confirm to download the
+newer build. Setup checks the download against the site's SHA-256 manifest.
+Windows and portable Linux copies replace and relaunch the app. Arch and
+Debian packages open in your desktop software manager for approval.
+
+This updates the setup app, not the running services. To update those, run
+setup again between events. Desktop 1.0.0 doesn't have this button: download
+a newer version from **Settings → AI insights → Our own computer** first.
 
 ## Running an event
 
@@ -148,9 +184,10 @@ under **Advanced** when creating a key. The installer:
    with a small script that reads the GPU from Windows, since AMD's own tool
    can't reach the card inside WSL.
 
-On Windows it also puts a small hidden launcher in your Startup folder that keeps
-WSL running while you're signed in. Without it, WSL stops the services soon after
-the last Windows program using it closes.
+On Windows the installer keeps WSL running for the current session. Only if
+you opt into automatic startup does it also add a launcher to the Startup
+folder. Completing setup with the box unchecked removes the original Setup
+launcher if present. It leaves customized launchers alone.
 
 Run Setup again between events to update the runner. It reuses completed
 steps, replaces the saved connection and keys and restarts the services.

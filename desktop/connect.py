@@ -16,12 +16,13 @@ import threading
 from urllib.parse import urlsplit
 import webbrowser
 
-from activity import Transfer, describe, elapsed, transfer
+import updates
+from activity import Transfer, describe, elapsed, size, transfer
+from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, distro_names, installed_distro_dir,
+                     keep_wsl, run_hidden, running_distros, set_startup, stop_wsl, windows_dir)
 
-WINDOWS = sys.platform == 'win32'
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
 FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py')
-DISTRO = 'Resonance-GPU'
 SITE = 'https://scout.chatfieldrobotics.org/'
 # Must match the --desktop read loop in connect-gpu.sh.
 FIELDS = ('name', 'key', 'server', 'db', 'user', 'password', 'team', 'tba', 'hf', 'jev')
@@ -34,10 +35,6 @@ PROGRESS = {
     'AI insights': 'Downloading the ranking model', 'Installing the services': 'Starting background services',
     'Waiting for the runner': 'Checking the runner',
 }
-
-
-class SetupError(Exception):
-    pass
 
 
 def form_bytes(values: dict[str, str], hosted: bool) -> bytes:
@@ -84,28 +81,31 @@ def askpass(wrapper: Path) -> None:
     wrapper.chmod(0o700)
 
 
-def run_hidden(cmd, env, *, script=None, timeout=60):
-    return subprocess.run(cmd, input=script, env=env, capture_output=True, timeout=timeout,
-                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-
-
-def windows_dir():
-    return Path(os.environ['SystemRoot']) / 'System32'
-
-
-def wsl_setup(env, progress):
+def wsl_setup(env, progress, folders=Folders(), session=None):
     """Only manage our own WSL distribution. No permanent sudo rule or Linux password."""
+    def run(cmd, **options):
+        return run_hidden(cmd, env, session=session, **options)
+
     wsl = str(windows_dir() / 'wsl.exe')
     progress('Checking Windows Subsystem for Linux')
-    if not Path(wsl).is_file() or run_hidden([wsl, '--version'], env).returncode:
+    if not Path(wsl).is_file() or run([wsl, '--version']).returncode:
         raise SetupError('Install WSL using the button below, restart Windows, then reopen Setup.')
-    listed = run_hidden([wsl, '--list', '--quiet'], env)
-    distros = listed.stdout.replace(b'\x00', b'').decode(errors='replace').splitlines()
-    if DISTRO not in distros:
+    listed = run([wsl, '--list', '--quiet'])
+    if listed.returncode:
+        raise SetupError('Cannot list WSL distributions. Check Windows Subsystem for Linux and retry.')
+    if DISTRO.casefold() not in distro_names(listed.stdout):
         progress('Installing a dedicated Ubuntu 24.04 environment')
-        install = run_hidden([wsl, '--install', 'Ubuntu-24.04', '--name', DISTRO, '--no-launch'], env, timeout=1800)
+        args = [wsl, '--install', 'Ubuntu-24.04', '--name', DISTRO, '--no-launch']
+        if folders.install:
+            Path(folders.install).parent.mkdir(parents=True, exist_ok=True)
+            args += ['--location', folders.install]
+        install = run(args, timeout=1800)
         if install.returncode:
             raise SetupError('Cannot create the Resonance-GPU distribution. Update Windows Subsystem for Linux in Microsoft Store, restart and retry.')
+    elif folders.install:
+        existing = installed_distro_dir()
+        if existing is None or Path(folders.install) != existing:
+            raise SetupError('Resonance-GPU already exists. Reopen Setup to use its current location. No files were moved.')
     base = [wsl, '-d', DISTRO, '--cd', '~']
     init = b'''set -eu
 . /etc/os-release
@@ -117,44 +117,42 @@ if ! grep -q '^systemd=true$' /etc/wsl.conf 2>/dev/null; then
     echo REBOOT
 fi
 '''
-    configured = run_hidden(base + ['-u', 'root', '--exec', 'bash', '-s'], env, script=init)
+    configured = run(base + ['-u', 'root', '--exec', 'bash', '-s'], script=init)
     if configured.returncode:
         raise SetupError('Unable to prepare the dedicated Ubuntu environment. Check that WSL 2 is available and retry.')
     if b'REBOOT' in configured.stdout:
-        if run_hidden([wsl, '--terminate', DISTRO], env).returncode:
+        if run([wsl, '--terminate', DISTRO]).returncode:
             raise SetupError('Restart Windows to finish enabling Linux services, then reopen Setup.')
     user = base + ['-u', 'resonance', '--exec']
-    converted = run_hidden(user + ['wslpath', '-a', '-u', str(ROOT / FILES[0])], env)
+    converted = run(user + ['wslpath', '-a', '-u', str(ROOT / FILES[0])])
     if converted.returncode or not converted.stdout.strip():
         raise SetupError('WSL could not access the installer. Move it to your Windows Downloads folder and retry.')
+    if folders.models:
+        Path(folders.models).mkdir(parents=True, exist_ok=True)
+        models = run(user + ['wslpath', '-a', '-u', folders.models])
+        if models.returncode or not models.stdout.strip().startswith(b'/'):
+            raise SetupError('WSL could not open the selected model folder. Choose a local drive.')
+        env['RESONANCE_MODEL_DIR'] = models.stdout.decode().strip()
     return user + ['bash', converted.stdout.decode().strip(), '--desktop']
 
 
-def keep_wsl(env):
-    # WSL stops systemd services when the last interactive client exits.
-    folder = Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu/Programs/Startup'
-    launcher = folder / 'resonance-setup-wsl.vbs'
-    cmd = f'wsl.exe -d {DISTRO} -u resonance --exec flock -n /home/resonance/.keep-alive sleep infinity'
-    launcher.write_text(f'CreateObject("WScript.Shell").Run "{cmd}", 0, False\n', encoding='ascii')
-    subprocess.Popen([str(windows_dir() / 'wscript.exe'), str(launcher)], env=env,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def install(payload: bytes, progress, vendor: str):
+def install(payload: bytes, progress, vendor: str, *, session=None, folders=Folders(), startup=False):
+    session = session or SetupSession()
+    session.check()
     env = environment()
     with tempfile.TemporaryDirectory(prefix='resonance-') as tmp:
         if WINDOWS:
-            cmd = wsl_setup(env, progress)
-            env.update(WSLENV='RESONANCE_GPU_VENDOR/u', RESONANCE_GPU_VENDOR=vendor)
+            cmd = wsl_setup(env, progress, folders, session)
+            env.update(WSLENV='RESONANCE_GPU_VENDOR/u:RESONANCE_MODEL_DIR/u', RESONANCE_GPU_VENDOR=vendor)
         else:
             helper = Path(tmp) / 'askpass'
             askpass(helper)
-            env['SUDO_ASKPASS'] = str(helper)
+            env.update(SUDO_ASKPASS=str(helper), RESONANCE_INSTALL_DIR=folders.install, RESONANCE_MODEL_DIR=folders.models)
             cmd = ['/bin/bash', str(ROOT / FILES[0]), '--desktop']
         ok = False
         failure = None
-        with subprocess.Popen(cmd, cwd=Path.home(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as proc:
+        with session.process(cmd, cwd=Path.home(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT) as proc:
             proc.stdin.write(payload)
             proc.stdin.close()
             # Universal newlines handle git's in-place CR updates as well as LF.
@@ -176,16 +174,24 @@ def install(payload: bytes, progress, vendor: str):
                     for value in payload.decode().split('\0'):
                         if value:
                             failure = failure.replace(value, '•••')
+            session.check()
             if proc.wait() or not ok:
                 raise SetupError(failure or 'Check internet access, available disk space, drivers and installation permissions, then retry.')
+        session.check()
         if WINDOWS:
+            set_startup(startup)
+            session.check()
             keep_wsl(env)
+        if folders.install:
+            folders.save()
 
 
 def read_activity():
     # Read only when the user asks. Don't start WSL just to show the welcome page.
     relative = '.local/state/resonance-runner/activity.json'
     if WINDOWS:
+        if DISTRO.casefold() not in running_distros(environment()):
+            return None  # A status refresh must not reboot a stopped distribution.
         cmd = [str(windows_dir() / 'wsl.exe'), '-d', DISTRO, '-u', 'resonance', '--exec',
                'cat', '/home/resonance/' + relative]
         response = run_hidden(cmd, environment(), timeout=5)
@@ -198,10 +204,11 @@ def read_activity():
 
 def gui(smoke=False):
     import tkinter as tk
-    from tkinter import messagebox, simpledialog, ttk
+    from tkinter import filedialog, messagebox, simpledialog, ttk
     root = tk.Tk()
     version = (ROOT if getattr(sys, 'frozen', False) else Path(__file__).parent) / 'VERSION'
-    root.title('Resonance Setup ' + version.read_text(encoding='ascii').strip())
+    current_version = version.read_text(encoding='ascii').strip()
+    root.title('Resonance Setup ' + current_version)
     if '--askpass' in sys.argv:
         root.withdraw()
         password = simpledialog.askstring('Resonance Setup', 'Linux administrator password for system packages and services:', show='•', parent=root)
@@ -209,64 +216,242 @@ def gui(smoke=False):
             return 1
         print(password, flush=True)
         return 0
-    root.configure(bg='#17191c')
-    root.minsize(590, 545)
+    # Match the dashboard palette, mark and segmented setup progress.
+    bg, card, surface, border = '#0d0e11', '#191b20', '#131417', '#30323a'
+    white, silver, muted = '#f3f4f5', '#c3c8d1', '#9ca2af'
+    red, accent = '#d82b39', '#ff646e'
+    family = 'Segoe UI' if WINDOWS else 'Noto Sans'
+    root.configure(bg=bg)
+    root.minsize(620, 580)
     style = ttk.Style()
     style.theme_use('clam')
-    style.configure('.', font=('TkDefaultFont', 11), background='#ffffff', foreground='#212529')
-    style.configure('TButton', padding=(12, 8), background='#eceff1', borderwidth=0)
-    style.configure('Next.TButton', foreground='white', background='#b5121b')
-    style.map('Next.TButton', background=[('active', '#931019')])
-    style.configure('TEntry', padding=6, fieldbackground='white')
-    style.configure('TProgressbar', background='#b5121b')
-    tk.Label(root, text='RESONANCE   /   SCOUTING', fg='white', bg='#17191c', anchor='w',
-             font=('TkDefaultFont', 13, 'bold'), padx=28, pady=18).pack(fill='x')
-    panel = ttk.Frame(root, padding=(28, 20))
-    panel.pack(fill='both', expand=True)
-    footer = ttk.Frame(root, padding=(28, 15))
-    footer.pack(fill='x')
+    style.configure('.', font=(family, 10), background=card, foreground=white, bordercolor=border,
+                    lightcolor=border, darkcolor=border, focuscolor=accent)
+    style.configure('TButton', padding=(12, 8), background='#23262c', foreground=white, borderwidth=1)
+    style.map('TButton', background=[('active', '#30323a')], foreground=[('disabled', muted)])
+    style.configure('Next.TButton', background=red, foreground='white', font=(family, 10, 'bold'), borderwidth=0)
+    style.map('Next.TButton', background=[('active', '#ed3745')])
+    style.configure('Stop.TButton', foreground=accent, background='#351b22', bordercolor='#6e0b12')
+    style.map('Stop.TButton', background=[('active', '#6e0b12')])
+    for item in ('TRadiobutton', 'TCheckbutton'):
+        style.configure(item, padding=(8, 6), indicatorbackground=bg, indicatorforeground=white)
+        style.map(item, background=[('active', '#23262c'), ('selected', '#351b22')],
+                  indicatorbackground=[('selected', red)], foreground=[('disabled', muted)])
+    style.configure('TEntry', padding=7, fieldbackground=surface, foreground=white, insertcolor=white)
+    style.map('TEntry', bordercolor=[('focus', accent)], fieldbackground=[('readonly', surface)], foreground=[('readonly', silver)])
+    style.configure('Horizontal.TProgressbar', background=red, troughcolor=surface, lightcolor=red, darkcolor=red, thickness=12)
+    header = tk.Frame(root, bg=bg, padx=24, pady=14)
+    header.pack(fill='x')
+    icon_path = ROOT / 'apple-touch-icon.png' if getattr(sys, 'frozen', False) else ROOT.parent / 'web/public/apple-touch-icon.png'
+    icon = tk.PhotoImage(file=str(icon_path)).subsample(4)
+    root.iconphoto(True, icon)
+    tk.Label(header, image=icon, bg=bg).pack(side='left', padx=(0, 10))
+    tk.Label(header, text='RESONANCE', bg=bg, fg=white, font=(family, 14, 'bold')).pack(side='left')
+    tk.Label(header, text='SCOUTING', bg=bg, fg=muted, font=(family, 14, 'bold')).pack(side='left')
+    tk.Label(header, text='WINDOWS  /  WSL 2' if WINDOWS else 'LINUX', bg=bg, fg=muted, font=(family, 9, 'bold')).pack(side='right')
+    rail = tk.Frame(root, bg=bg)
+    rail.pack(fill='x', padx=22, pady=(0, 12))
+    bars = []
+    for caption in ('Computer', 'Folders', 'Connection', 'Keys'):
+        slot = tk.Frame(rail, bg=bg)
+        slot.pack(side='left', fill='x', expand=True, padx=3)
+        line = tk.Frame(slot, height=3, bg=border)
+        line.pack(fill='x')
+        label = tk.Label(slot, text=caption, font=(family, 9), bg=bg, fg=muted)
+        label.pack(anchor='w', pady=(3, 0))
+        bars.append((line, label))
+    style.configure('Footer.TFrame', background=bg)
+    footer = ttk.Frame(root, padding=(20, 16), style='Footer.TFrame')
+    footer.pack(side='bottom', fill='x')
+    panel = ttk.Frame(root, padding=(22, 17), relief='solid', borderwidth=1)
+    panel.pack(fill='both', expand=True, padx=24)
     hosted = tk.BooleanVar(value=True)
     vendor = tk.StringVar(value='nvidia')
     values = {k: tk.StringVar() for k in FIELDS}
     values['name'].set('Team PC')
     values['db'].set('scouting')
+    defaults = Folders.load()
+    existing = installed_distro_dir() if WINDOWS else None
+    location = tk.StringVar(value=str(existing or defaults.install))
+    models = tk.StringVar(value=defaults.models)
+    startup = tk.BooleanVar(value=False)
     events = queue.Queue()
-    running = False
+    running = stopping = updating = False
+    session = None
+    installer = reader = None
+    timer = None
+
+    def schedule(delay, callback):
+        # Only one page owns a timer. Never leave a poll behind when navigating
+        # away or cancelling the install, especially one that can contact WSL.
+        nonlocal timer
+        def tick():
+            nonlocal timer
+            timer = None
+            callback()
+        timer = root.after(delay, tick)
 
     def text(msg, title=False):
-        lbl = ttk.Label(panel, text=msg, wraplength=514, justify='left', font=('TkDefaultFont', 17, 'bold') if title else ('TkDefaultFont', 11))
+        lbl = ttk.Label(panel, text=msg, wraplength=532, justify='left', foreground=white if title else silver,
+                        font=(family, 17, 'bold') if title else (family, 10))
         lbl.pack(anchor='w', pady=(0, 12))
+        lbl.bind('<Configure>', lambda e: lbl.configure(wraplength=max(280, panel.winfo_width() - 52)))
         return lbl
 
-    def page(step, title):
+    def page(step, title, number=0):
+        nonlocal timer
+        if timer is not None:
+            root.after_cancel(timer)
+            timer = None
         for parent in (panel, footer):
             for w in parent.winfo_children():
+                if isinstance(w, ttk.Progressbar):
+                    w.stop()
                 w.destroy()
-        ttk.Label(panel, text=step, foreground='#b5121b').pack(anchor='w', pady=(0, 8))
+        for index, (line, label) in enumerate(bars, 1):
+            line.configure(bg=accent if index == number else '#6e0b12' if index < number else border)
+            label.configure(fg=white if index == number else muted)
+        ttk.Label(panel, text=step, foreground=accent, font=(family, 9, 'bold')).pack(anchor='w', pady=(0, 4))
         return text(title, True)
 
-    def button(title, fn, primary=True):
-        ttk.Button(footer, text=title, command=fn, style='Next.TButton' if primary else 'TButton').pack(side='right' if primary else 'left')
+    def button(title, fn, primary=True, danger=False):
+        style = 'Stop.TButton' if danger else 'Next.TButton' if primary else 'TButton'
+        ttk.Button(footer, text=title, command=fn, style=style).pack(side='right' if primary else 'left', padx=4)
 
     def field(key, label, secret=False):
         ttk.Label(panel, text=label).pack(anchor='w')
-        ttk.Entry(panel, textvariable=values[key], show='•' if secret else '').pack(fill='x', pady=(2, 10))
+        ttk.Entry(panel, textvariable=values[key], show='•' if secret else '').pack(fill='x', pady=(3, 9))
 
     def start():
-        page('1 / 3    •    COMPUTER', 'Set up Parallax and AI insights')
-        text('Use a PC with 16 GB of GPU memory, 32 GB of RAM and 60 GB of free space. Install the current GPU driver first.' +
-             (' Windows uses a dedicated Ubuntu 24.04 WSL 2 environment called Resonance-GPU. It stays running when you sign in.' if WINDOWS else ' AMD needs ROCm. Approve the system package prompts when asked.'))
-        text('Setup installs system packages, downloads Parallax and models, and starts two background services. Allow 20–40 minutes or more. Run between events, not while a match is processing.')
+        page('01   /   COMPUTER', 'Set up Parallax and AI insights', 1)
+        text('16 GB GPU memory   ·   32 GB RAM   ·   60 GB free disk space')
+        text('Install your GPU driver first. Setup downloads Parallax and its models, installs packages and starts background services. Allow 20–40 minutes or more. Set up between events.')
         if WINDOWS:
+            text('Resonance uses its own Ubuntu 24.04 environment in WSL 2. Choose the GPU in this computer.')
+            row = ttk.Frame(panel)
+            row.pack(fill='x', pady=(0, 10))
             for name, code in [('NVIDIA', 'nvidia'), ('AMD Radeon', 'amd')]:
-                ttk.Radiobutton(panel, text=name, variable=vendor, value=code).pack(anchor='w')
+                ttk.Radiobutton(row, text=name, variable=vendor, value=code).pack(side='left', padx=(0, 8))
+        else:
+            text('AMD cards need ROCm. Linux will ask for permission to install system packages.')
+        ttk.Label(panel, text='Where does your team scout?', foreground=muted).pack(anchor='w', pady=(0, 5))
         for title, value in [('Hosted — scout.chatfieldrobotics.org', True), ('Self-hosted CouchDB', False)]:
-            ttk.Radiobutton(panel, text=title, variable=hosted, value=value).pack(anchor='w', pady=4)
+            ttk.Radiobutton(panel, text=title, variable=hosted, value=value).pack(fill='x', pady=2)
+        ttk.Button(panel, text='Check for updates', command=update_app).pack(anchor='w', pady=(12, 0))
         button('View local activity', monitor, False)
-        button('Continue', pairing)
+        if WINDOWS:
+            button('Stop WSL & exit', stop, False, True)
+        button('Continue', storage)
+
+    def update_app():
+        nonlocal updating
+        updating = True
+        page('DESKTOP UPDATE', 'Resonance Setup ' + current_version)
+        info = text('Checking for a newer desktop release…')
+        bar = ttk.Progressbar(panel, mode='indeterminate')
+        bar.pack(fill='x', pady=12)
+        bar.start()
+        detail = text('')
+        replies = queue.Queue()
+
+        def check_or_install(release=None):
+            try:
+                if not release:
+                    replies.put(('checked', updates.latest(current_version)))
+                    return
+                _, name, digest = release
+                # Atomic replacement needs the same filesystem; packages are opened separately.
+                directory = Path.home() / 'Downloads' if name in (updates.DEB, updates.ARCH) else Path(sys.executable).resolve().parent
+                path = updates.download(name, digest, directory, lambda n, total: replies.put(('progress', (n, total))))
+                replies.put(('applying', None))
+                replies.put(('done', updates.apply(path, digest, environment())))
+            except SetupError as exc:
+                replies.put(('failed', str(exc)))
+            except Exception:
+                replies.put(('failed', 'Update failed. Check internet access and folder permissions, then try again.'))
+
+        def poll():
+            nonlocal updating
+            while not replies.empty():
+                kind, result = replies.get_nowait()
+                if kind == 'progress':
+                    done, total = result
+                    if total:
+                        bar.stop()
+                        bar.configure(mode='determinate', value=100 * done / total)
+                    detail.configure(text=size(done) + (' of ' + size(total) if total else ' downloaded'))
+                    continue
+                if kind == 'applying':
+                    info.configure(text='Download verified. Applying the update…')
+                    continue
+                if kind == 'checked' and result:
+                    if messagebox.askyesno('Update Resonance Setup?',
+                                           f'Download and install version {result[0]}? Setup may restart. '
+                                           'This does not change running services, models or keys.', parent=root):
+                        info.configure(text='Downloading ' + result[1])
+                        threading.Thread(target=check_or_install, args=(result,), daemon=True).start()
+                        continue
+                    result = 'Update declined.'
+                updating = False
+                if kind == 'done' and result is None:
+                    root.destroy()
+                    return
+                bar.stop()
+                bar.pack_forget()
+                info.configure(text=result or 'You have the latest version of Resonance Setup.')
+                button('Back to setup', start, False)
+                if kind == 'failed':
+                    button('Retry', update_app)
+                return
+            schedule(100, poll)
+
+        threading.Thread(target=check_or_install, daemon=True).start()
+        poll()
+
+    def storage():
+        page('02   /   STORAGE', 'Choose your folders', 2)
+
+        def folder(label, value, locked=False):
+            ttk.Label(panel, text=label).pack(anchor='w')
+            row = ttk.Frame(panel)
+            row.pack(fill='x', pady=(4, 9))
+            entry = ttk.Entry(row, textvariable=value, state='readonly' if locked else 'normal')
+            entry.pack(side='left', fill='x', expand=True)
+
+            def browse():
+                selected = filedialog.askdirectory(parent=root, title=label, initialdir=value.get() or str(Path.home()))
+                if selected:
+                    value.set(str(Path(selected)))
+                    entry.xview_moveto(1)
+            if not locked:
+                ttk.Button(row, text='Browse…', command=browse).pack(side='right', padx=(8, 0))
+
+        folder('Installation folder', location, bool(existing))
+        if existing:
+            text('Using the existing Resonance-GPU disk. Setup does not move or erase an installed distribution.')
+        elif WINDOWS:
+            text('Choose an empty folder for the Resonance-GPU virtual disk. Parallax and its Python environments live inside it.')
+        else:
+            text('Choose an empty folder for Parallax or select its existing checkout. Git LFS tracking weights stay with Parallax.')
+        folder('Model downloads', models)
+        text('Qwen, the bumper reader and other model caches. Leave blank to reuse the default cache' +
+             (' inside WSL.' if WINDOWS else ' in your home folder.') + ' Changing folders does not move existing files.')
+        if WINDOWS:
+            ttk.Checkbutton(panel, text='Start Resonance when I sign in to Windows', variable=startup).pack(anchor='w')
+            text('Otherwise, use View local activity → Start Resonance when you need it.')
+
+        def validate():
+            try:
+                Folders(location.get(), models.get()).validate(existing)
+            except (SetupError, OSError) as exc:
+                messagebox.showerror('Check the folders', str(exc))
+                return
+            pairing()
+        button('Back', start, False)
+        button('Continue', validate)
 
     def pairing():
-        page('2 / 3    •    CONNECTION', 'Connect to your team')
+        page('03   /   CONNECTION', 'Connect to your team', 3)
         field('name', 'Computer name')
         if hosted.get():
             text('In the dashboard’s AI insights setup, create a connection key. Use the same computer name above and paste the key below. Keep it private.')
@@ -277,11 +462,11 @@ def gui(smoke=False):
             field('team', 'Your team number')
             field('user', 'Username (if required)')
             field('password', 'Password (if required)', True)
-        button('Back', start, False)
+        button('Back', storage, False)
         button('Continue', credentials)
 
     def credentials():
-        page('3 / 3    •    PARALLAX', 'Add your service keys')
+        page('04   /   PARALLAX', 'Add your service keys', 4)
         text('Keys are stored on this computer for Parallax and the runner. Reinstalling replaces the saved connection and keys.')
         for key, label, url in [('tba', 'The Blue Alliance read key', 'https://www.thebluealliance.com/account'),
                                 ('hf', 'Hugging Face read token with SAM 3 access', 'https://huggingface.co/facebook/sam3')]:
@@ -303,6 +488,67 @@ def gui(smoke=False):
         if not code or code <= 32:
             messagebox.showerror('WSL', 'Windows could not start WSL setup. Install Windows Subsystem for Linux in Microsoft Store.')
 
+    def stop():
+        """Cancel the current setup, then stop only our WSL distro if on Windows."""
+        nonlocal stopping
+        if stopping:
+            return
+        warning = ('Cancel installation and exit? Partial downloads will remain for the next attempt. '
+                   'Interrupting a package install may require a repair.' if running else 'Exit Resonance Setup?')
+        if WINDOWS:
+            warning += ('\n\nThis will stop Resonance-GPU, including any match in progress. '
+                        'Other WSL distributions stay running. Installed files are not deleted.')
+        if not messagebox.askyesno('Stop Resonance?' if WINDOWS else 'Cancel installation?', warning, parent=root):
+            return
+        stopping = True
+        if session:
+            session.cancelled.set()
+        page('EXIT', 'Stopping Resonance-GPU…' if WINDOWS else 'Cancelling installation…')
+        text('Waiting for setup to stop. This may take a few seconds.')
+        stopped = queue.Queue()
+
+        def cleanup():
+            try:
+                if session:
+                    session.cancel()
+                # An in-flight activity read or keep-alive launch must finish
+                # before the final terminate. No more polls run on this page.
+                for worker in (reader, installer):
+                    if worker:
+                        worker.join(timeout=15 if worker is reader else 3)
+                if WINDOWS:
+                    stop_wsl(environment())
+                if installer and installer.is_alive():
+                    installer.join(timeout=5)
+                    if installer.is_alive():
+                        raise SetupError('Setup is still stopping. Retry in a few seconds.')
+                stopped.put(None)
+            except SetupError as exc:
+                stopped.put(str(exc))
+            except (OSError, subprocess.TimeoutExpired):
+                stopped.put('Could not verify shutdown. Check Windows Subsystem for Linux and retry.' if WINDOWS
+                            else 'Could not stop all setup processes. Check system permissions and retry.')
+
+        def check_stopped():
+            nonlocal stopping, running
+            if stopped.empty():
+                schedule(100, check_stopped)
+                return
+            error = stopped.get_nowait()
+            if not error:
+                root.destroy()
+                return
+            stopping = False
+            running = bool(installer and installer.is_alive())
+            page('SHUTDOWN', 'Could not confirm shutdown')
+            text(error)
+            button('Retry', stop)
+            if not running:
+                button('Exit anyway', root.destroy, False)
+
+        threading.Thread(target=cleanup, daemon=True).start()
+        check_stopped()
+
     def monitor():
         title = page('LOCAL ACTIVITY', 'Checking the runner…')
         text('Parallax')
@@ -313,6 +559,18 @@ def gui(smoke=False):
         model = text('')
         fresh = text('')
         button('Back to setup', start, False)
+        if WINDOWS:
+            button('Stop WSL & exit', stop, False, True)
+            def resume():
+                if not installed_distro_dir():
+                    messagebox.showinfo('Not installed', 'Finish setup on this computer first.')
+                    return
+                try:
+                    keep_wsl(environment())
+                    fresh.configure(text='Starting Resonance-GPU…')
+                except OSError:
+                    messagebox.showerror('WSL', 'Could not start Resonance-GPU.')
+            ttk.Button(panel, text='Start Resonance', command=resume).pack(anchor='w')
         button('Done', root.destroy)
         responses = queue.Queue()
 
@@ -320,21 +578,23 @@ def gui(smoke=False):
             try:
                 doc = read_activity()
                 result = describe(doc, time.time() * 1000)
-            except (OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
+            except (SetupError, OSError, ValueError, TypeError, AttributeError, subprocess.TimeoutExpired):
                 result = describe(None, 0)
             responses.put(result)
 
         def check():
-            if not title.winfo_exists():
+            nonlocal reader
+            if stopping or not title.winfo_exists():
                 return
-            threading.Thread(target=read, daemon=True).start()
-            root.after(100, poll)
+            reader = threading.Thread(target=read, daemon=True)
+            reader.start()
+            schedule(100, poll)
 
         def poll():
             if not title.winfo_exists():
                 return
             if responses.empty():
-                root.after(100, poll)
+                schedule(100, poll)
                 return
             event, task, percent, info, age = responses.get_nowait()
             title.configure(text=event)
@@ -347,7 +607,7 @@ def gui(smoke=False):
                 bar.pack_forget()
             model.configure(text=info)
             fresh.configure(text=age)
-            root.after(3000, check)
+            schedule(3000, check)
 
         if smoke:
             responses.put(describe(None, 0))
@@ -356,28 +616,37 @@ def gui(smoke=False):
             check()
 
     def launch():
-        nonlocal running
+        nonlocal running, session, installer
         try:
             payload = form_bytes({k: v.get() for k, v in values.items()}, hosted.get())
         except SetupError as e:
             messagebox.showerror('Check setup details', str(e))
             return
         gpu = vendor.get()
+        folders = Folders(location.get(), models.get())
+        sign_in = startup.get()
+        session = SetupSession()
         began = time.monotonic()
         running = True
-        page('INSTALLATION', 'Connecting your computer…')
+        page('INSTALLATION', 'Connecting your computer…', 5)
+        button('Cancel & stop WSL' if WINDOWS else 'Cancel & exit', stop, False, True)
         label = text('Preparing setup')
         bar = ttk.Progressbar(panel, mode='indeterminate')
         bar.pack(fill='x', pady=15)
         bar.start()
         detail = text('')
         clock = text('')
-        text('Keep this window open. The first download can take a while. You can retry if setup stops.')
+        text('The first download can take a while. Cancelling leaves partial downloads on disk.')
+        if WINDOWS:
+            text('Cancel stops only Resonance-GPU, not your other WSL distributions.')
 
         def work():
             try:
-                install(payload, lambda msg: events.put(('progress', msg)), gpu)
+                install(payload, lambda msg: events.put(('progress', msg)), gpu,
+                        session=session, folders=folders, startup=sign_in)
                 events.put(('done', ''))
+            except Cancelled:
+                return
             except SetupError as e:
                 events.put(('failed', str(e)))
             except Exception:
@@ -385,6 +654,8 @@ def gui(smoke=False):
 
         def poll():
             nonlocal running
+            if stopping or not clock.winfo_exists():
+                return
             clock.configure(text='Elapsed: ' + elapsed(time.monotonic() - began))
             while not events.empty():
                 kind, msg = events.get_nowait()
@@ -410,29 +681,41 @@ def gui(smoke=False):
                     if WINDOWS and msg.startswith('Install WSL'):
                         ttk.Button(panel, text='Install WSL', command=enable_wsl).pack(anchor='w')
                     button('Back', credentials, False)
+                    if WINDOWS:
+                        button('Stop WSL & exit', stop, False, True)
                     button('Retry', launch)
                 else:
-                    page('SERVICES STARTED', 'Finish in the dashboard')
+                    page('SERVICES STARTED', 'Finish in the dashboard', 5)
                     for key in ('key', 'password', 'tba', 'hf', 'jev'):
                         values[key].set('')
                     text('Wait for this computer to appear in the setup guide, then choose Enable AI insights. Start an event separately from the GPU page.')
                     ttk.Button(panel, text='View local activity', command=monitor).pack(anchor='w')
                     if hosted.get():
                         button('Open AI insights', lambda: webbrowser.open(SITE + '#/settings/ai-insights'), False)
+                    if WINDOWS:
+                        text('Done leaves Resonance running. Stop WSL & exit closes it for this session.')
+                        button('Stop WSL & exit', stop, False, True)
                     button('Done', root.destroy)
                 return
-            root.after(200, poll)
-        threading.Thread(target=work, daemon=True).start()
+            schedule(200, poll)
+        installer = threading.Thread(target=work, daemon=True)
+        installer.start()
         poll()
 
     def close():
+        if stopping:
+            return
+        if updating:
+            messagebox.showinfo('Updating', 'Wait for the desktop update to finish.')
+            return
         if running:
-            messagebox.showinfo('Setup in progress', 'Wait until setup finishes before closing this window.')
+            stop()
         else:
             root.destroy()
     root.protocol('WM_DELETE_WINDOW', close)
     start()
     if smoke:
+        storage()
         pairing()
         credentials()
         monitor()

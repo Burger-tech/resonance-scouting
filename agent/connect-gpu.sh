@@ -116,6 +116,19 @@ ask_optional() {
 # form values, not shell code. Nothing sensitive goes in argv or the environment.
 if [ "$GUI" = 1 ]; then
   RESONANCE_NONINTERACTIVE=1
+  PARALLAX_DIR="${RESONANCE_INSTALL_DIR:-$PARALLAX_DIR}"
+  MODEL_DIR="${RESONANCE_MODEL_DIR:-}"
+  for path in "$PARALLAX_DIR" "$MODEL_DIR"; do
+    [[ -z "$path" || ( "$path" = /* && "$path" != / && "$path" != *[[:cntrl:]]* ) ]] || die "Choose a valid absolute folder."
+  done
+  if [ -n "$MODEL_DIR" ]; then
+    mkdir -p -- "$MODEL_DIR" || die "Cannot create the model folder. Check permissions and free space."
+    [ -w "$MODEL_DIR" ] || die "The model folder is not writable."
+    # Use the same paths during prefetch and in both systemd services.
+    export HF_HOME="$MODEL_DIR/huggingface" HF_HUB_CACHE="$MODEL_DIR/huggingface/hub"
+    export TORCH_HOME="$MODEL_DIR/torch" EASYOCR_MODULE_PATH="$MODEL_DIR/easyocr"
+    unset TRANSFORMERS_CACHE HUGGINGFACE_HUB_CACHE HF_XET_CACHE
+  fi
   BUNDLE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
   unset KEY COUCH_PASS TBA HF JEV_INPUT
   for field in NAME KEY COUCH DB COUCH_USER COUCH_PASS TEAM TBA HF JEV_INPUT; do
@@ -439,6 +452,13 @@ umask 077
     printf 'RESONANCE_COUCH_PASSWORD="%s"\n' "${escaped//\"/\\\"}"
   fi
   if [ "$GUI" = 1 ] && [ -n "$COUCH" ]; then printf 'RESONANCE_TEAM=%s\n' "$TEAM"; fi
+  if [ "$GUI" = 1 ] && [ -n "$MODEL_DIR" ]; then
+    for var in HF_HOME HF_HUB_CACHE TORCH_HOME EASYOCR_MODULE_PATH; do
+      value="${!var}"
+      escaped="${value//\\/\\\\}"
+      printf '%s="%s"\n' "$var" "${escaped//\"/\\\"}"
+    done
+  fi
   if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ]; then printf 'HSA_ENABLE_DXG_DETECTION=1\n'; fi
   [ -z "${GFX_OVERRIDE:-}" ] || printf 'HSA_OVERRIDE_GFX_VERSION=%s\n' "$GFX_OVERRIDE"
   for kv in $READER_ENV; do printf '%s\n' "$kv"; done
@@ -514,6 +534,14 @@ fi
 
 say "Installing the services"
 UNIT_DIR="$HOME/.config/systemd/user"; mkdir -p "$UNIT_DIR"
+# Keep the user-selected checkout path out of systemd's command parser
+# (spaces, percent specifiers, quotes and dollar signs must stay literal).
+{
+  echo '#!/usr/bin/env bash'
+  printf 'cd -- %q || exit 1\n' "$PARALLAX_DIR"
+  echo 'exec .venv/bin/python -m uvicorn --app-dir web app:app --host 127.0.0.1 --port 8004'
+} > "$RUNNER_DIR/run-parallax.sh"
+chmod 755 "$RUNNER_DIR/run-parallax.sh"
 cat > "$UNIT_DIR/parallax-app.service" <<EOF
 # Parallax's app (written by Resonance's connect-gpu.sh). Matches are analysed here.
 [Unit]
@@ -521,10 +549,9 @@ Description=Parallax app (FRC match video analysis)
 After=network-online.target
 
 [Service]
-WorkingDirectory=$PARALLAX_DIR
-EnvironmentFile=$CONFIG_DIR/env
+EnvironmentFile=%h/.config/resonance-runner/env
 Environment=AUTO_CALIB_ON_LOAD=0 PYTHONUNBUFFERED=1
-ExecStart=$PY -m uvicorn --app-dir web app:app --host 127.0.0.1 --port 8004
+ExecStart=%h/.local/share/resonance-runner/run-parallax.sh
 Restart=always
 RestartSec=10
 
@@ -540,8 +567,8 @@ After=network-online.target parallax-app.service
 Wants=parallax-app.service
 
 [Service]
-EnvironmentFile=$CONFIG_DIR/env
-ExecStart=$RUNNER_DIR/run-runner.sh
+EnvironmentFile=%h/.config/resonance-runner/env
+ExecStart=%h/.local/share/resonance-runner/run-runner.sh
 KillMode=mixed
 TimeoutStopSec=90
 Restart=always
