@@ -6,7 +6,7 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { loadConfig, type AppConfig } from "./config";
 import type { Session } from "./session";
-import { fetchEventEpa, isFrcEventKey, type Epa } from "./statbotics";
+import { fetchEpa, isFrcEventKey, type Epa } from "./statbotics";
 import { fetchMatches, fetchStandings, loadTbaKey, onTbaKeyChange, TbaError, type TbaAccess, type TbaMatch, type TbaOpr, type TbaRank } from "./tba";
 import type { ReportFeed } from "./useReports";
 
@@ -52,9 +52,21 @@ function useRemote<T>(key: string | null, load: () => Promise<T>): Remote<T> {
 export const officialEvent = (feed: ReportFeed): string | null =>
   feed.status !== "demo" && isFrcEventKey(feed.event) ? feed.event! : null;
 
-/** Every team's Statbotics EPA at the event. */
-export function useEventEpa(event: string | null): Remote<Map<string, Epa>> {
-  return useRemote(event ? `epa:${event}` : null, () => fetchEventEpa(event!));
+/**
+ * The season EPA falls back to when there's no event: the year of the newest
+ * report (this season's teams), else this year.
+ */
+export function epaYear(feed: ReportFeed): number {
+  const newest = Math.max(0, ...feed.reports.map((r) => r.timestamp || 0));
+  return new Date(newest || Date.now()).getFullYear();
+}
+
+/**
+ * Every team's Statbotics EPA at the event, or their season EPA when there's
+ * no event or Statbotics has nothing for it yet (entries say which).
+ */
+export function useEventEpa(event: string | null, year: number, enabled = true): Remote<Map<string, Epa>> {
+  return useRemote(enabled ? `epa:${event ?? ""}:${year}` : null, () => fetchEpa(event, year));
 }
 
 // TBA access -----------------------------------------------------------------------
@@ -111,8 +123,36 @@ export function useTbaStandings(access: TbaAccess | null, event: string | null):
 export function useOutsideNumbers(feed: ReportFeed) {
   const event = officialEvent(feed);
   const access = useTbaAccess();
-  const epa = useEventEpa(event);
+  // Demo data's made-up teams have no EPA; everything else gets event or season numbers.
+  const epa = useEventEpa(event, epaYear(feed), feed.status !== "demo");
   const standings = useTbaStandings(access, event);
   return { event, access, epa, standings };
 }
 export type OutsideNumbers = ReturnType<typeof useOutsideNumbers>;
+
+/**
+ * Where the EPA and OPR columns come from, or why they're empty, in a line.
+ * Empty columns with no reason given look like a bug.
+ */
+export function outsideStatus(outside: OutsideNumbers): string[] {
+  const out: string[] = [];
+  const e = outside.epa;
+  if (e.status === "ok") {
+    const first = e.data.values().next().value;
+    if (first?.scope === "season")
+      out.push(
+        outside.event
+          ? `EPA: season numbers (Statbotics has nothing for ${outside.event} yet).`
+          : "EPA: season numbers. Choose your active event on the Events page for event EPA.",
+      );
+  } else if (e.status === "error") out.push(`EPA: Statbotics unavailable (${e.message})`);
+  const st = outside.standings;
+  if (!outside.event) out.push("OPR: needs an active event; choose one on the Events page.");
+  else if (outside.access?.kind === "none")
+    out.push(outside.access.reason === "no-key" ? "OPR: add a Blue Alliance key in Settings." : "OPR: sign in to load it.");
+  else if (st.status === "error") out.push(`OPR: ${st.message}`);
+  else if (st.status === "ok" && ![...st.data.values()].some((x) => x.opr?.opr != null))
+    out.push(`OPR: The Blue Alliance has none for ${outside.event} yet; it appears after the first qualification matches.`);
+  return out;
+}
+

@@ -89,8 +89,14 @@ save it in **Settings → The Blue Alliance** on each laptop; it's kept in that
 browser.
 
 The numbers refresh every few minutes. When either site is down, its columns
-show — and the rest of the dashboard carries on. They only appear for a real
-FRC event key, not demo or practice data.
+show — and the rest of the dashboard carries on.
+
+EPA is the team's number at your active event when Statbotics has one. With no
+active event, or before Statbotics has the event, it's each team's **season**
+EPA instead, and a line above the table says so. OPR only exists for an event:
+it needs an active event (choose one on the Events page), the team's TBA key,
+and the event's first qualification matches. When OPR is empty, the line above
+the table says which of those is missing. Demo data has neither.
 
 ## AI numbers
 

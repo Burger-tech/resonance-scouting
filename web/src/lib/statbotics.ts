@@ -29,6 +29,8 @@ export interface Epa {
   endgame: number | null;
   /** Qualification rank at this event, by Statbotics' record. */
   rank: number | null;
+  /** "event": EPA at this event. "season": the team's season EPA, when the event has none (or there's no event). */
+  scope?: "event" | "season";
 }
 
 const finite = z.number().finite();
@@ -53,7 +55,8 @@ export function parseTeamEvent(raw: unknown): Epa | null {
   const epa = obj(o.epa);
   const breakdown = obj(epa.breakdown);
   const qual = obj(obj(o.record).qual);
-  const name = z.string().safeParse(o.team_name);
+  // team_events call it team_name; team_years, name.
+  const name = z.string().safeParse(o.team_name ?? o.name);
   const rank = z.number().int().positive().safeParse(qual.rank);
   return {
     team: String(team.data).replace(/^frc/, ""),
@@ -116,3 +119,55 @@ export async function fetchEventEpa(
 }
 
 export const formatEpa = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toFixed(1));
+
+/**
+ * Every team's season EPA (`/v3/team_years?year=…`, a few pages of 1000),
+ * for when there's no event, or Statbotics has nothing for it yet. Same
+ * fields as an event's, with no rank. Cached like event EPA.
+ */
+export async function fetchSeasonEpa(
+  year: number,
+  opts: { fetch?: typeof fetch; cache?: Partial<CacheOptions> } = {},
+): Promise<Map<string, Epa>> {
+  const get = opts.fetch ?? fetch;
+  const rows = await cached<Epa[]>(
+    `statbotics.year.${year}`,
+    async () => {
+      const all: Epa[] = [];
+      for (let offset = 0; offset < 10_000; offset += 1000) {
+        let res: Response;
+        try {
+          res = await get(`${STATBOTICS_API}/team_years?${new URLSearchParams({ year: String(year), limit: "1000", offset: String(offset) })}`, {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout?.(20_000),
+          });
+        } catch {
+          throw new StatboticsError("Can't reach Statbotics.");
+        }
+        if (!res.ok) throw new StatboticsError(`Statbotics returned ${res.status}.`);
+        const page = parseTeamEvents(await res.json().catch(() => null));
+        all.push(...[...page.values()].map((e) => ({ ...e, rank: null, scope: "season" as const })));
+        if (page.size < 1000) break;
+      }
+      return all;
+    },
+    { ttlMs: STATBOTICS_TTL_MS, ...opts.cache },
+  );
+  return new Map(rows.map((r) => [r.team, r]));
+}
+
+/**
+ * EPA for the event when Statbotics has it; otherwise each team's season EPA
+ * (the event's year, or `year` without an event), marked "season".
+ */
+export async function fetchEpa(event: string | null, year: number, opts: { fetch?: typeof fetch; cache?: Partial<CacheOptions> } = {}): Promise<Map<string, Epa>> {
+  if (event && isFrcEventKey(event)) {
+    const atEvent = await fetchEventEpa(event, opts).catch((e: unknown) => {
+      if (e instanceof StatboticsError && /returned 404/.test(e.message)) return new Map<string, Epa>();
+      throw e;
+    });
+    if ([...atEvent.values()].some((e) => e.total !== null)) return new Map([...atEvent].map(([t, e]) => [t, { ...e, scope: "event" as const }]));
+    year = Number(event.slice(0, 4));
+  }
+  return fetchSeasonEpa(year, opts);
+}

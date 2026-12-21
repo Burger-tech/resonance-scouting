@@ -7,7 +7,7 @@ import { isFlagged } from "../lib/stats";
 import type { ReportFeed } from "../lib/useReports";
 import { outsideLine } from "../components/official";
 import { formatEpa } from "../lib/statbotics";
-import { useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
+import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 import { DEFAULT_WEIGHTS, eventMeasures, formatOverall, overallRanks } from "../lib/overall";
 
 function Detail({ c, outside }: { c: Candidate; outside: OutsideNumbers }) {
@@ -266,7 +266,7 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
             ? "Scores use a weighted average out of five. Confidence is low for 1–2 matches, medium for 3–4 and high from 5."
             : "Increase a weight to see ratings."}{" "}
           The list is ranked by Overall: your score with Statbotics EPA and TBA OPR, each as a percentile at the event, weighed by the sliders (scouting counts 100).
-          {!epa && !standings ? " Neither is available yet, so it's your scouting alone." : !epa ? " Statbotics isn't available right now." : !standings ? " Add a Blue Alliance key in Settings to include OPR." : ""}
+          {outsideStatus(outside).length ? " " + outsideStatus(outside).join(" ") : ""}
         </small>
       </Card>
       {error && <p role="alert">{error}</p>}

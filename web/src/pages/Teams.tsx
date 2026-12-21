@@ -21,7 +21,7 @@ import { currentAi, latestPits, pitSummary } from "../lib/teamdocs";
 import type { AiMatchPaths, AiStats, MatchScoutingMode, PitReport } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 import { formatEpa } from "../lib/statbotics";
-import { useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
+import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 import { eventMeasures, formatOverall, overallRanks, useRankBy, type Overall, type RankBy } from "../lib/overall";
 
 export function Teams({
@@ -171,6 +171,11 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
         </span>
       </div>
 
+      {feed.loaded && outsideStatus(outside).length > 0 && (
+        <div className="t-body-sm c-muted" role="status" style={{ margin: "-4px 0 10px" }}>
+          {outsideStatus(outside).join(" ")}
+        </div>
+      )}
       {!feed.loaded ? (
         <Skeleton height={360} />
       ) : teams.length === 0 ? (
@@ -253,7 +258,8 @@ function useOverall(teams: TeamRow[], outside: OutsideNumbers): Map<string, Over
 
 /** Which outside numbers are in the overall ranking right now. */
 function outsideNote(outside: OutsideNumbers): string {
-  const have = [outside.epa.status === "ok" && "EPA", outside.standings.status === "ok" && "OPR"].filter(Boolean);
+  const opr = outside.standings.status === "ok" && [...outside.standings.data.values()].some((x) => x.opr?.opr != null);
+  const have = [outside.epa.status === "ok" && outside.epa.data.size > 0 && "EPA", opr && "OPR"].filter(Boolean);
   if (have.length === 2) return "half scouting, a quarter each";
   if (have.length === 1) return `${have[0]} only so far; the rest isn't available`;
   return "neither is available yet, so it's your scouting alone";
@@ -361,6 +367,11 @@ function AiBoard({
         <span className="toolbar-spacer" />
         <span className="t-body-sm c-muted">{rows.length === ai.length ? pluralize(ai.length, "team") : `${rows.length} of ${ai.length} teams`}</span>
       </div>
+      {outsideStatus(outside).length > 0 && (
+        <div className="t-body-sm c-muted" role="status" style={{ margin: "-4px 0 10px" }}>
+          {outsideStatus(outside).join(" ")}
+        </div>
+      )}
       {!feed.loaded ? (
         <Skeleton height={360} />
       ) : rows.length === 0 ? (

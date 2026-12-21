@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMemoryCache } from "./cache";
-import { fetchEventEpa, isFrcEventKey, parseTeamEvent, parseTeamEvents, StatboticsError } from "./statbotics";
+import { fetchEpa, fetchEventEpa, isFrcEventKey, parseTeamEvent, parseTeamEvents, StatboticsError } from "./statbotics";
 
 // The v3 shape, as Statbotics returns it for a team event.
 const v3 = {
@@ -93,5 +93,30 @@ describe("fetchEventEpa", () => {
     await expect(fetchEventEpa("2026cocc", { fetch: offline, cache })).rejects.toThrow("Can't reach Statbotics.");
     const up = vi.fn(async () => new Response("[]", { status: 200 }));
     expect((await fetchEventEpa("2026cocc", { fetch: up, cache })).size).toBe(0);
+  });
+});
+
+describe("fetchEpa", () => {
+  beforeEach(() => clearMemoryCache());
+  const cache = { storage: null };
+  const season = { team: 9068, year: 2026, name: "RESONANCE", epa: { total_points: 181.64, breakdown: { auto_points: 30.13 } } };
+
+  it("uses the event's EPA when Statbotics has it", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify([v3])));
+    const epa = await fetchEpa("2026cocc", 2026, { fetch, cache });
+    expect(epa.get("9068")).toMatchObject({ total: 42.6, scope: "event" });
+  });
+
+  it("falls back to season EPA for the event's year when the event has none, or with no event", async () => {
+    const fetch = vi.fn(async (url: string | URL | Request) =>
+      new Response(JSON.stringify(String(url).includes("/team_events?") ? [] : [season])),
+    );
+    const epa = await fetchEpa("2026cocc", 2027, { fetch, cache });
+    expect(epa.get("9068")).toMatchObject({ total: 181.64, auto: 30.13, rank: null, scope: "season" });
+    expect(String((fetch.mock.calls[1] as unknown[])[0])).toContain("/team_years?year=2026&limit=1000&offset=0");
+    // No event: the year given.
+    clearMemoryCache();
+    await fetchEpa(null, 2025, { fetch, cache });
+    expect(String((fetch.mock.calls.at(-1) as unknown[])[0])).toContain("/team_years?year=2025");
   });
 });
