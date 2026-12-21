@@ -569,7 +569,7 @@ private fun CloudSignInStep(onSignedIn: (CloudSession) -> Unit, onTabletLogin: (
     if (!creating) {
         Spacer(Modifier.height(4.dp))
         // Resetting happens on the dashboard: the emailed link opens there, and the new password works here too.
-        TextAction(text = "Forgot your password?", onClick = { openInBrowser(context, "${CloudAuth.DASHBOARD}/#/forgot") }, color = ResonanceSilver)
+        TextAction(text = "Forgot your password?", onClick = { openInBrowser(context, "${Cloud.DASHBOARD}/#/forgot") }, color = ResonanceSilver)
     }
     Spacer(Modifier.height(8.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
