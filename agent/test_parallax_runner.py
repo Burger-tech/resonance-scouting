@@ -86,6 +86,8 @@ class Harness:
         self.catalog_status = 200
         #: Pods RunPod answers 404 for (deleted, whatever the swarm file says).
         self.deleted = set()
+        #: What RunPod answers a DELETE of a pod with (200 removes it).
+        self.delete_status = 200
         self.app_event = None
         #: Parallax's auto-calibration records: camera -> status (a run finishes on the next poll).
         self.calib = {}
@@ -139,6 +141,10 @@ class Harness:
             return self.catalog_status, {"gpus": CATALOG}
         if "/v2/pods/" in url:
             pod = url.rsplit("/", 1)[-1]
+            if method == "DELETE":
+                if self.delete_status in (200, 204):
+                    self.deleted.add(pod)
+                return self.delete_status, {}
             return (404, {"detail": "pod not found"}) if pod in self.deleted else (200, {"id": pod})
         return 404, None
 
@@ -215,6 +221,22 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(block["pods"], [])
         self.assertEqual(block["limits"], {"gpus": [], "maxPods": 1, "maxHours": 10, "memory": None, "cloud": None,
                                            "options": [], "parallaxPrice": None, "optionsError": None, "local": True})
+
+    def test_each_event_is_calibrated_and_confirmed_afresh(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
+        self.assertEqual(h.calib, {"main": "confirmed"})
+        h.command("stop", cid="c2")
+        h.finish(130)
+        self.assertEqual(h.runner.state["phase"], "idle")
+        # The next event's cameras start uncalibrated; its main camera must be confirmed too.
+        h.calib = {}
+        h.now += 3600
+        h.command("start", cid="c3", event="2026code", hours=4)
+        h.calibrate()
+        self.assertEqual(h.calib, {"main": "confirmed"})
+        self.assertEqual(h.step(), "live")
 
     def test_stop_and_finish_without_pull_or_terminate(self):
         h = Harness(self, local=True)
@@ -418,6 +440,23 @@ class StartAndStop(unittest.TestCase):
         self.assertEqual(h.runner.state["phase"], "idle")
         self.assertIn("RunPod confirmed", h.runner.state["message"])
         self.assertEqual(h.runner.block()["cost"], 1.0)
+
+    def test_leftover_gpus_are_terminated_again_until_runpod_lets_go(self):
+        h = self.leftover_run()
+        h.delete_status = 500  # RunPod refuses for now
+        h.finish(1)  # terminate-force left it running
+        self.assertEqual(h.runner.state["phase"], "error")
+        h.now += pr.GONE_CHECK_S + 1
+        h.runner.tick()
+        deletes = [r for r in h.requests if r[0] == "DELETE" and r[1].endswith("/pod-a")]
+        self.assertEqual(len(deletes), 1)
+        self.assertEqual(h.runner.state["phase"], "error")
+        # Next time round RunPod takes the delete, and the run is finished, not an error.
+        h.delete_status = 200
+        h.now += pr.GONE_CHECK_S + 1
+        h.runner.tick()
+        self.assertEqual(len([r for r in h.requests if r[0] == "DELETE" and r[1].endswith("/pod-a")]), 2)
+        self.assertEqual(h.runner.state["phase"], "idle")
 
     def test_the_default_gpu_leaves_the_choice_to_parallax(self):
         h = Harness(self, gpus=[])

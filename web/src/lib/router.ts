@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
- * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/gpu, #/settings, #/setup, #/setup/tablets (the new-team
- * setup guide), #/invite/<token> (an email invite), #/login, #/signup, #/auth/callback?code=… (where the
+ * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/gpu, #/settings
+ * (?discord=linked after adding the Discord bot), #/setup, #/setup/tablets (the new-team
+ * setup guide), #/invite/<token> (an email invite), #/login, #/signup, #/forgot (ask for a password
+ * reset email), #/reset/<token> (the link in it), #/auth/callback?code=… (where the
  * auth service sends people back after Google/GitHub sign-in). Hash routing
  * keeps the build servable from any static host with no rewrite rules.
  */
@@ -16,11 +18,13 @@ export type Route =
   | { name: "scout"; match?: string; team?: string }
   | { name: "pit"; team?: string }
   | { name: "gpu" }
-  | { name: "settings" }
+  | { name: "settings"; discord?: string }
   | { name: "setup"; step?: string }
   | { name: "invite"; token?: string }
   | { name: "login" }
   | { name: "signup" }
+  | { name: "forgot" }
+  | { name: "reset"; token?: string }
   | { name: "callback"; code?: string; error?: string };
 
 /** Decodes a path part; a badly escaped one (a mangled link) is kept as typed rather than crashing the page. */
@@ -57,12 +61,16 @@ export function parseHash(hash: string): Route {
       return { name: "setup", step: param || undefined };
     case "invite":
       return { name: "invite", token: param || undefined };
+    case "reset":
+      return { name: "reset", token: param || undefined };
+    case "settings":
+      return { name: "settings", discord: new URLSearchParams(query).get("discord") ?? undefined };
     case "events":
     case "strategy":
     case "gpu":
-    case "settings":
     case "login":
     case "signup":
+    case "forgot":
       return { name: section };
     default:
       return { name: "overview" };
@@ -88,6 +96,10 @@ export function href(route: Route): string {
       return route.step ? `#/setup/${encodeURIComponent(route.step)}` : "#/setup";
     case "invite":
       return route.token ? `#/invite/${encodeURIComponent(route.token)}` : "#/invite";
+    case "reset":
+      return route.token ? `#/reset/${encodeURIComponent(route.token)}` : "#/reset";
+    case "settings":
+      return route.discord ? `#/settings?discord=${encodeURIComponent(route.discord)}` : "#/settings";
     case "callback":
       return "#/auth/callback";
     default:

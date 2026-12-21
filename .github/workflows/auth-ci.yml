@@ -160,18 +160,35 @@ jobs:
           GPU_KEYS_SECRET: ${{ secrets.GPU_KEYS_SECRET }}
           RUNNER_SERVICE_TOKEN: ${{ secrets.RUNNER_SERVICE_TOKEN }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          DISCORD_APPLICATION_ID: ${{ secrets.DISCORD_APPLICATION_ID }}
+          DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
+          DISCORD_CLIENT_SECRET: ${{ secrets.DISCORD_CLIENT_SECRET }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
         run: |
           secrets="$RUNNER_TEMP/worker-secrets.json"
           node -e '
             const keys = ["COUCHDB_ADMIN_USER", "COUCHDB_ADMIN_PASSWORD", "JWT_SECRET",
               "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET",
-              "GPU_KEYS_SECRET", "RUNNER_SERVICE_TOKEN", "RESEND_API_KEY"];
+              "GPU_KEYS_SECRET", "RUNNER_SERVICE_TOKEN", "RESEND_API_KEY",
+              "DISCORD_APPLICATION_ID", "DISCORD_PUBLIC_KEY", "DISCORD_CLIENT_SECRET", "DISCORD_BOT_TOKEN"];
             const out = {};
             for (const k of keys) if (process.env[k]) out[k] = process.env[k];
             process.stdout.write(JSON.stringify(out));
           ' > "$secrets"
           npx wrangler deploy --secrets-file "$secrets"
           rm -f "$secrets"
+
+      - name: Register Discord commands
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          DISCORD_APPLICATION_ID: ${{ secrets.DISCORD_APPLICATION_ID }}
+          DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+        run: |
+          if [ -z "$DISCORD_APPLICATION_ID" ] || [ -z "$DISCORD_BOT_TOKEN" ]; then
+            echo "Discord bot not configured; skipping."
+          else
+            node scripts/discord-commands.mjs
+          fi
 
       - name: Smoke test
         if: steps.secrets.outputs.ready == 'true'

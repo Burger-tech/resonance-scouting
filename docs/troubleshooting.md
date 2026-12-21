@@ -207,6 +207,12 @@ reader isn't set up.
 Press **Stop** on the GPU page, then look at your RunPod console to be sure
 every GPU is gone. See [Cloud GPUs](cloud-gpus.md#safety-nets).
 
+If a run ended in an error saying some GPUs may still be running, Resonance
+keeps asking RunPod to terminate them (every few minutes) until RunPod confirms
+they're gone. Until then the team can't start another run or change its RunPod
+key, so the leftovers can't be lost track of. If [alerts](dashboard.md#alerts-in-discord-or-slack)
+are on, the team hears when it starts and when it's done.
+
 ## Still stuck?
 
 Open an issue on

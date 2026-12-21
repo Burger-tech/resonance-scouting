@@ -26,8 +26,18 @@ export interface Env {
   RUNNER_SERVICE_TOKEN?: string;
   /** Resend API key (sending access) for invite emails. Without it, invites are links an admin copies. */
   RESEND_API_KEY?: string;
-  /** The invite emails' sending address, on the domain verified in Resend. */
+  /** The invite and password reset emails' sending address, on the domain verified in Resend. */
   INVITE_FROM?: string;
+  /**
+   * The hosted Discord bot (discord.ts): the application's id and public key
+   * (General Information), and its OAuth2 client secret. Alerts and /scout
+   * need all three, plus GPU_KEYS_SECRET to seal the channel webhooks.
+   */
+  DISCORD_APPLICATION_ID?: string;
+  DISCORD_PUBLIC_KEY?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  /** The bot's token: only to leave a server when a team unlinks it (and to register commands). */
+  DISCORD_BOT_TOKEN?: string;
 }
 
 export const appDb = (env: Env) => env.APP_DB || "resonance_auth";

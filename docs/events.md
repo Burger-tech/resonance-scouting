@@ -104,6 +104,34 @@ For a browser-to-browser transfer, expand a queued report and select
 scanning multiple codes for photos. The file includes the scout’s name, notes
 and any robot photo, so share it only with your team.
 
+## Scouting accuracy
+
+**Events → Accuracy** checks your scouting against the official scores from
+The Blue Alliance. It needs the event in view to be a real FRC event key, such
+as `2026cocc`. On the hosted site it uses the TBA key an admin saved in
+**Settings** (see [Official numbers](scores.md#official-numbers)). Self-hosted,
+type a TBA read key into the page once. It stays in that browser.
+
+Scouts rate robots from 1 to 5 and don't count points. So for each played
+qualification match, the page adds up the three robots' composites for that
+match, then turns that total into points with one factor fitted to the whole
+event. It compares the result with the alliance's official score. Foul points
+the alliance was given come off the official score when TBA's breakdown lists
+them. Scores marked * still include them.
+
+- **By match** shows each alliance's scouted points, official score and error.
+  An alliance with a robot nobody scouted is skipped. ⚑ marks an error more
+  than two standard deviations from the rest. This needs at least six
+  alliances. Use **Outliers only** to list just those.
+- **By scout** shows each scout's alliances, average miss and bias. A bias
+  above zero means their alliances came out higher than the official score.
+  **⚑ check** marks a scout whose average miss is half again the team's,
+  after at least three alliances.
+
+A miss isn't always the scout's fault. Defense, penalties the breakdown
+doesn't list, and the 1 to 5 scale itself all move the numbers. Use it to
+find matches worth a second look on video.
+
 ## Plan a match
 
 Open **Strategy → Match briefing**. The default is the first unreported match

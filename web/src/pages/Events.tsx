@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Card, PageHeading } from "../components/ui";
+import { ScoutingAccuracy } from "../components/official";
 import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, seats, shiftSchema, type Plan } from "../lib/events";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
 
@@ -410,7 +411,7 @@ export function Events({
         trailing={<button onClick={toggle}>{practice ? "End practice" : "Start practice"}</button>}
       />
       <div className="work-row">
-        {["Events", "Coordinator", "Forms & shifts", "Reports"].map((t) => (
+        {["Events", "Coordinator", "Forms & shifts", "Reports", ...(feed.settings?.matchScouting === "ai" ? [] : ["Accuracy"])].map((t) => (
           <button
             key={t}
             aria-pressed={tab === t}
@@ -514,6 +515,7 @@ export function Events({
           <p>Connect as an administrator and view the active event to change these settings.</p>
         ))}
       {tab === "Coordinator" && <Coverage feed={feed} now={now} />}
+      {tab === "Accuracy" && <ScoutingAccuracy feed={feed} />}
       {tab === "Reports" && (
         <>
           <div className="work-row">

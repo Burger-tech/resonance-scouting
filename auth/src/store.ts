@@ -18,6 +18,8 @@ export interface User {
   joinedAt: string | null;
   request: { team: number; name: string; at: string } | null;
   createdAt: string;
+  /** Sessions refresh only in this generation; a password change or reset moves to the next (0 if unset). */
+  sessionEpoch?: number;
 }
 
 export interface Team {
@@ -28,6 +30,8 @@ export interface Team {
   name: string;
   createdAt: string;
   createdBy: string;
+  /** The agent guard version last confirmed in the team's database (the cron skips teams already current). */
+  guardVersion?: number;
 }
 
 /**
@@ -51,8 +55,19 @@ export interface AgentKey {
 interface Expiring {
   _id: string;
   _rev?: string;
-  type: "session" | "code" | "claim";
+  type: "session" | "code" | "claim" | "reset";
   uid: string;
+  expiresAt: number;
+  /** Sessions and resets: the user's generation when it was made. */
+  epoch?: number;
+}
+
+/** Failed attempts at something (sign-in, reset emails), counted per key until the window ends. */
+interface Throttle {
+  _id: string;
+  _rev?: string;
+  type: "throttle";
+  count: number;
   expiresAt: number;
 }
 
@@ -60,6 +75,8 @@ export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const CODE_TTL_MS = 2 * 60 * 1000;
 /** How long the app can collect a finished browser sign-in with its PKCE verifier alone (see claimCode). */
 export const CLAIM_TTL_MS = 10 * 60 * 1000;
+/** How long a password reset link works. */
+export const RESET_TTL_MS = 60 * 60 * 1000;
 
 export const teamDb = (n: number) => `team-${n}`;
 export const teamCouchRole = (n: number) => `team-${n}`;
@@ -73,6 +90,10 @@ export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 /** A cloud run in one of these states may have GPUs billing on the team's RunPod account. */
 export const CLOUD_ACTIVE = ["starting", "running", "stopping", "finishing"];
+
+/** A run whose GPUs may still bill: still going, or ended (an error) with pods it couldn't give back. */
+export const cloudRunBilling = (st: { state?: string; pods?: string[] } | null | undefined) =>
+  !!st && (CLOUD_ACTIVE.includes(st.state ?? "") || (st.state === "error" && !!st.pods?.length));
 
 /** Everything the auth service keeps in CouchDB, behind one small API. */
 export class Store {
@@ -165,6 +186,15 @@ export class Store {
     return this.couch.get<Team>(this.db, `team:${n}`);
   }
 
+  /** Every registered team. */
+  async teams(): Promise<Team[]> {
+    return (await this.couch.byPrefix<Team>(this.db, "team:")).filter((t) => t.type === "team");
+  }
+
+  async markGuard(n: number, version: number): Promise<void> {
+    await this.couch.update<Team>(this.db, `team:${n}`, (t) => (t.guardVersion === version ? null : { ...t, guardVersion: version })).catch(() => {});
+  }
+
   /** False when the team number is already registered. */
   createTeam(n: number, name: string, createdBy: string) {
     return this.couch.create(this.db, { _id: `team:${n}`, type: "team", number: n, name, createdAt: nowIso(), createdBy });
@@ -192,9 +222,10 @@ export class Store {
   }
 
   /** Whether the team's cloud GPUs are running (cloud.ts): its keys and run record must stay until they're given back. */
+  /** True while GPUs may be billing: a run in progress, or one that ended with pods RunPod hasn't let go of. */
   async cloudRunActive(n: number): Promise<boolean> {
-    const run = await this.couch.get<{ status?: { state?: string } | null }>(this.db, `cloudrun:${n}`);
-    return CLOUD_ACTIVE.includes(run?.status?.state ?? "");
+    const run = await this.couch.get<{ status?: { state?: string; pods?: string[] } | null }>(this.db, `cloudrun:${n}`);
+    return cloudRunBilling(run?.status);
   }
 
   async deleteTeam(n: number): Promise<void> {
@@ -277,20 +308,89 @@ export class Store {
 
   // Sessions & one-time codes ------------------------------------------------
 
-  async createSession(uid: string): Promise<string> {
+  /** A session in the user's current generation (see endSessions). */
+  async createSession(user: Pick<User, "uid" | "sessionEpoch">): Promise<string> {
     const token = randomToken(32);
-    await this.couch.put(this.db, { _id: `session:${await sha256(token)}`, type: "session", uid, expiresAt: Date.now() + SESSION_TTL_MS });
+    await this.couch.put(this.db, {
+      _id: `session:${await sha256(token)}`,
+      type: "session",
+      uid: user.uid,
+      epoch: user.sessionEpoch ?? 0,
+      expiresAt: Date.now() + SESSION_TTL_MS,
+    });
     return token;
   }
 
-  async sessionUid(token: string): Promise<string | null> {
+  /** The session's user and generation (sessions from before generations existed are 0). */
+  async session(token: string): Promise<{ uid: string; epoch: number } | null> {
     const doc = await this.couch.get<Expiring>(this.db, `session:${await sha256(token)}`);
     if (!doc || doc.type !== "session") return null;
     if (doc.expiresAt < Date.now()) {
       await this.couch.remove(this.db, doc._id).catch(() => {});
       return null;
     }
-    return doc.uid;
+    return { uid: doc.uid, epoch: doc.epoch ?? 0 };
+  }
+
+  /**
+   * Ends every session the user has: they move to a new generation, and older
+   * sessions stop refreshing (access tokens already out run out within 15 minutes).
+   */
+  async endSessions(uid: string, from?: number): Promise<User | null> {
+    // With `from`, only from that generation (null otherwise): the update re-reads on conflict, so two at once can't both move it.
+    return this.updateUser(uid, (u) => (from !== undefined && (u.sessionEpoch ?? 0) !== from ? null : { ...u, sessionEpoch: (u.sessionEpoch ?? 0) + 1 }));
+  }
+
+  // Password resets -----------------------------------------------------------
+
+  /** A one-time reset token for the user, tied to their current session generation; only its hash is stored. */
+  async createReset(user: Pick<User, "uid" | "sessionEpoch">): Promise<string> {
+    const token = randomToken(32);
+    await this.couch.put(this.db, {
+      _id: `reset:${await sha256(token)}`,
+      type: "reset",
+      uid: user.uid,
+      epoch: user.sessionEpoch ?? 0,
+      expiresAt: Date.now() + RESET_TTL_MS,
+    });
+    return token;
+  }
+
+  /** Uses up a reset token: who it was for and their generation then, or null if it's unknown, used or expired. */
+  async redeemReset(token: string): Promise<{ uid: string; epoch: number } | null> {
+    const id = `reset:${await sha256(token)}`;
+    const doc = await this.couch.get<Expiring>(this.db, id);
+    if (!doc || doc.type !== "reset") return null;
+    // Delete first, by revision: of two tries at once, only one gets through.
+    const res = await this.couch.request("DELETE", `/${encodeURIComponent(this.db)}/${encodeURIComponent(id)}?rev=${encodeURIComponent(doc._rev)}`);
+    if (!res.ok) return null;
+    return doc.expiresAt < Date.now() ? null : { uid: doc.uid, epoch: doc.epoch ?? 0 };
+  }
+
+  // Throttles -----------------------------------------------------------------
+
+  private throttleId = async (key: string) => `throttle:${await sha256(key)}`;
+
+  /** How many times [key] was counted in its current window. */
+  async throttleCount(key: string, now = Date.now()): Promise<number> {
+    const doc = await this.couch.get<Throttle>(this.db, await this.throttleId(key));
+    return doc && doc.expiresAt > now ? doc.count : 0;
+  }
+
+  /** Counts one more for [key]; a new window starts once the last one ended. */
+  async throttleBump(key: string, windowMs: number, now = Date.now()): Promise<void> {
+    const _id = await this.throttleId(key);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const doc = await this.couch.get<Throttle>(this.db, _id);
+      const live = doc && doc.expiresAt > now;
+      const next: Throttle = { _id, type: "throttle", count: live ? doc.count + 1 : 1, expiresAt: live ? doc.expiresAt : now + windowMs };
+      const res = await this.couch.request("PUT", `/${encodeURIComponent(this.db)}/${encodeURIComponent(_id)}`, doc ? { ...next, _rev: doc._rev } : next);
+      if (res.status !== 409) return;
+    }
+  }
+
+  async throttleClear(key: string): Promise<void> {
+    await this.couch.remove(this.db, await this.throttleId(key)).catch(() => {});
   }
 
   async deleteSession(token: string): Promise<void> {
@@ -360,7 +460,7 @@ export class Store {
    */
   async sweepExpiredSignIns(now = Date.now(), limit = 1000): Promise<number> {
     const expired: { _id: string; _rev: string }[] = [];
-    for (const prefix of ["code:", "claim:", "session:"]) {
+    for (const prefix of ["code:", "claim:", "session:", "reset:", "throttle:"]) {
       for (const doc of await this.couch.byPrefix<Expiring & { _id: string; _rev: string }>(this.db, prefix)) {
         if (expired.length >= limit) break;
         if (doc.expiresAt < now) expired.push(doc);

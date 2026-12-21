@@ -1,6 +1,9 @@
 import * as api from "./api";
 import * as cloud from "./cloud";
 import * as invites from "./invites";
+import * as tba from "./tba";
+import * as alerts from "./alerts";
+import * as discord from "./discord";
 import type { Env } from "./env";
 import { Store } from "./store";
 import { corsHeaders, HttpError, json } from "./http";
@@ -13,6 +16,8 @@ const routes: Route[] = [
   ["POST", "/login", api.login],
   ["POST", "/token", api.token],
   ["POST", "/logout", api.logout],
+  ["POST", "/password/forgot", api.forgotPassword],
+  ["POST", "/password/reset", api.resetPassword],
   ["GET", "/oauth/:provider/start", api.oauthStart],
   ["GET", "/oauth/:provider/callback", api.oauthCallback],
   ["POST", "/oauth/exchange", api.oauthExchange],
@@ -45,6 +50,16 @@ const routes: Route[] = [
   ["GET", "/teams/:team/gpu-keys", cloud.getGpuKeys],
   ["PATCH", "/teams/:team/gpu-keys", cloud.putGpuKeys],
   ["GET", "/teams/:team/gpu-options", cloud.getGpuOptions],
+  ["GET", "/teams/:team/tba", tba.tbaProxy],
+  ["GET", "/teams/:team/alerts", alerts.getAlertSettings],
+  ["PATCH", "/teams/:team/alerts", alerts.patchAlertSettings],
+  ["POST", "/teams/:team/alerts/test", alerts.testAlerts],
+  ["PUT", "/teams/:team/alerts/slack", alerts.putSlack],
+  ["DELETE", "/teams/:team/alerts/slack", alerts.deleteSlack],
+  ["POST", "/teams/:team/alerts/discord", discord.discordInstall],
+  ["DELETE", "/teams/:team/alerts/discord", discord.discordUnlink],
+  ["GET", "/discord/callback", discord.discordCallback],
+  ["POST", "/discord/interactions", discord.discordInteractions],
   // Before the general runner route: "cloud" is the hosted runner.
   ["POST", "/teams/:team/runners/cloud/command", cloud.cloudCommand],
   ["POST", "/teams/:team/runners/:runner/command", api.runnerCommand],
@@ -106,11 +121,15 @@ export default {
     return out;
   },
 
-  /** Every 10 minutes (wrangler.toml): the cloud GPU failsafe, and sign-ins nobody collected. */
+  /** Every 10 minutes (wrangler.toml): the cloud GPU failsafe, agent guards, and expired sign-ins, resets and throttles. */
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(cloud.sweepCloudRuns(env).then(
       () => {},
       (e) => console.error("cloud sweep failed", e),
+    ));
+    ctx.waitUntil(api.sweepAgentGuards(env).then(
+      () => {},
+      (e) => console.error("agent guard sweep failed", e),
     ));
     ctx.waitUntil(new Store(env).sweepExpiredSignIns().then(
       () => {},

@@ -57,6 +57,13 @@ export function useHostedAuth(enabled: boolean, authUrl: string): HostedAuth {
         },
         onExpired: () => {
           if (current.current !== s) return;
+          // Another tab changed the password (or signed in again) and saved a newer session: carry on with that
+          // one rather than wiping it.
+          const stored = loadRefreshToken();
+          if (stored && stored !== s.refreshToken) {
+            void start(stored).refresh().catch(() => {});
+            return;
+          }
           setError("Your session ended. Sign in again.");
           reset();
         },

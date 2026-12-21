@@ -18,6 +18,8 @@ reload. The dot next to your team number shows the connection:
 
 Use [Running an event](events.md) for schedule imports, shifts, coverage,
 report corrections, offline copies, match briefings and alliance selection.
+**Events → Accuracy** checks your scouting against the official scores: see
+[Scouting accuracy](events.md#scouting-accuracy).
 
 ## Pages
 
@@ -42,9 +44,13 @@ Report a match from the browser. See
 Every team, ranked by composite score. Sort by rank, team, reports, auto,
 teleop, consistency or flags, and filter by team number.
 
+Beside the composite, **EPA** (from Statbotics) and **OPR** (from The Blue
+Alliance) show what the official scores say. See
+[Official numbers](scores.md#official-numbers).
+
 A team's page has its ratings match by match as a chart (hover, or use the
 arrow keys), its match history, scout notes, issues, and its latest pit
-report. With AI scouting it adds Parallax's stats, a map of every auto it ran
+report, plus its EPA by period, OPR and official event rank. With AI scouting it adds Parallax's stats, a map of every auto it ran
 (where each started and ended) with the auto routines it saw,
 where the robot spends its time (a heatmap), its paths from every analysed
 match on one field, and AI numbers for each match. Press **[** and **]** to step through the
@@ -72,10 +78,35 @@ your own.
 
 ### Settings
 
-Your team, members, invites, the tablet login, who scouts matches, where
-Parallax runs (RunPod or your own computer), GPU and Parallax keys, and your
-profile. Most of it is for admins: see
+Your team, members, invites, alerts, the tablet login, who scouts matches,
+where Parallax runs (RunPod or your own computer), GPU and Parallax keys, and
+your profile. Most of it is for admins: see
 [Your team and accounts](team-and-accounts.md).
+
+### Alerts in Discord or Slack
+
+Admins can send the team's news to a chat channel from **Settings → Alerts**:
+someone asking to join, and cloud GPUs starting, running, stopping or failing
+(including when the failsafe stops them). Each kind can be turned off, and
+**Send a test** checks it all works.
+
+- **Discord:** press **Add to Discord**. Discord asks which server (you need
+  *Manage Server* there) and which channel the alerts go to. That's all; there's
+  nothing to host. Anyone in the server can then ask the bot:
+  - `/scout next` (or `/scout next team:254`): a team's next match at the
+    active event, with partners and opponents;
+  - `/scout team 254`: how many reports, average ratings, breakdowns and the
+    latest notes;
+  - `/scout status`: the active event, report count and cloud GPUs.
+
+  Since everyone in the server can see those answers, link a server that's just
+  for your team. A server can belong to one team. **Remove** takes the bot out
+  of the server.
+- **Slack:** in Slack, create an app with *Incoming Webhooks*, add one to the
+  channel you want, and paste its address. Slack has no `/scout`.
+
+If a channel's webhook is deleted, Settings says the alerts need attention; add
+the bot again (or paste a new Slack address).
 
 On a [self-hosted](self-hosting.md) server, Settings instead holds the database
 connection, who scouts matches, the Parallax command, and **Tablets over USB**:

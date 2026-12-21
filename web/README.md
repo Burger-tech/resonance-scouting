@@ -56,6 +56,14 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   the Parallax agent keys (only when GPUs is set to the team's own computer)
   and, for admins, the team's cloud GPU keys (checked
   when saved, never shown again).
+- **Official numbers**: Teams, team pages and Strategy show Statbotics EPA
+  (`src/lib/statbotics.ts`, keyless, straight from the browser) and The Blue
+  Alliance's OPR and rank (`src/lib/tba.ts`). Events → Accuracy compares
+  scouted alliances with TBA's official scores (`src/lib/accuracy.ts`).
+  Hosted, TBA goes through the auth service with the team's saved key
+  (`GET /teams/<n>/tba?path=…`); self-hosted, the browser calls TBA with a read
+  key kept in localStorage. Both are cached in memory and localStorage
+  (`src/lib/cache.ts`: 10 minutes for Statbotics, 3 for TBA) and fail quietly.
 - **Search**: `Ctrl K` / `⌘K` or `/` jumps to any team, match or page.
 
 The layout is built for a laptop or projector in the stands; on phones it

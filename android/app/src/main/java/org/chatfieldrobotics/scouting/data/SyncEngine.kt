@@ -202,7 +202,7 @@ object SyncEngine {
         val localMatches = loadAllMatchesLocally(context)
         val localPits = PitStore.loadAll(context)
         // Everything this tablet scouted, as (id, document) pairs, oldest first.
-        val local: List<Pair<String, () -> JSONObject>> =
+        var local: List<Pair<String, () -> JSONObject>> =
             (localMatches.map { Triple(it.id, it.timestamp) { Reports.toDocument(it) } } + localPits.map { Triple(it.id, it.timestamp) { it.toDocument() } })
                 .sortedBy { it.second }
                 .map { it.first to it.third }
@@ -242,6 +242,9 @@ object SyncEngine {
                 headers["Authorization"] = "Bearer ${access.token}"
             }
         }
+        // Each report belongs to the team (or self-hosted server) it was first synced or signed out under, and
+        // goes only there: a tablet passed to another team doesn't hand it the first team's reports.
+        local = withContext(Dispatchers.IO) { ReportOwners.claimAndFilter(context, local, ReportOwners.keyFor(saved.mode, conn.db)) }
         // What's been uploaded is kept per database: another one gets everything (duplicates are skipped).
         val target = state.of(conn.targetKey)
         if (route != conn.targetKey) {
@@ -432,6 +435,13 @@ object SyncEngine {
     /** Signs out of a cloud account on this tablet and forgets pulled reports. */
     suspend fun forget(context: Context) {
         lock.withLock {
+            // Reports scouted under this account stay this team's, wherever the tablet signs in next.
+            ConnectionStore.current(context)?.let { conn ->
+                withContext(Dispatchers.IO) {
+                    val ids = loadAllMatchesLocally(context).map { it.id } + PitStore.loadAll(context).map { it.id }
+                    ReportOwners.claim(context, ids, ReportOwners.keyFor(conn.mode, conn.db))
+                }
+            }
             token = null
             remote = Remote()
             EventCache.save(context, "", "", null)
@@ -515,3 +525,44 @@ internal fun atomicWrite(file: File, text: String) {
 
 /** HTTP statuses about one report (malformed, too large), not the connection or the login. */
 internal fun refusedOnlyThisReport(status: Int?): Boolean = status == 400 || status == 413 || status == 415
+
+/**
+ * Which team each report on this tablet belongs to (`cloud:<team database>`,
+ * or `local` for a self-hosted server), so it uploads only there. A report is
+ * claimed the first time the tablet syncs, or signs out, with it on board.
+ * Kept outside the sync folder, which signing out clears.
+ */
+internal object ReportOwners {
+    fun keyFor(mode: ServerMode, db: String): String = if (mode == ServerMode.CLOUD) "cloud:$db" else "local"
+
+    private fun file(context: Context) = File(context.filesDir, "report-owners.json")
+
+    private fun load(context: Context): MutableMap<String, String> = runCatching {
+        val o = JSONObject(file(context).readText())
+        o.keys().asSequence().associateWith { o.getString(it) }.toMutableMap()
+    }.getOrElse { mutableMapOf() }
+
+    private fun save(context: Context, owners: Map<String, String>) =
+        atomicWrite(file(context), JSONObject(owners as Map<*, *>).toString())
+
+    /** Gives [key] every report in [ids] nobody owns yet; forgets reports no longer on the tablet. */
+    @VisibleForTesting
+    internal fun claimInto(owners: MutableMap<String, String>, ids: Collection<String>, key: String): Boolean {
+        val present = ids.toSet()
+        var changed = owners.keys.retainAll(present)
+        for (id in present) if (owners.putIfAbsent(id, key) == null) changed = true
+        return changed
+    }
+
+    fun claim(context: Context, ids: Collection<String>, key: String) {
+        val owners = load(context)
+        if (claimInto(owners, ids, key)) save(context, owners)
+    }
+
+    /** Claims what's unowned for [key], then keeps only [key]'s reports. */
+    fun <T> claimAndFilter(context: Context, local: List<Pair<String, T>>, key: String): List<Pair<String, T>> {
+        val owners = load(context)
+        if (claimInto(owners, local.map { it.first }, key)) save(context, owners)
+        return local.filter { owners[it.first] == key }
+    }
+}

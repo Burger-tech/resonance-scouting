@@ -111,5 +111,7 @@ installing it. Updating needs internet; scouting doesn't.
 ## Signing out
 
 **Settings → Connection → Sign out of this tablet.** Reports on the tablet are
-kept. Any that haven't uploaded yet stay on the tablet and upload after you
-sign in again.
+kept, and they stay your team's: any that haven't uploaded yet upload when the
+tablet is signed in to your team again. If the tablet is handed to another team
+(or a different server), it never uploads your reports there, only the ones
+scouted after.

@@ -45,6 +45,29 @@ describes sample size and makes no guarantee about the result.
 - **Read the notes.** The scout notes and pit report say *why* a number is
   what it is.
 
+## Official numbers
+
+Beside your scouts' numbers, the dashboard shows what two public sites say
+about each team at the event:
+
+| Number | Where from | What it is |
+| --- | --- | --- |
+| **EPA** | [Statbotics](https://www.statbotics.io) | Expected points added: about how many points the robot adds to its alliance's score. Team pages split it into auto, teleop and endgame. |
+| **OPR** | The Blue Alliance | Offensive power rating, worked out from the alliances' official scores. A team page also shows CCWM. |
+| **Event rank** | The Blue Alliance | The official qualification ranking and win-loss-tie record. |
+
+EPA and OPR are in points, and the composite is a rating out of 4.38, so
+compare teams within a column and don't compare columns with each other.
+
+Statbotics needs no key, so EPA appears on every dashboard. The Blue
+Alliance needs a read key. On the hosted site an admin saves it once in
+**Settings**, and the whole team uses it. Self-hosted, type a TBA read key
+into a team's page or **Events → Accuracy** once. It's kept in that browser.
+
+The numbers refresh every few minutes. When either site is down, its columns
+show — and the rest of the dashboard carries on. They only appear for a real
+FRC event key, not demo or practice data.
+
 ## AI numbers
 
 When Parallax is running, it measures robots from match video instead of

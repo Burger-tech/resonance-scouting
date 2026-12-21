@@ -109,6 +109,7 @@ export function Login({ client, onSignedIn, onDemo, notice }: AuthProps) {
           <PrimaryButton type="submit" block disabled={!ready || busy}>
             {busy ? "Signing in…" : "Sign in"}
           </PrimaryButton>
+          <TextAction href={href({ name: "forgot" })}>Forgot your password?</TextAction>
         </form>
       </Card>
       <div className="auth-foot">
@@ -237,6 +238,113 @@ export function AuthCallback({
         <div style={{ marginTop: 14 }}>
           <PrimaryButton href={href({ name: "login" })}>Back to sign in</PrimaryButton>
         </div>
+      </Card>
+    </div>
+  );
+}
+
+/** Asks for a reset email. The answer is the same whether or not there's an account, so it can't be used to find one. */
+export function ForgotPassword({ client }: { client: AuthClient }) {
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const ready = email.includes("@");
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!ready || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await client.forgotPassword(email.trim(), returnAddress());
+      setSentTo(email.trim());
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="auth-page">
+      <PageHeading title="Reset your password" subtitle="For accounts that sign in with an email and password." />
+      <Card>
+        {sentTo ? (
+          <div className="auth-form">
+            <div className="t-body">
+              If there's an account for <b>{sentTo}</b>, a reset link is on its way. It works once, for an hour.
+            </div>
+            <div className="t-body-sm c-muted">
+              Nothing after a few minutes? Check spam, and the address. Accounts made with Google or GitHub have no password: sign in with
+              those instead.
+            </div>
+            <SecondaryButton onClick={() => setSentTo(null)}>Send again</SecondaryButton>
+          </div>
+        ) : (
+          <form className="auth-form" onSubmit={submit}>
+            <Field label="Email" type="email" value={email} onChange={setEmail} autoComplete="email" />
+            {error && <div className="t-body-sm c-warning">{error}</div>}
+            <PrimaryButton type="submit" block disabled={!ready || busy}>
+              {busy ? "Sending…" : "Email me a reset link"}
+            </PrimaryButton>
+          </form>
+        )}
+      </Card>
+      <div className="auth-foot">
+        <TextAction href={href({ name: "login" })}>← Back to sign in</TextAction>
+      </div>
+    </div>
+  );
+}
+
+/** The emailed link: choose a new password, which signs this browser in and every other device out. */
+export function ResetPassword({ client, token, onSignedIn }: { client: AuthClient; token?: string; onSignedIn: (r: SessionResponse) => void }) {
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{ text: string; expired: boolean } | null>(null);
+  const problem =
+    password && password.length < MIN_PASSWORD
+      ? `Use at least ${MIN_PASSWORD} characters.`
+      : confirm && confirm !== password
+        ? "Passwords don't match."
+        : null;
+  const ready = !!token && password.length >= MIN_PASSWORD && confirm === password;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!ready || busy || !token) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onSignedIn(await client.resetPassword(token, password));
+    } catch (err) {
+      setError({ text: (err as Error).message, expired: err instanceof AuthError && err.code === "bad_reset" });
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="auth-page">
+      <PageHeading title="Choose a new password" subtitle="This signs you in here and signs out every other device." />
+      <Card>
+        {!token ? (
+          <div className="auth-form">
+            <div className="t-body c-warning">This link is missing its code. Open the link from the email again, or ask for a new one.</div>
+            <TextAction href={href({ name: "forgot" })}>Ask for a new link →</TextAction>
+          </div>
+        ) : (
+          <form className="auth-form" onSubmit={submit}>
+            <Field label="New password" type="password" value={password} onChange={setPassword} autoComplete="new-password" hint="At least 8 characters." />
+            <Field label="Confirm password" type="password" value={confirm} onChange={setConfirm} autoComplete="new-password" />
+            {(problem || error) && <div className="t-body-sm c-warning">{problem ?? error?.text}</div>}
+            {error?.expired && <TextAction href={href({ name: "forgot" })}>Ask for a new link →</TextAction>}
+            <PrimaryButton type="submit" block disabled={!ready || busy}>
+              {busy ? "Saving…" : "Save and sign in"}
+            </PrimaryButton>
+          </form>
+        )}
       </Card>
     </div>
   );

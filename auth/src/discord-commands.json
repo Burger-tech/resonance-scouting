@@ -1,0 +1,44 @@
+[
+  {
+    "name": "scout",
+    "description": "Your team's scouting data",
+    "dm_permission": false,
+    "options": [
+      {
+        "type": 1,
+        "name": "next",
+        "description": "A team's next match at the active event, with partners and opponents",
+        "options": [
+          {
+            "type": 4,
+            "name": "team",
+            "description": "Team number (yours if left out)",
+            "required": false,
+            "min_value": 1,
+            "max_value": 99999
+          }
+        ]
+      },
+      {
+        "type": 1,
+        "name": "team",
+        "description": "What your scouts saw of a team at the active event",
+        "options": [
+          {
+            "type": 4,
+            "name": "number",
+            "description": "Team number",
+            "required": true,
+            "min_value": 1,
+            "max_value": 99999
+          }
+        ]
+      },
+      {
+        "type": 1,
+        "name": "status",
+        "description": "The active event, report count and cloud GPUs"
+      }
+    ]
+  }
+]

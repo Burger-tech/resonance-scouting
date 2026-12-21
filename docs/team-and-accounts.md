@@ -8,7 +8,20 @@ admins can do on [scout.chatfieldrobotics.org](https://scout.chatfieldrobotics.o
 
 Sign up with **Google**, **GitHub**, or an **email and password** (at least 8
 characters). You can change your name and password under
-**Settings → Your profile**.
+**Settings → Your profile**. Changing the password signs out every other
+device that's signed in to the account.
+
+### Forgot your password?
+
+On the sign-in page (or in the app), choose **Forgot your password?** and
+enter your email. A reset link arrives from Resonance Scouting; it works once,
+for an hour, and signs you in once you've chosen a new password. Every other
+device signed in to the account is signed out.
+
+No email after a few minutes? Check spam and the address you typed. Accounts
+made with Google or GitHub have no password: sign in with those instead.
+After a few wrong passwords in a row, sign-in from that device pauses for a
+few minutes; other devices aren't affected.
 
 ## Joining a team
 

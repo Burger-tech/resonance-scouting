@@ -296,6 +296,145 @@ describe("teams", () => {
   });
 });
 
+describe("password resets and sign-in limits", () => {
+  const reset = () => {
+    const mail = emails.at(-1)!.body;
+    const link = /https:\/\/\S+#\/reset\/([\w-]+)/.exec(mail.text)!;
+    return { mail, link: link[0], token: link[1]! };
+  };
+
+  it("emails a one-time link that sets a new password and signs out old sessions", async () => {
+    env.RESEND_API_KEY = "re_test_key";
+    const s = await signUp("Ada", "ada@example.com");
+    const r = await call("POST", "/password/forgot", { body: { email: " ADA@example.com", returnTo: `${DASH}/somewhere?x=1` } });
+    expect(r.status).toBe(200);
+    const { mail, link, token } = reset();
+    expect(mail.to).toEqual(["ada@example.com"]);
+    expect(mail.subject).toMatch(/reset/i);
+    expect(link.startsWith(`${DASH}/somewhere#/reset/`)).toBe(true);
+    expect(mail.html).toContain(link);
+    // Only the hash is stored.
+    expect(JSON.stringify([...couch.dbs.get("resonance_auth")!.docs.values()])).not.toContain(token);
+
+    expect((await call("POST", "/password/reset", { body: { token, password: "short" } })).status).toBe(400);
+    const done = await call("POST", "/password/reset", { body: { token, password: "brand new pass" } });
+    expect(done.status).toBe(200);
+    expect(done.data.me.user.id).toBe(s.me.user.id);
+    // One use only; the old password and old sessions are gone, the new session works.
+    expect((await call("POST", "/password/reset", { body: { token, password: "another pass" } })).data.error).toBe("bad_reset");
+    expect((await call("POST", "/login", { body: { email: "ada@example.com", password: "correct horse" } })).status).toBe(401);
+    expect((await call("POST", "/login", { body: { email: "ada@example.com", password: "brand new pass" } })).status).toBe(200);
+    expect((await call("POST", "/token", { body: { refreshToken: s.refreshToken } })).status).toBe(401);
+    expect((await call("POST", "/token", { body: { refreshToken: done.data.refreshToken } })).status).toBe(200);
+  });
+
+  it("answers the same for unknown addresses, limits emails, and refuses foreign return addresses", async () => {
+    env.RESEND_API_KEY = "re_test_key";
+    await signUp("Ada", "ada@example.com");
+    expect((await call("POST", "/password/forgot", { body: { email: "nobody@example.com", returnTo: DASH } })).status).toBe(200);
+    expect(emails).toHaveLength(0);
+    expect((await call("POST", "/password/forgot", { body: { email: "ada@example.com", returnTo: "https://evil.example" } })).status).toBe(400);
+    for (let i = 0; i < 5; i++) {
+      expect((await call("POST", "/password/forgot", { body: { email: "ada@example.com", returnTo: DASH }, headers: { "CF-Connecting-IP": `10.0.0.${i}` } })).status).toBe(200);
+    }
+    expect(emails).toHaveLength(3);
+    // Too many requests from one address.
+    const statuses = [];
+    for (let i = 0; i < 11; i++) statuses.push((await call("POST", "/password/forgot", { body: { email: "x@example.com", returnTo: DASH }, headers: { "CF-Connecting-IP": "10.9.9.9" } })).status);
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it("says so when the site can't send email, and expires links", async () => {
+    await signUp("Ada", "ada@example.com");
+    expect((await call("POST", "/password/forgot", { body: { email: "ada@example.com", returnTo: DASH } })).data.error).toBe("email_off");
+    env.RESEND_API_KEY = "re_test_key";
+    await call("POST", "/password/forgot", { body: { email: "ada@example.com", returnTo: DASH } });
+    const { token } = reset();
+    const id = `reset:${await sha256(token)}`;
+    const doc = couch.doc<Record<string, unknown>>("resonance_auth", id)!;
+    couch.dbs.get("resonance_auth")!.docs.set(id, { ...doc, expiresAt: Date.now() - 1 } as never);
+    expect((await call("POST", "/password/reset", { body: { token, password: "brand new pass" } })).data.error).toBe("bad_reset");
+  });
+
+  it("changing the password signs out other devices but keeps this one", async () => {
+    const s = await signUp("Ada", "ada@example.com");
+    const other = (await call("POST", "/login", { body: { email: "ada@example.com", password: "correct horse" } })).data;
+    const changed = await call("POST", "/me/password", { token: s.accessToken, body: { current: "correct horse", password: "new password" } });
+    expect(changed.status).toBe(200);
+    expect((await call("POST", "/token", { body: { refreshToken: other.refreshToken } })).status).toBe(401);
+    expect((await call("POST", "/token", { body: { refreshToken: s.refreshToken } })).status).toBe(401);
+    expect((await call("POST", "/token", { body: { refreshToken: changed.data.refreshToken } })).status).toBe(200);
+  });
+
+  it("limits wrong passwords per address, so a stranger can't lock the owner out", async () => {
+    await signUp("Ada", "ada@example.com");
+    const attacker = { "CF-Connecting-IP": "203.0.113.7" };
+    const tries = [];
+    for (let i = 0; i < 6; i++) tries.push((await call("POST", "/login", { body: { email: "ada@example.com", password: "guess guess" }, headers: attacker })).status);
+    expect(tries).toEqual([401, 401, 401, 401, 401, 429]);
+    // Even the right password waits, from the guessing address...
+    expect((await call("POST", "/login", { body: { email: "ada@example.com", password: "correct horse" }, headers: attacker })).status).toBe(429);
+    // ...but the owner, elsewhere, signs straight in.
+    expect((await call("POST", "/login", { body: { email: "ada@example.com", password: "correct horse" }, headers: { "CF-Connecting-IP": "198.51.100.2" } })).status).toBe(200);
+  });
+});
+
+describe("review fixes", () => {
+  const lastResetToken = () => /#\/reset\/([\w-]+)/.exec(emails.at(-1)!.body.text)![1]!;
+
+  it("a password change stops old access tokens getting new ones, and kills reset links", async () => {
+    env.RESEND_API_KEY = "re_test_key";
+    const s = await signUp("Ada", "ada@example.com");
+    await call("POST", "/password/forgot", { body: { email: "ada@example.com", returnTo: DASH } });
+    const link = lastResetToken();
+    const changed = await call("POST", "/me/password", { token: s.accessToken, body: { current: "correct horse", password: "new password" } });
+    expect(changed.status).toBe(200);
+    // The old access token can't make a team, accept an invite, or read the profile any more.
+    expect((await call("GET", "/me", { token: s.accessToken })).status).toBe(401);
+    expect((await call("GET", "/me", { token: changed.data.accessToken })).status).toBe(200);
+    expect((await call("POST", "/password/reset", { body: { token: link, password: "attacker pass" } })).data.error).toBe("bad_reset");
+  });
+
+  it("using one reset link makes the others stale", async () => {
+    env.RESEND_API_KEY = "re_test_key";
+    await signUp("Ada", "ada@example.com");
+    await call("POST", "/password/forgot", { body: { email: "ada@example.com", returnTo: DASH } });
+    const first = lastResetToken();
+    await call("POST", "/password/forgot", { body: { email: "ada@example.com", returnTo: DASH } });
+    const second = lastResetToken();
+    expect((await call("POST", "/password/reset", { body: { token: second, password: "second pass" } })).status).toBe(200);
+    expect((await call("POST", "/password/reset", { body: { token: first, password: "first pass!" } })).data.error).toBe("bad_reset");
+  });
+
+  it("keeps spaces in passwords, so what's saved is what signs in", async () => {
+    env.RESEND_API_KEY = "re_test_key";
+    await signUp("Ada", "ada@example.com");
+    await call("POST", "/password/forgot", { body: { email: "ada@example.com", returnTo: DASH } });
+    expect((await call("POST", "/password/reset", { body: { token: lastResetToken(), password: "  spaced out  " } })).status).toBe(200);
+    expect((await call("POST", "/login", { body: { email: "ada@example.com", password: "  spaced out  " } })).status).toBe(200);
+    expect((await call("POST", "/login", { body: { email: "ada@example.com", password: "spaced out" } })).status).toBe(401);
+  });
+
+  it("limits unknown addresses exactly like real ones, so the limit doesn't reveal accounts", async () => {
+    await signUp("Ada", "ada@example.com");
+    const from = { "CF-Connecting-IP": "203.0.113.9" };
+    const tries = async (email: string) => {
+      const out = [];
+      for (let i = 0; i < 6; i++) out.push((await call("POST", "/login", { body: { email, password: "guess guess" }, headers: from })).status);
+      return out;
+    };
+    expect(await tries("ada@example.com")).toEqual(await tries("nobody@example.com"));
+  });
+
+  it("saves a Blue Alliance key on a site without the cloud runner", async () => {
+    env.GPU_KEYS_SECRET = btoa("k".repeat(32));
+    const ada = await signUp("Ada", "ada-tba@example.com");
+    const t = (await call("POST", "/teams", { token: ada.accessToken, body: { number: 4100, name: "Own GPU" } })).data.accessToken as string;
+    expect((await call("PATCH", "/teams/4100/gpu-keys", { token: t, body: { tba: "tba_goodkey" } })).status).toBe(200);
+    expect((await call("PATCH", "/teams/4100/gpu-keys", { token: t, body: { runpod: "rpa_GOODKEY123" } })).status).toBe(503);
+  });
+});
+
 describe("agent keys", () => {
   async function adminOf(team: number) {
     const ada = await signUp("Ada", `ada-${team}@example.com`);
@@ -308,7 +447,7 @@ describe("agent keys", () => {
     expect(made.status).toBe(201);
     expect(made.data.key).toMatch(/^rsa_[0-9a-f]{16}_[\w-]{16,}$/);
     expect(made.data.agent).toMatchObject({ name: "Vast 5090", lastUsedAt: null });
-    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 2 });
+    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 4 });
     expect(couch.doc("team-2102", "_design/agent-guard")?.validate_doc_update).toContain("resonance-agent");
     // The self-test write is cleaned up.
     expect([...couch.dbs.get("team-2102")!.docs.keys()].filter((id) => id.startsWith("guard-check"))).toEqual([]);
@@ -333,6 +472,20 @@ describe("agent keys", () => {
     expect((await put("ai-2026test-9068")).status).toBe(201);
     expect((await put("gpu-vast")).status).toBe(201);
     expect((await put("m-1-254-1-abcdef")).status).toBe(403);
+    // Members can't post AI results or GPU status (guard v3).
+    const asMember = (id: string, type = "ai") =>
+      fetch(`${couch.url}/team-2102/${id}`, { method: "PUT", headers: { Authorization: `Bearer ${t}` }, body: JSON.stringify({ type }) });
+    expect((await asMember("ai-2026test-254")).status).toBe(403);
+    expect((await asMember("gpu-fake", "gpu")).status).toBe(403);
+    // Nor dress a document up as one under another id (the dashboard sorts by type, v4)...
+    expect((await asMember("m-2-254-1-abcdef", "gpu")).status).toBe(403);
+    expect((await asMember("m-2-254-1-abcdef", "match")).status).toBe(201);
+    // ...and agents' documents must say what they are.
+    expect((await put("ai-2026test-1")).status).toBe(201);
+    const typed = (id: string, type: string) =>
+      fetch(`${couch.url}/team-2102/${id}`, { method: "PUT", headers: { Authorization: `Bearer ${tok.data.accessToken}` }, body: JSON.stringify({ type }) });
+    expect((await typed("ai-2026test-2", "match")).status).toBe(403);
+    expect((await typed("gpu-home", "gpu")).status).toBe(201);
 
     const id = made.data.agent.id;
     expect((await call("DELETE", `/teams/2102/agents/${id}`, { token: t })).status).toBe(200);
@@ -429,14 +582,28 @@ describe("agent keys", () => {
     const guard = couch.doc<Record<string, unknown>>("team-2109", "_design/agent-guard")!;
     couch.dbs.get("team-2109")!.docs.set("_design/agent-guard", { ...guard, version: 1 } as never);
     expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(200);
-    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 2 });
+    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 4 });
   });
 
-  it("takes the guard out again if it would block members", async () => {
-    const t = await adminOf(2106);
+  it("puts the previous guard back if an upgrade would block members", async () => {
+    const t = await adminOf(2110);
+    const db = couch.dbs.get("team-2110")!;
+    const guard = couch.doc<Record<string, unknown>>("team-2110", "_design/agent-guard")!;
+    db.docs.set("_design/agent-guard", { ...guard, version: 2, validate_doc_update: "function () {}" } as never);
     const realFetch = couch.fetch.bind(couch);
     couch.fetch = async (input, init) =>
       String(input).includes("/guard-check-") ? new Response('{"error":"os_process_error"}', { status: 500 }) : realFetch(input, init);
+    expect((await call("POST", "/teams/2110/agents", { token: t, body: {} })).data.error).toBe("guard_failed");
+    expect(couch.doc("team-2110", "_design/agent-guard")).toMatchObject({ version: 2, validate_doc_update: "function () {}" });
+  });
+
+  it("takes the guard out again if it would block members", async () => {
+    const realFetch = couch.fetch.bind(couch);
+    couch.fetch = async (input, init) =>
+      String(input).includes("/guard-check-") ? new Response('{"error":"os_process_error"}', { status: 500 }) : realFetch(input, init);
+    // Registering the team still works; only agent keys wait for a database that can run the guard.
+    const t = await adminOf(2106);
+    expect(couch.doc("team-2106", "_design/agent-guard")).toBeUndefined();
     const made = await call("POST", "/teams/2106/agents", { token: t, body: {} });
     expect(made.status).toBe(502);
     expect(made.data.error).toBe("guard_failed");
@@ -686,6 +853,30 @@ describe("cloud GPUs", () => {
     expect(run.status.state).toBe("error");
     expect(run.status.pods).toEqual([]);
     expect(await sweepCloudRuns(env, later + 20 * 60_000)).toBe(0);
+  });
+
+  it("terminates GPUs a run ended with in an error, and holds the RunPod key until they're gone", async () => {
+    const t = await adminOf(3011);
+    await call("PATCH", "/teams/3011/gpu-keys", { token: t, body: GOOD });
+    await heartbeat();
+    await call("POST", "/teams/3011/runners/cloud/command", { token: t, body: { action: "start", event: "2026cocc", count: 1, hours: 4 } });
+    await service("POST", "/service/teams/3011/run", { state: "running", swarm: "rs-3011-2026cocc", pods: ["pod-a"], startedAt: Date.now(), hours: 4 });
+    // The runner's forced stop didn't take: it reports an error with the pod still billing.
+    await service("POST", "/service/teams/3011/run", { state: "error", swarm: "rs-3011-2026cocc", pods: ["pod-a"], message: "Some GPUs may still be running." });
+    // Can't swap the RunPod account, or start again, while that pod may bill.
+    expect((await call("PATCH", "/teams/3011/gpu-keys", { token: t, body: { runpod: "rpa_GOODKEY123" } })).data.error).toBe("busy");
+    expect((await call("POST", "/teams/3011/runners/cloud/command", { token: t, body: { action: "start", event: "2026cocc", count: 1, hours: 4 } })).data.error).toBe("busy");
+    // The sweep terminates it straight away, runner or not.
+    runpodDown = true;
+    expect(await sweepCloudRuns(env)).toBe(1);
+    expect(runpodDeleted).toEqual([]);
+    runpodDown = false;
+    expect(await sweepCloudRuns(env)).toBe(1);
+    expect(runpodDeleted).toEqual(["pod-a"]);
+    const run = couch.doc<{ status: { state: string; pods: string[] } }>("resonance_auth", "cloudrun:3011")!;
+    expect(run.status).toMatchObject({ state: "error", pods: [] });
+    expect(await sweepCloudRuns(env)).toBe(0);
+    expect((await call("PATCH", "/teams/3011/gpu-keys", { token: t, body: { runpod: "rpa_GOODKEY123" } })).status).toBe(200);
   });
 
   it("gives the GPUs back on Stop even while the runner is offline", async () => {
@@ -990,7 +1181,7 @@ describe("oauth", () => {
 
   it("the cron clears sessions that ran out unused, a batch at a time", async () => {
     const store = new Store(env);
-    const tokens = [await store.createSession("u_sweep1"), await store.createSession("u_sweep2"), await store.createSession("u_sweep3")];
+    const tokens = [await store.createSession({ uid: "u_sweep1" }), await store.createSession({ uid: "u_sweep2" }), await store.createSession({ uid: "u_sweep3" })];
     const left = async () => {
       let n = 0;
       for (const t of tokens) if (await store.couch.get(store.db, `session:${await sha256(t)}`)) n++;
@@ -1149,5 +1340,199 @@ describe("http", () => {
     const r = await call("POST", "/login", { body: { email: "a@b.co", password: "whatever1" } });
     expect(r.status).toBe(502);
     expect(r.data.error).toBe("db_unreachable");
+  });
+});
+
+describe("integrations", () => {
+  const SERVICE = "svc-token-0123456789";
+  /** Outgoing calls the integrations made: Slack/Discord posts and deletes, TBA reads. */
+  let out: { url: string; method: string; body: any; headers: Headers }[];
+  let slackGone: boolean;
+  let discordKeys: CryptoKeyPair;
+  const hex = (b: ArrayBuffer | Uint8Array) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+  beforeEach(async () => {
+    env.GPU_KEYS_SECRET = btoa("k".repeat(32));
+    env.RUNNER_SERVICE_TOKEN = SERVICE;
+    env.DISCORD_APPLICATION_ID = "1234567890";
+    env.DISCORD_CLIENT_SECRET = "discord-secret";
+    env.DISCORD_BOT_TOKEN = "bot-token";
+    discordKeys = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+    env.DISCORD_PUBLIC_KEY = hex((await crypto.subtle.exportKey("raw", discordKeys.publicKey)) as ArrayBuffer);
+    out = [];
+    slackGone = false;
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const record = () => out.push({ url, method, body: init?.body ? (() => { try { return JSON.parse(String(init.body)); } catch { return String(init.body); } })() : null, headers: new Headers(init?.headers) });
+      const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (url.startsWith("https://hooks.slack.com/")) {
+        record();
+        return slackGone ? new Response("no_service", { status: 404 }) : new Response("ok");
+      }
+      if (url === "https://discord.com/api/v10/oauth2/token") {
+        record();
+        const form = new URLSearchParams(String(init?.body));
+        if (form.get("code") !== "discord-code") return new Response("{}", { status: 400 });
+        return ok({
+          access_token: "x",
+          guild: { id: "g-1", name: "Resonance Robotics" },
+          webhook: { id: "wh-1", url: "https://discord.com/api/webhooks/wh-1/secret-token", channel_id: "c-1", guild_id: "g-1" },
+        });
+      }
+      if (url.startsWith("https://discord.com/api/")) {
+        record();
+        return method === "DELETE" ? new Response(null, { status: 204 }) : new Response(null, { status: 204 });
+      }
+      if (url.startsWith("https://www.thebluealliance.com/api/v3/event/")) {
+        record();
+        return new Headers(init?.headers).get("X-TBA-Auth-Key") === "tba_goodkey" ? ok([{ key: "2026test_qm1" }]) : new Response("{}", { status: 401 });
+      }
+      return base(input, init);
+    });
+  });
+
+  async function teamWithMember(n: number) {
+    const ada = await signUp("Ada", `ada-int-${n}@example.com`);
+    const admin = (await call("POST", "/teams", { token: ada.accessToken, body: { number: n, name: "Integrators" } })).data.accessToken as string;
+    const bob = await signUp("Bob", `bob-int-${n}@example.com`);
+    return { admin, bob };
+  }
+
+  async function approveBob(n: number, admin: string, bob: { accessToken: string; me: any }) {
+    await call("POST", `/teams/${n}/requests`, { token: bob.accessToken });
+    await call("POST", `/teams/${n}/requests/${bob.me.user.id}/approve`, { token: admin });
+    return (await call("POST", "/token", { body: { refreshToken: (bob as any).refreshToken } })).data.accessToken as string;
+  }
+
+  it("reads The Blue Alliance with the team's saved key, for members, on a few paths only", async () => {
+    const { admin, bob } = await teamWithMember(4001);
+    const member = await approveBob(4001, admin, bob);
+    expect((await call("GET", "/teams/4001/tba?path=event/2026test/matches", { token: member })).data.error).toBe("tba_key_missing");
+    expect((await call("PATCH", "/teams/4001/gpu-keys", { token: admin, body: { tba: "tba_goodkey" } })).status).toBe(200);
+    const r = await call("GET", "/teams/4001/tba?path=event/2026test/matches", { token: member });
+    expect(r.status).toBe(200);
+    expect(r.data).toEqual([{ key: "2026test_qm1" }]);
+    expect(out.at(-1)!.url).toBe("https://www.thebluealliance.com/api/v3/event/2026test/matches");
+    expect((await call("GET", "/teams/4001/tba?path=team/frc254/media/2026", { token: member })).status).toBe(400);
+    expect((await call("GET", "/teams/4001/tba?path=event/2026test/../../status", { token: member })).status).toBe(400);
+    const outsider = await signUp("Eve", "eve-int@example.com");
+    expect((await call("GET", "/teams/4001/tba?path=event/2026test/matches", { token: outsider.accessToken })).status).toBe(403);
+  });
+
+  it("links Slack, sends alerts for join requests and GPU runs, and notices a dead webhook", async () => {
+    const { admin, bob } = await teamWithMember(4002);
+    const hook = "https://hooks.slack.com/services/T000/B000/XXXXXXXXXXXX";
+    expect((await call("PUT", "/teams/4002/alerts/slack", { token: bob.accessToken, body: { webhookUrl: hook } })).status).toBe(403);
+    expect((await call("PUT", "/teams/4002/alerts/slack", { token: admin, body: { webhookUrl: "https://evil.example/hook" } })).data.error).toBe("bad_webhook");
+    const linked = await call("PUT", "/teams/4002/alerts/slack", { token: admin, body: { webhookUrl: hook } });
+    expect(linked.status).toBe(200);
+    expect(linked.data.slack.linked).toMatchObject({ last4: "XXXX", broken: false });
+    expect(JSON.stringify(couch.doc("resonance_auth", "alerts:4002"))).not.toContain("hooks.slack.com");
+    expect(out.at(-1)!.body.text).toContain("connected");
+
+    await call("POST", "/teams/4002/requests", { token: bob.accessToken });
+    expect(out.at(-1)!.body.text).toContain("Bob asked to join FRC 4002");
+    // Turned off: no alert.
+    await call("PATCH", "/teams/4002/alerts", { token: admin, body: { kinds: { joins: false } } });
+    const before = out.length;
+    await call("DELETE", "/me/request", { token: bob.accessToken });
+    await call("POST", "/teams/4002/requests", { token: bob.accessToken });
+    expect(out.length).toBe(before);
+
+    // Slack removed the app: the next send marks it broken.
+    slackGone = true;
+    const test = await call("POST", "/teams/4002/alerts/test", { token: admin });
+    expect(test.data.sent.slack).toBe("gone");
+    expect((await call("GET", "/teams/4002/alerts", { token: admin })).data.slack.linked.broken).toBe(true);
+    expect((await call("DELETE", "/teams/4002/alerts/slack", { token: admin })).data.slack.linked).toBeNull();
+  });
+
+  it("adds the Discord bot through Discord's own dialog and answers /scout", async () => {
+    const { admin } = await teamWithMember(4003);
+    const start = await call("POST", "/teams/4003/alerts/discord", { token: admin, body: { returnTo: `${DASH}/` } });
+    expect(start.status).toBe(200);
+    const authorize = new URL(start.data.url);
+    expect(authorize.origin + authorize.pathname).toBe("https://discord.com/oauth2/authorize");
+    expect(authorize.searchParams.get("scope")).toBe("bot applications.commands webhook.incoming");
+    expect(authorize.searchParams.get("redirect_uri")).toBe(`${AUTH}/discord/callback`);
+    const state = authorize.searchParams.get("state")!;
+
+    // A forged state goes nowhere.
+    expect((await call("GET", `/discord/callback?code=discord-code&state=${state}x`)).status).toBe(400);
+    const done = await call("GET", `/discord/callback?code=discord-code&state=${encodeURIComponent(state)}`);
+    expect(done.status).toBe(302);
+    expect(done.headers.get("Location")).toBe(`${DASH}/#/settings?discord=linked`);
+    const settings = (await call("GET", "/teams/4003/alerts", { token: admin })).data;
+    expect(settings.discord.linked).toMatchObject({ guildName: "Resonance Robotics", channelId: "c-1", broken: false });
+    expect(JSON.stringify(couch.doc("resonance_auth", "alerts:4003"))).not.toContain("secret-token");
+    const hello = out.find((o) => o.url === "https://discord.com/api/webhooks/wh-1/secret-token" && o.method === "POST")!;
+    expect(hello.body.allowed_mentions).toEqual({ parse: [] });
+
+    // Another team can't take the same server.
+    const other = await teamWithMember(4004);
+    const s2 = new URL((await call("POST", "/teams/4004/alerts/discord", { token: other.admin, body: { returnTo: DASH } })).data.url).searchParams.get("state")!;
+    expect((await call("GET", `/discord/callback?code=discord-code&state=${encodeURIComponent(s2)}`)).headers.get("Location")).toContain("discord=server_taken");
+
+    // /scout, signed like Discord signs it.
+    const db = couch.dbs.get("team-4003")!.docs;
+    db.set("team-settings", { _id: "team-settings", _rev: "1-a", activeEvent: "2026test" } as never);
+    db.set("event-2026test", {
+      _id: "event-2026test", _rev: "1-a", type: "event", event: "2026test", title: "Test Regional",
+      schedule: [
+        { match: "1", teams: ["4003", "254", "1678", "118", "148", "2056"] },
+        { match: "2", teams: ["971", "4003", "1323", "604", "3476", "1690"] },
+      ],
+    } as never);
+    db.set("m-1", { _id: "m-1", _rev: "1-a", type: "match", event: "2026test", matchNumber: "1", robotNumber: "254", autoPerformance: "4", pointScoring: "5", text: "Fast <@everyone> cycles", special: "None / Normal Operation", timestamp: 1 } as never);
+    const interact = async (payload: unknown, sign = true) => {
+      const raw = JSON.stringify(payload);
+      const ts = String(Math.floor(Date.now() / 1000));
+      const sig = hex(await crypto.subtle.sign("Ed25519", discordKeys.privateKey, new TextEncoder().encode(ts + raw)));
+      const res = await worker.fetch(
+        new Request(`${AUTH}/discord/interactions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Signature-Ed25519": sign ? sig : "00".repeat(64), "X-Signature-Timestamp": ts },
+          body: raw,
+        }),
+        env,
+      );
+      return { status: res.status, data: res.status === 200 ? ((await res.json()) as any) : null };
+    };
+    expect((await interact({ type: 1 }, false)).status).toBe(401);
+    expect((await interact({ type: 1 })).data).toEqual({ type: 1 });
+    const cmd = (sub: string, options: unknown[] = [], guild = "g-1") => interact({ type: 2, guild_id: guild, data: { name: "scout", options: [{ type: 1, name: sub, options }] } });
+
+    const next = (await cmd("next")).data.data;
+    // No times in the schedule: match 1 has a report, so the next is match 2, where 4003 is red 2.
+    expect(next.embeds[0].title).toContain("Q2");
+    expect(next.embeds[0].description).toContain("Red 2");
+    expect(next.embeds[0].description).toContain("Against: 604, 3476, 1690");
+    const team = (await cmd("team", [{ type: 4, name: "number", value: 254 }])).data.data;
+    expect(team.embeds[0].description).toContain("**1** report");
+    expect(team.embeds[0].description).toContain("Fast <@everyone> cycles");
+    expect(team.allowed_mentions).toEqual({ parse: [] });
+    expect((await cmd("status")).data.data.embeds[0].description).toContain("Match reports: **1**");
+    expect((await cmd("status", [], "g-unknown")).data.data.content).toContain("isn't linked");
+
+    // A mapping the team's settings don't agree with (a half-finished install) never answers.
+    couch.dbs.get("resonance_auth")!.docs.set("discordguild:g-stale", { _id: "discordguild:g-stale", _rev: "1-a", type: "discordguild", guildId: "g-stale", team: 4003 } as never);
+    expect((await cmd("status", [], "g-stale")).data.data.content).toContain("isn't linked");
+
+    // Unlinking deletes the webhook, frees the server and has the bot leave.
+    expect((await call("DELETE", "/teams/4003/alerts/discord", { token: admin })).data.discord.linked).toBeNull();
+    expect(out.some((o) => o.method === "DELETE" && o.url === "https://discord.com/api/webhooks/wh-1/secret-token")).toBe(true);
+    const leave = out.find((o) => o.method === "DELETE" && o.url === "https://discord.com/api/v10/users/@me/guilds/g-1")!;
+    expect(leave.headers.get("Authorization")).toBe("Bot bot-token");
+    expect(couch.doc("resonance_auth", "discordguild:g-1")).toBeUndefined();
+  });
+
+  it("the cron gives older team databases the current guard", async () => {
+    await teamWithMember(4005);
+    couch.dbs.get("team-4005")!.docs.delete("_design/agent-guard");
+    const { sweepAgentGuards } = await import("../src/api");
+    await sweepAgentGuards(env);
+    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 4 });
   });
 });

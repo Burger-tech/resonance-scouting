@@ -222,7 +222,11 @@ const GPU_KEY_FIELDS: { name: GpuKeyName; label: string; hint: string; optional?
     label: "Hugging Face token",
     hint: "huggingface.co → Settings → Access Tokens (read). Request access to facebook/sam3 with the same account first; Parallax's tracker needs it.",
   },
-  { name: "tba", label: "The Blue Alliance key", hint: "thebluealliance.com/account → Read API Keys. Used to follow the event and find match videos." },
+  {
+    name: "tba",
+    label: "The Blue Alliance key",
+    hint: "thebluealliance.com/account → Read API Keys. Parallax uses it to follow the event and find match videos, and the dashboard uses it for official scores, OPR, rankings and Scouting accuracy.",
+  },
   {
     name: "jev",
     label: "Jev token",
@@ -539,6 +543,81 @@ export function OwnGpuConnect({ session, team, admin, authUrl }: { session: Sess
           )}
           {error && <div className="t-body-sm c-warning">{error}</div>}
         </div>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * The Blue Alliance key on its own, for teams that don't see the cloud GPU
+ * keys (Parallax on their own computer, or a site without cloud GPUs). The
+ * dashboard reads official scores, OPR and rankings with it.
+ */
+export function TbaKeyCard({ session, team, admin }: { session: Session; team: number; admin: boolean }) {
+  const [keys, setKeys] = useState<GpuKeys | null>(null);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!admin) return;
+    let live = true;
+    api.gpuKeys(session, team).then(
+      (k) => live && setKeys(k),
+      (e: unknown) => live && setError((e as Error).message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [session, team, admin]);
+  const saved = keys?.keys.tba;
+
+  async function save(e: FormEvent, next: string | null) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      setKeys(await api.saveGpuKeys(session, team, { tba: next }));
+      setValue("");
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card
+      title="The Blue Alliance"
+      subtitle="Official scores, OPR and rankings beside your scouting, and the Scouting accuracy check on the Events page."
+      action={saved?.set ? <StatusPill text="Key saved" color="var(--success)" /> : undefined}
+    >
+      {!admin ? (
+        <div className="card-body t-body-sm c-muted">A team admin can add the team's Blue Alliance key here.</div>
+      ) : (
+        <form className="card-body stack" style={{ gap: 10 }} onSubmit={(e) => void save(e, value.trim())} aria-label="The Blue Alliance key">
+          <Field
+            label={`Read API key${saved?.set ? ` · saved, ends in ${saved.last4}` : ""}`}
+            type="password"
+            autoComplete="off"
+            value={value}
+            onChange={setValue}
+            placeholder={saved?.set ? "Paste a new one to replace it" : "Paste it here"}
+            hint="thebluealliance.com/account → Read API Keys. It's checked, stored encrypted, and never shown again; teammates' dashboards use it without seeing it."
+          />
+          {error && (
+            <div className="t-body-sm c-warning" role="alert">
+              {error}
+            </div>
+          )}
+          <div className="toolbar">
+            <PrimaryButton type="submit" disabled={busy || !value.trim()}>
+              {busy ? "Checking…" : "Check and save"}
+            </PrimaryButton>
+            {saved?.set && (
+              <TextAction onClick={() => void save({ preventDefault() {} } as FormEvent, null)}>Remove</TextAction>
+            )}
+          </div>
+        </form>
       )}
     </Card>
   );

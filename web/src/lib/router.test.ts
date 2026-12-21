@@ -24,9 +24,14 @@ describe("router", () => {
       { name: "setup" },
       { name: "setup", step: "tablets" },
       { name: "invite", token: "rsi_0123456789abcdef_secret-part" },
+      { name: "forgot" },
+      { name: "reset", token: "AbC-123_xyz" },
+      { name: "settings", discord: "linked" },
     ];
     for (const r of routes) expect(parseHash(href(r))).toMatchObject(r);
     expect(parseHash("#/teams")).toEqual({ name: "teams", team: undefined });
+    expect(parseHash("#/settings")).toEqual({ name: "settings", discord: undefined });
+    expect(href({ name: "settings" })).toBe("#/settings");
   });
 
   it("reads the OAuth return", () => {

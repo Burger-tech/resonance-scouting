@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoMap, AutoRoutines, DriveHeatmap, PitFacts, TypicalPaths, type AiMetric } from "../components/ai";
 import { RatingChart } from "../components/charts";
 import { Icon } from "../components/icons";
+import { OutsideCard } from "../components/official";
 import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, SecondaryButton, Skeleton, StatusPill, TextAction, Tiles } from "../components/ui";
 import { href, navigate } from "../lib/router";
@@ -19,6 +20,8 @@ import {
 import { currentAi, latestPits, pitSummary } from "../lib/teamdocs";
 import type { AiMatchPaths, AiStats, MatchScoutingMode, PitReport } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
+import { formatEpa } from "../lib/statbotics";
+import { useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 
 export function Teams({
   feed,
@@ -33,23 +36,30 @@ export function Teams({
   now: number;
   mode?: MatchScoutingMode;
 }) {
-  if (team !== undefined) return <TeamDetail feed={feed} teams={teams} team={team} now={now} mode={mode} />;
-  return <TeamTable feed={feed} teams={teams} mode={mode} />;
+  const outside = useOutsideNumbers(feed);
+  if (team !== undefined) return <TeamDetail feed={feed} teams={teams} team={team} now={now} mode={mode} outside={outside} />;
+  return <TeamTable feed={feed} teams={teams} mode={mode} outside={outside} />;
 }
 
-const columns: { key: TeamSortKey; label: string; num?: boolean; hideSm?: boolean; series?: "auto" | "teleop"; title?: string }[] = [
+type SortKey = TeamSortKey | "epa" | "opr";
+
+const columns: { key: SortKey; label: string; num?: boolean; hideSm?: boolean; series?: "auto" | "teleop"; title?: string }[] = [
   { key: "rank", label: "#" },
   { key: "team", label: "Team" },
   { key: "reports", label: "Reports", num: true, hideSm: true },
   { key: "auto", label: "Auto", num: true, hideSm: true, series: "auto" },
   { key: "teleop", label: "Teleop", num: true, hideSm: true, series: "teleop" },
   { key: "rank", label: "Composite" },
+  { key: "epa", label: "EPA", num: true, hideSm: true, title: "Statbotics' expected points added at this event" },
+  { key: "opr", label: "OPR", num: true, hideSm: true, title: "The Blue Alliance's offensive power rating at this event" },
   { key: "spread", label: "Consistency", num: true, hideSm: true, title: "Spread (standard deviation) of per-match composite. Lower is steadier." },
   { key: "flagged", label: "Flags", num: true, hideSm: true },
 ];
 
 /** Sensible first direction per column: high-is-good columns start descending. */
-const firstDir: Record<TeamSortKey, "asc" | "desc"> = {
+const firstDir: Record<SortKey, "asc" | "desc"> = {
+  epa: "desc",
+  opr: "desc",
   rank: "asc",
   team: "asc",
   reports: "desc",
@@ -59,7 +69,7 @@ const firstDir: Record<TeamSortKey, "asc" | "desc"> = {
   flagged: "desc",
 };
 
-function TeamTable({ feed, teams, mode }: { feed: ReportFeed; teams: TeamRow[]; mode: MatchScoutingMode }) {
+function TeamTable({ feed, teams, mode, outside }: { feed: ReportFeed; teams: TeamRow[]; mode: MatchScoutingMode; outside: OutsideNumbers }) {
   const ai = useMemo(() => currentAi(feed.ai), [feed.ai]);
   const [picked, setPicked] = useState<"people" | "ai" | null>(null);
   const hasAi = ai.byTeam.size > 0;
@@ -83,24 +93,37 @@ function TeamTable({ feed, teams, mode }: { feed: ReportFeed; teams: TeamRow[]; 
     );
   }
   if (view === "ai") return <AiBoard feed={feed} ai={[...ai.byTeam.values()]} event={ai.event} toggle={toggle} />;
-  return <PeopleBoard feed={feed} teams={teams} toggle={toggle} />;
+  return <PeopleBoard feed={feed} teams={teams} toggle={toggle} outside={outside} />;
 }
 
-function PeopleBoard({ feed, teams, toggle }: { feed: ReportFeed; teams: TeamRow[]; toggle?: ReactNode }) {
+function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams: TeamRow[]; toggle?: ReactNode; outside: OutsideNumbers }) {
   const [query, setQuery] = useState("");
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [minReports, setMinReports] = useState(false);
-  const [sort, setSort] = useState<{ key: TeamSortKey; dir: "asc" | "desc"; col: number }>({ key: "rank", dir: "asc", col: 0 });
+  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc"; col: number }>({ key: "rank", dir: "asc", col: 0 });
+  const epa = outside.epa.status === "ok" ? outside.epa.data : null;
+  const standings = outside.standings.status === "ok" ? outside.standings.data : null;
+  const outsideValue = (key: "epa" | "opr", team: string) =>
+    (key === "epa" ? epa?.get(team)?.total : standings?.get(team)?.opr?.opr) ?? null;
 
   const rows = useMemo(() => {
     const q = query.trim();
     const filtered = teams.filter(
       (t) => (!q || t.robotNumber.includes(q)) && (!flaggedOnly || t.flagged > 0) && (!minReports || t.games >= 3),
     );
-    return sortTeamRows(filtered, sort.key, sort.dir);
-  }, [teams, query, flaggedOnly, minReports, sort]);
+    if (sort.key !== "epa" && sort.key !== "opr") return sortTeamRows(filtered, sort.key, sort.dir);
+    const key = sort.key;
+    // Teams Statbotics or TBA don't know go last either way.
+    return [...filtered].sort((a, b) => {
+      const va = outsideValue(key, a.robotNumber);
+      const vb = outsideValue(key, b.robotNumber);
+      if (va === null || vb === null) return va === vb ? a.rank - b.rank : va === null ? 1 : -1;
+      return (sort.dir === "asc" ? va - vb : vb - va) || a.rank - b.rank;
+    });
+    // outsideValue reads epa and standings.
+  }, [teams, query, flaggedOnly, minReports, sort, epa, standings]);
 
-  const toggleSort = (key: TeamSortKey, col: number) =>
+  const toggleSort = (key: SortKey, col: number) =>
     setSort((s) => (s.col === col ? { key, col, dir: s.dir === "asc" ? "desc" : "asc" } : { key, col, dir: firstDir[key] }));
 
   return (
@@ -178,6 +201,10 @@ function PeopleBoard({ feed, teams, toggle }: { feed: ReportFeed; teams: TeamRow
                     <td style={{ width: 220 }}>
                       <Meter value={t.totalPerformance} max={MAX_COMPOSITE} label={formatScore(t.totalPerformance)} />
                     </td>
+                    <td className="num hide-sm c-silver" title={outside.epa.status === "error" ? "Statbotics unavailable" : undefined}>
+                      {formatEpa(epa?.get(t.robotNumber)?.total)}
+                    </td>
+                    <td className="num hide-sm c-silver">{formatEpa(standings?.get(t.robotNumber)?.opr?.opr)}</td>
                     <td className="num hide-sm c-silver">{t.games > 1 ? `±${t.spread.toFixed(2)}` : "—"}</td>
                     <td className="num hide-sm">{t.flagged > 0 ? <span className="c-warning">{t.flagged}</span> : <span className="c-muted">0</span>}</td>
                   </tr>
@@ -340,7 +367,21 @@ function PitCard({ pit, team, now }: { pit: PitReport | undefined; team: string;
   );
 }
 
-function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams: TeamRow[]; team: string; now: number; mode: MatchScoutingMode }) {
+function TeamDetail({
+  feed,
+  teams,
+  team,
+  now,
+  mode,
+  outside,
+}: {
+  feed: ReportFeed;
+  teams: TeamRow[];
+  team: string;
+  now: number;
+  mode: MatchScoutingMode;
+  outside: OutsideNumbers;
+}) {
   const ai = useMemo(() => currentAi(feed.ai).byTeam.get(team), [feed.ai, team]);
   const paths = useMemo(
     () => (ai ? feed.aiMatches.filter((m) => m.event === ai.event && m.robots.some((r) => r.team === team)) : []),
@@ -393,6 +434,7 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
         ) : (
           <>
             {ai && <AiSection ai={ai} paths={paths} />}
+            <OutsideCard team={team} outside={outside} />
             <PitCard pit={pit} team={team} now={now} />
           </>
         )}
@@ -453,6 +495,8 @@ function TeamDetail({ feed, teams, team, now, mode }: { feed: ReportFeed; teams:
           { label: "Issues", value: String(t.flagged), note: t.flagged ? `in ${pluralize(t.matches.length, "report")}` : "none reported" },
         ]}
       />
+
+      <OutsideCard team={t.robotNumber} outside={outside} />
 
       {ai && mode === "ai" && <AiSection ai={ai} paths={paths} />}
 

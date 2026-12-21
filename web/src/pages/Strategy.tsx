@@ -5,9 +5,13 @@ import { download, type Write, type PickEntry } from "../lib/events";
 import { autoRisks, candidates, confidence, prediction, starts, type Candidate } from "../lib/strategy";
 import { isFlagged } from "../lib/stats";
 import type { ReportFeed } from "../lib/useReports";
+import { outsideLine } from "../components/official";
+import { formatEpa } from "../lib/statbotics";
+import { useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 
-function Detail({ c }: { c: Candidate }) {
+function Detail({ c, outside }: { c: Candidate; outside: OutsideNumbers }) {
   const stats = c.stats;
+  const official = outsideLine(c.team, outside);
   return (
     <article className="robot-summary">
       <h3>
@@ -26,6 +30,7 @@ function Detail({ c }: { c: Candidate }) {
             .join(" → ")}
         </p>
       )}
+      {official && <p title="Statbotics EPA, The Blue Alliance OPR and event rank">{official}</p>}
       {c.ai && (
         <p>
           {c.cycles ?? "—"} cycles · {c.ai.summary.cycleS ?? "—"} s per trip
@@ -49,7 +54,7 @@ function Detail({ c }: { c: Candidate }) {
     </article>
   );
 }
-function Alliance({ feed, group, title }: { feed: ReportFeed; group: Candidate[]; title: string }) {
+function Alliance({ feed, group, title, outside }: { feed: ReportFeed; group: Candidate[]; title: string; outside: OutsideNumbers }) {
   const risks = useMemo(
     () =>
       autoRisks(
@@ -66,7 +71,7 @@ function Alliance({ feed, group, title }: { feed: ReportFeed; group: Candidate[]
       <div className="work-grid">
         {group.map((c, i) => (
           <div key={c.team}>
-            <Detail c={c} />
+            <Detail c={c} outside={outside} />
             <strong>Start · {positions[i] || "Confirm with drivers"}</strong>
             {feed.aiMatches.some((m) => m.robots.some((r) => r.team === c.team)) && <AutoMap team={c.team} paths={feed.aiMatches} compact />}
           </div>
@@ -85,7 +90,7 @@ function Alliance({ feed, group, title }: { feed: ReportFeed; group: Candidate[]
     </Card>
   );
 }
-function Briefing({ feed, all, team }: { feed: ReportFeed; all: Candidate[]; team: string }) {
+function Briefing({ feed, all, team, outside }: { feed: ReportFeed; all: Candidate[]; team: string; outside: OutsideNumbers }) {
   const [match, set] = useState("");
   const games = feed.plan?.schedule ?? [];
   const played = new Set([
@@ -124,6 +129,7 @@ function Briefing({ feed, all, team }: { feed: ReportFeed; all: Candidate[]; tea
             key={title}
             title={title + (lineup.includes(team) ? " · Your alliance" : "")}
             feed={feed}
+            outside={outside}
             group={lineup.map((t) => all.find((c) => c.team === t)!)}
           />
         );
@@ -142,6 +148,8 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
   const [error, setError] = useState("");
   const [drag, setDrag] = useState("");
   const all = useMemo(() => candidates(feed, recent, auto, tele), [feed, recent, auto, tele]);
+  const outside = useOutsideNumbers(feed);
+  const epa = outside.epa.status === "ok" ? outside.epa.data : null;
   const order = feed.plan?.order ?? [];
   const ranked = [...all].sort(
     (a, b) => (order.includes(a.team) ? order.indexOf(a.team) : Infinity) - (order.includes(b.team) ? order.indexOf(b.team) : Infinity),
@@ -224,7 +232,7 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
       </Card>
       {error && <p role="alert">{error}</p>}
       {tab === "Match briefing" ? (
-        <Briefing feed={feed} all={all} team={team} />
+        <Briefing feed={feed} all={all} team={team} outside={outside} />
       ) : tab === "Compare" ? (
         <>
           <div className="work-row">
@@ -244,7 +252,7 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
               .filter((c) => compare.includes(c.team))
               .map((c) => (
                 <Card key={c.team}>
-                  <Detail c={c} />
+                  <Detail c={c} outside={outside} />
                 </Card>
               ))}
           </div>
@@ -342,6 +350,7 @@ export function Strategy({ feed, write, team }: { feed: ReportFeed; write?: Writ
                       <td>
                         {c.score?.toFixed(2) ?? "—"}
                         {c.ai && <small> · {c.cycles ?? "—"} cycles</small>}
+                        {epa?.get(c.team)?.total != null && <small title="Statbotics EPA"> · EPA {formatEpa(epa.get(c.team)!.total)}</small>}
                       </td>
                       <td>
                         {confidence(c.games.length || c.trackedCount)} · {c.games.length || c.trackedCount}

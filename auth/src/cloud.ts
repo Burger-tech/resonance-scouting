@@ -22,11 +22,12 @@ import {
   type Handler,
   type RunnerCommandBody,
 } from "./api";
+import { notify } from "./alerts";
 import { appDb, type Env } from "./env";
 import { body, HttpError, json } from "./http";
 import { configuredProviders } from "./oauth";
 import { b64url, b64urlDecode, randomToken, secretBytes, sha256, signJwt } from "./jwt";
-import { CLOUD_ACTIVE as ACTIVE, Store, teamCouchRole, teamDb } from "./store";
+import { CLOUD_ACTIVE as ACTIVE, cloudRunBilling, Store, teamCouchRole, teamDb } from "./store";
 
 export const GPU_KEYS = ["runpod", "hf", "tba", "jev"] as const;
 export type KeyName = (typeof GPU_KEYS)[number];
@@ -140,20 +141,26 @@ async function aesKey(env: Env): Promise<CryptoKey> {
   return crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
 }
 
-/** The team and key name are bound in, so a sealed key can't be moved to another team or slot. */
-async function seal(env: Env, team: number, name: KeyName, value: string): Promise<Sealed> {
+/** Seals a secret with AES-GCM under GPU_KEYS_SECRET; [label] is bound in, so it can't be moved elsewhere. */
+export async function sealValue(env: Env, label: string, value: string): Promise<Sealed> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(`gpukeys:${team}:${name}`) }, await aesKey(env), enc.encode(value));
+  const ct = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(label) }, await aesKey(env), enc.encode(value));
   return { iv: b64url(iv), ct: b64url(new Uint8Array(ct)) };
 }
 
-async function unseal(env: Env, team: number, name: KeyName, s: Sealed): Promise<string> {
-  const pt = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: b64urlDecode(s.iv), additionalData: enc.encode(`gpukeys:${team}:${name}`) },
-    await aesKey(env),
-    b64urlDecode(s.ct),
-  );
+export async function unsealValue(env: Env, label: string, s: Sealed): Promise<string> {
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64urlDecode(s.iv), additionalData: enc.encode(label) }, await aesKey(env), b64urlDecode(s.ct));
   return new TextDecoder().decode(pt);
+}
+
+/** The team and key name are bound in, so a sealed key can't be moved to another team or slot. */
+const seal = (env: Env, team: number, name: KeyName, value: string) => sealValue(env, `gpukeys:${team}:${name}`, value);
+const unseal = (env: Env, team: number, name: KeyName, s: Sealed) => unsealValue(env, `gpukeys:${team}:${name}`, s);
+
+/** The team's saved Blue Alliance key, or null if there isn't one. */
+export async function teamTbaKey(env: Env, store: Store, n: number): Promise<string | null> {
+  const doc = await store.couch.get<GpuKeysDoc>(store.db, keysId(n));
+  return doc?.sealed.tba && env.GPU_KEYS_SECRET ? unseal(env, n, "tba", doc.sealed.tba) : null;
 }
 
 // Checking keys with their services -------------------------------------------
@@ -229,15 +236,21 @@ export const putGpuKeys: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   const n = parseTeam(ctx.params.team);
   requireAdmin(user, n);
-  requireConfigured(ctx.env);
   const b = await body<Partial<Record<KeyName, unknown>>>(ctx.req);
+  // The Blue Alliance key alone also powers official results on the dashboard (tba.ts), so it can be
+  // saved wherever keys can be sealed, even on a site (or for a team) without cloud GPUs.
+  const tbaOnly = Object.keys(b).every((k) => k === "tba");
+  if (tbaOnly ? !ctx.env.GPU_KEYS_SECRET : !cloudConfigured(ctx.env)) requireConfigured(ctx.env);
   const couch = ctx.store.couch;
   const current = await couch.get<GpuKeysDoc>(ctx.store.db, keysId(n));
   const next: GpuKeysDoc = current ?? { _id: keysId(n), type: "gpukeys", team: n, sealed: {}, info: {}, updatedAt: 0, updatedBy: "" };
   const removing = GPU_KEYS.filter((k) => b[k] === null || b[k] === "");
-  if (removing.some((k) => REQUIRED.includes(k)) && (await ctx.store.cloudRunActive(n))) {
+  // Nor replace the RunPod key: the failsafe finds and terminates a run's GPUs with it, so another
+  // account's key would leave them billing out of reach.
+  const swappingRunpod = typeof b.runpod === "string" && b.runpod.trim() !== "";
+  if ((removing.some((k) => REQUIRED.includes(k)) || swappingRunpod) && (await ctx.store.cloudRunActive(n))) {
     // The runner needs them to finish, and the failsafe needs the RunPod key to give the GPUs back.
-    throw new HttpError(409, "Stop the team's cloud GPUs before removing their keys.", "busy");
+    throw new HttpError(409, "Stop the team's cloud GPUs (and wait until they're gone) before changing or removing their keys.", "busy");
   }
   for (const k of GPU_KEYS) {
     const v = b[k];
@@ -307,6 +320,10 @@ export const cloudCommand: Handler = async (ctx) => {
       }
     }
     if (run?.status && ACTIVE.includes(run.status.state)) throw new HttpError(409, `Already running ${run.status.event ?? "an event"}. Stop it first.`, "busy");
+    // A new run would lose track of GPUs the last one couldn't give back.
+    if (cloudRunBilling(run?.status)) {
+      throw new HttpError(409, "The last run's GPUs haven't been confirmed gone yet; Resonance keeps terminating them. Try again in a few minutes, or check runpod.io.", "busy");
+    }
   } else if (!online(service) && run?.status && (ACTIVE.includes(run.status.state) || run.status.pods?.length)) {
     // The runner can't hear a Stop while it's down; give the GPUs back from here.
     const { complete } = await terminateRun(ctx.env, ctx.store, run, `Stopped by ${user.name} while the cloud runner was offline`);
@@ -316,6 +333,14 @@ export const cloudCommand: Handler = async (ctx) => {
     }
   }
   const saved = await upsertRun(ctx.store, n, (doc) => ({ ...doc, command, updatedAt: Date.now() }));
+  await notify(ctx.env, ctx.store, n, command.action === "start"
+    ? {
+        kind: "gpu",
+        title: `Cloud GPUs starting for ${command.event}`,
+        body: `${user.name} started ${command.count} GPU${command.count === 1 ? "" : "s"} for up to ${command.hours} hours. They bill to the team's RunPod account until stopped.`,
+        path: "#/gpu",
+      }
+    : { kind: "gpu", title: "Cloud GPUs stopping", body: `${user.name} pressed Stop.`, path: "#/gpu" });
   return json({ ok: true, command: saved.command }, 202);
 };
 
@@ -416,10 +441,23 @@ export const serviceToken: Handler = async (ctx) => {
 };
 
 /** The runner reports a team's run: what the failsafe needs to clean up after it. */
+/** What a run's change of state means to the team, if it's worth an alert. */
+function runAlert(before: RunStatus | null | undefined, after: RunStatus) {
+  if (before?.state === after.state) return null;
+  const ev = after.event ?? before?.event ?? "the event";
+  if (after.state === "running") return { title: `Cloud GPUs running for ${ev}`, body: "Parallax is scouting matches. AI results show up on the team board as they finish." };
+  if (after.state === "error") return { title: `Cloud GPU run failed for ${ev}`, body: after.message ?? "The run stopped with an error. Check the GPU page." };
+  if (before && ACTIVE.includes(before.state) && !ACTIVE.includes(after.state)) {
+    const cost = after.cost != null ? ` It cost about $${after.cost.toFixed(2)}.` : "";
+    return { title: `Cloud GPUs stopped for ${ev}`, body: `The GPUs were given back, so billing has stopped.${cost}` };
+  }
+  return null;
+}
+
 export const serviceRun: Handler = async (ctx) => {
   await requireService(ctx);
   const n = parseTeam(ctx.params.team);
-  await requireRun(ctx, n);
+  const previous = (await requireRun(ctx, n)).status;
   const b = await body<Record<string, unknown>>(ctx.req);
   const s = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : null);
   const status: RunStatus = {
@@ -435,6 +473,8 @@ export const serviceRun: Handler = async (ctx) => {
     at: Date.now(),
   };
   await upsertRun(ctx.store, n, (doc) => ({ ...doc, status, updatedAt: Date.now() }));
+  const alert = runAlert(previous, status);
+  if (alert) await notify(ctx.env, ctx.store, n, { kind: "gpu", ...alert, path: "#/gpu" });
   return json({ ok: true });
 };
 
@@ -581,6 +621,15 @@ async function terminateRun(env: Env, store: Store, run: CloudRunDoc, reason: st
     failsafe: { at: now, reason, terminated: [...new Set([...(doc.failsafe?.terminated ?? []), ...terminated])] },
     updatedAt: now,
   }));
+  // Once when it starts trying and once when it's done, not every sweep in between.
+  if (complete || !run.failsafe) await notify(env, store, run.team, {
+    kind: "gpu",
+    title: complete ? "The failsafe stopped the team's cloud GPUs" : "The failsafe is stopping the team's cloud GPUs",
+    body: complete
+      ? `${reason}, so its GPUs were terminated to stop the billing.`
+      : `${reason}. RunPod hasn't confirmed every GPU is gone yet; it keeps trying every 10 minutes. Check runpod.io if this repeats.`,
+    path: "#/gpu",
+  });
   console.log(`cloud failsafe: team ${run.team}: ${reason}; terminated ${terminated.length} pod(s)${complete ? "" : `; ${left.length} left, RunPod list ${listed ? "ok" : "failed"}`}`);
   return { terminated, complete };
 }
@@ -594,7 +643,14 @@ export async function sweepCloudRuns(env: Env, now = Date.now()): Promise<number
   let swept = 0;
   for (const run of await store.couch.byPrefix<CloudRunDoc>(appDb(env), "cloudrun:")) {
     const st = run.status;
-    if (!st || !ACTIVE.includes(st.state)) continue;
+    if (!st || !cloudRunBilling(st)) continue;
+    // Ended in an error with GPUs RunPod still lists (a forced stop that didn't take): terminate them
+    // from here every sweep until they're gone, whatever the runner is doing.
+    if (!ACTIVE.includes(st.state)) {
+      await terminateRun(env, store, run, "The run ended with GPUs still rented");
+      swept++;
+      continue;
+    }
     const overdue = !!st.startedAt && !!st.hours && now > st.startedAt + st.hours * 3_600_000 + OVERDUE_MS;
     const silent = quiet || now - st.at > QUIET_MS;
     if (!overdue && !silent) continue;

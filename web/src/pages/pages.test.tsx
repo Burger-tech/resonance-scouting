@@ -13,7 +13,8 @@ import { toTeamSettings, blankPitForm, buildPitDoc, toGpuStatus } from "../lib/t
 import type { ReportFeed } from "../lib/useReports";
 import { Account } from "./Account";
 import { AuthClient, Session, type Me } from "../lib/session";
-import { AuthCallback, Login, SignUp } from "./Auth";
+import { AuthCallback, ForgotPassword, Login, ResetPassword, SignUp } from "./Auth";
+import { AlertsCard } from "../components/alerts";
 import { Matches } from "./Matches";
 import { Onboarding } from "./Onboarding";
 import { Overview } from "./Overview";
@@ -496,6 +497,17 @@ describe("pages render", () => {
     expect(render(<AuthCallback client={client} error="Sign-in was cancelled." onSignedIn={() => {}} />)).toContain("Sign-in was cancelled.");
     expect(render(<AuthCallback client={client} code="abc" onSignedIn={() => {}} />)).toContain("Signing you in");
     expect(render(<AuthShell>{null}</AuthShell>)).toContain("Help and docs");
+    expect(login).toContain("#/forgot");
+    expect(render(<ForgotPassword client={client} />)).toContain("Email me a reset link");
+    const reset = render(<ResetPassword client={client} token="tok" onSignedIn={() => {}} />);
+    for (const s of ["Choose a new password", "Confirm password", "signs out every other device"]) expect(reset).toContain(s);
+    expect(render(<ResetPassword client={client} onSignedIn={() => {}} />)).toContain("missing its code");
+  });
+
+  it("alerts settings say how adding the Discord bot went", () => {
+    const session = new Session(new AuthClient("https://auth.example"), "rt", { onMe() {}, onExpired() {} });
+    expect(render(<AlertsCard session={session} team={9068} discordResult="server_taken" />)).toContain("already linked to another team");
+    expect(render(<AlertsCard session={session} team={9068} />)).toContain("Loading");
   });
 
   it("onboarding: find a team, or wait for approval", () => {

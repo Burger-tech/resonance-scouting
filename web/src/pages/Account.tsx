@@ -1,13 +1,14 @@
 import { OfflineCard } from "../components/offline";
 import type { OfflineSupport } from "../lib/offline";
 import { useState, type FormEvent } from "react";
-import { AgentKeys, CloudGpuKeys, GpuSourceCard, ModeCard, OwnGpuConnect } from "../components/parallax";
+import { AgentKeys, CloudGpuKeys, GpuSourceCard, ModeCard, OwnGpuConnect, TbaKeyCard } from "../components/parallax";
 import { gpuSource } from "../lib/teamdocs";
 import { Avatar, InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
 import { serverUrl } from "../lib/couch";
 import { dashboardUrl, docsUrl } from "../lib/router";
-import { api, type Me, type Session } from "../lib/session";
+import { api, type Me, type Session, type SessionResponse } from "../lib/session";
+import { AlertsCard } from "../components/alerts";
 import { pluralize } from "../lib/stats";
 import type { Cloud } from "../lib/useCloud";
 import { useNow } from "../lib/useNow";
@@ -29,6 +30,8 @@ export function Account({
   onSaveGpuSource,
   cloud,
   offline,
+  onNewSession,
+  discordResult,
 }: {
   session: Session;
   me: TeamMe;
@@ -44,6 +47,10 @@ export function Account({
   cloud?: Cloud;
   /** Whether this browser keeps the dashboard for offline scouting. */
   offline?: OfflineSupport;
+  /** A password change ends every session; this browser carries on with the new one. */
+  onNewSession?: (r: SessionResponse) => void;
+  /** How adding the Discord bot went (`#/settings?discord=…`), shown once on the Alerts card. */
+  discordResult?: string;
 }) {
   const admin = me.team.role === "admin";
   const now = useNow();
@@ -70,6 +77,7 @@ export function Account({
       )}
       <Members session={session} me={me} roster={roster} />
       <InviteTeammates session={session} team={me.team.number} admin={admin} signupUrl={`${dashboardUrl()}#/signup`} onChange={() => void roster.reload()} />
+      {admin && <AlertsCard session={session} team={me.team.number} discordResult={discordResult} />}
       <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
       <Tablets session={session} me={me} couchUrl={couchUrl} />
       {offline && <OfflineCard state={offline} hosted />}
@@ -83,7 +91,9 @@ export function Account({
       ) : (
         cloud?.info && <CloudGpuKeys session={session} team={me.team.number} admin={admin} info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
       )}
-      <Profile session={session} me={me} />
+      {/* The cloud GPU card holds the TBA key; without it showing, the key still has a home. */}
+      {(gpuSource(feed.settings) === "own" || !cloud?.info) && <TbaKeyCard session={session} team={me.team.number} admin={admin} />}
+      <Profile session={session} me={me} onNewSession={onNewSession} />
       {admin && alone && <DeleteTeam session={session} team={me.team.number} />}
     </div>
   );
@@ -288,7 +298,7 @@ function Tablets({ session, me, couchUrl }: { session: Session; me: TeamMe; couc
   );
 }
 
-function Profile({ session, me }: { session: Session; me: TeamMe }) {
+function Profile({ session, me, onNewSession }: { session: Session; me: TeamMe; onNewSession?: (r: SessionResponse) => void }) {
   const [name, setName] = useState(me.user.name);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -319,13 +329,13 @@ function Profile({ session, me }: { session: Session; me: TeamMe }) {
         </PrimaryButton>
       </form>
       {msg && <div className={`t-body-sm ${msg.ok ? "c-success" : "c-warning"}`} style={{ marginTop: 8 }}>{msg.text}</div>}
-      {me.user.logins.includes("email") && <ChangePassword session={session} />}
+      {me.user.logins.includes("email") && <ChangePassword session={session} onNewSession={onNewSession} />}
       </div>
     </Card>
   );
 }
 
-function ChangePassword({ session }: { session: Session }) {
+function ChangePassword({ session, onNewSession }: { session: Session; onNewSession?: (r: SessionResponse) => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [busy, setBusy] = useState(false);
@@ -338,10 +348,12 @@ function ChangePassword({ session }: { session: Session }) {
     setBusy(true);
     setMsg(null);
     try {
-      await api.changePassword(session, current, next);
+      const r = await api.changePassword(session, current, next);
       setCurrent("");
       setNext("");
-      setMsg({ ok: true, text: "Password changed." });
+      setMsg({ ok: true, text: "Password changed. Other devices are signed out." });
+      // Last: the new session replaces this component's.
+      onNewSession?.(r);
     } catch (err) {
       setMsg({ ok: false, text: (err as Error).message });
     } finally {

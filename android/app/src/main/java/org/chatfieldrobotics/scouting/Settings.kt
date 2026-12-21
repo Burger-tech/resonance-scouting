@@ -288,9 +288,9 @@ private fun ConnectionCard(connection: Connection, sync: SyncStatus, onChangeSer
             text = {
                 Text(
                     if (sync.pending > 0) {
-                        "${sync.pending} report(s) haven't uploaded yet. They stay on this tablet and upload after you sign in again."
+                        "${sync.pending} report(s) haven't uploaded yet. They stay on this tablet and upload when it's signed in to this team again; they never go to another team."
                     } else {
-                        "Reports on this tablet are kept. You'll pick a server again next."
+                        "Reports on this tablet are kept, and stay this team's: signed in to another team, the tablet won't upload them there. You'll pick a server again next."
                     },
                 )
             },

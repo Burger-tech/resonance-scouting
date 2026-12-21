@@ -61,6 +61,10 @@ const settings = [
   ["jwt_auth", "required_claims", "exp"],
   ["jwt_keys", "hmac:_default", secret],
   ["chttpd", "enable_cors", "true"],
+  // The Worker limits wrong passwords per caller (api.ts). CouchDB's own lockout counts per account
+  // only, and every sign-in reaches it from Cloudflare's addresses, so at its default a stranger
+  // guessing could lock the owner out. Keep it as a far-off backstop.
+  ["chttpd_auth_lockout", "threshold", "100"],
 ];
 for (const node of nodes) {
   for (const [section, key, value] of settings) {

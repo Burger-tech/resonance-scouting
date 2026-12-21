@@ -555,6 +555,9 @@ class Runner:
             "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
             "swarm": self.swarm_for(event), "startedAt": int(self.clock() * 1000), "endedAt": None,
             "pauses": {}, "gone": {}, "cost": None,
+            # Each run calibrates its own event from scratch: tries and confirmations from the last
+            # event would otherwise stop this one's cameras being confirmed.
+            "calib": {},
             "next": self.first_step, "current": None, "failed": None, "message": f"Started by {by}.", "alert": False,
         })
         self.log(f"start {event}: " + ("this machine's GPU" if self.local else f"{count} x {gpu} GPU") +
@@ -770,8 +773,8 @@ class Runner:
             if now < c["retryAt"]:
                 return
             c["retryAt"] = None
-            for cam in [k for k in tries if not k.startswith("confirm:")]:
-                tries.pop(cam)
+            # Start over, confirmations included: one that didn't take gets another go.
+            tries.clear()
         event = s.get("event") or ""
         try:
             code, res = self.request("GET", f"{self.app_url}/api/calibration/auto/status?event={event}", None, None, 30)
@@ -908,6 +911,26 @@ class Runner:
             self._save()
         return found
 
+    def _terminate_leftovers(self) -> None:
+        """DELETE each pod Parallax still counts as rented, straight through RunPod's API."""
+        try:
+            key = self.runpod_key()
+        except Exception as e:  # the cloud service fetches the key; it may be unreachable
+            self.log(f"couldn't get the RunPod key to terminate leftover GPUs: {e}")
+            return
+        if not key:
+            return
+        for m in self._billing_members():
+            try:
+                code, _ = self.request("DELETE", RUNPOD_POD.format(id=m["pod_id"]), None, {"Authorization": f"Bearer {key}"}, 30)
+            except ra.HttpError as e:
+                self.log(f"terminating leftover GPU {m['pod_id']} failed: {e}")
+                continue
+            if code in (200, 204, 404):
+                self.log(f"asked RunPod to terminate leftover GPU {m['pod_id']}")
+            else:
+                self.log(f"RunPod answered {code} terminating leftover GPU {m['pod_id']}")
+
     def _recheck_leftovers(self) -> None:
         """A run that ended unsure whether its GPUs were given back: once RunPod confirms
         they're all gone, it's a finished run, not an error."""
@@ -916,6 +939,9 @@ class Runner:
             return
         if self.clock() - self.gone_checked < GONE_CHECK_S:
             return
+        # Ask RunPod to terminate them again (not just whether they're gone): a pod that
+        # survived the forced stop keeps billing until something deletes it.
+        self._terminate_leftovers()
         if self._billing_members() and not self._check_gone():
             return
         if self._billing_members():

@@ -57,48 +57,84 @@ export async function sendEmail(env: Env, email: Email): Promise<SendResult> {
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const oneLine = (s: string, max: number) => s.replace(/[\r\n\t]+/g, " ").trim().slice(0, max);
 
-/** The invite: who's asking, to which team, and the one-time link. Light, plain, and readable in any mail app. */
+/** A light, plain email that reads well in any mail app: a heading, a line of context, one button, and the fine print. */
+function layout(o: { subject: string; heading: string; lead: string; button: string; link: string; fine: string }): string {
+  const e = escapeHtml;
+  const font = "font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;";
+  const site = new URL(o.link).host;
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(o.subject)}</title></head>
+<body style="margin:0;padding:0;background:#f3f4f5;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f5;padding:32px 12px;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e1e3e6;border-radius:10px;">
+<tr><td style="padding:28px 28px 8px;${font}color:#17191c;">
+<div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#b5121b;">Resonance Scouting</div>
+<h1 style="margin:10px 0 0;font-size:22px;line-height:28px;font-weight:700;">${e(o.heading)}</h1>
+<p style="margin:12px 0 0;font-size:15px;line-height:22px;color:#3a3f45;">${e(o.lead)}</p>
+</td></tr>
+<tr><td style="padding:20px 28px;">
+<a href="${e(o.link)}" style="display:inline-block;background:#b5121b;color:#ffffff;${font}font-size:15px;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px;">${e(o.button)}</a>
+</td></tr>
+<tr><td style="padding:0 28px 26px;${font}font-size:13px;line-height:19px;color:#5f656c;">
+${e(o.fine)}<br><br>
+If the button doesn't work, open this address:<br><a href="${e(o.link)}" style="color:#b5121b;word-break:break-all;">${e(o.link)}</a><br><br>
+If you weren't expecting this, you can ignore it.
+</td></tr>
+</table>
+<div style="${font}font-size:12px;color:#8b9096;padding-top:14px;">Resonance Scouting · ${e(site)}</div>
+</td></tr>
+</table>
+</body></html>`;
+}
+
+/** The invite: who's asking, to which team, and the one-time link. */
 export function inviteEmail(o: { inviter: string; team: number; teamName: string; link: string; days: number }): { subject: string; html: string; text: string } {
   const inviter = oneLine(o.inviter, 60) || "A team admin";
   const teamName = oneLine(o.teamName, 60);
   const team = `FRC ${o.team}`;
   const subject = `${inviter} invited you to join ${team} on Resonance Scouting`;
   const site = new URL(o.link).host;
+  const fine = `Sign in or create an account when it asks, and you're on the team. The link works once and expires in ${o.days} days.`;
   const text = [
     `${inviter} invited you to join ${team}${teamName ? ` (${teamName})` : ""} on Resonance Scouting, the team's scouting app.`,
     "",
     `Join ${team}: ${o.link}`,
     "",
-    `Sign in or create an account when it asks, and you're on the team. The link works once and expires in ${o.days} days.`,
+    fine,
     "",
     "If you weren't expecting this, you can ignore it.",
     "",
     `Resonance Scouting · ${site}`,
   ].join("\n");
-  const e = escapeHtml;
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${e(subject)}</title></head>
-<body style="margin:0;padding:0;background:#f3f4f5;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f5;padding:32px 12px;">
-<tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e1e3e6;border-radius:10px;">
-<tr><td style="padding:28px 28px 8px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#17191c;">
-<div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#b5121b;">Resonance Scouting</div>
-<h1 style="margin:10px 0 0;font-size:22px;line-height:28px;font-weight:700;">Join ${e(team)}${teamName ? ` · ${e(teamName)}` : ""}</h1>
-<p style="margin:12px 0 0;font-size:15px;line-height:22px;color:#3a3f45;">${e(inviter)} invited you to the team's scouting app, where scouts report matches and everyone sees the numbers.</p>
-</td></tr>
-<tr><td style="padding:20px 28px;">
-<a href="${e(o.link)}" style="display:inline-block;background:#b5121b;color:#ffffff;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;font-weight:700;text-decoration:none;padding:12px 22px;border-radius:8px;">Join ${e(team)}</a>
-</td></tr>
-<tr><td style="padding:0 28px 26px;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:13px;line-height:19px;color:#5f656c;">
-Sign in or create an account when it asks, and you're on the team. The link works once and expires in ${o.days} days.<br><br>
-If the button doesn't work, open this address:<br><a href="${e(o.link)}" style="color:#b5121b;word-break:break-all;">${e(o.link)}</a><br><br>
-If you weren't expecting this, you can ignore it.
-</td></tr>
-</table>
-<div style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;color:#8b9096;padding-top:14px;">Resonance Scouting · ${e(site)}</div>
-</td></tr>
-</table>
-</body></html>`;
+  const html = layout({
+    subject,
+    heading: `Join ${team}${teamName ? ` · ${teamName}` : ""}`,
+    lead: `${inviter} invited you to the team's scouting app, where scouts report matches and everyone sees the numbers.`,
+    button: `Join ${team}`,
+    link: o.link,
+    fine,
+  });
   return { subject, html, text };
+}
+
+/** A password reset link. */
+export function resetEmail(o: { name: string; link: string; minutes: number }): { subject: string; html: string; text: string } {
+  const name = oneLine(o.name, 60);
+  const subject = "Reset your Resonance Scouting password";
+  const site = new URL(o.link).host;
+  const lead = `${name ? `Hi ${name}, someone` : "Someone"} asked to reset the password for this account. Choose a new one with the button below.`;
+  const fine = `The link works once and expires in ${o.minutes} minutes. Resetting signs out every device that's signed in to this account.`;
+  const text = [
+    lead,
+    "",
+    `Reset your password: ${o.link}`,
+    "",
+    fine,
+    "",
+    "If you didn't ask for this, you can ignore it; your password stays the same.",
+    "",
+    `Resonance Scouting · ${site}`,
+  ].join("\n");
+  return { subject, html: layout({ subject, heading: "Reset your password", lead, button: "Choose a new password", link: o.link, fine }), text };
 }

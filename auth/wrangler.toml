@@ -3,7 +3,10 @@
 #   COUCHDB_ADMIN_USER, COUCHDB_ADMIN_PASSWORD, JWT_SECRET,
 #   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET,
 #   GPU_KEYS_SECRET, RUNNER_SERVICE_TOKEN (cloud GPUs; both or neither),
-#   RESEND_API_KEY (invite emails; without it invites are links to copy)
+#   RESEND_API_KEY (invite and password reset emails; without it invites are links to copy
+#     and passwords can't be reset),
+#   DISCORD_APPLICATION_ID, DISCORD_PUBLIC_KEY, DISCORD_CLIENT_SECRET, DISCORD_BOT_TOKEN
+#     (the hosted Discord bot; see README.md → Discord bot)
 name = "resonance-scouting-auth"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"

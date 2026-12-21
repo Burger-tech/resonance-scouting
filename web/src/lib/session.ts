@@ -172,6 +172,10 @@ export class AuthClient {
   exchange = (code: string) => this.call<SessionResponse>("POST", "/oauth/exchange", { body: { code } });
   refresh = (refreshToken: string) => this.call<TokenResponse>("POST", "/token", { body: { refreshToken } });
   logOut = (refreshToken: string) => this.call<{ ok: true }>("POST", "/logout", { body: { refreshToken } });
+  /** Emails a reset link if there's an email account at that address (the answer doesn't say). */
+  forgotPassword = (email: string, returnTo: string) => this.call<{ ok: true }>("POST", "/password/forgot", { body: { email, returnTo } });
+  /** Sets the new password from the emailed link and signs in (every other session ends). */
+  resetPassword = (token: string, password: string) => this.call<SessionResponse>("POST", "/password/reset", { body: { token, password } });
   team = (n: number) => this.call<{ number: number; name: string }>("GET", `/teams/${n}`);
   invite = (token: string) => this.call<InvitePreview>("GET", `/invites/${encodeURIComponent(token)}`);
 
@@ -237,12 +241,16 @@ export class Session {
     return (await this.refresh()).accessToken;
   }
 
-  /** Calls the auth API as this user, retrying once with a new token on 401. */
+  /**
+   * Calls the auth API as this user, retrying once with a new token when the
+   * token was refused. Other 401s (a wrong current password) aren't retried:
+   * that would count as a second wrong try.
+   */
   async api<T>(method: string, path: string, body?: unknown): Promise<T> {
     try {
       return await this.client.call<T>(method, path, { body, token: await this.token() });
     } catch (err) {
-      if (!(err instanceof AuthError) || err.status !== 401) throw err;
+      if (!(err instanceof AuthError) || err.status !== 401 || err.code !== "unauthorized") throw err;
       return this.client.call<T>(method, path, { body, token: await this.token(true) });
     }
   }
@@ -251,7 +259,18 @@ export class Session {
 /** Typed calls for the signed-in user. */
 export const api = {
   rename: (s: Session, name: string) => s.api<Me>("PATCH", "/me", { name }).then((me) => s.update(me)),
-  changePassword: (s: Session, current: string, password: string) => s.api<{ ok: true }>("POST", "/me/password", { current, password }),
+  /** Signs out every other device: the answer is a new session for this one (see useHostedAuth's signIn). */
+  changePassword: (s: Session, current: string, password: string) => s.api<SessionResponse>("POST", "/me/password", { current, password }),
+  alerts: (s: Session, n: number) => s.api<AlertSettings>("GET", `/teams/${n}/alerts`),
+  setAlertKinds: (s: Session, n: number, kinds: Partial<AlertSettings["kinds"]>) => s.api<AlertSettings>("PATCH", `/teams/${n}/alerts`, { kinds }),
+  testAlerts: (s: Session, n: number) =>
+    s.api<AlertSettings & { sent: { discord?: string; slack?: string } }>("POST", `/teams/${n}/alerts/test`),
+  setSlack: (s: Session, n: number, webhookUrl: string) => s.api<AlertSettings>("PUT", `/teams/${n}/alerts/slack`, { webhookUrl }),
+  removeSlack: (s: Session, n: number) => s.api<AlertSettings>("DELETE", `/teams/${n}/alerts/slack`),
+  /** Discord's own page for adding the bot to a server; it comes back to `returnTo#/settings?discord=…`. */
+  discordInstallUrl: (s: Session, n: number, returnTo: string) =>
+    s.api<{ url: string }>("POST", `/teams/${n}/alerts/discord`, { returnTo }).then((r) => r.url),
+  removeDiscord: (s: Session, n: number) => s.api<AlertSettings>("DELETE", `/teams/${n}/alerts/discord`),
   createTeam: (s: Session, number: number, name: string) =>
     s.api<TokenResponse>("POST", "/teams", { number, name }).then((r) => s.accept(r)),
   requestJoin: (s: Session, n: number) => s.api<Me>("POST", `/teams/${n}/requests`).then((me) => s.update(me)),
@@ -359,6 +378,16 @@ export function setPendingInvite(token: string | null): void {
 }
 
 /** The dashboard URL OAuth providers should send people back to. */
+/** Where a team's alerts go (auth/src/alerts.ts publicAlerts). */
+export interface AlertSettings {
+  discord: {
+    available: boolean;
+    linked: { guildName: string; channelId: string; linkedBy: string; linkedAt: number; broken: boolean } | null;
+  };
+  slack: { available: boolean; linked: { last4: string; linkedBy: string; linkedAt: number; broken: boolean } | null };
+  kinds: { joins: boolean; gpu: boolean };
+}
+
 export const returnAddress = () => `${window.location.origin}${window.location.pathname}`;
 
 export const isValidTeamNumber = (t: string) => /^\d{1,5}$/.test(t.trim()) && Number(t) > 0;

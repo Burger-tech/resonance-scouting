@@ -4,7 +4,9 @@ import org.chatfieldrobotics.scouting.data.CloudAuth
 import org.chatfieldrobotics.scouting.data.HttpException
 import org.chatfieldrobotics.scouting.data.HttpResponse
 import org.chatfieldrobotics.scouting.data.Pkce
+import org.chatfieldrobotics.scouting.data.ReportOwners
 import org.chatfieldrobotics.scouting.data.Reports
+import org.chatfieldrobotics.scouting.data.ServerMode
 import org.chatfieldrobotics.scouting.data.SelfHosted
 import org.chatfieldrobotics.scouting.data.SyncState
 import org.chatfieldrobotics.scouting.data.SyncStatus
@@ -20,6 +22,23 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class SyncLogicTest {
+    @Test
+    fun reportsStayWithTheTeamTheyWereScoutedFor() {
+        val a = ReportOwners.keyFor(ServerMode.CLOUD, "team-9068")
+        val b = ReportOwners.keyFor(ServerMode.CLOUD, "team-254")
+        assertEquals("local", ReportOwners.keyFor(ServerMode.SELF_HOSTED, "scouting"))
+        val owners = mutableMapOf<String, String>()
+        // Signed in to 9068: its reports are claimed for 9068.
+        assertTrue(ReportOwners.claimInto(owners, listOf("m-1", "m-2"), a))
+        // Signed out, then in to 254, with one new report: only that one is 254's.
+        assertTrue(ReportOwners.claimInto(owners, listOf("m-1", "m-2", "m-3"), b))
+        assertEquals(mapOf("m-1" to a, "m-2" to a, "m-3" to b), owners)
+        assertFalse(ReportOwners.claimInto(owners, listOf("m-1", "m-2", "m-3"), b))
+        // Deleted reports are forgotten.
+        assertTrue(ReportOwners.claimInto(owners, listOf("m-3"), b))
+        assertEquals(mapOf("m-3" to b), owners)
+    }
+
     private fun report(id: String, match: String = "12", robot: String = "9068", ts: Long = 1L) =
         MatchData(match, "Avery", "9068", robot, "4", "5", "None / Normal Operation", "", ts, id)
 

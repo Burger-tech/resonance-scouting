@@ -99,10 +99,12 @@ teams, join requests and sessions all live in CouchDB.
 | `POST /login` `{email, password}` | → session |
 | `POST /token` `{refreshToken}` | New access token + profile |
 | `POST /logout` `{refreshToken}` | Ends the session |
+| `POST /password/forgot` `{email, returnTo}` | Emails a one-time reset link (`<returnTo>#/reset/<token>`, 1 hour) if there's an email account at that address; the answer is the same either way. 503 `email_off` without Resend. At most 3 emails an hour per address, 10 requests an hour per caller |
+| `POST /password/reset` `{token, password}` | Sets the new password, ends every other session → session |
 | `GET /oauth/:provider/start?return=<dashboard URL>` | Starts Google/GitHub sign-in (the app adds `&challenge=<PKCE S256>`) |
 | `POST /oauth/exchange` `{code, verifier?}` | One-time code → session (`verifier` required for app sign-ins) |
 | `POST /oauth/claim` `{verifier}` | App sign-in → session without the link back (404 `pending` until the browser part is done; 400 `sign_in_failed` with the reason if it failed) |
-| `GET /me`, `PATCH /me` `{name}`, `POST /me/password` | Profile |
+| `GET /me`, `PATCH /me` `{name}`, `POST /me/password` `{current, password}` | Profile. Changing the password ends every session and returns a new one for this device |
 | `GET /teams/:n` | Public: is this team registered, and its name |
 | `POST /teams` `{number, name}` | Register a team, become its admin |
 | `PATCH /teams/:n` `{name}`, `DELETE /teams/:n` | Rename / delete (admin) |
@@ -120,6 +122,12 @@ teams, join requests and sessions all live in CouchDB.
 | `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin) |
 | `GET /teams/:n/gpu-keys`, `PATCH /teams/:n/gpu-keys` `{runpod?, hf?, tba?, jev?}` | Which cloud GPU keys are set / check and save them (a string sets, `null` removes) (admin) |
 | `POST /teams/:n/runners/cloud/command` | Start or stop the team's cloud GPUs, same body as above (admin) |
+| `GET /teams/:n/tba?path=event/<key>/<matches\|matches/simple\|teams/simple\|oprs\|coprs\|rankings>` | The Blue Alliance with the team's saved key (any member). 409 `tba_key_missing` when there's no key, or TBA stopped taking it |
+| `GET`/`PATCH /teams/:n/alerts` `{kinds: {joins?, gpu?}}` | Where alerts go and which are on (admin) |
+| `PUT /teams/:n/alerts/slack` `{webhookUrl}`, `DELETE /teams/:n/alerts/slack` | Check (by posting a hello) and save, or remove, a Slack incoming webhook (admin) |
+| `POST /teams/:n/alerts/discord` `{returnTo}`, `DELETE /teams/:n/alerts/discord` | Discord's page for adding the bot and picking a channel / unlink (the bot leaves) (admin) |
+| `POST /teams/:n/alerts/test` | Sends a test alert everywhere linked (admin) |
+| `GET /discord/callback`, `POST /discord/interactions` | Discord only: the bot's install return and its `/scout` commands (signed by Discord) |
 | `POST /service/heartbeat`, `GET /service/teams/:n/keys`, `POST /service/teams/:n/token`, `POST /service/teams/:n/run` | The cloud runner only (`Authorization: Bearer <RUNNER_SERVICE_TOKEN>`) |
 
 Authenticated calls use `Authorization: Bearer <access token>`. Errors are
@@ -140,7 +148,8 @@ warning):
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Google Cloud → APIs & Services → Credentials → OAuth client (Web). Redirect URI `https://auth.chatfieldrobotics.org/oauth/google/callback` |
 | `OAUTH_GITHUB_CLIENT_ID`, `OAUTH_GITHUB_CLIENT_SECRET` | Optional. GitHub → Settings → Developer settings → OAuth Apps. Callback URL `https://auth.chatfieldrobotics.org/oauth/github/callback`. (GitHub doesn't allow secret names starting with `GITHUB_`.) |
 | `GPU_KEYS_SECRET` | Optional, for cloud GPUs. 32 random bytes, base64. Encrypts teams' GPU keys; changing it makes every team enter them again |
-| `RESEND_API_KEY` | Optional, for invite emails. A [Resend](https://resend.com) API key with sending access, for a domain verified in Resend that holds `INVITE_FROM` (set in `wrangler.toml`). Without it, invites are links admins copy |
+| `RESEND_API_KEY` | Optional, for invite and password reset emails. A [Resend](https://resend.com) API key with sending access, for a domain verified in Resend that holds `INVITE_FROM` (set in `wrangler.toml`). Without it, invites are links admins copy and email accounts can't reset a forgotten password |
+| `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_CLIENT_SECRET`, `DISCORD_BOT_TOKEN` | Optional, for the [Discord bot](#discord-bot). Needs `GPU_KEYS_SECRET` too |
 | `RUNNER_SERVICE_TOKEN` | Optional, for cloud GPUs. A long random string, also given to the [cloud runner](../agent/README.md#running-the-cloud-runner-site-operators) |
 
 The deploy job:
@@ -153,11 +162,58 @@ The deploy job:
    CouchDB once (a few seconds), because it only loads authentication
    handlers at startup;
 2. deploys the Worker with its secrets (`wrangler deploy --secrets-file`);
-3. checks that https://auth.chatfieldrobotics.org/config answers.
+3. registers the Discord bot's `/scout` command when `DISCORD_BOT_TOKEN` is set
+   (`scripts/discord-commands.mjs`, from `src/discord-commands.json`);
+4. checks that https://auth.chatfieldrobotics.org/config answers.
 
 A sign-in button appears only for providers whose id and secret are both set.
 Cloud GPUs show up in the dashboard once `GPU_KEYS_SECRET` and
 `RUNNER_SERVICE_TOKEN` are both set.
+
+### Discord bot
+
+One Discord application serves every team: admins add it to their server
+from Settings → Alerts, and Discord's own dialog asks which server and which
+channel. To set it up once:
+
+1. https://discord.com/developers/applications → **New Application**
+   ("Resonance Scouting", with the team icon).
+2. **General Information**: copy the Application ID and Public Key into
+   `DISCORD_APPLICATION_ID` and `DISCORD_PUBLIC_KEY`. Set **Interactions
+   Endpoint URL** to `https://auth.chatfieldrobotics.org/discord/interactions`
+   (Discord checks it answers before saving, so deploy first).
+3. **OAuth2**: copy the Client Secret into `DISCORD_CLIENT_SECRET`, and add the
+   redirect `https://auth.chatfieldrobotics.org/discord/callback`.
+4. **Bot**: reset the token and copy it into `DISCORD_BOT_TOKEN`. Leave
+   **Public Bot** on so other teams can add it, and every privileged intent off;
+   the bot reads no messages.
+5. **Installation**: set the install link to **None**, so it's only added from
+   Settings (which ties the server to a team).
+
+Alerts go through the channel's webhook, and `/scout` answers through
+interactions, so the bot needs no permissions in the server.
+
+## Security notes
+
+- Wrong passwords are counted per caller and account (5 per 15 minutes) and
+  per caller (30), before CouchDB is asked; `setup-couchdb.mjs` raises
+  CouchDB's own per-account lockout to 100, because every sign-in reaches it
+  from Cloudflare's addresses and at its default a stranger could lock the
+  owner out.
+- Changing or resetting a password moves the account to a new session
+  generation. Sessions, access tokens (`gen` claim) and reset links from before
+  stop working here; access tokens already out still open CouchDB until they
+  expire (15 minutes). Sessions end before the new password is saved, so a
+  failure halfway leaves the old password and no sessions, never the reverse.
+- Team databases carry a `validate_doc_update` guard (`AGENT_GUARD` in
+  `api.ts`, v4): agent keys write only `ai-*` and `gpu-*` documents of types
+  `ai`, `ai-match` and `gpu`; only agents write those ids or types; only this
+  service writes `runner-*`. It's added when a team is registered, and the
+  10-minute cron upgrades a few older databases per run. An upgrade that fails
+  its test write puts the previous guard back.
+- Known limits: the attempt counters are read-then-written CouchDB documents,
+  so a burst of parallel guesses can overshoot a limit by a few; and the
+  forgot-password answer takes longer when it sends an email.
 
 ## Development
 
