@@ -168,57 +168,91 @@ fi
 # -- 1. the GPU -------------------------------------------------------------------------------
 say "Checking the GPU"
 VENDOR="" VRAM_GB=0
-if have nvidia-smi && nvidia-smi -L >/dev/null 2>&1; then
-  VENDOR=nvidia
-  VRAM_GB=$(( $(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ') / 1024 ))
-  note "$(nvidia-smi --query-gpu=name --format=csv,noheader | head -1), ${VRAM_GB} GB"
-elif have rocminfo || [ -x /opt/rocm/bin/rocminfo ] || { [ -e /dev/kfd ] && lspci 2>/dev/null | grep -qi 'AMD/ATI'; }; then
-  VENDOR=amd
-elif [ "$WSL" = 1 ] && [ -e /dev/dxg ]; then
-  # WSL hides the PCI bus: connect-gpu.ps1 passes what Windows sees, else ask.
+hint=""
+if [ "$WSL" = 1 ]; then
+  [ -e /dev/dxg ] || die "WSL cannot see the Windows GPU device (/dev/dxg). Update WSL and the GPU driver in Windows, restart Windows and retry."
+  # Respect the Windows selection even if the other vendor's tools are present.
   hint="${RESONANCE_GPU_VENDOR:-}"
-  if [ -z "$hint" ]; then
-    a=""; ask a "Is this PC's GPU an AMD Radeon? [y/N]"
-    case "$a" in [yY]*) hint=amd ;; *) hint=nvidia ;; esac
+fi
+if [ "$hint" != amd ] && have nvidia-smi; then
+  say "Checking NVIDIA in Linux"
+  if memory=$(timeout -k 5s 20s nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null); then
+    memory=${memory%%$'\n'*}
+    if [[ "$memory" =~ ^[[:space:]]*([0-9]+)[[:space:]]*$ ]]; then
+      VRAM_GB=$(( 10#${BASH_REMATCH[1]} / 1024 ))
+      VENDOR=nvidia
+      note "NVIDIA, ${VRAM_GB} GB"
+    elif [ "$hint" = nvidia ]; then
+      die "nvidia-smi did not report GPU memory. Check the NVIDIA driver in Windows and retry."
+    fi
+  else
+    case "$?" in
+      124|137) die "nvidia-smi timed out after 20 seconds. Restart the computer and check the NVIDIA driver." ;;
+    esac
   fi
-  case "$hint" in
-    nvidia) die "nvidia-smi doesn't work in WSL. Install or update the NVIDIA driver in Windows, then run this again." ;;
-    amd) VENDOR=amd ;;
-  esac
+fi
+if [ -z "$VENDOR" ]; then
+  if [ "$hint" = nvidia ]; then
+    die "nvidia-smi doesn't work in WSL. Install or update the NVIDIA driver in Windows, or select AMD Radeon if appropriate."
+  elif [ "$hint" = amd ] || have rocminfo || [ -x /opt/rocm/bin/rocminfo ] || { [ -e /dev/kfd ] && lspci 2>/dev/null | grep -qi 'AMD/ATI'; }; then
+    VENDOR=amd
+  elif [ "$WSL" = 1 ]; then
+    a=""; ask a "Is this PC's GPU an AMD Radeon? [y/N]"
+    case "$a" in [yY]*) VENDOR=amd ;; esac
+  fi
 fi
 [ -n "$VENDOR" ] || die "no NVIDIA or AMD GPU found. Parallax needs one with 16 GB or more (an NVIDIA RTX 3090/4090/5090 or AMD RX 7900/7800 class)."
 
 if [ "$VENDOR" = amd ]; then
-  if [ "$WSL" = 1 ] && ! have rocminfo && [ ! -x /opt/rocm/bin/rocminfo ]; then
-    # shellcheck disable=SC1091
-    codename="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
-    [ "$codename" = noble ] || die "ROCm for WSL is set up here for Ubuntu 24.04 only (this is '${codename:-unknown}'). Use an Ubuntu-24.04 WSL distro."
-    say "Installing ROCm for WSL (AMD's ROCm 7.2.1 with ROCDXG; a few GB)"
-    note "Needs the Windows Adrenalin driver 26.1.1 or newer."
-    tmp="$(mktemp -d)"
-    curl -fsSL -o "$tmp/amdgpu-install.deb" "$ROCM_WSL_INSTALLER"
-    curl -fsSL -o "$tmp/rocdxg.deb" "$ROCDXG_DEB"
-    sudo_ apt-get update
-    sudo_ apt-get install -y "$tmp/amdgpu-install.deb"
-    sudo_ apt-get update
-    sudo_ amdgpu-install -y --usecase=rocm --no-dkms
-    sudo_ dpkg -i "$tmp/rocdxg.deb"
-    sudo_ ldconfig
-    echo 'export HSA_ENABLE_DXG_DETECTION=1' | sudo_ tee /etc/profile.d/rocdxg.sh >/dev/null
-    rm -rf "$tmp"
-  fi
-  [ "$WSL" = 1 ] && export HSA_ENABLE_DXG_DETECTION=1
   export PATH="$PATH:/opt/rocm/bin"
-  name=$(rocminfo 2>/dev/null | grep -m1 -E '^\s*Marketing Name:.*(Radeon|Instinct)' | sed 's/.*Name:\s*//') || true
-  arch=$(rocminfo 2>/dev/null | grep -m1 -oE 'gfx[0-9a-f]+') || true
-  [ -n "$arch" ] || die "ROCm can't see the AMD GPU (rocminfo shows no gfx device). On native Linux, install ROCm per AMD's guide; on WSL, update the Adrenalin driver."
-  if ! id -nG | grep -qw render; then
-    sudo_ usermod -a -G render,video "$USER"
-    note "Added you to the render and video groups. If PyTorch can't see the GPU below, sign out and in again"
-    note "(on WSL: 'wsl --terminate <distro>' in Windows), then run this again."
+  if [ "$WSL" = 1 ]; then
+    export HSA_ENABLE_DXG_DETECTION=1
+    # An interrupted setup can leave rocminfo installed without the WSL bridge.
+    if ! have rocminfo || { desktop_wsl && [ ! -e /opt/rocm/lib/librocdxg.so.1 ]; }; then
+      # shellcheck disable=SC1091
+      codename="$(. /etc/os-release && echo "${VERSION_CODENAME:-}")"
+      [ "$codename" = noble ] || die "Automatic AMD setup needs Ubuntu 24.04 in WSL."
+      tmp="$(mktemp -d)"
+      if ! have rocminfo; then
+        say "Downloading AMD installer"
+        curl -fsSL --retry 2 --max-time 120 -o "$tmp/amdgpu-install.deb" "$ROCM_WSL_INSTALLER" || die "Could not download AMD's Ubuntu installer from repo.radeon.com. Check the WSL network and retry."
+        say "Preparing AMD packages"
+        sudo_ apt-get update || die "Ubuntu could not refresh its package lists for ROCm. Check the WSL network and retry."
+        sudo_ apt-get install -y "$tmp/amdgpu-install.deb" || die "Ubuntu could not install AMD's package manager (apt exit $?). Check free space in the WSL disk and retry."
+        sudo_ apt-get update || die "Ubuntu could not refresh AMD's package repository. Check access to repo.radeon.com and retry."
+        say "Installing ROCm for WSL (AMD's ROCm 7.2.1; a few GB)"
+        sudo_ env DEBIAN_FRONTEND=noninteractive amdgpu-install -y --usecase=rocm --no-dkms || die "AMD's ROCm installer failed in Ubuntu (exit $?). Check WSL disk space and retry."
+      fi
+      say "Installing AMD WSL bridge"
+      curl -fsSL --retry 2 --max-time 120 -o "$tmp/rocdxg.deb" "$ROCDXG_DEB" || die "Could not download AMD's ROCDXG bridge from GitHub. Check the WSL network and retry."
+      sudo_ dpkg -i "$tmp/rocdxg.deb" || die "Ubuntu could not install AMD's ROCDXG bridge (dpkg exit $?). Retry setup."
+      sudo_ ldconfig || die "Ubuntu could not refresh the library cache for AMD's WSL bridge."
+      echo 'export HSA_ENABLE_DXG_DETECTION=1' | sudo_ tee /etc/profile.d/rocdxg.sh >/dev/null || die "Could not enable AMD GPU detection in WSL."
+      rm -rf "$tmp"
+    fi
   fi
-  VRAM_GB=$(( $(rocm-smi --showmeminfo vram --json 2>/dev/null | grep -oE '"VRAM Total Memory \(B\)": *"[0-9]+"' | head -1 | grep -oE '[0-9]+"$' | tr -d '"' || echo 0) / 1073741824 ))
-  # rocm-smi has no memory figure under WSL (0): leave it out rather than say "0 GB".
+  say "Checking AMD with rocminfo"
+  info=$(timeout -k 5s 30s rocminfo 2>/dev/null) || {
+    code=$?
+    case "$code" in
+      124|137) die "rocminfo timed out after 30 seconds. Restart the computer and check the AMD driver." ;;
+      *) die "rocminfo failed (exit $code). On Windows, check that Adrenalin 26.1.1 or newer is installed and restart Windows. On Linux, check ROCm." ;;
+    esac
+  }
+  name=$(grep -m1 -E '^\s*Marketing Name:.*(Radeon|Instinct)' <<< "$info" | sed 's/.*Name:\s*//') || true
+  arch=$(grep -m1 -oE 'gfx[0-9a-f]+' <<< "$info") || true
+  [ -n "$arch" ] || die "ROCm can't see the AMD GPU (rocminfo shows no gfx device). On native Linux, install ROCm per AMD's guide; on WSL, update the Adrenalin driver."
+  # WSL exposes /dev/dxg, not native Linux render nodes or rocm-smi counters.
+  if [ "$WSL" != 1 ]; then
+    if ! id -nG | grep -qw render; then
+      sudo_ usermod -a -G render,video "$USER" || die "Cannot grant GPU access. Check the Linux render and video groups."
+      note "Added you to the render and video groups. If PyTorch can't see the GPU below, sign out and in again."
+    fi
+    memory=$(timeout -k 5s 10s rocm-smi --showmeminfo vram --json 2>/dev/null || true)
+    if [[ "$memory" =~ \"VRAM\ Total\ Memory\ \(B\)\":[[:space:]]*\"([0-9]+)\" ]]; then
+      VRAM_GB=$(( 10#${BASH_REMATCH[1]} / 1073741824 ))
+    fi
+  fi
   if [ "$VRAM_GB" -gt 0 ]; then note "${name:-AMD GPU} ($arch), ${VRAM_GB} GB"; else note "${name:-AMD GPU} ($arch)"; fi
   [[ "$arch" == gfx11* || "$arch" == gfx12* ]] || note "Parallax is only tested on RDNA3 (gfx11) AMD cards; this one may not work."
 fi

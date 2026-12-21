@@ -47,8 +47,11 @@ class Setup(unittest.TestCase):
                 child.wait.return_value = status
                 steps = []
                 if status or not marker:
-                    with self.assertRaises(connect.SetupError):
+                    with self.assertRaises(connect.SetupError) as error:
                         connect.install(payload, steps.append, 'nvidia')
+                    self.assertIn('Checking GPU and driver', str(error.exception))
+                    self.assertIn('exit code 1' if status else 'no completion signal', str(error.exception))
+                    self.assertNotIn(FORM['key'], str(error.exception))
                 else:
                     connect.install(payload, steps.append, 'nvidia')
                 child.stdin.write.assert_called_once_with(payload)
@@ -75,6 +78,69 @@ class Setup(unittest.TestCase):
                     self.assertNotIn('sudoers', str(run.call_args_list))
                     self.assertNotIn(FORM['key'], str(run.call_args_list))
                     self.assertIn('Resonance-GPU', cmd)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Bash installer')
+    def test_wsl_gpu_checks_and_partial_amd_install(self):
+        # Run the actual GPU stage with a fake WSL filesystem, driver tools and
+        # package installer. The test must never reach system package setup.
+        script = (connect.ROOT / 'connect-gpu.sh').read_text().split('# -- 2. packages')[0] + '\n}\nmain "$@"\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            for path in ('/proc/version', '/dev/dxg', '/opt/rocm', '/etc/os-release', '/mnt/c/Windows/System32/wsl.exe'):
+                script = script.replace(path, tmp + '/' + Path(path).name)
+            (home / 'probe.sh').write_text(script)
+            (home / 'version').write_text('Microsoft WSL2')
+            (home / 'os-release').write_text('VERSION_CODENAME=noble')
+            (home / 'dxg').touch()
+            bridge = home / 'rocm/lib/librocdxg.so.1'
+            bridge.parent.mkdir(parents=True)
+            bridge.touch()
+            calls = home / 'calls'
+            mock = home / 'mock'
+            mock.write_text('''#!/bin/bash
+echo "${0##*/} $*" >> "$HOME/calls"
+case ${0##*/} in
+  id) echo 1000 ;;
+  wsl.exe) case "$*" in *usermod*) exit 6 ;; *tee*) cat >/dev/null ;; esac ;;
+  rocminfo) echo 'Name: gfx1101'; exit "${PROBE_CODE:-0}" ;;
+  nvidia-smi) echo "${MEMORY:-24576}"; exit "${PROBE_CODE:-0}" ;;
+  curl) exit "${CURL_CODE:-0}" ;;
+  rocm-smi) exit 1 ;;
+esac
+''')
+            mock.chmod(0o755)
+            for tool in ('id', 'wsl.exe', 'rocminfo', 'nvidia-smi', 'rocm-smi', 'curl'):
+                (home / tool).symlink_to(mock)
+
+            def probe(vendor='amd', success=True, **extras):
+                calls.write_text('')
+                result = subprocess.run(['/bin/bash', home / 'probe.sh', '--desktop'], capture_output=True, timeout=5,
+                                        input=connect.form_bytes(FORM, True),
+                                        env=dict(PATH=f'{tmp}:/usr/bin:/bin', HOME=tmp, USER='resonance', TMPDIR=tmp,
+                                                 WSL_DISTRO_NAME='Resonance-GPU-0123456789ab', RESONANCE_GPU_VENDOR=vendor, **extras))
+                output = (result.stdout + result.stderr).decode()
+                self.assertEqual(result.returncode == 0, success, output)
+                self.assertNotIn(FORM['key'], output + calls.read_text())
+                if not success:
+                    self.assertIn('Stopped:', output)
+                return output
+
+            self.assertIn('gfx1101', probe())
+            self.assertEqual(calls.read_text().count('rocminfo'), 1)
+            for forbidden in ('usermod', 'rocm-smi', 'nvidia-smi', 'curl'):
+                self.assertNotIn(forbidden, calls.read_text())
+            self.assertIn('rocminfo timed out', probe(success=False, PROBE_CODE='124'))
+            self.assertIn('24 GB', probe('nvidia'))
+            self.assertNotIn('rocminfo', calls.read_text())
+            self.assertIn('did not report GPU memory', probe('nvidia', False, MEMORY='[N/A]'))
+            self.assertIn('nvidia-smi timed out', probe('nvidia', False, PROBE_CODE='137'))
+            bridge.unlink()
+            self.assertIn('Installing AMD WSL bridge', probe())
+            self.assertIn('dpkg -i', calls.read_text())
+            self.assertNotIn('amdgpu-install', calls.read_text())
+            self.assertIn('ROCDXG bridge from GitHub', probe(success=False, CURL_CODE='22'))
+            (home / 'dxg').unlink()
+            self.assertIn('Windows GPU device', probe(success=False))
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux installer')
     def test_linux_installer_with_fake_gpu_packages_and_services(self):

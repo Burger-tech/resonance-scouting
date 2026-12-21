@@ -30,7 +30,13 @@ SITE = 'https://scout.chatfieldrobotics.org/'
 FIELDS = ('name', 'key', 'server', 'db', 'user', 'password', 'team', 'tba', 'hf', 'jev')
 PROGRESS = {
     'Downloading tracking': 'Downloading Parallax tracking models',
-    'Checking the GPU': 'Checking GPU and driver', 'Installing ROCm': 'Installing AMD support in Ubuntu',
+    'Checking the GPU': 'Checking GPU and driver',
+    'Checking NVIDIA': 'Checking the NVIDIA driver with nvidia-smi',
+    'Downloading AMD installer': 'Downloading the AMD installer for Ubuntu',
+    'Preparing AMD packages': 'Setting up the AMD package repository',
+    'Installing ROCm': 'Installing AMD ROCm in Ubuntu (several GB)',
+    'Installing AMD WSL bridge': 'Installing the AMD WSL bridge (ROCDXG)',
+    'Checking AMD with rocminfo': 'Checking AMD GPU access with rocminfo',
     'Installing Parallax': 'Installing system packages', 'Parallax in ': 'Getting Parallax and its tracking models',
     'Building Parallax': 'Installing GPU libraries', "Parallax's keys": 'Configuring Parallax',
     "Parallax's own bumper": 'Downloading the bumper reader', 'The Resonance runner': 'Installing the runner',
@@ -173,6 +179,7 @@ def install(payload: bytes, progress, vendor: str, *, session=None, folders=Fold
             cmd = ['/bin/bash', str(ROOT / FILES[0]), '--desktop']
         ok = False
         failure = None
+        stage = 'Starting the installer'
         with session.process(cmd, cwd=Path.home(), env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT) as proc:
             proc.stdin.write(payload)
@@ -189,6 +196,7 @@ def install(payload: bytes, progress, vendor: str, *, session=None, folders=Fold
                 if line.startswith('==> '):
                     for prefix, label in PROGRESS.items():
                         if line[4:].startswith(prefix):
+                            stage = label
                             progress(label)
                             break
                 if line.startswith('Stopped:'):
@@ -197,8 +205,11 @@ def install(payload: bytes, progress, vendor: str, *, session=None, folders=Fold
                         if value:
                             failure = failure.replace(value, '•••')
             session.check()
-            if proc.wait() or not ok:
-                raise SetupError(failure or 'Check internet access, available disk space, drivers and installation permissions, then retry.')
+            code = proc.wait()
+            if code or not ok:
+                # Only show known labels and status codes, never raw command output.
+                reason = f'exit code {code}' if code else 'no completion signal'
+                raise SetupError(failure or f'Installer stopped during “{stage}” ({reason}). Retry, or report this stage and code if it happens again.')
         session.check()
         if WINDOWS:
             folders = Folders(folders.install, folders.models, session.distro)
