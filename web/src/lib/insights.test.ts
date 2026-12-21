@@ -26,7 +26,7 @@ describe("AI insights", () => {
   });
 
   it("reads the switch and drops malformed status without losing the machine", () => {
-    expect(toTeamSettings({ _id: "team-settings" })?.aiInsights).toBe(true);
+    expect(toTeamSettings({ _id: "team-settings" })?.aiInsights).toBe(false);
     expect(toTeamSettings({ _id: "team-settings", aiInsights: false })?.aiInsights).toBe(false);
     const status = { state: "waiting", message: "Busy", at: now, model: null, device: null };
     const gpu = { _id: "gpu-pc", type: "gpu", updatedAt: now };

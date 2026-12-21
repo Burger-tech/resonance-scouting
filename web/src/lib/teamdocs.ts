@@ -99,6 +99,7 @@ export function toAiInsights(doc: Record<string, unknown> | undefined): AiInsigh
 }
 
 const insightsStatus = z.object({
+  installed: z.boolean().optional(),
   state: z.enum(["off", "waiting", "running", "ok", "skipped", "error"]),
   at: timestamp.nullable(),
   message: z.string(),
@@ -423,7 +424,8 @@ export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSe
     ...(typeof doc.brand==="string"?{brand:doc.brand.slice(0,32)}:{}),
     ...(typeof doc.color==="string"&&/^#[0-9a-f]{6}$/i.test(doc.color)?{color:doc.color}:{}),
     matchScouting: isMode(doc.matchScouting) ? doc.matchScouting : "both",
-    aiInsights: doc.aiInsights !== false,
+    aiInsights: doc.aiInsights === true && (!doc.aiInsightsSetup || doc.aiInsightsSetup === doc.gpuSource),
+    aiInsightsSetup: doc.aiInsightsSetup === "own" || doc.aiInsightsSetup === "cloud" ? doc.aiInsightsSetup : undefined,
     gpuSource: doc.gpuSource === "own" ? "own" : "cloud",
     gpuSourceAt: num(doc.gpuSourceAt),
     gpuSourceBy: text(doc.gpuSourceBy),

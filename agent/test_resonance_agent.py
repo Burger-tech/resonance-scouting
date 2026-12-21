@@ -360,6 +360,7 @@ class AgentLoop(unittest.TestCase):
             self.agent.run()
         gpu = self.servers.docs["gpu-vast-5090"]
         self.assertEqual(gpu["insights"]["state"], "waiting")
+        self.assertTrue(gpu["insights"]["installed"])
         worker.tick.assert_called_once_with(gpu["parallax"])
         self.assertEqual(worker.tick.call_args.args[0]["lastImport"]["teams"], 2)
 

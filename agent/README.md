@@ -348,6 +348,10 @@ with your server's address filled in.
 
 ## AI insights
 
+Insights start off. Use the team setup guide or **Settings → AI insights**
+to connect a machine and enable them. For desktop installation, see
+[Resonance Setup](../desktop/README.md).
+
 On your **own GPU** or an **idle GPU in your RunPod run**, a small model ranks up to 60 teams and suggests up
 to 16 undrafted partners for your robot. The agent calculates the numbers, not
 the model. Its baseline weighs scouting at 50%, Statbotics EPA at 25% and

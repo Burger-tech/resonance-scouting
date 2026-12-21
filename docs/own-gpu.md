@@ -11,31 +11,48 @@ hour. The computer has to stay on and awake while the event runs.
   RX 7900 XTX at about 22 minutes a match. Smaller or older cards may not work.
 - **Linux**, or **Windows 10/11**, which runs Parallax inside WSL (Ubuntu).
   On Windows with an AMD card, you need the Adrenalin driver 26.1.1 or newer.
-- About **40 GB free** for Parallax, its models and match videos, plus 32 GB of
+- About **60 GB free** for Parallax, its models and match videos, plus 32 GB of
   RAM.
 - A home or school internet connection. YouTube blocks data-center addresses, but
   a normal connection can download the match videos.
 
 ## Connect it
 
-1. In **Settings**, under **GPUs**, pick **Our own computer**. Only team admins can
-   change this. The GPU page then hides the RunPod card.
-2. Under **Connect your computer**, enter a name for the computer and press
-   **Get the connect command**. Copy the command for the computer's system. It
-   contains a new agent key, which is shown only once. Agent keys, and the
-   **Parallax** card that lists them, only show while GPUs is set to **Our own
-   computer**.
-3. Run it on the computer:
-   - **Linux:** paste the Linux command into a terminal.
-   - **Windows:** paste the Windows command into PowerShell (not as
-     administrator). If WSL isn't installed yet, it tells you to run
-     `wsl --install --no-distribution` as administrator and restart first. If
-     there's no Ubuntu yet, it installs Ubuntu 24.04, which asks you to choose a
-     Linux username and password; then run the command again.
+Open **AI insights** in your team's setup guide or **Settings → AI insights →
+Set up AI insights**. On the hosted site, use a team admin account. Choose
+**Our own computer**. Leave the dashboard open while you set up the computer.
+An already connected computer with insights installed can skip straight to
+verification.
+
+1. On the computer with the GPU, download **Resonance Setup** for your system.
+   No terminal commands are needed. Only use downloads from the Resonance site.
+   - **Windows x64:** open the `.exe` as your normal user. Choose NVIDIA or
+     AMD. If prompted, click **Install WSL**, accept Windows' permission prompt,
+     restart, then reopen Setup. It uses a separate Ubuntu 24.04 distribution
+     called `Resonance-GPU` and requires a current Microsoft Store version of
+     WSL 2. The app isn't code-signed; Windows may warn about the publisher.
+   - **Debian / Ubuntu amd64 or Arch x86-64:** open the `.deb` or `.pkg.tar.zst`
+     in your graphical package manager, then launch **Resonance Setup** from
+     the applications menu. If your desktop doesn't handle local packages,
+     use the portable Linux download and enable execution under **Properties →
+     Permissions** before double-clicking it. Linux needs a graphical desktop,
+     systemd, sudo access and the NVIDIA driver or AMD ROCm installed.
+2. Choose **Hosted**. In the dashboard choose **Create connection key**, then
+   copy the computer name and agent key to the app. The key is shown once;
+   keep it private. Don't send the key to teammates or paste it in a command.
+   On a [self-hosted server](self-hosting.md), choose **Self-hosted** instead.
+   Use the full CouchDB address reachable from that computer, database name,
+   team number (for picks) and login, if required.
+3. Enter the service keys below and click **Install and connect**. This
+   installs packages, downloads models and starts background services. Accept
+   the Linux permission dialogs. On Windows, Ubuntu setup runs automatically.
+4. Wait for your computer to appear under **Verify and enable**. Click
+   **Enable AI insights** back on the dashboard. This selects your own GPU
+   for Parallax. Start the event separately on the **GPU** page.
 
 The first run takes 20 to 40 minutes and downloads about 20 GB. It asks for:
 
-- your password, for `sudo` (installing packages, and ROCm on WSL with AMD),
+- on Linux, your password for system packages,
 - a [The Blue Alliance](https://www.thebluealliance.com/account) read key,
 - a Hugging Face token from an account with access to `facebook/sam3`,
 - a Jev token, optionally. Jev reads the robots' bumper numbers. Without it,
@@ -51,15 +68,23 @@ with its GPU readings and an **Event run** card. On Windows with an AMD card,
 the readings come from Windows: GPU load and memory, but no temperature or
 power.
 
-On a [self-hosted server](self-hosting.md), the dashboard has no connect
-button. Run the Linux script yourself with the server's CouchDB instead of a
-key:
+## Watching progress
 
-```sh
-curl -fsSL https://scout.chatfieldrobotics.org/connect-gpu.sh | \
-  RESONANCE_COUCH_PASSWORD='...' bash -s -- --name 'Team PC' \
-  --couch http://SERVER:5984 --db scouting --user USER
-```
+During setup, the window shows the current step and elapsed time. The progress
+bar shows bytes or files for the **current download**, not the entire install.
+When a tool doesn't report a total, the bar moves without claiming a percentage.
+
+To see what the local computer is doing, click **View local activity** after
+setup, or reopen Resonance Setup and choose it on the first screen. You don't
+need to re-enter keys or reinstall. The display shows the current event,
+camera calibration, match and processing stage, and match progress when
+Parallax provides it. It also shows when the model is loading, ranking teams,
+choosing partners, or waiting for Parallax. Text generation has no known
+finish percentage, so the app shows the task and elapsed time instead.
+
+Closing this view doesn't stop a run. Use the dashboard's **GPU** page to
+start or stop it, and to check RunPod activity. Older installations need an
+update before they can report local activity.
 
 ## Running an event
 
@@ -91,7 +116,7 @@ data and the results stay on this computer and in your team's database.
 [RunPod insights](cloud-gpus.md#ai-insights-on-runpod) are a separate choice
 when starting a rented run.
 
-The connect command downloads one Qwen2.5 Instruct model from Hugging Face,
+Resonance Setup downloads one Qwen2.5 Instruct model from Hugging Face,
 using about **1–6 GB** of extra disk space. It chooses by total GPU memory;
 each request checks what's free: **3B** needs 7.5 GB, **1.5B** needs 4 GB and
 **0.5B** needs 2 GB. If the selected model isn't cached or there's too little
@@ -106,8 +131,9 @@ before running the Windows command.
 
 ## How it works
 
-The connect command runs `connect-gpu.sh`, or `connect-gpu.ps1` on Windows, which
-runs `connect-gpu.sh` inside WSL. The script:
+The desktop app includes the installer and runner. It runs `connect-gpu.sh`
+on Linux or inside WSL. The existing command-line tools are still available
+under **Advanced** when creating a key. The installer:
 
 1. installs Parallax from `github.com/Burger-tech/frc-vision-scorer` with the
    CUDA or ROCm build of PyTorch, as Parallax's README describes,
@@ -127,8 +153,8 @@ On Windows it also puts a small hidden launcher in your Startup folder that keep
 WSL running while you're signed in. Without it, WSL stops the services soon after
 the last Windows program using it closes.
 
-Running the command again is safe. It skips finished steps and updates the
-runner.
+Run Setup again between events to update the runner. It reuses completed
+steps, replaces the saved connection and keys and restarts the services.
 
 ## Logs, stopping and disconnecting
 
@@ -138,12 +164,11 @@ journalctl --user -u parallax-app -f          # Parallax
 systemctl --user stop resonance-runner parallax-app
 ```
 
-On Windows, run these inside Ubuntu: put `wsl -d Ubuntu --` in front, using your
-distro's name from `wsl -l`.
+On Windows, the desktop installer uses `wsl -d Resonance-GPU -u resonance --` before these diagnostics.
 
 To disconnect the computer, revoke its key under **Settings → Parallax** (before
 switching GPUs back to RunPod, which hides the card), then run
 `systemctl --user disable --now resonance-runner parallax-app`. The runner's
 files are in `~/.local/share/resonance-runner` and its settings in
-`~/.config/resonance-runner`. On Windows, also delete `resonance-gpu-wsl.vbs`
+`~/.config/resonance-runner`. On Windows, also delete `resonance-setup-wsl.vbs` (or `resonance-gpu-wsl.vbs` for the older script)
 from your Startup folder.

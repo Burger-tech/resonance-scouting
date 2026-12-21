@@ -30,10 +30,10 @@ can skip any of them.
    team-owned tablets. See [Tablets and the app](tablets.md).
 3. **Team:** invite teammates by email, or share the sign-up link, and approve
    people as they ask to join.
-4. **GPUs:** only if you chose AI scouting. Save your team's RunPod, Hugging
-   Face and The Blue Alliance keys. See [Cloud GPUs](cloud-gpus.md). Or, under
-   **Settings → GPUs**, pick **Our own computer** to run Parallax on a GPU your
-   team has. See [Your own GPU](own-gpu.md).
+4. **AI insights:** choose [your own computer](own-gpu.md) for the graphical
+   setup app, or [RunPod](cloud-gpus.md) for a rental. Verify the connection
+   or keys and choose **Enable AI insights**. **Skip for now** leaves insights
+   off. Turning them on in Settings later opens the same walkthrough.
 
 Until you finish or dismiss the guide, the Overview page offers it again. You
 can reopen it any time from **Settings → Setup guide**.

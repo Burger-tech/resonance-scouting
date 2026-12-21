@@ -90,6 +90,16 @@ check(bobNow.data?.me?.team?.number === team, "approved member's refresh picks u
 if (realCouch) {
   const read = await couch("GET", `/team-${team}/_changes?include_docs=true`, { token: bobNow.data.accessToken });
   check(read.status === 200, "approved member reads the team database", read);
+  const settings = await couch("GET", `/team-${team}/team-settings`, { token: bobNow.data.accessToken });
+  check(settings.data?.aiInsights === false, "a new team hasn't opted into insights", settings);
+  const bypass = await couch("PUT", `/team-${team}/team-settings`, {
+    token: bobNow.data.accessToken, body: { ...settings.data, aiInsights: true, aiInsightsSetup: "cloud" },
+  });
+  check(bypass.status === 403, "a member can't bypass insights setup", bypass);
+  const event = await couch("PUT", `/team-${team}/team-settings`, {
+    token: adaToken, body: { ...settings.data, activeEvent: "2026e2e" },
+  });
+  check(event.status === 201, "setting the active event still works", event);
   // The dashboard's Scout page writes with the member's own token.
   const web = await couch("PUT", `/team-${team}/m-e2e-web-1`, {
     token: bobNow.data.accessToken,

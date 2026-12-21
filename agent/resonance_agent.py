@@ -940,11 +940,11 @@ class Agent:
             else:
                 self.insights = Insights(self.db, self.parallax, args.insights_python, args.insights_every,
                                          args.team, self.log, self.clock)
-                self.extras["insights"] = lambda: self.insights.status
+                self.extras["insights"] = lambda: dict(self.insights.status, installed=True)
                 return
         self.log(f"AI insights off: {message}")
         status = {"state": "off", "at": int(self.clock() * 1000), "message": message, "model": None, "device": None}
-        self.extras["insights"] = lambda: status
+        self.extras["insights"] = lambda: dict(status, installed=False)
 
     def _load_history(self) -> None:
         if self.loaded:

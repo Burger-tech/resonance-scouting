@@ -150,7 +150,7 @@ export function Gpu({
   const now = fixedNow ?? ticking;
   // A team that runs Parallax on its own computer doesn't see the RunPod card (unless a cloud run is still going).
   const own = gpuSource(feed.settings) === "own";
-  const insightsEnabled = feed.settings?.aiInsights !== false;
+  const insightsEnabled = feed.settings?.aiInsights === true && feed.settings.aiInsightsSetup !== "own";
   // Runners first: that's where an event is started and stopped. The cloud one has its own card.
   const cloudDoc = cloud ? (feed.gpus.find((g) => g.runner?.id === CLOUD) ?? null) : null;
   const showCloud = !!cloud && (!own || (!!cloudDoc?.runner && runNow(cloudDoc.runner, gpuOnline(cloudDoc, now)).kind !== "idle"));
@@ -220,12 +220,11 @@ export function Gpu({
       title="Connect your computer"
       body={
         <>
-          Your team runs Parallax on a computer of its own. Run the connect command from Settings, under Parallax, on the computer with the GPU (Linux, or
-          Windows with WSL). It shows up here with a Start button once it's connected.
+          Your team runs Parallax on a computer of its own. Open Settings → AI insights to download Resonance Setup for that computer. It shows up here with a Start button once it's connected.
         </>
       }
     >
-      <PrimaryButton href="#/settings">Get the connect command</PrimaryButton>
+      <PrimaryButton href="#/settings">Open setup</PrimaryButton>
     </EmptyStateCard>
   );
 
@@ -261,7 +260,7 @@ export function Gpu({
             <>
               Rent a GPU and start Parallax on it, then run the Resonance agent beside it. The agent reports the GPU here and sends Parallax's match results to
               your team's database. Or run the Parallax runner on an always-on computer, and start and stop RunPod GPUs for an event from this page.{" "}
-              {hosted ? 'To connect one, choose "Our own computer" in Settings, under GPUs.' : "The command to run is in Settings, under Parallax."}
+              {hosted ? 'To connect one, choose "Our own computer" in Settings, under GPUs.' : "Open Settings → AI insights to connect a computer."}
             </>
           }
         >
@@ -611,7 +610,7 @@ function RunnerSection({
       <div className="grid-2">
         <RunnerCard r={r} live={live} observedAt={observedAt} fresh={live && fresh} now={now} control={control}
           insightsEnabled={insightsEnabled} suggestedEvent={parallax?.event ?? null} />
-        <ParallaxCard p={parallax} now={now} title={r.id === CLOUD ? "Results" : "Results on this machine"} collector />
+        <ParallaxCard p={parallax} now={now} title={r.id === CLOUD ? "Results" : "Results on this machine"} collector={r.mode !== "local"} />
       </div>
     </section>
   );

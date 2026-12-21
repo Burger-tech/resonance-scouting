@@ -216,6 +216,7 @@ class CloudInsights(unittest.TestCase):
         w = self.w
         w.start(team, **fields)
         w.service.tick()
+        w.docs[(f"team-{team}", "team-settings")] = {"aiInsights": True, "gpuSource": "cloud", "aiInsightsSetup": "cloud"}
         pod = f"pod-{team}"
         w.swarm(team, [{"pod_id": pod, "status": "ready", "ssh_host": "1.2.3.4"}],
                 {"event": "2026cocc", "current": {pod: None}})

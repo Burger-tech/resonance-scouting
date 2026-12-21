@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../components/icons";
-import { CloudGpuKeys, TbaKeyCard } from "../components/parallax";
+import { InsightsSetup, type SaveInsights } from "../components/InsightsSetup";
 import { InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, type Roster, type SyncLoginState } from "../components/team";
 import { Card, CopyBox, PageHeading, PrimaryButton, SecondaryButton, TextAction } from "../components/ui";
 import { docsUrl, href, navigate } from "../lib/router";
@@ -13,14 +13,9 @@ import type { ReportFeed } from "../lib/useReports";
 
 type TeamMe = Me & { team: NonNullable<Me["team"]> };
 
-export type SetupStepId = "scouting" | "tablets" | "people" | "gpus" | "done";
-
-const LABELS: Record<SetupStepId, string> = { scouting: "Scouting", tablets: "Tablets", people: "Team", gpus: "GPUs", done: "Done" };
-
-/** The guide's steps. Cloud GPUs only when the site offers them and the team wants AI. */
-export function setupSteps(mode: MatchScoutingMode, cloudOffered: boolean): SetupStepId[] {
-  return ["scouting", "tablets", "people", ...(mode !== "people" && cloudOffered ? (["gpus"] as const) : []), "done"];
-}
+export const setupSteps = ["scouting", "tablets", "people", "insights", "done"] as const;
+export type SetupStepId = (typeof setupSteps)[number];
+const LABELS: Record<SetupStepId, string> = { scouting: "Scouting", tablets: "Tablets", people: "Team", insights: "AI insights", done: "Done" };
 
 /** Whether to nudge an admin toward the guide: a team that hasn't finished or dismissed it and has nothing in it yet. */
 export const needsSetup = (feed: ReportFeed) => feed.loaded && feed.status !== "error" && !feed.settings?.setupAt && feed.reports.length === 0;
@@ -29,7 +24,7 @@ export const needsSetup = (feed: ReportFeed) => feed.loaded && feed.status !== "
  * The setup guide for a new team's admin, opened right after the team is
  * registered (and from Settings or the Overview banner later): how the team
  * scouts matches, getting the tablets connected, bringing teammates in, and
- * cloud GPUs. Every step saves as it goes and can be skipped.
+ * optional local or RunPod insights. Every step can be skipped.
  */
 export function Setup({
   session,
@@ -39,6 +34,7 @@ export function Setup({
   siteUrl,
   cloud,
   onSaveMode,
+  onSaveAiInsights,
   onDone,
 }: {
   session: Session;
@@ -50,14 +46,15 @@ export function Setup({
   siteUrl: string;
   cloud?: Cloud;
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
+  onSaveAiInsights?: SaveInsights;
   /** Marks the guide done for the team, so the Overview stops offering it. */
   onDone?: () => Promise<void>;
 }) {
   const team = me.team.number;
   const [chosen, setChosen] = useState<MatchScoutingMode | null>(null);
   const mode = chosen ?? scoutingMode(feed.settings);
-  const steps = setupSteps(mode, !!cloud?.info);
-  const index = Math.max(0, steps.indexOf(step as SetupStepId));
+  const steps = setupSteps;
+  const index = Math.max(0, steps.indexOf(step === "gpus" ? "insights" : step as SetupStepId));
   const current = steps[index]!;
   const go = (i: number) => navigate({ name: "setup", step: steps[Math.min(Math.max(i, 0), steps.length - 1)] });
   const back = index > 0 ? () => go(index - 1) : undefined;
@@ -77,8 +74,7 @@ export function Setup({
           onSave={onSaveMode}
           onNext={(m) => {
             setChosen(m);
-            // The steps after this one depend on the choice.
-            navigate({ name: "setup", step: setupSteps(m, !!cloud?.info)[1] });
+            next();
           }}
         />
       )}
@@ -86,39 +82,11 @@ export function Setup({
       {current === "people" && (
         <PeopleStep session={session} team={team} signupUrl={`${siteUrl}#/signup`} roster={roster} back={back} next={next} />
       )}
-      {current === "gpus" && cloud?.info && (
+      {current === "insights" && (
         <>
-          <PageHeading
-            title="AI scouting on cloud GPUs"
-            subtitle="Optional, and you can do it any time in Settings. Parallax watches each match's video on GPUs rented on your team's own RunPod account, billed by the hour only while an event is running."
-          />
-          <Card title="What you'll need">
-            <ul className="wizard-needs">
-              <li>
-                <a href="https://www.runpod.io" target="_blank" rel="noreferrer">
-                  A RunPod account
-                </a>{" "}
-                with some credit on it. RunPod bills it for the GPUs.
-              </li>
-              <li>
-                <a href="https://huggingface.co/facebook/sam3" target="_blank" rel="noreferrer">
-                  Access to facebook/sam3
-                </a>{" "}
-                for a Hugging Face account. Request it first, since approval can take a while.
-              </li>
-              <li>
-                <a href="https://www.thebluealliance.com/account" target="_blank" rel="noreferrer">
-                  A The Blue Alliance read key
-                </a>
-                , to follow the event and find the match videos.
-              </li>
-            </ul>
-          </Card>
-          <TbaKeyCard session={session} team={team} admin keys={cloud.keys} onSaved={cloud.setKeys} />
-          <CloudGpuKeys session={session} team={team} admin info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
-          <Nav back={back}>
-            <PrimaryButton onClick={next}>{cloud.keys?.ready ? "Continue" : "Skip for now"}</PrimaryButton>
-          </Nav>
+          <InsightsSetup key={team} feed={feed} hosted={{ session, team, cloud }} initial={step === "gpus" ? "cloud" : undefined}
+            onSave={onSaveAiInsights} onNext={next} />
+          {back && <div><SecondaryButton onClick={back}>Back to team</SecondaryButton></div>}
         </>
       )}
       {current === "done" && (
@@ -128,7 +96,6 @@ export function Setup({
           mode={mode}
           sync={sync}
           roster={roster}
-          cloudReady={steps.includes("gpus") ? !!cloud?.keys?.ready : null}
           back={back}
           onDone={onDone}
         />
@@ -137,7 +104,7 @@ export function Setup({
   );
 }
 
-function Progress({ team, steps, index }: { team: number; steps: SetupStepId[]; index: number }) {
+function Progress({ team, steps, index }: { team: number; steps: readonly SetupStepId[]; index: number }) {
   return (
     <nav className="wizard-progress" aria-label="Setup steps">
       <div className="t-overline">
@@ -221,8 +188,8 @@ function ScoutingStep({
         {selected !== "people" && (
           <div className="t-body-sm c-muted" style={{ marginTop: 12 }}>
             {cloudOffered
-              ? "Parallax scouts from the match videos on rented GPUs. A later step sets that up, or you can skip it for now."
-              : "Parallax runs on a GPU machine you connect later with an agent key, from Settings."}
+              ? "The AI insights step lets you connect your own GPU or use RunPod. You can skip it for now."
+              : "In the AI insights step you can connect your own GPU computer."}
           </div>
         )}
         {error && (
@@ -343,7 +310,6 @@ function DoneStep({
   mode,
   sync,
   roster,
-  cloudReady,
   back,
   onDone,
 }: {
@@ -352,8 +318,6 @@ function DoneStep({
   mode: MatchScoutingMode;
   sync: SyncLoginState;
   roster: Roster;
-  /** Null when the guide had no cloud GPU step. */
-  cloudReady: boolean | null;
   back?: () => void;
   onDone?: () => Promise<void>;
 }) {
@@ -393,9 +357,8 @@ function DoneStep({
           value={`${members > 1 ? pluralize(members, "member") : "Just you so far"}${waiting ? `, ${waiting} waiting for you` : ""}`}
           step="people"
         />
-        {cloudReady !== null && (
-          <CheckRow ok={cloudReady} label="Cloud GPUs" value={cloudReady ? "Keys saved. Start a run from the GPU page." : "Not set up yet"} step="gpus" />
-        )}
+        <CheckRow ok={!!settings?.aiInsights} label="AI insights" step="insights"
+          value={settings?.aiInsights ? (settings.gpuSource === "own" ? "Your own computer" : "RunPod · opt in at Start") : "Off. Finish setup in Settings to enable later."} />
       </Card>
       <div className="t-body-sm c-muted">Reports show up on the dashboard as the tablets sync. You can also scout a match from the dashboard's Scout page.</div>
       <div className="t-body-sm c-muted">

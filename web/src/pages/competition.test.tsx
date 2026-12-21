@@ -11,7 +11,7 @@ let root: Root;
 const config = { mode: "local" as const, couchUrl: "/couchdb", db: "test", authUrl: "", teamNumber: "9068" };
 const teams = ["1", "2", "3", "4", "5", "9068"];
 const docs = [
-  { _id: "team-settings", activeEvent: "2026test" },
+  { _id: "team-settings", activeEvent: "2026test", aiInsights: true, aiInsightsSetup: "cloud", gpuSource: "cloud" },
   {
     _id: "event-2026test",
     type: "event",

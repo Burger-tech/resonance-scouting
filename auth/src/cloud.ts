@@ -17,6 +17,7 @@ import {
   parseRunnerCommand,
   parseTeam,
   requireAdmin,
+  requireCloudInsights,
   requireUser,
   type Ctx,
   type Handler,
@@ -224,6 +225,67 @@ function publicKeys(env: Env, doc: GpuKeysDoc | null) {
   };
 }
 
+type Source = "own" | "cloud";
+interface InsightsSettings {
+  aiInsights?: boolean;
+  aiInsightsSetup?: Source;
+  gpuSource?: Source;
+}
+
+/** Enroll only after a recent heartbeat from the selected, insights-capable runner. */
+async function checkRunner(ctx: Ctx, n: number, source: Source, id: unknown) {
+  if (typeof id !== "string" || !/^gpu-[a-z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "Choose a runner.", "bad_request");
+  const gpu = await ctx.store.couch.get<{
+    type: string; updatedAt: number; intervalS?: number; runner?: { mode?: string }; insights?: { state?: string; installed?: boolean };
+  }>(teamDb(n), id);
+  const age = Date.now() - (gpu?.updatedAt ?? 0);
+  const mode = source === "own" ? "local" : "runpod";
+  const status = gpu?.insights;
+  const capable = status && status.installed !== false &&
+    (["waiting", "running", "ok", "skipped"].includes(status.state ?? "") || (status.state === "off" && status.installed === true));
+  if (gpu?.type !== "gpu" || gpu.runner?.mode !== mode || !capable || !Number.isFinite(age) || age < -60_000 ||
+      age >= Math.max(45_000, Math.min(gpu.intervalS || 15, 120) * 3000)) {
+    throw new HttpError(409, "Wait for the selected runner to come online with AI insights installed.", "runner_not_ready");
+  }
+}
+
+/** Change source alone, complete setup, or toggle a previously configured source. Never starts a run. */
+export const setInsights: Handler = async (ctx) => {
+  const user = await requireUser(ctx);
+  const n = parseTeam(ctx.params.team);
+  requireAdmin(user, n);
+  const { enabled, setup, gpuSource, runner } = await body<{ enabled?: unknown; setup?: unknown; gpuSource?: unknown; runner?: unknown }>(ctx.req);
+  const changeSource = gpuSource !== undefined;
+  const source = changeSource ? gpuSource : setup;
+  if ((source !== undefined && source !== "own" && source !== "cloud") ||
+      (changeSource ? enabled !== undefined || setup !== undefined : typeof enabled !== "boolean") ||
+      (setup !== undefined && enabled !== true)) throw new HttpError(400, "Invalid insights settings.", "bad_request");
+  await ensureAgentGuard(ctx, n);
+  const { couch, db } = ctx.store;
+  if (setup === "cloud" && runner === undefined) {
+    requireConfigured(ctx.env);
+    const keys = await couch.get<GpuKeysDoc>(db, keysId(n));
+    if (!publicKeys(ctx.env, keys).ready) throw new HttpError(409, "Save the team's cloud GPU keys first.", "keys_missing");
+  } else if (setup === "own" || setup === "cloud") {
+    await checkRunner(ctx, n, setup, runner);
+  }
+  const team = teamDb(n);
+  await couch.create(team, { _id: "team-settings", aiInsights: false });
+  const updated = await couch.update<InsightsSettings>(team, "team-settings", (doc) => {
+    if (enabled === true && !setup && (!doc.aiInsightsSetup || doc.aiInsightsSetup !== doc.gpuSource)) {
+      throw new HttpError(409, "Complete AI insights setup in Settings first.", "setup_required");
+    }
+    return {
+      ...doc,
+      ...(source ? { gpuSource: source, gpuSourceBy: user.name, gpuSourceAt: Date.now() } : {}),
+      ...(setup ? { aiInsightsSetup: source } : {}),
+      aiInsights: changeSource ? doc.aiInsights === true && doc.gpuSource === source : enabled === true,
+    };
+  });
+  if (!updated) throw new HttpError(409, "Settings changed. Try again.", "conflict");
+  return json({ ok: true });
+};
+
 export const getGpuKeys: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   const n = parseTeam(ctx.params.team);
@@ -320,6 +382,7 @@ export const cloudCommand: Handler = async (ctx) => {
       }
     }
     if (run?.status && ACTIVE.includes(run.status.state)) throw new HttpError(409, `Already running ${run.status.event ?? "an event"}. Stop it first.`, "busy");
+    if (command.runpodInsights) await requireCloudInsights(ctx, n);
     // A new run would lose track of GPUs the last one couldn't give back.
     if (cloudRunBilling(run?.status)) {
       throw new HttpError(409, "The last run's GPUs haven't been confirmed gone yet; Resonance keeps terminating them. Try again in a few minutes, or check runpod.io.", "busy");

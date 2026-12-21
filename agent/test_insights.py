@@ -157,6 +157,28 @@ assert isinstance(req["temperature"], float)
 print(json.dumps(dict(ok=True, text="reply", model="fake", device="cpu", seconds=2.5)))''')
         self.assertEqual(result["text"], "reply")
 
+    def test_real_child_progress_during_generation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            child = Path(folder) / "simulate.py"
+            child.write_text("""import json, os, sys, time
+from pathlib import Path
+json.load(sys.stdin)
+p = Path(os.environ['RESONANCE_MODEL_PHASE'])
+p.write_text(json.dumps(dict(model='test', device='cuda', phase='Loading model')))
+# Wait until the parent sees the activity before returning the final response.
+end = time.monotonic() + 9
+while not Path(__file__).with_suffix(".ack").exists() and time.monotonic() < end:
+    time.sleep(0.01)
+print(json.dumps(dict(ok=True, model='test', device='cuda', text='done', seconds=3)))
+""")
+            seen = []
+            def report(phase):
+                seen.append(phase)
+                child.with_suffix('.ack').touch()
+            result = ins.run_llm(sys.executable, [], 128, lambda: None, script=child, report=report, timeout=10)
+            self.assertEqual(result["text"], "done")
+            self.assertEqual(seen, [{"model": "test", "device": "cuda", "phase": "Loading model"}])
+
     def test_bad_protocol_crash_timeout_and_low_vram(self):
         with self.assertRaises(ValueError):
             self.fake('print("not json")')
@@ -173,7 +195,7 @@ print(json.dumps(dict(ok=True, text="reply", model="fake", device="cpu", seconds
 class Schedule(unittest.TestCase):
     def setUp(self):
         self.now = 1800000000.0
-        self.docs = {"team-settings": {"activeEvent": EVENT}}
+        self.docs = {"team-settings": {"activeEvent": EVENT, "aiInsights": True}}
         self.inputs = [report(i, 1, 4, i) for i in range(1, 5)] + [
             {"type": "pit", "team": "1", "event": EVENT, "scoring": "Our shooter"},
             {"type": "pick", "team": "3", "event": EVENT, "selected": True}]
@@ -192,7 +214,7 @@ class Schedule(unittest.TestCase):
         self.llm = llm.start()
         self.addCleanup(llm.stop)
 
-    def reply(self, python, messages, tokens, check_idle):
+    def reply(self, python, messages, tokens, check_idle, report=None):
         check_idle()
         key = "picks" if '"picks"' in messages[1]["content"] else "rankings"
         items = [{"team": i, "role": "first", "reason": "4 auto"} for i in (1, 2, 3, 4)]
@@ -231,14 +253,14 @@ class Schedule(unittest.TestCase):
         self.assertEqual(self.docs[DOC_ID]["picks"], [{"team": "4", "rank": 1, "role": "first", "reason": "4 auto"}])
         self.now += 900
         self.db.find.side_effect = None
-        self.db.get.side_effect = [{"activeEvent": EVENT}, None, {"aiInsights": False}]
+        self.db.get.side_effect = [{"activeEvent": EVENT, "aiInsights": True}, None, {"aiInsights": False}]
         self.tick()
         self.db.put.assert_called_once()
         self.assertEqual(self.worker.status["state"], "skipped")
 
     def test_local_team_unknown_and_event_fallback(self):
         self.db.team = None
-        self.docs.clear()
+        self.docs["team-settings"] = {"aiInsights": True}
         self.tick()
         self.assertEqual(self.docs[DOC_ID]["ownTeam"], "42")
         self.worker.team = None
@@ -267,6 +289,14 @@ class Schedule(unittest.TestCase):
         self.tick()
         self.assertEqual(self.db.put.call_count, 2)
 
+    def test_skipped_or_different_setup_never_runs(self):
+        for settings in ({}, {"aiInsights": True, "gpuSource": "cloud", "aiInsightsSetup": "cloud"}):
+            self.docs["team-settings"] = settings
+            self.tick()
+            self.assertEqual(self.worker.status["state"], "off")
+            self.now += 60
+        self.llm.assert_not_called()
+
     def test_busy_off_or_unreachable(self):
         self.tick(dict(BLOCK, job={"id": "j1"}))
         self.tick({"reachable": False})
@@ -287,7 +317,8 @@ class Schedule(unittest.TestCase):
         started = threading.Event()
         release = threading.Event()
 
-        def slow(*args):
+        def slow(*args, report):
+            report({"phase": "Loading model", "device": "cuda", "model": "Qwen"})
             started.set()
             release.wait(3)
             return self.reply(*args)
@@ -295,6 +326,9 @@ class Schedule(unittest.TestCase):
         self.worker.tick(BLOCK)
         self.assertTrue(started.wait(2))
         self.assertEqual(self.worker.status["state"], "running")
+        self.assertIn("Ranking 4 teams", self.worker.status["message"])
+        self.assertIn("Loading model", self.worker.status["message"])
+        self.assertEqual(self.worker.status["model"], "Qwen")
         self.worker.tick(BLOCK)
         self.worker.tick(dict(BLOCK, job={"id": 1}))
         release.set()

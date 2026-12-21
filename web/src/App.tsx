@@ -154,13 +154,30 @@ export function App({ config }: { config: AppConfig }) {
   const saveGpuSource = useMemo(() => {
     if (demo || !writeTarget) return undefined;
     const by = hosted && signedIn ? me.user.name : "Dashboard";
+    if (hosted) {
+      if (!liveSession || me?.team?.role !== "admin") return undefined;
+      const n = me.team.number;
+      return async (gpuSource: GpuSource) => { await liveSession.api("POST", `/teams/${n}/insights`, { gpuSource }); };
+    }
     return (source: GpuSource) => writeTarget.upsert(SETTINGS_ID, { gpuSource: source, gpuSourceAt: Date.now(), gpuSourceBy: by });
-  }, [demo, writeTarget, hosted, signedIn, me]);
+  }, [demo, writeTarget, hosted, signedIn, me, liveSession]);
   const admin = hosted && signedIn && me.team?.role === "admin";
   const saveAiInsights = useMemo(() => {
-    if (demo || !writeTarget || (hosted && !admin)) return undefined;
-    return (aiInsights: boolean) => writeTarget.upsert(SETTINGS_ID, { aiInsights });
-  }, [demo, writeTarget, hosted, admin]);
+    if (demo || !writeTarget || raw.status !== "live") return undefined;
+    if (hosted) {
+      if (!liveSession || me?.team?.role !== "admin") return undefined;
+      const n = me.team.number;
+      return async (enabled: boolean, setup?: GpuSource, runner?: string) => {
+        await liveSession.api("POST", `/teams/${n}/insights`, { enabled, setup, runner });
+      };
+    }
+    return (aiInsights: boolean, setup?: GpuSource) => writeTarget.upsert(SETTINGS_ID, (current) => {
+      if (aiInsights && !setup && (!current?.aiInsightsSetup || current.aiInsightsSetup !== current.gpuSource)) {
+        throw Error("Complete AI insights setup first.");
+      }
+      return { aiInsights, ...(setup && { aiInsightsSetup: setup, gpuSource: setup, gpuSourceAt: Date.now(), gpuSourceBy: "Dashboard" }) };
+    });
+  }, [demo, writeTarget, raw.status, hosted, liveSession, me]);
   // The setup guide: finished (or dismissed) once for the whole team.
   const markSetupDone = useMemo(() => {
     if (demo || !writeTarget || !admin) return undefined;
@@ -359,6 +376,7 @@ export function App({ config }: { config: AppConfig }) {
             siteUrl={dashboardUrl()}
             cloud={cloud}
             onSaveMode={saveMode}
+            onSaveAiInsights={saveAiInsights}
             onDone={markSetupDone}
           />
         </AuthShell>

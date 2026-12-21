@@ -447,7 +447,7 @@ describe("agent keys", () => {
     expect(made.status).toBe(201);
     expect(made.data.key).toMatch(/^rsa_[0-9a-f]{16}_[\w-]{16,}$/);
     expect(made.data.agent).toMatchObject({ name: "Vast 5090", lastUsedAt: null });
-    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 5 });
+    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 6 });
     expect(couch.doc("team-2102", "_design/agent-guard")?.validate_doc_update).toContain("resonance-agent");
     // The self-test write is cleaned up.
     expect([...couch.dbs.get("team-2102")!.docs.keys()].filter((id) => id.startsWith("guard-check"))).toEqual([]);
@@ -518,6 +518,38 @@ describe("agent keys", () => {
     expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(401);
   });
 
+  it("requires an admin and a live, capable machine to finish insights setup", async () => {
+    const token = await adminOf(2120);
+    const path = "/teams/2120/insights";
+    const change = (body: unknown) => call("POST", path, { token, body });
+    const db = "team-2120";
+    const setup = { enabled: true, setup: "own", runner: "gpu-robotics" };
+    const bob = await signUp("Bob", "setup-bob@example.com");
+    await call("POST", "/teams/2120/requests", { token: bob.accessToken });
+    await call("POST", `/teams/2120/requests/${bob.me.user.id}/approve`, { token });
+    expect((await call("POST", path, { token: bob.accessToken, body: setup })).status).toBe(403);
+    expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: false });
+    expect((await change({ enabled: true })).data.error).toBe("setup_required");
+    expect((await change({ enabled: "true" })).status).toBe(400);
+    const direct = await fetch(`${couch.url}/${db}/team-settings`, { method: "PUT", headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ ...couch.doc(db, "team-settings"), aiInsights: true, aiInsightsSetup: "own" }) });
+    expect(direct.status).toBe(403);
+    const machine = { _id: setup.runner, type: "gpu", updatedAt: Date.now(), runner: { mode: "local" }, insights: { state: "waiting" } };
+    for (const patch of [{ updatedAt: 1 }, { insights: { state: "off" } }, { runner: { mode: "runpod" } }]) {
+      couch.write(db, { ...machine, ...patch });
+      expect((await change(setup)).data.error).toBe("runner_not_ready");
+    }
+    couch.write(db, machine);
+    couch.write(db, { _id: "team-settings", activeEvent: "2026code", aiInsights: false });
+    expect((await change(setup)).status).toBe(200);
+    expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: true, aiInsightsSetup: "own", gpuSource: "own", activeEvent: "2026code" });
+    expect((await change({ enabled: false })).status).toBe(200);
+    expect((await change({ enabled: true })).status).toBe(200);
+    expect((await change({ gpuSource: "cloud" })).status).toBe(200);
+    expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: false, gpuSource: "cloud" });
+    expect((await change({ enabled: true })).status).toBe(409);
+  });
+
   it("caps keys per team", async () => {
     const t = await adminOf(2105);
     for (let i = 0; i < 10; i++) expect((await call("POST", "/teams/2105/agents", { token: t, body: { name: `k${i}` } })).status).toBe(201);
@@ -553,6 +585,8 @@ describe("agent keys", () => {
     const disabled = await command(t, { ...run, runpodInsights: false });
     expect(disabled.status).toBe(202);
     expect(disabled.data.command).not.toHaveProperty("runpodInsights");
+    expect((await command(t, { ...run, runpodInsights: true })).data.error).toBe("setup_required");
+    couch.write("team-2107", { _id: "team-settings", gpuSource: "cloud", aiInsights: true, aiInsightsSetup: "cloud" });
     const optedIn = await command(t, { ...run, runpodInsights: true });
     expect(optedIn.status).toBe(202);
     expect(couch.doc("team-2107", "runner-home-server")).toMatchObject({ command: { ...run, runpodInsights: true } });
@@ -602,7 +636,7 @@ describe("agent keys", () => {
     const guard = couch.doc<Record<string, unknown>>("team-2109", "_design/agent-guard")!;
     couch.dbs.get("team-2109")!.docs.set("_design/agent-guard", { ...guard, version: 1 } as never);
     expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(200);
-    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 5 });
+    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 6 });
   });
 
   it("puts the previous guard back if an upgrade would block members", async () => {
@@ -709,6 +743,8 @@ describe("cloud GPUs", () => {
     expect((await cmd({ ...start, hours: 12 })).status).toBe(400);
     expect((await cmd({ ...start, gpu: "NVIDIA H100 80GB HBM3" })).status).toBe(400);
     expect((await cmd({ ...start, runpodInsights: "true" })).status).toBe(400);
+    expect((await cmd(start)).data.error).toBe("setup_required");
+    expect((await call("POST", "/teams/3002/insights", { token: t, body: { enabled: true, setup: "cloud" } })).status).toBe(200);
     const ok = await cmd(start);
     expect(ok.status).toBe(202);
     expect(ok.data.command).toMatchObject({ ...start, requestedBy: "Ada" });
@@ -1664,6 +1700,6 @@ describe("integrations", () => {
     couch.dbs.get("team-4005")!.docs.delete("_design/agent-guard");
     const { sweepAgentGuards } = await import("../src/api");
     await sweepAgentGuards(env);
-    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 5 });
+    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 6 });
   });
 });

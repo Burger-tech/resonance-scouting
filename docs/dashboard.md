@@ -92,8 +92,9 @@ when it last updated.
 Your team, members, invites, alerts, the tablet login, who scouts matches,
 where Parallax runs (RunPod or your own computer), GPU and Parallax keys, and
 your profile. **AI insights** allows new rankings and pick suggestions for
-the team, including on a self-hosted server. It starts on, but doesn't opt
-any RunPod run in automatically. Most settings on the hosted
+the team, including on a self-hosted server. If you skipped setup, turning it
+on opens the guide to [connect a computer](own-gpu.md#connect-it) or prepare
+RunPod. It never opts a rental in automatically. Most settings on the hosted
 site are for admins: see
 [Your team and accounts](team-and-accounts.md).
 

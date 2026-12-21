@@ -4,6 +4,8 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -88,6 +90,18 @@ class InsightsLLMTests(unittest.TestCase):
         self.assertEqual(self.model.generate.call_args.kwargs["max_new_tokens"], 2048)
         self.tokenizer.decode.assert_called_once_with([4, 5], skip_special_tokens=True)
         self.cuda.empty_cache.assert_called_once()
+
+    def test_reports_phases_without_prompts_or_changes_to_stdout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            phase = Path(folder) / 'phase.json'
+            os.environ['RESONANCE_MODEL_PHASE'] = str(phase)
+            def load(*args, **kwargs):
+                self.assertEqual(json.loads(phase.read_text())["phase"], "Loading model")
+                return self.tokenizer
+            self.load_tokenizer.side_effect = load
+            result = self.invoke()
+            self.assertEqual(json.loads(phase.read_text()), {"phase": "Generating response", "device": "cuda", "model": result["model"]})
+            self.assertEqual(result['text'], '{"teams": []}')
 
     def test_overrides_and_temperature(self):
         os.environ.update(RESONANCE_INSIGHTS_DEVICE="cpu", RESONANCE_INSIGHTS_MODEL="team/model")

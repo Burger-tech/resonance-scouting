@@ -85,7 +85,20 @@ def select_device(torch, args):
     return "cpu", args.model or CPU_MODEL
 
 
+def progress(phase, name, device):
+    # A private, short-lived side channel; stdout remains the single final JSON response.
+    path = os.getenv("RESONANCE_MODEL_PHASE")
+    if path:
+        try:
+            with open(path + ".tmp", "w", encoding="utf-8") as stream:
+                json.dump({"phase": phase, "model": name, "device": device}, stream)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass  # Progress reporting must not break a generation.
+
+
 def generate(torch, args, device, name, messages, temperature):
+    progress("Loading model", name, device)
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     dtype = torch.float32
@@ -105,12 +118,14 @@ def generate(torch, args, device, name, messages, temperature):
             if not local_only or os.getenv("RESONANCE_INSIGHTS_DOWNLOAD") != "1":
                 raise Unavailable("no_model", f"Cannot load {name}: {exc}") from exc
     try:
+        progress("Moving model to GPU" if device == "cuda" else "Preparing model", name, device)
         model.to(device).eval()
         # Explicitly tokenize the rendered chat: apply_chat_template's tensor return type
         # differs between Parallax's transformers 4 and the bumper reader's transformers 5.
         prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
         inputs = tokenizer(prompt, add_special_tokens=False, return_tensors="pt").to(device)
         sampling = {"do_sample": True, "temperature": temperature} if temperature else {"do_sample": False}
+        progress("Generating response", name, device)
         with torch.inference_mode():
             output = model.generate(**inputs, max_new_tokens=min(args.max_new_tokens, 8192), **sampling)
         return tokenizer.decode(output[0][inputs["input_ids"].shape[-1]:], skip_special_tokens=True)

@@ -488,6 +488,8 @@ export const createTeam: Handler = async (ctx) => {
     if (!resumable) throw new HttpError(409, `Team ${n} is already on Resonance. Ask to join it instead.`, "team_exists");
   }
   await ctx.store.provisionTeamDb(n);
+  // Even older agents treated an absent switch as enabled. Skipping setup must be safe.
+  await ctx.store.couch.create(teamDb(n), { _id: "team-settings", aiInsights: false });
   // AI results and GPU status come only from agents, from the start. A database that can't run
   // the guard still works; keys just can't be made until it can (see ensureAgentGuard).
   await ensureAgentGuard(ctx, n).catch((e) => console.error(`agent guard for team ${n}`, e));
@@ -631,7 +633,7 @@ export const removeMember: Handler = async (ctx) => {
 export const AGENT_ROLE = "resonance-agent";
 const MAX_AGENT_KEYS = 10;
 const AGENT_GUARD_ID = "_design/agent-guard";
-const AGENT_GUARD_VERSION = 5;
+const AGENT_GUARD_VERSION = 6;
 /**
  * validate_doc_update for team databases: agent tokens (GPU machines, often
  * rented from strangers) may only write AI results and GPU status, never
@@ -639,6 +641,7 @@ const AGENT_GUARD_VERSION = 5;
  * made-up AI numbers or a fake GPU, and the document's type must match its
  * id (v4), since the dashboard sorts documents by type.
  * v5 adds `ai-insights` for event rankings and pick lists.
+ * v6 reserves insights enrollment and GPU source changes for this API.
  * A runner's Start/Stop
  * document (`runner-*`) rents GPUs with the team's money, so only this
  * service writes it, after checking the person is a team admin.
@@ -648,6 +651,12 @@ export const AGENT_GUARD = `function (newDoc, oldDoc, userCtx) {
   var id = newDoc._id || "";
   if (id.indexOf("runner-") === 0) {
     throw({ forbidden: "Only team admins can start or stop a Parallax runner, from the GPU page." });
+  }
+  if (id === "team-settings") {
+    var old = oldDoc || {};
+    if (newDoc.aiInsights !== old.aiInsights || newDoc.aiInsightsSetup !== old.aiInsightsSetup || newDoc.gpuSource !== old.gpuSource) {
+      throw({ forbidden: "Only a team admin can configure AI insights and GPUs through Settings." });
+    }
   }
   var MACHINE_TYPES = ["ai", "ai-match", "ai-insights", "gpu"];
   var isMachineType = function (doc) { return !!doc && MACHINE_TYPES.indexOf(doc.type) !== -1; };
@@ -807,6 +816,7 @@ export const runnerCommand: Handler = async (ctx) => {
   const status = await couch.get<{ runner?: unknown }>(db, `gpu-${runner}`);
   if (!status?.runner) throw new HttpError(404, `No runner called ${runner} has reported in.`, "not_found");
   await ensureAgentGuard(ctx, n);
+  if (command.runpodInsights) await requireCloudInsights(ctx, n);
   const id = `runner-${runner}`;
   const doc = { _id: id, type: "runner", runner, command, updatedAt: Date.now() };
   for (let attempt = 0; ; attempt++) {
@@ -861,4 +871,12 @@ export async function sweepAgentGuards(env: Env, batch = 3): Promise<number> {
     }
   }
   return updated;
+}
+
+/** Older teams that explicitly enabled insights keep working until switched off. */
+export async function requireCloudInsights(ctx: Ctx, n: number) {
+  const settings = await ctx.store.couch.get<{ aiInsights?: boolean; aiInsightsSetup?: string; gpuSource?: string }>(teamDb(n), "team-settings");
+  if (settings?.aiInsights !== true || (settings.aiInsightsSetup && (settings.aiInsightsSetup !== "cloud" || settings.gpuSource !== "cloud"))) {
+    throw new HttpError(409, "Set up AI insights for RunPod in Settings first.", "setup_required");
+  }
 }

@@ -199,7 +199,7 @@ reader isn't set up.
   no Jev token, so check the run's Parallax output for reader errors.
 - **A runner renting RunPod GPUs from your own server:** it relies on Jev, so
   put `JEV_TYPESAFE_API_TOKEN` in Parallax's `.env`.
-- **[Your own GPU](own-gpu.md):** run the connect command again without a Jev
+- **[Your own GPU](own-gpu.md):** run Resonance Setup again without a Jev
   token. It sets up the reader.
 
 ### GPUs are still billing after the event

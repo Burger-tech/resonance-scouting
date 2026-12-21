@@ -2,7 +2,7 @@ import type { AiInsights } from "../lib/teamdocs";
 import type { ReportFeed } from "../lib/useReports";
 
 export function insightsHint(feed: ReportFeed) {
-  return feed.settings?.aiInsights === false
+  return !feed.settings?.aiInsights
     ? "AI insights are off in Settings."
     : "AI insights appear after the first analysis on your own GPU or RunPod. For RunPod, enable insights on the GPU page before pressing Start.";
 }

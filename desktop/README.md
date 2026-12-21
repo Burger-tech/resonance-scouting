@@ -1,0 +1,29 @@
+# Resonance Setup
+
+Team admins: follow [Your own GPU](../docs/own-gpu.md#connect-it). No terminal or separate Python installation is needed. Use a supported desktop, install the vendor GPU driver first, and have administrator rights for system packages. The app bundles the local installer and Python runner files, not GPU drivers, Parallax, models or logins. It needs the internet for installation.
+
+**View local activity** reads a private, periodically replaced snapshot (`activity.json` in the local runner state directory) on Linux or in the dedicated Windows WSL distribution. It's read-only and expires after 45 seconds without a runner update. [Watching progress](../docs/own-gpu.md#watching-progress) explains the download and runtime displays.
+
+## Desktop release tags
+
+Set `desktop/VERSION` to the desktop version before building. Once the matching main build and downloads are verified, tag the commit with `desktop-v1.0.0` (substitute the version). Push the annotated Git tag only, not a GitHub Release. Desktop downloads live on Pages, and `v*` tags and GitHub's `/releases/latest` are reserved for Android.
+
+## Building and testing
+
+Build with Python 3.12 and Tcl/Tk on each target OS, x86-64. Linux packaging also needs GNU tar, binutils, bsdtar and zstd. The Web CI workflow builds Linux on Ubuntu 22.04 and Windows on a native Windows runner, tests the executables, and publishes the downloads and SHA256SUMS under `/downloads/` on the dashboard. These are unsigned builds, not GitHub Releases: those are reserved for the Android updater.
+
+From this directory in an isolated Python environment:
+
+```sh
+python -m pip install -r requirements-build.txt
+python -m unittest -v
+python build.py
+```
+
+`dist/` contains a Windows `.exe` or the portable Linux app and `.deb` and `.pkg.tar.zst` wrappers. The packages only add the launcher, icon and application-menu entry. Removing the launcher does not stop the installed runner or erase its configuration. See [disconnecting](../docs/own-gpu.md#logs-stopping-and-disconnecting).
+
+The packaged launcher accepts `--smoke-test` (resources and Tk import) and `--smoke-gui` (open the wizard and activity view, then close without installing). Neither runs GPU workloads. The tests use local stand-ins for system services and package tools. An actual install should be tested between events on a dedicated GPU machine.
+
+## Installer contract
+
+`connect.py` invokes the bundled `connect-gpu.sh --desktop` directly on Linux, or in a dedicated WSL 2 Ubuntu 24.04 distribution named `Resonance-GPU` on Windows. `FIELDS` lists the NUL-delimited UTF-8 values passed over stdin. The Linux installer uses sudo's graphical askpass mechanism; Windows runs the system package steps as root inside this distribution, not the scouting processes. A zero exit code and `RESONANCE_SETUP_OK` indicate local service startup; the dashboard separately verifies the team's live heartbeat. The installer never sends a Start command.

@@ -48,6 +48,7 @@ const routes: Route[] = [
   ["GET", "/teams/:team/agents", api.listAgents],
   ["POST", "/teams/:team/agents", api.createAgent],
   ["DELETE", "/teams/:team/agents/:id", api.deleteAgent],
+  ["POST", "/teams/:team/insights", cloud.setInsights],
   ["GET", "/teams/:team/gpu-keys", cloud.getGpuKeys],
   ["PATCH", "/teams/:team/gpu-keys", cloud.putGpuKeys],
   ["GET", "/teams/:team/gpu-options", cloud.getGpuOptions],

@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { loadTbaKey, onTbaKeyChange, saveTbaKey } from "../lib/tba";
-import { AiInsightsCard, ModeCard, SelfHostAgent } from "../components/parallax";
+import { ModeCard, SelfHostAgent } from "../components/parallax";
 import { OfflineCard } from "../components/offline";
 import { UsbSyncCard } from "../components/usb";
 import type { OfflineSupport } from "../lib/offline";
@@ -10,6 +10,7 @@ import { docsUrl } from "../lib/router";
 import type { DashboardSettings } from "../lib/settings";
 import type { MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
+import { InsightsSetup, type SaveInsights } from "../components/InsightsSetup";
 import { feedPill } from "./feedPill";
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "fail"; text: string };
@@ -28,7 +29,7 @@ export function Settings({
   onSave: (s: DashboardSettings) => void;
   /** Saves who scouts matches into the team settings document; missing when nothing can be written. */
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
-  onSaveAiInsights?: (enabled: boolean) => Promise<void>;
+  onSaveAiInsights?: SaveInsights;
   now?: number;
   /** Whether this browser keeps the dashboard for offline scouting. */
   offline?: OfflineSupport;
@@ -160,11 +161,7 @@ export function Settings({
             onSave={onSaveMode ?? (async () => {})}
             now={now}
           />
-          <AiInsightsCard
-            settings={feed.settings}
-            onSave={feed.status === "live" ? onSaveAiInsights : undefined}
-            readOnlyNote="Connect to the database to change AI insights."
-          />
+          <InsightsSetup feed={feed} local={settings} onSave={feed.status === "live" ? onSaveAiInsights : undefined} />
           <SelfHostAgent couchUrl={settings.url} db={settings.db} />
         </>
       )}

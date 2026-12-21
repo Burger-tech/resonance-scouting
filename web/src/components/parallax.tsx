@@ -85,46 +85,6 @@ export function ModeCard({
   );
 }
 
-export function AiInsightsCard({ settings, onSave, readOnlyNote }: {
-  settings: TeamSettings | null;
-  onSave?: (enabled: boolean) => Promise<void>;
-  readOnlyNote: string;
-}) {
-  const [saving, setSaving] = useState<boolean | null>(null);
-  const [error, setError] = useState("");
-  async function change(enabled: boolean) {
-    if (!onSave || saving !== null) return;
-    setSaving(enabled);
-    setError("");
-    try {
-      await onSave(enabled);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSaving(null);
-    }
-  }
-  return (
-    <Card title="AI insights" subtitle={!onSave ? readOnlyNote : undefined}>
-      <div className="card-body">
-        <label className={`mode-option ${onSave ? "" : "locked"}`}>
-          <input type="checkbox" role="switch" aria-label="AI insights" checked={saving ?? settings?.aiInsights ?? true}
-            disabled={!onSave || saving !== null} onChange={(e) => void change(e.target.checked)} />
-          <span className="mode-text">
-            <span className="t-label-lg">{saving !== null ? "Saving…" : "Generate rankings and pick suggestions"}</span>
-            <span className="t-body-sm c-muted">
-              Between Parallax jobs, a small model uses spare VRAM on your own GPU to rank teams and suggest partners.
-              On RunPod, you must also check “AI insights on this run” on the GPU page each time. Turning this off stops new insights on both.
-              Check AI-written reasons against your scouting.
-            </span>
-          </span>
-        </label>
-        {error && <div role="alert" className="t-body-sm c-warning">{error}</div>}
-      </div>
-    </Card>
-  );
-}
-
 function AgentCommands({ env, args }: { env: string[]; args: string[] }) {
   const script = agentScriptUrl();
   const run = [...env, "python3 resonance_agent.py", ...args].join(" ");
@@ -516,12 +476,22 @@ export function connectCommands(key: string, name: string, authUrl: string) {
   return { linux, windows };
 }
 
-/**
- * Connects a computer of the team's own: an admin makes a key for it and runs one command there.
- * The script installs Parallax if needed and runs the Parallax runner with --local-gpu, so the GPU
- * page gets a Start button for that computer.
- */
-export function OwnGpuConnect({ session, team, admin, authUrl }: { session: Session; team: number; admin: boolean; authUrl: string }) {
+const downloads = "https://scout.chatfieldrobotics.org/downloads/Resonance-Setup-";
+export function SetupDownloads() {
+  return <div className="stack t-body-sm">
+    <div className="toolbar">
+      <SecondaryButton small href={downloads + "Windows-x64.exe"}>Windows · .exe</SecondaryButton>
+      <SecondaryButton small href={downloads + "Debian-amd64.deb"}>Debian / Ubuntu · .deb</SecondaryButton>
+      <SecondaryButton small href={downloads + "Arch-x86_64.pkg.tar.zst"}>Arch · .pkg.tar.zst</SecondaryButton>
+    </div>
+    <span>Windows: open the app, approve WSL if prompted, then restart and reopen if needed. Linux: open the package in your software manager, then launch Resonance Setup.</span>
+    <span className="c-muted">No package manager? Download the <a className="text-link" href={downloads + "Linux-x86_64"} download>portable Linux app</a>, allow execution in Properties → Permissions and double-click it.</span>
+  </div>;
+}
+
+export function OwnGpuConnect({ session, team, admin, authUrl, onCreated }: {
+  session: Session; team: number; admin: boolean; authUrl: string; onCreated?: (name: string) => void;
+}) {
   const [name, setName] = useState("Team PC");
   const [created, setCreated] = useState<{ name: string; key: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -535,6 +505,7 @@ export function OwnGpuConnect({ session, team, admin, authUrl }: { session: Sess
     try {
       const res = await api.createAgent(session, team, name.trim());
       setCreated({ name: res.agent.name, key: res.key });
+      onCreated?.(res.agent.name);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -548,24 +519,28 @@ export function OwnGpuConnect({ session, team, admin, authUrl }: { session: Sess
       title="Connect your computer"
       subtitle={
         admin
-          ? "Run one command on the computer with the GPU. It installs Parallax if it isn't there yet, asks for The Blue Alliance and Hugging Face keys, and keeps running in the background."
+          ? "Open Resonance Setup on the GPU computer. Choose Hosted and paste the key you create below."
           : "A team admin can connect the team's GPU computer here."
       }
       action={<TextAction href="#/gpu">GPU page →</TextAction>}
     >
       {admin && (
         <div className="card-body stack" style={{ gap: 12 }}>
+          <SetupDownloads />
           {cmds && created ? (
             <div className="secret-box">
               <div className="t-body-sm c-muted">
-                The commands below hold the key for "{created.name}", so copy them now; it won't be shown again. The key can only write AI results and GPU
+                Copy this private key for "{created.name}" now; it won't be shown again. The key can only write AI results and GPU
                 status, never reports or settings.
               </div>
-              <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
-              <CopyBox label="Windows (PowerShell; sets up WSL Ubuntu first)" text={cmds.windows} />
+              <CopyBox label={`Agent key for ${created.name}`} text={created.key} />
+              <details><summary>Advanced: terminal commands</summary>
+                <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
+                <CopyBox label="Windows (PowerShell; sets up WSL Ubuntu first)" text={cmds.windows} />
+              </details>
               <div className="t-body-sm c-muted">
                 Setup takes 20 to 40 minutes the first time (about 20 GB of downloads). Once it's done, the computer shows up on the GPU page with a Start button.
-                Revoke its key under Parallax below to disconnect it.
+                To disconnect it, revoke the key under Settings → Parallax.
               </div>
               <div>
                 <SecondaryButton small onClick={() => setCreated(null)}>
@@ -577,7 +552,7 @@ export function OwnGpuConnect({ session, team, admin, authUrl }: { session: Sess
             <form className="inline-form" onSubmit={create}>
               <Field label="Computer name" value={name} onChange={setName} placeholder="Team PC" />
               <PrimaryButton type="submit" disabled={busy || !name.trim()}>
-                {busy ? "Creating…" : "Get the connect command"}
+                {busy ? "Creating…" : "Create connection key"}
               </PrimaryButton>
             </form>
           )}

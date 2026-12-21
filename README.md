@@ -43,14 +43,14 @@ site a team admin saves the team's RunPod, Hugging Face and The Blue Alliance
 keys in Settings and starts
 [cloud GPUs](agent/README.md#cloud-gpus-hosted-site) from the GPU page; they
 run on the team's own RunPod account. Or the team runs Parallax on
-[a GPU of its own](docs/own-gpu.md), connected with one command, and starts it
+[a GPU of its own](docs/own-gpu.md), connected with [Resonance Setup](desktop/README.md), and starts it
 from the same page. Self-hosted, see the
 [event-day guide](agent/README.md), or leave the
 [runner](agent/README.md#runner-runpod-gpus-from-the-gpu-page) on an always-on
 computer.
 
 **AI insights** explain team rankings and suggest alliance partners for your
-robot. On RunPod, opt in on the GPU page before pressing **Start**. The runner
+robot. An admin enables them in the team setup guide or Settings. On RunPod, opt in on the GPU page before pressing **Start**. The runner
 sends scouting summaries to an idle pod from that run, not to a separate AI
 service. It never rents an extra pod for insights. The model download and
 inference use paid time on the existing rental. On your own GPU, the model
@@ -105,7 +105,8 @@ and hands it to Android's installer. Settings shows a dot when an update is
 out. Needs these repo secrets:
 `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`,
 `RELEASE_KEY_PASSWORD`. Only the Android app publishes GitHub Releases, so
-"latest release" always means the latest APK.
+"latest release" always means the latest APK. [Desktop builds](desktop/README.md#desktop-release-tags)
+use `desktop-vX.Y.Z` Git tags and are distributed through the dashboard, not GitHub Releases.
 
 History from the original
 [Android-Scouting](https://github.com/Burger-tech/Android-Scouting) repo is

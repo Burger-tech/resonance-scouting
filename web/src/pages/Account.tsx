@@ -1,7 +1,7 @@
 import { OfflineCard } from "../components/offline";
 import type { OfflineSupport } from "../lib/offline";
 import { useState, type FormEvent } from "react";
-import { AiInsightsCard, AgentKeys, CloudGpuKeys, GpuSourceCard, ModeCard, OwnGpuConnect, TbaKeyCard } from "../components/parallax";
+import { AgentKeys, CloudGpuKeys, GpuSourceCard, ModeCard, OwnGpuConnect, TbaKeyCard } from "../components/parallax";
 import { gpuSource } from "../lib/teamdocs";
 import { Avatar, InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
 import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
@@ -14,6 +14,7 @@ import type { Cloud } from "../lib/useCloud";
 import { useNow } from "../lib/useNow";
 import type { GpuSource, MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
+import { InsightsSetup, type SaveInsights } from "../components/InsightsSetup";
 import { feedPill } from "./feedPill";
 
 type TeamMe = Me & { team: NonNullable<Me["team"]> };
@@ -42,7 +43,7 @@ export function Account({
   onSignOut: () => void;
   /** Saves who scouts matches into the team settings document. */
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
-  onSaveAiInsights?: (enabled: boolean) => Promise<void>;
+  onSaveAiInsights?: SaveInsights;
   /** Saves where Parallax runs (RunPod or the team's own computer). */
   onSaveGpuSource?: (source: GpuSource) => Promise<void>;
   /** Cloud GPUs, when the site offers them. */
@@ -58,6 +59,7 @@ export function Account({
   const now = useNow();
   const roster = useRoster(session, me.team.number);
   const alone = roster.data?.members.length === 1;
+  const [settingUp, setSettingUp] = useState(false);
 
   return (
     <div className="page narrow">
@@ -81,27 +83,27 @@ export function Account({
       <InviteTeammates session={session} team={me.team.number} admin={admin} signupUrl={`${dashboardUrl()}#/signup`} onChange={() => void roster.reload()} />
       {admin && <AlertsCard session={session} team={me.team.number} discordResult={discordResult} />}
       {/* Official scores, OPR and rankings for everyone, whatever runs Parallax (and cloud runs use the same key). */}
-      <TbaKeyCard
+      {!settingUp && <TbaKeyCard
         session={session}
         team={me.team.number}
         admin={admin}
-        keys={gpuSource(feed.settings) !== "own" && cloud?.info ? cloud.keys : undefined}
+        keys={cloud?.keys}
         onSaved={cloud?.info ? cloud.setKeys : undefined}
-      />
+      />}
       <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
       <Tablets session={session} me={me} couchUrl={couchUrl} />
       {offline && <OfflineCard state={offline} hosted />}
-      <GpuSourceCard settings={feed.settings} canEdit={admin && !!onSaveGpuSource && feed.loaded} onSave={onSaveGpuSource ?? (async () => {})} now={now} />
-      <AiInsightsCard settings={feed.settings} onSave={admin && feed.loaded ? onSaveAiInsights : undefined} readOnlyNote="A team admin can change this." />
+      {!settingUp && <GpuSourceCard settings={feed.settings} canEdit={admin && !!onSaveGpuSource && feed.loaded} onSave={onSaveGpuSource ?? (async () => {})} now={now} />}
+      <InsightsSetup onOpenChange={setSettingUp} feed={feed} hosted={{ session, team: me.team.number, cloud }} onSave={admin && feed.loaded ? onSaveAiInsights : undefined} />
       {/* Agent keys only connect a team's own computer; RunPod runs get their database tokens from the server. */}
-      {gpuSource(feed.settings) === "own" ? (
+      {!settingUp && (gpuSource(feed.settings) === "own" ? (
         <>
           <OwnGpuConnect session={session} team={me.team.number} admin={admin} authUrl={authUrl} />
           <AgentKeys session={session} team={me.team.number} admin={admin} authUrl={authUrl} now={now} />
         </>
       ) : (
         cloud?.info && <CloudGpuKeys session={session} team={me.team.number} admin={admin} info={cloud.info} keys={cloud.keys} onSaved={cloud.setKeys} />
-      )}
+      ))}
 
       <Profile session={session} me={me} onNewSession={onNewSession} />
       {admin && alone && <DeleteTeam session={session} team={me.team.number} />}

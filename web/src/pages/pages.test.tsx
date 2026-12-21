@@ -105,7 +105,7 @@ describe("pages render", () => {
         expect(detail).toContain(text);
     }
     const noData = render(<Teams feed={{ ...live, aiInsights: [] }} teams={teams} now={NOW} />);
-    expect(noData).toContain("your own GPU");
+    expect(noData).toContain("AI insights are off");
     expect(noData).toContain('<td class="num">—</td>');
     const baseline = render(<Teams feed={{ ...live, aiInsights: [{ ...data, source: "baseline" }] }} teams={teams} team={entry.team} now={NOW} />);
     expect(baseline).toContain("Computed baseline");
@@ -125,7 +125,7 @@ describe("pages render", () => {
     expect(panel.indexOf("#/teams/2240")).toBeLessThan(panel.indexOf("#/teams/6391"));
     expect(panel).not.toContain("Own robot");
     expect(render(<Strategy feed={feed} team="9068" />)).not.toContain("Apply AI order");
-    expect(render(<Strategy feed={empty} team="" />)).toContain("your own GPU");
+    expect(render(<Strategy feed={empty} team="" />)).toContain("AI insights are off");
     expect(render(<Strategy feed={{ ...feed, aiInsights: [{ ...data, ownTeam: null }] }} team="" />)).toContain("doesn’t know your team number yet");
   });
 
@@ -356,7 +356,7 @@ describe("pages render", () => {
     // Own computer picked, none connected yet: no RunPod card, a pointer to the connect command.
     const waiting = render(<Gpu feed={{ ...empty, settings: own }} hosted now={NOW} cloud={{ info, control: admin }} />);
     expect(waiting).toContain("Connect your computer");
-    expect(waiting).toContain("Get the connect command");
+    expect(waiting).toContain("Open setup");
     expect(waiting).not.toContain("Cloud GPUs");
 
     const pc = toGpuStatus({
@@ -380,9 +380,10 @@ describe("pages render", () => {
     for (const s of ["How many", "RunPod", "Connect your computer", "Cloud GPUs", "AI insights on this run"]) expect(idle).not.toContain(s);
 
     const running = toGpuStatus({ ...(pc as unknown as Record<string, unknown>), _id: "gpu-team-pc", type: "gpu",
+      parallax: { ...pc.parallax, job: { id: "j9", match: "2026cocc_qm9", progress: 0.45, message: "Tracking robots" } },
       runner: { id: "team-pc", mode: "local", state: "running", event: "2026cocc", startedAt: NOW - 3_600_000, endedAt: null, hours: 8, limits: { maxPods: 1, maxHours: 12, local: true }, pods: [] } })!;
     const busy = render(<Gpu feed={{ ...live, settings: own, gpus: [running] }} hosted now={NOW} control={admin} />);
-    for (const s of ["Running now", "On this computer&#x27;s GPU", "Stops following the event at", ">Stop<"]) expect(busy).toContain(s);
+    for (const s of ["Running now", "On this computer&#x27;s GPU", "Stops following the event at", ">Stop<", "Tracking robots", "45%"]) expect(busy).toContain(s);
     for (const s of ["give the GPUs back", "GPU cost"]) expect(busy).not.toContain(s);
     const calibrating = toGpuStatus({ ...(pc as unknown as Record<string, unknown>), _id: "gpu-team-pc", type: "gpu",
       runner: { id: "team-pc", mode: "local", state: "running", step: "calibrate", event: "2026cocc", startedAt: NOW - 60_000, endedAt: null, hours: 8, limits: { maxPods: 1, maxHours: 12, local: true }, pods: [] } })!;
@@ -396,8 +397,9 @@ describe("pages render", () => {
     for (const s of ["Cloud GPUs", "Rented on your team&#x27;s RunPod account", "Runner online", "Event run", "Start", "48 GB card (Parallax picks)", "RTX 5090", "2 GPUs", "Or run Parallax on a GPU of your own"])
       expect(first).toContain(s);
     expect(first).not.toContain("No GPU machine connected");
-    expect(first).toMatch(/<input[^>]*aria-label="AI insights on this run"(?![^>]*(checked|disabled))/);
-    for (const s of ["No extra GPU", "over SSH", "1–6 GB", "Setup time may be billed"]) expect(first).toContain(s);
+    expect(first).toMatch(/<input[^>]*aria-label="AI insights on this run"[^>]*disabled/);
+    const opted = render(<Gpu feed={{ ...empty, settings: toTeamSettings({ _id: "team-settings", aiInsights: true }) }} hosted now={NOW} cloud={{ info, control: admin }} />);
+    for (const s of ["No extra GPU", "over SSH", "1–6 GB", "Setup time may be billed"]) expect(opted).toContain(s);
     const settings = toTeamSettings({ _id: "team-settings", aiInsights: false });
     const disabled = render(<Gpu feed={{ ...empty, settings }} hosted now={NOW} cloud={{ info, control: admin }} />);
     expect(disabled).toMatch(/<input[^>]*aria-label="AI insights on this run"[^>]*disabled/);
@@ -499,7 +501,7 @@ describe("pages render", () => {
     const html = render(
       <Settings settings={connected} feed={{ ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard", setupAt: null, setupBy: "" } }} onSave={() => {}} onSaveMode={async () => {}} now={NOW} />,
     );
-    for (const s of ["AI insights", "spare VRAM", "Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", 'href="docs/"']) expect(html).toContain(s);
+    for (const s of ["AI insights", "Finish setup", "Match scouting", "by Dashboard", "--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", 'href="docs/"']) expect(html).toContain(s);
     expect(html).toMatch(/checked=""[^>]*\/?>\s*<span class="mode-text"><span class="t-label-lg">AI does matches/);
     // No USB sync on this server: how to get it, and how to set up a tablet.
     for (const s of ["Tablets over USB", "Not running", "USB_SYNC=on", "python3 usb/resonance_usb.py", "USB debugging", 'href="docs/self-hosting/#getting-reports-off-the-tablets"'])
@@ -584,7 +586,7 @@ describe("pages render", () => {
     const html = render(
       <Account session={session} me={me} feed={live} couchUrl="https://db.example/" authUrl="https://auth.example" onSignOut={() => {}} onSaveMode={async () => {}} onSaveAiInsights={async () => {}} />,
     );
-    expect(html).toMatch(/<input[^>]*role="switch" aria-label="AI insights" checked=""/);
+    expect(html).toContain("Set up AI insights");
     for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Invite teammates", "Send invite", "#/signup", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches"]) {
       expect(html).toContain(s);
     }
@@ -645,12 +647,9 @@ describe("pages render", () => {
     const cloud = { info, keys: null, reloadKeys: () => {}, setKeys: () => {}, prices: null, pricesError: null };
     const fresh: ReportFeed = { ...empty, status: "live" };
     const at = (step?: string, c: typeof cloud | null = cloud, feed = fresh) =>
-      render(<Setup session={session} me={me} feed={feed} step={step} siteUrl="https://scout.example/" cloud={c ?? undefined} onSaveMode={async () => {}} onDone={async () => {}} />);
+      render(<Setup session={session} me={me} feed={feed} step={step} siteUrl="https://scout.example/" cloud={c ?? undefined} onSaveMode={async () => {}} onSaveAiInsights={async () => {}} onDone={async () => {}} />);
 
-    expect(setupSteps("both", true)).toEqual(["scouting", "tablets", "people", "gpus", "done"]);
-    expect(setupSteps("people", true)).toEqual(["scouting", "tablets", "people", "done"]);
-    expect(setupSteps("ai", false)).toEqual(["scouting", "tablets", "people", "done"]);
-
+    expect(setupSteps).toEqual(["scouting", "tablets", "people", "insights", "done"]);
     const first = at();
     for (const s of ["Set up FRC 9068 · Step 1 of 5", "How will you scout matches?", "People and AI", "AI does matches", "People only", "Finish later", "Continue"]) expect(first).toContain(s);
     expect(first).toContain('href="#/setup/tablets"');
@@ -663,19 +662,18 @@ describe("pages render", () => {
     const people = at("people");
     for (const s of ["Bring in your team", "Invite teammates", "Email address", "Send invite", "https://scout.example/#/signup", "Join requests show up here"]) expect(people).toContain(s);
 
+    const insights = at("insights");
+    for (const text of ["Set up AI insights", "Our own computer", "RunPod", "Skip for now", "Enable AI insights"]) expect(insights).toContain(text);
     const gpus = at("gpus");
-    for (const s of ["AI scouting on cloud GPUs", "What you&#x27;ll need", "facebook/sam3", "RunPod API key", "Check and save", "Skip for now"]) expect(gpus).toContain(s);
+    for (const s of ["Prepare RunPod", "facebook/sam3", "RunPod API key", "Check and save", "Skip for now"]) expect(gpus).toContain(s);
 
     const done = at("done");
-    for (const s of ["FRC 9068 is set up", "Match scouting", "People and AI", "Tablets", "No tablet login yet", "Cloud GPUs", "Not set up yet", "Open the dashboard"]) expect(done).toContain(s);
+    for (const s of ["FRC 9068 is set up", "Match scouting", "People and AI", "Tablets", "No tablet login yet", "AI insights", "Finish setup in Settings", "Open the dashboard"]) expect(done).toContain(s);
     expect(done).toContain('href="docs/match-scouting/"');
 
-    // People only: no cloud GPU step. No cloud on this server: none either.
     const peopleOnly: ReportFeed = { ...fresh, settings: { matchScouting: "people", updatedAt: NOW, updatedBy: "Ada", setupAt: null, setupBy: "" } };
-    expect(at(undefined, cloud, peopleOnly)).toContain("Step 1 of 4");
-    expect(at("gpus", cloud, peopleOnly)).toContain("How will you scout matches?");
-    expect(at("done", null)).not.toContain("Cloud GPUs");
-    expect(at("done", null)).toContain("Step 4 of 4");
+    expect(at("insights", null, peopleOnly)).toContain("Our own computer");
+    expect(at("done", null)).toContain("Step 5 of 5");
 
     // The Overview offers the guide to a new team until it's done or the team has reports.
     expect(needsSetup(fresh)).toBe(true);

@@ -120,6 +120,7 @@ teams, join requests and sessions all live in CouchDB.
 | `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
 | `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
 | `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours, runpodInsights?}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin). Only `runpodInsights: true` opts this rental into AI insights. |
+| `POST /teams/:n/insights` | Admin: `{enabled, setup?: "own" or "cloud", runner?: GPU document id}` verifies setup or toggles a configured source. `{gpuSource}` changes the source without enabling insights. |
 | `GET /teams/:n/gpu-keys`, `PATCH /teams/:n/gpu-keys` `{runpod?, hf?, tba?, jev?}` | Which cloud GPU keys are set / check and save them (a string sets, `null` removes) (admin) |
 | `POST /teams/:n/runners/cloud/command` | Start or stop the team's cloud GPUs, same body as the runner command (admin). The team-wide AI insights switch must also be on. |
 | `GET /teams/:n/tba?path=event/<key>/<matches\|matches/simple\|teams/simple\|oprs\|coprs\|rankings>` | The Blue Alliance with the team's saved key (any member). 409 `tba_key_missing` when there's no key, or TBA stopped taking it |
@@ -206,9 +207,9 @@ interactions, so the bot needs no permissions in the server.
   expire (15 minutes). Sessions end before the new password is saved, so a
   failure halfway leaves the old password and no sessions, never the reverse.
 - Team databases carry a `validate_doc_update` guard (`AGENT_GUARD` in
-  `api.ts`, v5): agent keys write only `ai-*` and `gpu-*` documents of types
+  `api.ts`, v6): agent keys write only `ai-*` and `gpu-*` documents of types
   `ai`, `ai-match`, `ai-insights` and `gpu`. Only agents write those ids or
-  types; only this service writes `runner-*`. It's added when a team is registered, and the
+  types; only this service writes `runner-*` or changes `aiInsights`, `aiInsightsSetup` and `gpuSource` on `team-settings`. It's added when a team is registered, and the
   10-minute cron upgrades a few older databases per run. An upgrade that fails
   its test write puts the previous guard back.
 - Known limits: the attempt counters are read-then-written CouchDB documents,

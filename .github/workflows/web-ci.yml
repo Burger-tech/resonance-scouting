@@ -16,6 +16,10 @@ on:
       - "agent/parallax_runner.py"
       - "agent/connect-gpu.sh"
       - "agent/connect-gpu.ps1"
+      - "agent/insights*.py"
+      - "agent/setup_progress.py"
+      - "desktop/**"
+      - "assets/icon.svg"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   pull_request:
@@ -26,6 +30,10 @@ on:
       - "agent/parallax_runner.py"
       - "agent/connect-gpu.sh"
       - "agent/connect-gpu.ps1"
+      - "agent/insights*.py"
+      - "agent/setup_progress.py"
+      - "desktop/**"
+      - "assets/icon.svg"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   workflow_dispatch:
@@ -42,7 +50,42 @@ defaults:
     working-directory: web
 
 jobs:
+  setup-app:
+    name: Package Resonance Setup (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libarchive-tools zstd xvfb xauth python3-tk
+      - run: python -m pip install -r requirements-build.txt
+      - if: runner.os == 'Windows'
+        run: python -m unittest -v
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python -m unittest -v
+      - run: python build.py
+      - if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a dist/Resonance-Setup-Linux-x86_64 --smoke-gui
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+          bsdtar -tf dist/*.pkg.tar.zst | grep -Fx 'usr/bin/resonance-setup'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: setup-${{ matrix.os }}
+          path: desktop/dist/Resonance-Setup-*
+          if-no-files-found: error
+
   build:
+    needs: setup-app
     name: Typecheck, test, build
     runs-on: ubuntu-latest
     env:
@@ -74,6 +117,21 @@ jobs:
           cp ../selfhost/usb/Dockerfile ../selfhost/usb/resonance_usb.py dist/selfhost/usb/
           cp ../selfhost/install.sh dist/install.sh
           printf '{ "mode": "hosted", "couchUrl": "%s", "authUrl": "%s" }\n' "$PUBLIC_COUCHDB_URL" "$PUBLIC_AUTH_URL" > dist/config.json
+
+      # Only Pages serves the downloads; don't put them in the offline cache or LAN bundle.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: setup-*
+          merge-multiple: true
+          path: web/dist/downloads
+      - name: Verify desktop downloads
+        run: |
+          cd dist/downloads
+          for file in Windows-x64.exe Linux-x86_64 Debian-amd64.deb Arch-x86_64.pkg.tar.zst; do
+            test -s "Resonance-Setup-$file"
+          done
+          cp ../../../desktop/VERSION VERSION
+          sha256sum Resonance-Setup-* > SHA256SUMS
 
       - uses: actions/upload-artifact@v4
         with:

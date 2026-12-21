@@ -40,6 +40,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -464,6 +465,34 @@ class Runner:
         tmp.write_text(json.dumps(self.state, indent=1))
         tmp.replace(self.state_path)
 
+    def desktop_activity(self, heartbeat: Optional[dict], insights: Optional[dict]) -> None:
+        """A read-only snapshot for the desktop installer. No API keys, raw logs or reports."""
+        if not self.local:
+            return
+        now = int(self.clock() * 1000)
+        p = (heartbeat or {}).get("parallax") or {}
+        s = self.state
+        if not heartbeat or now - heartbeat["updatedAt"] > max(45000, self.interval * 3000):
+            p = {}
+        job = p.get("job") or {}
+        step = s.get("current") or s.get("next")
+        status = insights or {}
+        # Failed inference can include a library exception. Don't persist that text here.
+        summary = {k: status.get(k) for k in ("state", "at", "model", "device")}
+        if status.get("state") != "error":
+            summary["message"] = status.get("message")
+        data = {"at": now, "phase": s.get("phase", "idle"), "step": step, "event": s.get("event"),
+                "reachable": p.get("reachable"), "analysed": p.get("analysed"), "scheduled": p.get("scheduled"),
+                "job": {k: job.get(k) for k in ("match", "status", "message", "progress", "startedAt")} if job else None,
+                "insights": summary}
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=self.state_dir, mode="w", delete=False) as f:
+                json.dump(data, f)
+            os.replace(f.name, self.state_dir / "activity.json")
+        except (OSError, ValueError, TypeError):
+            pass  # Never interfere with scouting for an optional local display.
+
     def _note(self, message: str, alert: bool = False) -> None:
         """A message for the GPU page; `alert` shows it as a warning (a refused Start, a failed run)."""
         self.state["message"] = message
@@ -619,7 +648,7 @@ class Runner:
                 return dict(off, state="waiting", at=self.state.get("startedAt"), message="RunPod: Waiting for a live, idle GPU.")
             return worker.status
 
-        agent.extras["insights"] = status
+        agent.extras["insights"] = lambda: dict(status(), installed=self.pod_insights is not None)
 
     def cancel_pod_insights(self) -> None:
         if self.pod_insights:
@@ -1306,6 +1335,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     signal.signal(signal.SIGTERM, on_term)
     last_beat, failures = 0.0, 0
+    doc = None
     try:
         while True:
             started = time.time()
@@ -1335,6 +1365,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     failures += 1
                     if failures == 1 or failures % 20 == 0:
                         stamp(f"couldn't update {db.describe()}: {e}")
+            if args.local_gpu:
+                runner.desktop_activity(doc, agent.extras["insights"]())
             time.sleep(max(0.5, TICK_S - (time.time() - started)))
     except KeyboardInterrupt:
         if agent.insights:

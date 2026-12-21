@@ -35,6 +35,10 @@ main() {
 
 NAME="${RESONANCE_AGENT_NAME:-}"
 KEY="${RESONANCE_AGENT_KEY:-}"
+GUI=0
+BUNDLE=""
+COUCH_PASS="${RESONANCE_COUCH_PASSWORD:-}"
+unset RESONANCE_COUCH_PASSWORD RESONANCE_AGENT_KEY
 AUTH_URL="${RESONANCE_AUTH_URL:-}"
 COUCH="" DB="scouting" COUCH_USER=""
 SITE="${RESONANCE_SITE:-https://scout.chatfieldrobotics.org}"
@@ -52,6 +56,7 @@ ROCDXG_DEB="https://github.com/ROCm/librocdxg/releases/download/v1.2.2/rocdxg-ro
 
 while [ $# -gt 0 ]; do
   case "$1" in
+    --desktop) GUI=1; shift ;;
     --name) NAME="$2"; shift 2 ;;
     --key) KEY="$2"; shift 2 ;;
     --auth-url) AUTH_URL="$2"; shift 2 ;;
@@ -95,6 +100,10 @@ ask() {  # ask VAR "prompt" [secret]
 # With SUDO_ASKPASS set (a remote run), sudo asks that program for the password.
 sudo_() {
   if [ "$(id -u)" = 0 ]; then "$@"
+  elif [ "$GUI" = 1 ] && [ "${WSL_DISTRO_NAME:-}" = Resonance-GPU ]; then
+    # The dedicated WSL distro has no Linux password. Run just these setup
+    # operations as root there, never the app or the runner.
+    /mnt/c/Windows/System32/wsl.exe -d Resonance-GPU -u root --cd / --exec "$@"
   elif [ -n "${SUDO_ASKPASS:-}" ]; then sudo -A "$@"
   else sudo "$@"; fi
 }
@@ -103,9 +112,33 @@ ask_optional() {
   if interactive; then ask "$@"; else printf -v "$1" '%s' ""; fi
 }
 
+# The desktop app starts this file directly. Its single-use pipe carries the
+# form values, not shell code. Nothing sensitive goes in argv or the environment.
+if [ "$GUI" = 1 ]; then
+  RESONANCE_NONINTERACTIVE=1
+  BUNDLE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+  unset KEY COUCH_PASS TBA HF JEV_INPUT
+  for field in NAME KEY COUCH DB COUCH_USER COUCH_PASS TEAM TBA HF JEV_INPUT; do
+    IFS= read -r -d '' "$field" || die "The setup form was incomplete."
+    [[ "${!field}" != *[[:cntrl:]]* ]] || die "Invalid control character in form."
+  done
+  [[ "$KEY" =~ ^rsa_[0-9a-f]{16}_[[:alnum:]_-]{16,64}$ || ( -z "$KEY" && -n "$COUCH" ) ]] || die "Enter an agent key or a self-hosted server."
+  [[ -n "$HF" && -n "$TBA" ]] || die "Enter the Blue Alliance and Hugging Face keys."
+  [ -z "$COUCH" ] || [[ "$TEAM" =~ ^[1-9][0-9]{0,4}$ ]] || die "Enter your team number."
+  if [ "${WSL_DISTRO_NAME:-}" = Resonance-GPU ]; then
+    export PATH="$PATH:/usr/lib/wsl/lib"
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+    sudo_ loginctl enable-linger "$USER"
+    sudo_ systemctl start "user@$(id -u).service"
+  fi
+fi
+
 [ "$(uname -s)" = Linux ] || die "this script is for Linux (on Windows, use connect-gpu.ps1, which sets up WSL)."
 [ "$(id -u)" != 0 ] || die "run it as your normal user, not root. It asks for sudo when it needs it."
-have curl || die "curl isn't installed."
+if ! have curl; then
+  if [ "$GUI" = 1 ] && have apt-get; then sudo_ apt-get update; sudo_ apt-get install -y curl ca-certificates
+  else die "curl isn't installed."; fi
+fi
 WSL=0; grep -qi microsoft /proc/version 2>/dev/null && WSL=1
 [ -n "$NAME" ] || NAME="$(cat /etc/hostname 2>/dev/null || echo 'My GPU')"
 if [ -z "$COUCH" ] && [ -z "$KEY" ]; then
@@ -179,9 +212,9 @@ fi
 say "Installing Parallax's system packages"
 if have apt-get; then
   sudo_ apt-get update
-  sudo_ env DEBIAN_FRONTEND=noninteractive apt-get install -y git git-lfs ffmpeg tesseract-ocr tesseract-ocr-eng libgl1 libglib2.0-0 curl unzip
+  sudo_ env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 git git-lfs ffmpeg tesseract-ocr tesseract-ocr-eng libgl1 libglib2.0-0 curl unzip
 elif have pacman; then
-  sudo_ pacman -S --needed --noconfirm git git-lfs ffmpeg tesseract tesseract-data-eng curl unzip
+  sudo_ pacman -S --needed --noconfirm python git git-lfs ffmpeg tesseract tesseract-data-eng curl unzip
 elif have dnf; then
   sudo_ dnf install -y git git-lfs ffmpeg tesseract tesseract-langpack-eng mesa-libGL curl unzip
 else
@@ -196,12 +229,22 @@ have deno || { note "installing deno (yt-dlp uses it for YouTube)"; curl -fsSL h
 say "Parallax in $PARALLAX_DIR"
 if [ ! -d "$PARALLAX_DIR/.git" ]; then
   mkdir -p "$(dirname "$PARALLAX_DIR")"
-  git clone -b main "$PARALLAX_REPO" "$PARALLAX_DIR"
+  if [ "$GUI" = 1 ]; then
+    # Pull large model files separately so LFS can report progress to the GUI.
+    GIT_LFS_SKIP_SMUDGE=1 git clone --progress -b main "$PARALLAX_REPO" "$PARALLAX_DIR"
+  else
+    git clone -b main "$PARALLAX_REPO" "$PARALLAX_DIR"
+  fi
 else
   note "already cloned; leaving its files as they are"
 fi
 cd "$PARALLAX_DIR"
-git lfs pull
+if [ "$GUI" = 1 ]; then
+  say "Downloading tracking models"
+  GIT_LFS_FORCE_PROGRESS=1 git lfs pull
+else
+  git lfs pull
+fi
 # Models the app loads must be real files. Parallax's .lfsconfig leaves its archival models as
 # pointers on purpose (lfs.fetchexclude), so those don't count; `git config` only reads that file
 # with -f.
@@ -227,8 +270,8 @@ else
   if [ "$VENDOR" = amd ]; then
     uv pip install --python "$PY" --index-url https://download.pytorch.org/whl/rocm7.1 \
       torch==2.10.0+rocm7.1 torchvision==0.25.0+rocm7.1
-    grep -vE '^(--extra-index-url|torch==|torchvision==)' "$R/requirements-runpod.txt" > /tmp/requirements-rocm.txt
-    uv pip install --python "$PY" --override "$R/requirements-runpod-overrides.txt" -r /tmp/requirements-rocm.txt
+    grep -vE '^(--extra-index-url|torch==|torchvision==)' "$R/requirements-runpod.txt" > "$PARALLAX_DIR/.venv/requirements-rocm.txt"
+    uv pip install --python "$PY" --override "$R/requirements-runpod-overrides.txt" -r "$PARALLAX_DIR/.venv/requirements-rocm.txt"
   else
     uv pip install --python "$PY" --index-strategy unsafe-best-match \
       --override "$R/requirements-runpod-overrides.txt" -r "$R/requirements-runpod.txt"
@@ -271,15 +314,21 @@ setup_judge() {
     "$jpy" -c "$judge_ok" || { note "the reader's PyTorch can't use the GPU"; return 1; }
   fi
   # Base model, the speech model its /v1/transcribe loads, and the LoRA adapter (unpacked from the repo).
-  HF_TOKEN="$(envget HF_TOKEN || true)" "$jpy" - "$PARALLAX_DIR" <<'PYEOF' || return 1
+  HF_TOKEN="$(envget HF_TOKEN || true)" "$jpy" - "$PARALLAX_DIR" "${BUNDLE:-}" <<'PYEOF' || return 1
 import os, sys
 sys.path.insert(0, sys.argv[1])
 os.chdir(sys.argv[1])
 from huggingface_hub import snapshot_download
 from web.frc_judge.server import resolve_adapter_dir
-for repo in (os.environ.get("FRC_JUDGE_MODEL") or "google/gemma-4-E4B-it",
-             os.environ.get("FRC_JUDGE_ASR_MODEL") or "openai/whisper-large-v3-turbo"):
-    print("    model", repo, "->", snapshot_download(repo, token=os.environ.get("HF_TOKEN") or None))
+if sys.argv[2]:
+    sys.path.insert(0, sys.argv[2])
+    from setup_progress import download
+for label, repo in [("bumper", os.environ.get("FRC_JUDGE_MODEL") or "google/gemma-4-E4B-it"),
+                    ("speech", os.environ.get("FRC_JUDGE_ASR_MODEL") or "openai/whisper-large-v3-turbo")]:
+    if sys.argv[2]:
+        download(repo, label)
+    else:
+        print("    model", repo, "->", snapshot_download(repo, token=os.environ.get("HF_TOKEN") or None))
 print("    adapter ->", resolve_adapter_dir(os.environ.get("FRC_JUDGE_ADAPTER") or None))
 PYEOF
 }
@@ -293,6 +342,12 @@ envset() {  # envset NAME VALUE: replace or append, without the value ever reach
   local tmp; tmp="$(mktemp)"; grep -vE "^$1=" .env > "$tmp" || true
   printf '%s=%s\n' "$1" "$2" >> "$tmp"; cat "$tmp" > .env; rm -f "$tmp"
 }
+if [ "$GUI" = 1 ]; then
+  envset TBA_API_KEY "$TBA"
+  envset HF_TOKEN "$HF"
+  envset JEV_TYPESAFE_API_TOKEN "$JEV_INPUT"
+  unset HF TBA JEV_INPUT
+fi
 v="$(envget TBA_API_KEY || true)"
 if [ -z "$v" ]; then
   note "The Blue Alliance read key: thebluealliance.com/account → Read API Keys"
@@ -319,6 +374,7 @@ if [ -z "$JEV" ]; then
     # 4-bit (8.8 GB instead of 14.8) needs bitsandbytes, which is NVIDIA-only here.
     if [ "$VENDOR" = nvidia ] && [ "$VRAM_GB" -lt 24 ]; then READER_ENV="$READER_ENV FRC_JUDGE_4BIT=1"; fi
   else
+    [ "$GUI" = 0 ] || die "Bumper reader installation failed. Check Hugging Face access, or supply a Jev token and retry."
     note "the reader didn't set up; robots stay unnamed until it does (run this script again)"
   fi
 fi
@@ -327,7 +383,11 @@ fi
 say "The Resonance runner ($SITE)"
 mkdir -p "$RUNNER_DIR" "$CONFIG_DIR"
 for f in resonance-agent.py parallax-runner.py insights.py insights-llm.py; do
-  curl -fsSL "$SITE/$f" -o "$RUNNER_DIR/${f//-/_}.new" || die "couldn't download $SITE/$f. Pass --site with your dashboard's address."
+  if [ "$GUI" = 1 ]; then
+    cp "$BUNDLE/${f//-/_}" "$RUNNER_DIR/${f//-/_}.new"
+  else
+    curl -fsSL "$SITE/$f" -o "$RUNNER_DIR/${f//-/_}.new" || die "couldn't download $SITE/$f. Pass --site with your dashboard's address."
+  fi
   head -1 "$RUNNER_DIR/${f//-/_}.new" | grep -q python || die "$SITE/$f isn't the Python file (is --site right?)."
   mv -f "$RUNNER_DIR/${f//-/_}.new" "$RUNNER_DIR/${f//-/_}"
 done
@@ -340,7 +400,7 @@ setup_insights() {
   say "AI insights (about 1–6 GB the first time)"
   for ipy in "$PARALLAX_DIR/.venv-gemma4/bin/python" "$PY"; do
     if [ -x "$ipy" ] && "$ipy" -I -c "$insights_ok" 2>/dev/null; then
-      HF_TOKEN="$(envget HF_TOKEN || true)" "$ipy" -I - "$RUNNER_DIR" "$INSIGHTS_MODEL" <<'PYEOF' || return 1
+      HF_TOKEN="$(envget HF_TOKEN || true)" "$ipy" -I - "$RUNNER_DIR" "$INSIGHTS_MODEL" "${BUNDLE:-}" <<'PYEOF' || return 1
 import os, sys, torch
 from huggingface_hub import snapshot_download
 sys.path.insert(0, sys.argv[1])
@@ -348,7 +408,12 @@ from insights_llm import choose_model
 repo = sys.argv[2] or choose_model(torch.cuda.mem_get_info()[1] / 2**30)
 if not repo:
     sys.exit("Not enough GPU memory for AI insights")
-print("    model", repo, "->", snapshot_download(repo, token=os.environ.get("HF_TOKEN") or None))
+if sys.argv[3]:
+    sys.path.insert(0, sys.argv[3])
+    from setup_progress import download
+    download(repo, "ranking")
+else:
+    print("    model", repo, "->", snapshot_download(repo, token=os.environ.get("HF_TOKEN") or None))
 PYEOF
       INSIGHTS_ARGS=(--insights-python "$ipy")
       return 0
@@ -359,19 +424,27 @@ PYEOF
 }
 INSIGHTS_ARGS=(--no-insights)
 if [ "$NO_INSIGHTS" != 1 ]; then
-  setup_insights || note "AI insights stay off; run this script again to retry"
+  if ! setup_insights; then
+    [ "$GUI" = 0 ] || die "Model setup failed. Check disk space, GPU drivers and internet access, then retry."
+    note "AI insights stay off; run this script again to retry"
+  fi
 fi
 
 umask 077
 {
   [ -z "$KEY" ] || printf 'RESONANCE_AGENT_KEY=%s\n' "$KEY"
   [ -z "$AUTH_URL" ] || printf 'RESONANCE_AUTH_URL=%s\n' "$AUTH_URL"
-  [ -z "${RESONANCE_COUCH_PASSWORD:-}" ] || printf 'RESONANCE_COUCH_PASSWORD=%s\n' "$RESONANCE_COUCH_PASSWORD"
+  if [ -n "$COUCH_PASS" ]; then
+    escaped="${COUCH_PASS//\\/\\\\}"
+    printf 'RESONANCE_COUCH_PASSWORD="%s"\n' "${escaped//\"/\\\"}"
+  fi
+  if [ "$GUI" = 1 ] && [ -n "$COUCH" ]; then printf 'RESONANCE_TEAM=%s\n' "$TEAM"; fi
   if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ]; then printf 'HSA_ENABLE_DXG_DETECTION=1\n'; fi
   [ -z "${GFX_OVERRIDE:-}" ] || printf 'HSA_OVERRIDE_GFX_VERSION=%s\n' "$GFX_OVERRIDE"
   for kv in $READER_ENV; do printf '%s\n' "$kv"; done
   printf 'PATH=%s\n' "$HOME/.local/bin:$HOME/.deno/bin:/opt/rocm/bin:/usr/local/bin:/usr/bin:/bin"
 } > "$CONFIG_DIR/env"
+chmod 600 "$CONFIG_DIR/env"
 umask 022
 WHERE=()
 if [ -n "$COUCH" ]; then WHERE=(--couch "$COUCH" --db "$DB"); [ -z "$COUCH_USER" ] || WHERE+=(--user "$COUCH_USER"); fi
@@ -490,6 +563,11 @@ done
 journalctl --user -u resonance-runner -n 5 --no-pager 2>/dev/null | sed 's/^/    /' || true
 systemctl --user is-active --quiet resonance-runner || die "the runner didn't start. See: journalctl --user -u resonance-runner"
 
+if [ "$GUI" = 1 ]; then
+  systemctl --user is-active --quiet parallax-app || die "Parallax did not start. Check the driver and retry."
+  echo RESONANCE_SETUP_OK
+  return 0
+fi
 cat <<EOF
 
 $(printf '\033[32m')Connected.$(printf '\033[0m') "$NAME" shows up on the dashboard's GPU page within a minute, with a Start button.

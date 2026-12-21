@@ -48,8 +48,9 @@ export interface TeamSettings {
   brand?: string;
   color?: string;
   matchScouting: MatchScoutingMode;
-  /** Team-wide master switch, on by default. RunPod also needs a per-run opt-in. */
+  /** Team-wide master switch, off until setup is complete. RunPod also needs a per-run opt-in. */
   aiInsights?: boolean;
+  aiInsightsSetup?: GpuSource;
   /** Where Parallax runs; "cloud" until someone picks. */
   gpuSource?: GpuSource;
   gpuSourceAt?: number | null;
@@ -301,6 +302,7 @@ export interface GpuStatus {
   disk: { path: string; usedGb: number; totalGb: number } | null;
   parallax: ParallaxStatus | null;
   insights?: {
+    installed?: boolean;
     state: "off" | "waiting" | "running" | "ok" | "skipped" | "error";
     at: number | null;
     message: string;

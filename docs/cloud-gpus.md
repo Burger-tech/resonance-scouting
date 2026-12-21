@@ -123,7 +123,9 @@ analysed, so the GPUs are ready when its video comes out.
 
 ## AI insights on RunPod
 
-On the **GPU** page, check **AI insights on this run** before **Start**. This
+Finish **Settings → AI insights → RunPod** first. This checks your saved
+keys without renting anything. On the **GPU** page, check **AI insights on
+this run** before **Start**. This
 is optional for each run on both the hosted cloud runner and a standalone
 RunPod runner. The box starts unchecked and is unavailable when the team's
 **Settings → AI insights** switch is off. You need an updated server runner.

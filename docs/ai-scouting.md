@@ -69,8 +69,10 @@ of auto), and says so under the field.
 ## AI insights
 
 Between Parallax jobs, a small language model can rank teams and suggest
-partners for your robot. **Settings → AI insights** is on by default. On the
-hosted site, a team admin can change it. Turning it off stops new insights,
+partners for your robot. Insights start off for new teams. A team admin can
+complete the guide when registering or open **Settings → AI insights** later.
+Skipping does not enable insights. Once setup is complete you can turn them
+off or resume them on that source. Turning them off stops new insights,
 not Parallax match scouting. The last results stay visible.
 
 - **[Your own GPU](own-gpu.md#ai-insights):** the agent uses spare GPU memory
@@ -105,7 +107,7 @@ show the computed baseline instead.
 | | What you need | Best for |
 | --- | --- | --- |
 | **Cloud GPUs** | Your team's RunPod, Hugging Face and The Blue Alliance keys. Nothing to install. | Teams on scout.chatfieldrobotics.org. See [Cloud GPUs](cloud-gpus.md). |
-| **Your own GPU** | A computer with a 16 GB+ NVIDIA or AMD GPU (Linux, or Windows with WSL). One command sets it up. | Teams with a gaming PC or workstation. See [Your own GPU](own-gpu.md). |
+| **Your own GPU** | A computer with a 16 GB+ NVIDIA or AMD GPU (Linux, or Windows with WSL). Use the Resonance Setup app. | Teams with a gaming PC or workstation. See [Your own GPU](own-gpu.md). |
 | **Run Parallax yourself** | A laptop to set up Parallax, a rented GPU, and the Resonance agent. | Teams that already use Parallax, or want full control. |
 | **A runner on your own computer** | An always-on Linux computer with Parallax set up. | Self-hosted servers that want Start and Stop on the GPU page. |
 

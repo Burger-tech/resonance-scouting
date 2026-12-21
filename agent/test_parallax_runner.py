@@ -200,6 +200,7 @@ class RunPodInsights(unittest.TestCase):
         self.run = {"event": self.event, "policy": "live", "plan_id": "live-1", "open": True,
                     "current": {"a": None, "b": None}}
         h.db.team = None
+        h.db.docs["team-settings"] = {"aiInsights": True}
         h.db.find = Mock(return_value=[{"type": "ai", "event": self.event, "team": str(t), "summary": {"cyclesAuto": 1}}
                                       for t in (1, 2)])
         self.agent = Mock(extras={})
@@ -284,14 +285,14 @@ class RunPodInsights(unittest.TestCase):
     def test_settings_and_event_must_agree_before_either_prompt(self):
         h = self.h
         self.start(runpodInsights=True)
-        for settings, state in (({"aiInsights": False}, "off"), ({"activeEvent": "else"}, "skipped")):
+        for settings, state in (({"aiInsights": False}, "off"), ({"activeEvent": "else", "aiInsights": True}, "skipped")):
             h.db.docs["team-settings"] = settings
             self.tick()
             self.assertEqual(self.worker.status["state"], state)
             h.now += 60
         h.db.find.assert_not_called()
         self.llm.assert_not_called()
-        h.db.docs["team-settings"] = {}
+        h.db.docs["team-settings"] = {"aiInsights": True}
 
         def disable(*args, checkout):
             h.db.docs["team-settings"] = {"aiInsights": False}
@@ -381,6 +382,26 @@ class LocalGpu(unittest.TestCase):
                     agent.configure_insights.assert_not_called()
                     runner_cls.return_value.configure_pod_insights.assert_called_once_with(agent, enabled=True, every=15, team=None)
                     runner_cls.return_value.pod_insights.tick.assert_called_once_with(block)
+
+    def test_desktop_activity_has_job_progress_not_logs_or_secrets(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
+        beat = {"updatedAt": int(h.now * 1000), "log": ["private"], "parallax": {"reachable": True,
+                "job": {"match": "qm9", "progress": 0.45, "message": "Tracking", "debug": "private"}}}
+        status = {"state": "running", "message": "Choosing partners", "model": "Qwen"}
+        h.runner.desktop_activity(beat, status)
+        path = h.state_dir / "activity.json"
+        doc = json.loads(path.read_text())
+        self.assertEqual(doc["step"], "live")
+        self.assertEqual(doc["job"]["progress"], 0.45)
+        self.assertEqual(doc["insights"]["message"], "Choosing partners")
+        self.assertNotIn("private", path.read_text())
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        h.now += 90
+        h.runner.desktop_activity(beat, {"state": "error", "message": "private"})
+        self.assertIsNone(json.loads(path.read_text())["job"])
+        self.assertNotIn("private", path.read_text())
 
     def test_start_calibrates_then_goes_live_here(self):
         h = Harness(self, local=True)

@@ -8,6 +8,7 @@ import math
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from bisect import bisect_left, bisect_right
@@ -288,7 +289,7 @@ class Busy(Exception):
 
 
 def run_llm(python: str, messages: list[dict], tokens: int, check_idle: Callable[[], None],
-            timeout: float = 600, script: Path = LLM_SCRIPT) -> dict:
+            timeout: float = 600, script: Path = LLM_SCRIPT, report: Callable[[dict], None] | None = None) -> dict:
     payload = json.dumps({"messages": messages, "temperature": 0.1, "json": True})
     cmd = [python, str(script), "--max-new-tokens", str(tokens)]
     # The model needs GPU and cache settings, not credentials for the team's database.
@@ -296,24 +297,35 @@ def run_llm(python: str, messages: list[dict], tokens: int, check_idle: Callable
     for key in ("RESONANCE_AGENT_KEY", "RESONANCE_COUCH_PASSWORD", "RESONANCE_RUNNER_SERVICE_TOKEN"):
         env.pop(key, None)
     check_idle()
-    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", env=env) as proc:
-        deadline = time.monotonic() + timeout
-        try:
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError("local model timed out")
-                try:
-                    output, _ = proc.communicate(payload, timeout=min(3, remaining))
-                    break
-                except subprocess.TimeoutExpired:
-                    payload = None  # communicate resumes the original input on retry
-                    check_idle()
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-        if proc.returncode:
-            raise RuntimeError(f"local model exited with code {proc.returncode}")
+    with tempfile.TemporaryDirectory(prefix="resonance-model-") as tmp:
+        path = Path(tmp) / "phase.json"
+        env["RESONANCE_MODEL_PHASE"] = str(path)
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", env=env) as proc:
+            deadline = time.monotonic() + timeout
+            try:
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("local model timed out")
+                    try:
+                        output, _ = proc.communicate(payload, timeout=min(3, remaining))
+                        break
+                    except subprocess.TimeoutExpired:
+                        payload = None  # communicate resumes the original input on retry
+                        check_idle()
+                        if report:
+                            try:
+                                phase = json.loads(path.read_text(encoding="utf-8"))
+                                if (isinstance(phase, dict) and isinstance(phase.get("phase"), str)
+                                        and isinstance(phase.get("model"), str) and phase.get("device") in ("cpu", "cuda")):
+                                    report(phase)
+                            except (OSError, ValueError):
+                                pass  # The model process can still be importing torch.
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            if proc.returncode:
+                raise RuntimeError(f"local model exited with code {proc.returncode}")
     result = json.loads(output)
     if isinstance(result, dict):
         if result.get("ok") is False and result.get("reason") in ("no_gpu", "no_vram", "no_model", "error"):
@@ -376,7 +388,12 @@ class Insights:
             raise Busy
 
     def _infer(self, messages: list[dict], tokens: int) -> dict:
-        return run_llm(self.python, messages, tokens, self._check_idle)
+        task = self.status["message"]
+        def report(phase):
+            # Keep the task start time, so both clients can show elapsed time.
+            self.status = {**self.status, "message": f"{task} {phase['phase']}.",
+                           "model": phase["model"], "device": phase["device"]}
+        return run_llm(self.python, messages, tokens, self._check_idle, report=report)
 
     def _run(self, block: dict) -> None:
         self.next_at = self.clock() + min(60, self.every_s)
@@ -391,9 +408,15 @@ class Insights:
             self._status("error", text(str(e), 200) or type(e).__name__)
             self.log(f"AI insights: {self.status['message']}; retry in 10 minutes")
 
+    def _enabled(self, settings: dict) -> bool:
+        # Unset means setup was skipped. Keep explicit opt-ins from older versions.
+        setup = settings.get("aiInsightsSetup")
+        source = "cloud" if self.remote else "own"
+        return settings.get("aiInsights") is True and (setup is None or setup == settings.get("gpuSource") == source)
+
     def _generate(self, block: dict) -> None:
         settings = self.db.get("team-settings") or {}
-        if settings.get("aiInsights") is False:
+        if not self._enabled(settings):
             self._status("off", "Disabled in team settings.")
             return
         event = settings.get("activeEvent") or block.get("event")
@@ -412,6 +435,7 @@ class Insights:
             return
         own = team_number(self.db.team) or self.team
         roster = (block.get("teams") or []) if block.get("event") == event else []
+        self._status("running", f"Reading scouting and EPA for {event}.")
         facts, drafted, scope = gather(self.db, event, roster, own, remote=self.remote)
         if not any(r["score"] is not None or r["pit"] or any(r[k] is not None for k in AI_FIELDS) for r in facts):
             self._status("waiting", "Waiting for scouting data.")
@@ -453,7 +477,7 @@ class Insights:
             picks = [dict(p, rank=i) for i, p in enumerate(available, 1)]
         # Settings may have changed during the two generations.
         current = self.db.get("team-settings") or {}
-        if current.get("aiInsights") is False or (current.get("activeEvent") or block.get("event")) != event:
+        if not self._enabled(current) or (current.get("activeEvent") or block.get("event")) != event:
             self._status("skipped", "Team settings changed during generation.")
             return
         if self.remote:
@@ -512,7 +536,7 @@ class PodInsights(Insights):
         # Gathering the facts and the first generation can both take minutes.
         self._check_idle()
         settings = self.db.get("team-settings") or {}
-        if settings.get("aiInsights") is False or (settings.get("activeEvent") or self.run[0]) != self.run[0]:
+        if not self._enabled(settings) or (settings.get("activeEvent") or self.run[0]) != self.run[0]:
             raise Busy("Team settings changed during generation.")
         self._check_idle()
         key = self.runner.ssh_key or (Path(os.environ["RUNPOD_SSH_KEY"]) if os.environ.get("RUNPOD_SSH_KEY") else None)
