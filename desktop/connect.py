@@ -258,6 +258,16 @@ def upgrade_local(env, *, resume=False):
     return result.stdout.decode().strip()
 
 
+def upgrade_account_program(version):
+    """One computer can have both. Its problems must never hold up the GPU runner's own upgrade."""
+    import background
+    try:
+        background.upgrade(version)
+    except (SetupError, OSError, subprocess.SubprocessError):
+        return ' The program for your ChatGPT or Claude account couldn’t update. Open Account status in Setup to retry.'
+    return ''
+
+
 def read_activity():
     # Read only when the user asks. Don't start WSL just to show the welcome page.
     relative = '.local/state/resonance-runner/activity.json'
@@ -451,7 +461,7 @@ def gui(smoke=False):
         if existing:
             ttk.Button(panel, text='Move WSL disk', command=move_page).pack(side='left', anchor='n', padx=8, pady=(12, 0))
         if background.installed():
-            button('Account status', accounts.status, False)
+            button('Account status', accounts.open_installed, False)
         if not account:
             button('Performance dashboard', open_desktop if packaged and existing else monitor, False)
             if WINDOWS:
@@ -788,7 +798,7 @@ def gui(smoke=False):
         replies = queue.Queue()
 
         def work():
-            warning = ''
+            warning = upgrade_account_program(current_version)
             try:
                 if reader:
                     reader.join()
@@ -798,10 +808,10 @@ def gui(smoke=False):
                     try:
                         updates.install_launcher(current_version, env)
                     except (OSError, SetupError, subprocess.SubprocessError):
-                        warning = ' Close older app windows and reopen this installer to update the shortcut.'
+                        warning += ' Close older app windows and reopen this installer to update the shortcut.'
                 replies.put((state, warning))
             except (OSError, SetupError, ValueError, subprocess.SubprocessError):
-                replies.put(('failed', ''))
+                replies.put(('failed', warning))
 
         def poll():
             nonlocal updating
