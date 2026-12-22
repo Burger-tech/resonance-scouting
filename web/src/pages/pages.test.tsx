@@ -807,6 +807,13 @@ describe("pages render", () => {
     expect(shell).toContain('href="#/scout"');
     expect(shell).toContain('aria-current="page"');
     expect(shell).toContain('href="docs/" target="_blank"');
+    const aiShell = render(
+      <Shell route={{ name: "teams" }} status="live" lastSync={NOW} now={NOW} aiOnly onSearch={() => {}}>
+        <p>body</p>
+      </Shell>,
+    );
+    expect(aiShell).not.toContain('href="#/scout"');
+    for (const page of ["pit", "ai"]) expect(aiShell.split(`href="#/${page}"`)).toHaveLength(3); // sidebar and phone tab bar
     const chart = render(<RatingChart title="t" points={[{ key: "a", label: "M1", auto: 3, teleop: 4 }, { key: "b", label: "M2", auto: null, teleop: 2 }]} />);
     expect(chart).toContain("<svg");
     expect(chart).toContain("Teleop");

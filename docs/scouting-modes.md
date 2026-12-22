@@ -16,7 +16,10 @@ With **AI does matches**:
 
 - On tablets, the **Pit** tab takes the **Scout** tab's place, and Home points
   to the next pit to visit.
-- Scouting a match by hand is still one tap away, for a match Parallax missed.
+- On the dashboard, **Scout** is hidden from the menu. On a phone, **Pit** moves
+  to the middle of the tab bar and **AI** joins it.
+- You can still scout a match by hand if Parallax missed it: from Home on
+  tablets, or by searching for **Scout** on the dashboard.
 - The dashboard and tablets hide manual match reports, including earlier test
   matches. Pit reports stay visible. Until Parallax syncs, the team board waits
   for AI results instead of showing manual rankings.

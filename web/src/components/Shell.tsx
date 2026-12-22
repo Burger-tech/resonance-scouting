@@ -15,8 +15,11 @@ const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
   { name: "ai", label: "AI", icon: "spark" },
 ];
 
+/** Scout is hidden while Parallax scouts every match; the page itself still opens, from search, as a backup. */
+const sidebarItems = (aiOnly: boolean) => (aiOnly ? navItems.filter((n) => n.name !== "scout") : navItems);
+
 /** Phone tab bar order: The primary scouting action sits in the middle, under the thumb. */
-const bottomItems = (aiOnly: boolean) => ["overview", "teams", aiOnly ? "pit" : "scout", "matches", aiOnly ? "scout" : "pit"]
+const bottomItems = (aiOnly: boolean) => (aiOnly ? ["overview", "teams", "pit", "matches", "ai"] : ["overview", "teams", "scout", "matches", "pit"])
   .map((n) => navItems.find((i) => i.name === n)!);
 
 export const statusLook: Record<FeedStatus, { text: string; color: string; pulse?: boolean }> = {
@@ -39,10 +42,10 @@ function Brand() {
   );
 }
 
-function NavLinks({ route, counts }: { route: Route; counts?: Partial<Record<Route["name"], number>> }) {
+function NavLinks({ route, counts, aiOnly }: { route: Route; counts?: Partial<Record<Route["name"], number>>; aiOnly: boolean }) {
   return (
     <>
-      {navItems.map((n) => {
+      {sidebarItems(aiOnly).map((n) => {
         const active = route.name === n.name;
         const count = counts?.[n.name];
         return (
@@ -76,6 +79,7 @@ export function Shell({
   now: number;
   team?: string;
   counts?: Partial<Record<Route["name"], number>>;
+  /** The team's matches are scouted by AI only, so the menus leave Scout out. */
   aiOnly?: boolean;
   /** Signed-in team on the public site. */
   account?: { label: string; onSignOut: () => void };
@@ -101,7 +105,7 @@ export function Shell({
         </button>
         <nav className="nav" aria-label="Main">
           <div className="nav-heading">Scouting</div>
-          <NavLinks route={route} counts={counts} />
+          <NavLinks route={route} counts={counts} aiOnly={aiOnly} />
         </nav>
         <div className="sidebar-foot">
           <a className="nav-item" href={docsUrl()} target="_blank" rel="noreferrer">
