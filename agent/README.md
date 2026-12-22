@@ -40,8 +40,8 @@ Machines share each team's document. With one, `by` names it. With more, `parts`
 holds each machine's own numbers and the top level combines them, so an import
 replaces only that machine's part. A team number corrected in Parallax, or a
 replay deleted there, reaches the board on that machine's next import. If none of
-its earlier replays are left, Parallax was set up again, and the earlier results
-stay as `<name>~before`. Agents from before this replace the whole
+its earlier replays are left, Parallax was set up again (each part's `install`
+tells which setup it came from), and the earlier results stay as `<name>~before`. Agents from before this replace the whole
 document, so update every machine that analyses the event.
 
 ## Event-day guide

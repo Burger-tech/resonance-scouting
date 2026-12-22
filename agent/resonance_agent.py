@@ -492,7 +492,7 @@ def build_ai_docs(event_key: str, envelopes: Iterable[Dict[str, Any]], log: Call
 # `parts` keeps each machine's own numbers and the top level is worked out from them, so a machine
 # replaces its own share and never another's.
 
-PART_FIELDS = ("generatedAt", "metrics", "summary", "routines", "matches", "heatmap", "field")
+PART_FIELDS = ("generatedAt", "metrics", "summary", "routines", "matches", "heatmap", "field", "install")
 #: What Parallax ranks teams by, per metric.
 RANKED_BY = {"cycles": "cyclesPerMin", "movement": "avgSpeed", "defense": "oppSideFrac"}
 #: Parallax calls a team's numbers low on data below this many counted matches.
@@ -621,8 +621,9 @@ def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, A
 
     What this machine says now about a match in `done` replaces what it said before, for every team: a
     corrected team number moves the match. Its earlier matches that aren't in `done` were deleted in
-    Parallax, unless none of its earlier replays are left: then Parallax was set up again, and their
-    results still stand."""
+    Parallax, unless they're from another `install` of it (none of whose replays are left): then
+    Parallax was set up again, and their results still stand. Each part says which install it's from,
+    since an import can stop with only some documents written."""
     if not mine:
         return {}
     before = f"{source}~before"
@@ -634,8 +635,11 @@ def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, A
             row["replay"] = newest.get(str(row.get("key")))
     stored = {k: d for k, d in stored.items() if d.get("type") == "ai"}
     shares = {k: doc_parts(d) for k, d in stored.items()}
-    earlier = {r.get("replay") for parts in shares.values() for r in _rows(parts.get(source) or {})} - {None}
-    set_up_again = bool(earlier) and not earlier & ids
+    known = {str(part["install"]) for part in (parts.get(source) or {} for parts in shares.values())
+             if part.get("install") and ids & {r.get("replay") for r in _rows(part)}}
+    install = min(known or ids)  # a new install is named after one of its replays
+    for doc in mine.values():
+        doc["install"] = install
 
     out: Dict[str, Optional[Dict[str, Any]]] = {}
     others = False
@@ -643,7 +647,7 @@ def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, A
         parts = shares.get(doc_id, {})
         own = mine.get(doc_id)
         old = parts.pop(source, None)
-        if old and set_up_again:
+        if old and old.get("install") != install:
             parts[before] = combine_parts({"": old, before: parts.get(before) or {}})
         # A document from before they said who wrote them may be another machine's: leave a team this one doesn't have.
         for key in (before, "") if own else (before,):

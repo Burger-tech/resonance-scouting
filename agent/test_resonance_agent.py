@@ -234,7 +234,7 @@ class SeveralMachines(unittest.TestCase):
         doc = team_doc("254", part([1, 2]))
         merged = self.merge("pc", {}, doc)
         self.assertEqual([r["replay"] for r in merged[doc["_id"]]["matches"]], ["pc-001", "pc-002"])
-        self.assertEqual(merged, {doc["_id"]: {**doc, "by": "pc"}})
+        self.assertEqual(merged, {doc["_id"]: {**doc, "by": "pc", "install": "pc-001"}})
 
     def test_two_machines_add_up_and_settle(self):
         cloud = self.merge("cloud", {}, team_doc("254", part([1, 2, 30], speed=1.0, topSpeed=4.0)))
@@ -284,6 +284,16 @@ class SeveralMachines(unittest.TestCase):
         fourth = self.merge("pc", third, team_doc("254", part([3, 5], speed=9.0)), install="c")["ai-2026test-254"]
         self.assertEqual(self.numbers(fourth), ["1", "2", "3", "4", "5"])
         self.assertEqual({r["match"]: r["replay"][:3] for r in fourth["matches"]}["3"], "pcc")
+
+    def test_a_reinstall_whose_first_import_was_cut_short(self):
+        first = self.merge("pc", {}, team_doc("118", part([1, 2])), team_doc("254", part([1, 3])))
+        new = lambda: (team_doc("118", part([4])), team_doc("254", part([4])))
+        whole = self.merge("pc", first, *new(), install="b")
+        half = {**first, "ai-2026test-118": whole["ai-2026test-118"]}  # only 118's document was written
+        retried = self.merge("pc", half, *new(), install="b")
+        self.assertEqual(retried, whole)
+        self.assertEqual(self.numbers(retried["ai-2026test-254"]), ["1", "3", "4"])
+        self.assertEqual(self.merge("pc", retried, *new(), install="b"), whole)
 
     def test_a_corrected_team_number_moves_the_match(self):
         first = self.merge("pc", {}, team_doc("254", part([1, 2, 3], speed=3.0)), team_doc("999", part([2])))
