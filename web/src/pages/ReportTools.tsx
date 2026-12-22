@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "../components/ui";
 import type { ReportFeed } from "../lib/useReports";
 import type { Outbox } from "../lib/useOutbox";
-import { STATUS_OPTIONS, type OutboxDoc } from "../lib/scout";
+import { joinProblems, problemsOf, STATUS_OPTIONS, type OutboxDoc } from "../lib/scout";
 import { Assembly, decodeReport, frames } from "../lib/transfer";
 import type { MatchReport, PitReport } from "../lib/types";
 import { removal, restoration } from "../lib/teamdocs";
@@ -205,6 +205,8 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                 if (!/^[1-9]\d{0,4}$/.test(String(next.robotNumber ?? next.team)) || !next.scouterName)
                   throw Error("Enter a team number and scout name.");
                 if (match) {
+                  next.special = joinProblems(f.getAll("problem").map(String));
+                  next.defense = f.get("defense") === "on" || undefined;
                   if (!next.matchNumber || !["autoPerformance", "pointScoring"].every((k) => /^[1-5]$/.test(String(next[k]))))
                     throw Error("Enter a match and ratings from 1 to 5.");
                 } else {
@@ -223,27 +225,35 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                   _rev: report.rev,
                   history: [
                     ...(report.history ?? []),
-                    { by, at: Date.now(), before: JSON.stringify({ ...values, answers: report.answers }) },
+                    { by, at: Date.now(), before: JSON.stringify({ ...values, ...(match && { defense: !!Reflect.get(report, "defense") }), answers: report.answers }) },
                   ],
                 });
               });
             }}
           >
             <fieldset disabled={!correct} className="work-grid">
-              {fields.map((k) => (
-                <label key={k}>
-                  {k.replace(/[A-Z]/g, (c) => " " + c.toLowerCase())}
-                  {k === "special" ? (
-                    <select name={k} defaultValue={values[k]}>
-                      {[...new Set([...STATUS_OPTIONS, values[k]])].map((s) => (
-                        <option key={s}>{s}</option>
-                      ))}
-                    </select>
-                  ) : (
+              {fields.map((k) =>
+                k === "special" ? (
+                  <fieldset key={k} className="fix-status">
+                    <legend>problems</legend>
+                    {[...new Set([...STATUS_OPTIONS.slice(1), ...problemsOf(String(values[k] ?? ""))])].map((p) => (
+                      <label key={p}>
+                        <input type="checkbox" name="problem" value={p} defaultChecked={problemsOf(String(values[k] ?? "")).includes(p)} /> {p}
+                      </label>
+                    ))}
+                  </fieldset>
+                ) : (
+                  <label key={k}>
+                    {k.replace(/[A-Z]/g, (c) => " " + c.toLowerCase())}
                     <input name={k} maxLength={k === "matchNumber" ? 12 : undefined} defaultValue={values[k] ?? ""} />
-                  )}
+                  </label>
+                ),
+              )}
+              {match && (
+                <label>
+                  <input type="checkbox" name="defense" defaultChecked={!!Reflect.get(report, "defense")} /> played heavy defense
                 </label>
-              ))}
+              )}
               {Object.entries(report.answers ?? {}).map(([k, v], i) => (
                 <label key={k}>
                   {k}

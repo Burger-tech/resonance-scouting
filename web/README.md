@@ -230,7 +230,10 @@ the Scout page both write them with ids like
 }
 ```
 
-`type` and `source` (`"android"` or `"web"`) are optional. Reports from an
+`special` is `None / Normal Operation`, or the match's problems joined with
+` + ` (for example `Tipped Over + Lost Connection / Died`). `defense: true`
+marks heavy defense; older reports wrote `Played Heavy Defense` in `special`
+instead, and readers treat that the same way. `type` and `source` (`"android"` or `"web"`) are optional. Reports from an
 active event add `event` (its key) and `answers` (custom questions, label →
 text); a corrected report adds `history` (`[{ by, at, before }]`, where
 `before` is the earlier fields as JSON). A report an admin removed keeps its

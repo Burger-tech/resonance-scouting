@@ -22,6 +22,7 @@ const schema = z.discriminatedUnion("type", [
     autoPerformance: rating,
     pointScoring: rating,
     special: z.string(),
+    defense: z.boolean().optional(),
     text: z.string(),
   }),
   z.object({

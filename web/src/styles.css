@@ -627,6 +627,9 @@ body:has(.palette-backdrop[open]) { overflow: hidden; }
 .scout-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
 .scout-side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 24px; }
 .fix-report { padding: 12px 16px; border-bottom: 1px solid var(--line-soft); display: grid; gap: 10px; }
+.fix-status { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; border: 0; }
+.fix-status legend { width: 100%; margin-bottom: 4px; }
+.fix-status label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .scout-actions-inline { display: flex; justify-content: flex-end; gap: 8px; }
 .scout-form { display: flex; flex-direction: column; gap: 24px; padding: 20px; }
 .scout-ids { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -709,6 +712,7 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
 .status-option:hover { border-color: var(--muted); }
 .status-option:has(input:checked) { color: var(--text); background: var(--accent-dark); border-color: var(--brand); }
 .status-option.flag:has(input:checked) { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); border-color: var(--warning); }
+.status-defense { margin-top: 10px; }
 
 .scout-textarea { display: block; width: 100%; min-height: 92px; padding: 10px 12px; resize: vertical; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); color: var(--text); font: inherit; outline: none; }
 .scout-textarea::placeholder { color: var(--muted); }

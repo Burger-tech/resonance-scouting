@@ -9,7 +9,7 @@ const SPECIAL = [
   NORMAL_STATUS,
   NORMAL_STATUS,
   NORMAL_STATUS,
-  "Played Heavy Defense",
+  "Tipped Over + Lost Connection / Died",
   "Lost Connection / Died",
   "Broke Down (Mechanical)",
   "Tipped Over",
@@ -57,6 +57,7 @@ export function demoReports(now = Date.now()): MatchReport[] {
         autoPerformance: clamp(base - 0.5 + rand() * 1.6 - 0.8),
         pointScoring: clamp(base + rand() * 1.6 - 0.8),
         special: pick(SPECIAL),
+        ...(m % 4 === i % 4 && { defense: true }),
         text: pick(NOTES),
         timestamp: ts,
       });
