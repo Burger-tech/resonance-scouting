@@ -270,6 +270,11 @@ def set_startup(enabled, distro=DISTRO):
 #: This app's own keep-alive. Without `-n` it waits for the lock while another client (the Startup
 #: shortcut, a terminal, an agent) holds it, so it's still a WSL client when that one goes away.
 HOLD_ARGS = ['-u', 'resonance', '--exec', 'flock', '/home/resonance/.keep-alive', 'sleep', 'infinity']
+#: Ends keep-alives still waiting for the lock: they belong to app windows that have closed (only one runs
+#: at a time). One that holds the lock has its `sleep` child and stays, so does the Startup shortcut's `-n` one.
+STALE_KEEPERS = ('n=0; for p in $(pgrep -u resonance -f "$1"); do pgrep -P "$p" >/dev/null || '
+                 '{ kill "$p" 2>/dev/null && n=$((n+1)); }; done; echo "$n"')
+KEEPER_PATTERN = '^' + ' '.join(HOLD_ARGS[3:]).replace('.', '\\.') + '$'
 _keepers: dict[str, subprocess.Popen] = {}
 _keepers_lock = threading.Lock()
 
@@ -283,7 +288,16 @@ def keep_wsl(env, distro=DISTRO):
             return
         if proc:
             action(f'keep-alive for {distro} exited with code {proc.returncode}')
-        cmd = [str(windows_dir() / 'wsl.exe'), '-d', distro, '--cd', '/', *HOLD_ARGS]
+        wsl = str(windows_dir() / 'wsl.exe')
+        try:
+            ended = run_hidden([wsl, '-d', distro, '--cd', '/', '-u', 'resonance', '--exec', 'sh', '-c', STALE_KEEPERS,
+                                '-', KEEPER_PATTERN], env, timeout=15)
+            count = ended.stdout.decode(errors='replace').strip()
+            if ended.returncode == 0 and count not in ('', '0'):
+                action(f'ended {count} keep-alive(s) left waiting by an earlier window')
+        except (OSError, subprocess.SubprocessError):
+            pass  # the new keep-alive matters more than tidying up
+        cmd = [wsl, '-d', distro, '--cd', '/', *HOLD_ARGS]
         options = dict(env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        cwd=str(windows_dir()) if WINDOWS else None)
         group = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
