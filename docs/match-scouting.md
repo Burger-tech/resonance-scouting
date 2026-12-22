@@ -41,16 +41,20 @@ into a composite score: see [Scores and rankings](scores.md).
 
 ## Robot status
 
-Pick one if something unusual happened:
+Leave it on **Normal** unless something went wrong. Pick every problem that
+happened, since a robot can tip over and then lose connection in the same match:
 
-- None / Normal Operation
 - Broke Down (Mechanical)
 - Lost Connection / Died
 - Tipped Over
-- Played Heavy Defense
 
-Breakdowns, disconnects and tips count as flags under **Needs attention**.
-Heavy defense appears separately in Strategy and the match history.
+Choosing **Normal** clears the problems. Breakdowns, disconnects and tips count
+as flags under **Needs attention**.
+
+**Played heavy defense** is a separate switch, because defense isn't a problem
+and a robot can play defense and still break down. It appears in Strategy and
+the match history. Reports saved before this change, with defense picked as the
+status, read as a normal match with defense.
 
 ## Good notes
 

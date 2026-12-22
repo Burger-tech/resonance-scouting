@@ -6,9 +6,9 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import { Icon } from "../components/icons";
 import { Card, PrimaryButton, PageHeading, SecondaryButton, StatusPill, TextAction } from "../components/ui";
 import { href } from "../lib/router";
-import { blankForm, buildDoc, formStarted, matchId, nextMatch, RATING_HINTS, STATUS_OPTIONS, validate, type FormErrors, type MatchDoc, type ScoutForm } from "../lib/scout";
+import { blankForm, buildDoc, formStarted, matchId, nextMatch, RATING_HINTS, STATUS_OPTIONS, joinProblems, problemsOf, validate, type FormErrors, type MatchDoc, type ScoutForm } from "../lib/scout";
 import { formatReportTime, isFlagged, pluralize } from "../lib/stats";
-import type { MatchReport } from "../lib/types";
+import { NORMAL_STATUS, type MatchReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
 import type { ReportFeed } from "../lib/useReports";
 import type { Write } from "../lib/events";
@@ -407,14 +407,24 @@ export function Scout({
 
           <fieldset className="scout-block">
             <legend className="scout-label">Robot status</legend>
-            <div className="status-options" role="radiogroup">
-              {STATUS_OPTIONS.map((s, i) => (
-                <label key={s} className={`status-option ${i === 0 || s === "Played Heavy Defense" ? "normal" : "flag"}`}>
-                  <input type="radio" name="scout-status" value={s} checked={form.special === s} onChange={() => set("special", s)} />
-                  <span>{i === 0 ? "Normal" : s}</span>
-                </label>
-              ))}
+            <div className="status-options">
+              {STATUS_OPTIONS.map((s, i) => {
+                const problems = problemsOf(form.special);
+                const on = i === 0 ? !problems.length : problems.includes(s);
+                const toggle = () =>
+                  set("special", i === 0 ? NORMAL_STATUS : joinProblems(on ? problems.filter((p) => p !== s) : [...problems, s]));
+                return (
+                  <label key={s} className={`status-option ${i === 0 ? "normal" : "flag"}`}>
+                    <input type="checkbox" checked={on} onChange={toggle} />
+                    <span>{i === 0 ? "Normal" : s}</span>
+                  </label>
+                );
+              })}
             </div>
+            <label className="status-option normal status-defense">
+              <input type="checkbox" checked={!!form.defense} onChange={(e) => set("defense", e.target.checked)} />
+              <span>Played heavy defense</span>
+            </label>
           </fieldset>
 
           <label className="scout-block" htmlFor="scout-text">

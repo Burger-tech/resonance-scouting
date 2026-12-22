@@ -122,7 +122,7 @@ fun Homepage(navController: NavController) {
                 match.matchNumber.contains(needle, ignoreCase = true) ||
                     match.robotNumber.contains(needle, ignoreCase = true) ||
                     match.scouterName.contains(needle, ignoreCase = true) ||
-                    match.special.contains(needle, ignoreCase = true) ||
+                    statusMatches(match, needle) ||
                     match.text.contains(needle, ignoreCase = true)
             }
         }
@@ -751,9 +751,10 @@ private fun RecentReportRow(match: MatchData, onClick: () -> Unit) {
             )
         }
         // Only problems get a tag; a normal match needs no badge.
-        if (match.special !in listOf(specialOptions.first(), "Played Heavy Defense", "None")) {
+        val problems = problemsOf(match.special)
+        if (problems.isNotEmpty()) {
             Spacer(Modifier.width(8.dp))
-            StatusPill(text = shortStatus(match.special), color = ResonanceWarning)
+            StatusPill(text = problems.joinToString(", ") { shortStatus(it) }, color = ResonanceWarning)
         }
     }
 }
@@ -774,6 +775,14 @@ internal fun shortStatus(special: String): String = when (special) {
     "Broke Down (Mechanical)" -> "Broke down"
     "Lost Connection / Died" -> "Lost connection"
     "Tipped Over" -> "Tipped over"
-    "Played Heavy Defense" -> "Defense"
+    LEGACY_DEFENSE -> "Defense"
     else -> special
 }
+
+/** Search on a report's status, including the defense switch that older reports kept in `special`. */
+internal fun statusMatches(match: MatchData, needle: String): Boolean =
+    match.special.contains(needle, ignoreCase = true) || (match.defense && LEGACY_DEFENSE.contains(needle, ignoreCase = true))
+
+/** A report's problems and defense for a history row, or "" for a normal match. */
+internal fun statusLabel(match: MatchData): String =
+    (problemsOf(match.special).map { shortStatus(it) } + listOfNotNull("Defense".takeIf { match.defense })).joinToString(", ")

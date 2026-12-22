@@ -123,6 +123,7 @@ data class MatchData(
     val event: String = "",
     val answers: Map<String,String> = emptyMap(),
     val corrected: Boolean = false,
+    val defense: Boolean = false,
 ) {
     fun toJsonString(): String {
         val json = JSONObject()
@@ -136,6 +137,7 @@ data class MatchData(
         json.put("autoPerformance", autoPerformance)
         json.put("pointScoring", pointScoring)
         json.put("special", special)
+        if (defense) json.put("defense", true)
         json.put("text", text)
         json.put("timestamp", timestamp.takeIf { it > 0L } ?: System.currentTimeMillis())
         return json.toString()
@@ -175,14 +177,24 @@ fun saveMatchLocally(context: Context, match: MatchData): String? {
 }
 
 
-/** Robot status options; the web dashboard's Scout page offers the same list. */
+/** Robot status options; the web dashboard's Scout page offers the same list. Defense is its own switch. */
 val specialOptions = listOf(
     "None / Normal Operation",
     "Broke Down (Mechanical)",
     "Lost Connection / Died",
     "Tipped Over",
-    "Played Heavy Defense",
 )
+
+/** What older reports wrote in `special` for defense; read now as `defense = true`. */
+const val LEGACY_DEFENSE = "Played Heavy Defense"
+private const val JOIN = " + "
+
+/** The problems in a report's `special`: none when it's normal. */
+fun problemsOf(special: String): List<String> =
+    special.split(JOIN).map { it.trim() }.filter { it.isNotEmpty() && it != specialOptions.first() && it != "None" && it != LEGACY_DEFENSE }
+
+/** Several problems in one `special`, which older readers still see as a problem. */
+fun joinProblems(problems: List<String>): String = problems.joinToString(JOIN).ifEmpty { specialOptions.first() }
 
 private val ratingHints = listOf("Poor", "Below avg", "Average", "Strong", "Elite")
 
@@ -283,6 +295,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
     var auto by rememberSaveable { mutableStateOf<Int?>(null) }
     var teleop by rememberSaveable { mutableStateOf<Int?>(null) }
     var special by rememberSaveable { mutableStateOf(specialOptions.first()) }
+    var defense by rememberSaveable { mutableStateOf(false) }
     var notes by rememberSaveable { mutableStateOf("") }
     var station by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -323,6 +336,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
             auto = d.optInt("auto").takeIf { it in 1..5 }
             teleop = d.optInt("teleop").takeIf { it in 1..5 }
             special = d.optString("special", specialOptions.first())
+            defense = d.optBoolean("defense")
             notes = d.optString("notes")
             answers = HashMap(d.answers())
             scoutName = d.optString("scout", scoutName)
@@ -336,11 +350,11 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
         ready = true
     }
 
-    LaunchedEffect(ready, matchNumber, robotNumber, auto, teleop, special, notes, answers, scoutName, saving) {
+    LaunchedEffect(ready, matchNumber, robotNumber, auto, teleop, special, defense, notes, answers, scoutName, saving) {
         if (!ready || saving) return@LaunchedEffect
-        val started = auto != null || teleop != null || special != specialOptions.first() || notes.isNotBlank() || answers.isNotEmpty()
+        val started = auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
         draft.write(if (started) JSONObject().put("match", matchNumber).put("robot", robotNumber)
-            .put("auto", auto).put("teleop", teleop).put("notes", notes).put("special", special)
+            .put("auto", auto).put("teleop", teleop).put("notes", notes).put("special", special).put("defense", defense)
             .put("answers", JSONObject(answers)).put("scout", scoutName) else null)
     }
 
@@ -411,6 +425,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                     autoPerformance = auto.toString(),
                     pointScoring = teleop.toString(),
                     special = special,
+                    defense = defense,
                     text = notes.trim(),
                     timestamp = now,
                     id = Reports.newId(matchKey, robotKey, now),
@@ -431,6 +446,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                     auto = null
                     teleop = null
                     special = specialOptions.first()
+                    defense = false
                     notes = ""
                     answers = hashMapOf()
                     // Back to the top: the saved banner and the next robot are there.
@@ -497,6 +513,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                     val reportPanel = @Composable { modifier: Modifier ->
                         ReportPanel(
                             special = special,
+                            defense = defense,
                             notes = notes,
                             scoutName = scoutName,
                             teamLabel = teamLabel,
@@ -505,6 +522,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                             showErrors = showErrors,
                             editingScout = editingScout,
                             onSpecialChange = { special = it },
+                            onDefenseChange = { defense = it },
                             onNotesChange = { notes = it },
                             onScoutChange = { scoutName = it },
                             onEditScout = { editingScout = true },
@@ -863,6 +881,7 @@ private fun RatingBlock(title: String, value: Int?, onValueChange: (Int?) -> Uni
 @Composable
 private fun ReportPanel(
     special: String,
+    defense: Boolean,
     notes: String,
     scoutName: String,
     teamLabel: String,
@@ -873,6 +892,7 @@ private fun ReportPanel(
     showErrors: Boolean,
     editingScout: Boolean,
     onSpecialChange: (String) -> Unit,
+    onDefenseChange: (Boolean) -> Unit,
     onNotesChange: (String) -> Unit,
     onScoutChange: (String) -> Unit,
     onEditScout: () -> Unit,
@@ -882,15 +902,28 @@ private fun ReportPanel(
         SectionHeading(title = "Robot status")
         Spacer(Modifier.height(12.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val problems = problemsOf(special)
             specialOptions.forEachIndexed { i, option ->
+                val on = if (i == 0) problems.isEmpty() else option in problems
                 ChoiceChip(
                     text = if (i == 0) "Normal" else option,
-                    selected = option == special,
+                    selected = on,
                     color = if (i == 0) ResonanceSuccess else ResonanceWarning,
-                    onClick = { onSpecialChange(option) },
+                    role = if (i == 0) Role.RadioButton else Role.Checkbox,
+                    onClick = {
+                        onSpecialChange(if (i == 0) specialOptions.first() else joinProblems(if (on) problems - option else problems + option))
+                    },
                 )
             }
         }
+        Spacer(Modifier.height(10.dp))
+        ChoiceChip(
+            text = "Played heavy defense",
+            selected = defense,
+            color = ResonanceSuccess,
+            onClick = { onDefenseChange(!defense) },
+            role = Role.Checkbox,
+        )
         Spacer(Modifier.height(14.dp))
         BrandTextField(
             value = notes,

@@ -108,7 +108,8 @@ fun loadAllMatchesLocally(context: Context): List<MatchData> {
                         robotNumber = Reports.canonicalNumber(robotNumber),
                         autoPerformance = jsonObject.optString("autoPerformance", "0"),
                         pointScoring = jsonObject.optString("pointScoring", "0"),
-                        special = jsonObject.optString("special", "None"),
+                        special = Reports.statusOf(jsonObject),
+                        defense = Reports.defenseOf(jsonObject),
                         text = jsonObject.optString("text", ""),
                         timestamp = timestamp,
                         event = jsonObject.optString("event"),
@@ -172,7 +173,7 @@ private fun filterRobotStats(stats: List<RobotStats>, query: String): List<Robot
             robot.matches.any { match ->
                 match.matchNumber.contains(needle, ignoreCase = true) ||
                     match.scouterName.contains(needle, ignoreCase = true) ||
-                    match.special.contains(needle, ignoreCase = true) ||
+                    statusMatches(match, needle) ||
                     match.text.contains(needle, ignoreCase = true)
             }
     }
@@ -833,8 +834,8 @@ private fun CompactHistoryRow(match: MatchData) {
             Text("Teleop ${match.pointScoring}", color = SeriesTeleop, style = MaterialTheme.typography.labelMedium)
         }
         match.answers.forEach { (label, value) -> KeyValue(label, value) }
-        if (match.special != specialOptions.first()) {
-            Text(match.special, color = if (match.special == "Played Heavy Defense") ResonanceMuted else ResonanceWarning, style = MaterialTheme.typography.bodySmall)
+        statusLabel(match).takeIf { it.isNotEmpty() }?.let {
+            Text(it, color = if (problemsOf(match.special).isEmpty()) ResonanceMuted else ResonanceWarning, style = MaterialTheme.typography.bodySmall)
         }
         if (match.text.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
@@ -871,8 +872,8 @@ private fun MatchHistoryRow(match: MatchData) {
             modifier = Modifier.width(70.dp),
         )
         Text(
-            text = if (match.special == specialOptions.first()) "Normal" else shortStatus(match.special),
-            color = if (match.special in listOf(specialOptions.first(), "Played Heavy Defense")) ResonanceMuted else ResonanceWarning,
+            text = statusLabel(match).ifEmpty { "Normal" },
+            color = if (problemsOf(match.special).isEmpty()) ResonanceMuted else ResonanceWarning,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.weight(1.1f),
         )

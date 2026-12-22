@@ -1,6 +1,8 @@
 package org.chatfieldrobotics.scouting.data
 
+import org.chatfieldrobotics.scouting.LEGACY_DEFENSE
 import org.chatfieldrobotics.scouting.MatchData
+import org.chatfieldrobotics.scouting.specialOptions
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -53,7 +55,8 @@ object Reports {
             robotNumber = canonicalNumber(doc.optString("robotNumber", "Unknown")),
             autoPerformance = doc.optString("autoPerformance", "0"),
             pointScoring = doc.optString("pointScoring", "0"),
-            special = doc.optString("special", "None"),
+            special = statusOf(doc),
+            defense = defenseOf(doc),
             text = doc.optString("text", ""),
             timestamp = doc.optLong("timestamp", 0L),
             id = id,
@@ -62,6 +65,12 @@ object Reports {
             corrected = doc.has("history"),
         )
     }
+
+    /** Older reports wrote defense as the status; those read as a normal match with defense. */
+    fun statusOf(doc: JSONObject): String =
+        doc.optString("special", "None").let { if (it == LEGACY_DEFENSE) specialOptions.first() else it }
+
+    fun defenseOf(doc: JSONObject): Boolean = doc.optBoolean("defense") || doc.optString("special") == LEGACY_DEFENSE
 
     /**
      * Whether an admin took this report out of the event on the dashboard (`type` "removed-match" or

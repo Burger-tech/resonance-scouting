@@ -10,14 +10,21 @@ import type { PitDoc, PitForm } from "./teamdocs";
  * it like any other report.
  */
 
-/** Robot status options, identical to the tablet's specialOptions. */
-export const STATUS_OPTIONS = [
-  NORMAL_STATUS,
-  "Broke Down (Mechanical)",
-  "Lost Connection / Died",
-  "Tipped Over",
-  "Played Heavy Defense",
-] as const;
+/** Robot status options, identical to the tablet's specialOptions. Defense has its own field. */
+export const STATUS_OPTIONS = [NORMAL_STATUS, "Broke Down (Mechanical)", "Lost Connection / Died", "Tipped Over"] as const;
+/** What older reports wrote in `special` for defense; read now as `defense: true`. */
+export const LEGACY_DEFENSE = "Played Heavy Defense";
+const JOIN = " + ";
+
+/** The problems in a report's `special`: none when it's normal. */
+export const problemsOf = (special: string) =>
+  special
+    .split(JOIN)
+    .map((p) => p.trim())
+    .filter((p) => p && p !== NORMAL_STATUS && p !== "None" && p !== LEGACY_DEFENSE);
+
+/** Several problems in one `special`, which older readers still see as a problem. */
+export const joinProblems = (problems: readonly string[]) => (problems.length ? problems.join(JOIN) : NORMAL_STATUS);
 
 export const RATING_HINTS = ["Poor", "Below average", "Average", "Strong", "Elite"] as const;
 
@@ -28,6 +35,7 @@ export interface ScoutForm {
   auto: number | null;
   teleop: number | null;
   special: string;
+  defense: boolean;
   text: string;
   scouterName: string;
 }
@@ -43,6 +51,7 @@ export interface MatchDoc extends Extra {
   autoPerformance: string;
   pointScoring: string;
   special: string;
+  defense?: boolean;
   text: string;
   timestamp: number;
 }
@@ -53,6 +62,7 @@ export const blankForm = (scouterName = "", matchNumber = ""): ScoutForm => ({
   auto: null,
   teleop: null,
   special: NORMAL_STATUS,
+  defense: false,
   text: "",
   scouterName,
 });
@@ -61,7 +71,7 @@ const answered = (answers?: Record<string, string>) => Object.values(answers ?? 
 
 /** Whether the scout has recorded anything about the robot (a match, team or name alone isn't worth keeping as a draft). */
 export const formStarted = (f: ScoutForm): boolean =>
-  f.auto != null || f.teleop != null || (!!f.special && f.special !== NORMAL_STATUS) || !!f.text || answered(f.answers);
+  f.auto != null || f.teleop != null || (!!f.special && f.special !== NORMAL_STATUS) || !!f.defense || !!f.text || answered(f.answers);
 
 /** The same for a pit form. */
 export const pitFormStarted = (f: PitForm): boolean =>
@@ -121,6 +131,7 @@ export function buildDoc(form: ScoutForm, scoutingTeam: string, timestamp: numbe
     autoPerformance: String(form.auto ?? ""),
     pointScoring: String(form.teleop ?? ""),
     special: form.special || NORMAL_STATUS,
+    ...(form.defense && { defense: true }),
     text: form.text.trim(),
     timestamp,
   };

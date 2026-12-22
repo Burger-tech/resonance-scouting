@@ -53,7 +53,7 @@ export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWe
         : ai?.summary.cyclesTeleop;
       const trackedCount = recent ? tracked.length : (ai?.summary.counted ?? tracked.length);
       const issues = new Set(included.filter(isFlagged).map((r) => r.matchNumber)).size;
-      const defense = included.some((r) => r.special === "Played Heavy Defense");
+      const defense = included.some((r) => r.defense || r.special === "Played Heavy Defense");
       const pick = feed.picks?.find((p) => p.team === team);
       const score =
         stats && autoWeight + teleWeight > 0 ? (stats.avgAuto * autoWeight + stats.avgTeleop * teleWeight) / (autoWeight + teleWeight) : null;

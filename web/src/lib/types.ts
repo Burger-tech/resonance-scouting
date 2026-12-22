@@ -13,7 +13,10 @@ export interface MatchReport extends Extra {
   robotNumber: string;
   autoPerformance: string;
   pointScoring: string;
+  /** Problems: NORMAL_STATUS, one of STATUS_OPTIONS, or several joined with " + ". */
   special: string;
+  /** Played heavy defense. Older reports said so in `special` ("Played Heavy Defense"). */
+  defense?: boolean;
   text: string;
   timestamp: number;
 }

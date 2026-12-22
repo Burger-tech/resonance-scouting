@@ -1,5 +1,5 @@
 import {metadata} from "./events";
-import type { MatchReport } from "./types";
+import { NORMAL_STATUS, type MatchReport } from "./types";
 
 export interface Connection {
   /** Server root, e.g. http://stands-mini-server:5984 or a relative proxy path like /couchdb */
@@ -259,8 +259,11 @@ export function toMatchReport(doc: Record<string, unknown> | undefined): MatchRe
   if (doc.type !== undefined && doc.type !== "match") return null;
   if (doc.robotNumber === undefined || doc.matchNumber === undefined) return null;
   const ts = Number(doc.timestamp);
+  // Older reports put defense in `special`; it's its own field now, and not a problem.
+  const legacyDefense = doc.special === "Played Heavy Defense";
   return {
     ...metadata(doc),
+    ...((doc.defense === true || legacyDefense) && { defense: true }),
     id,
     matchNumber: canonicalNumber(str(doc.matchNumber, "N/A")),
     scouterName: str(doc.scouterName, "Unknown"),
@@ -268,7 +271,7 @@ export function toMatchReport(doc: Record<string, unknown> | undefined): MatchRe
     robotNumber: canonicalNumber(str(doc.robotNumber, "Unknown")),
     autoPerformance: str(doc.autoPerformance, "0"),
     pointScoring: str(doc.pointScoring, "0"),
-    special: str(doc.special, "None"),
+    special: legacyDefense ? NORMAL_STATUS : str(doc.special, "None"),
     text: doc.text === undefined || doc.text === null ? "" : String(doc.text),
     timestamp: Number.isFinite(ts) ? ts : 0,
   };
