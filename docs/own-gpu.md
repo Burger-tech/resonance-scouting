@@ -3,7 +3,9 @@
 **Recommended: RunPod video + local AI insights.** Your PC uses a small
 model to rank teams and suggest alliance partners, even when no pod is rented.
 Parallax video analysis runs separately on [RunPod](cloud-gpus.md). You can
-also run both jobs locally. Keep the PC awake while you want it to work.
+also run both jobs locally, or run Parallax locally and
+[rank teams with a ChatGPT or Claude account](ai-scouting.md#parallax-on-your-gpu-rankings-from-an-account).
+Keep the PC awake while you want it to work.
 
 No GPU? The same app can use
 [your ChatGPT or Claude account](ai-scouting.md#insights-with-a-chatgpt-or-claude-account)
@@ -17,7 +19,7 @@ For **AI insights only**, use a compatible NVIDIA or AMD GPU with at least
 Windows with WSL 2, and room for GPU libraries and the model. Windows AMD
 requires Adrenalin 26.1.1 or newer. You do not need a local Parallax checkout.
 
-For **Parallax + AI insights** on this computer:
+For **Parallax** on this computer, whether local AI or an account ranks teams:
 
 - **A GPU with 16 GB of memory or more.** NVIDIA RTX 3090, 4090 or 5090 class, or
   an AMD Radeon RX 7900 or 7800 XT (RDNA3). Parallax's README measures an
@@ -32,7 +34,8 @@ For **Parallax + AI insights** on this computer:
 ## Connect it
 
 Open **AI insights** in your team's setup guide or **Settings → AI insights**. On the hosted site, use a team admin account. Choose
-**RunPod video + local AI insights** or **Our own computer** for both jobs locally.
+**RunPod video + local AI insights**, **Our own computer** for both jobs locally,
+or **Parallax on our own GPU + ChatGPT or Claude account**.
 Leave the dashboard open. If you already have an installation, run the latest
 installer and open the app to upgrade the runner, then skip straight to verification. No new
 connection key is needed. You can switch a full installation to the split
@@ -52,7 +55,9 @@ setup on the website without removing its local video tools.
      Permissions** before double-clicking it. Linux needs a graphical desktop,
      systemd, sudo access and the NVIDIA driver or AMD ROCm installed.
 2. Press **Use the graphics card**. Choose **Local AI** for the recommended
-   split, or **Local AI and match video** to process videos here too. The app
+   split, **Local AI and match video** to process videos here too, or **Match
+   video and an AI account** to process videos here and rank teams with a
+   ChatGPT or Claude account, which you sign in to next. The app
    looks for your graphics card; on Windows, check that it picked the right
    brand. Say whether your team uses the **Resonance website** or your own
    server. Then choose your folders:

@@ -356,6 +356,60 @@ class AppTests(unittest.TestCase):
         self.wait_for('This computer is connected')
         self.assertEqual(self.app.wizard.values['key'].get(), '')
 
+    def test_match_video_and_an_account_are_set_up_together(self):
+        self.patch(wizard, 'WINDOWS', False)
+        order, account = [], dict(email='me@example.org', subject='s', access_token='t')
+
+        def connect_account(config, signed_in, version, startup, progress):
+            progress('Connecting to your team')
+            order.append((config['source'], config['model'], config['name'], config['key'], signed_in))
+
+        def install(payload, progress, vendor, **options):
+            self.assertFalse(options['insights_only'])
+            order.append(payload.split(b'\0')[7])
+            if len(order) == 2:
+                raise runtime.SetupError('Not enough disk space.')
+        self.patch(background, 'install', side_effect=connect_account)
+        self.patch(connect, 'install', side_effect=install)
+        setup = self.app.wizard
+        setup.accounts.account, setup.accounts.models = account, {'gpt-6.2-sol': 'GPT-6.2 Sol'}
+        setup.open('split')
+        self.click('Continue')
+        self.assertIn('Signed in as me@example.org', self.shown())
+        self.click('Continue')
+        self.assertIn('Where should the files go?', self.shown())
+        setup.location.set(str(self.tmp / 'install'))
+        self.patch(wizard, 'free_space', return_value=100 * 2**30)
+        self.click('Continue')
+        self.fill('key')
+        self.click('Continue')
+        self.assertIn('Not notes, photos', self.shown())
+        self.fill('tba', 'hf')
+        self.click('Install and connect')
+        self.wait_for('Not enough disk space.')
+        self.assertFalse(setup.accounts.busy)
+        self.click('Try again')
+        self.wait_for('This computer is connected')
+        self.assertIn('Parallax on our own GPU + ChatGPT or Claude account', self.shown())
+        name, key = setup.values['name'].get(), FORM['key']
+        self.assertEqual(order, [('chatgpt', 'gpt-6.2-sol', name, key, account), FORM['tba'].encode(),
+                                 ('chatgpt', 'gpt-6.2-sol', name, key, None), FORM['tba'].encode()])  # the retry keeps the renewed sign-in
+
+    def test_a_refused_account_stops_before_the_long_install(self):
+        self.patch(wizard, 'WINDOWS', False)
+        self.patch(background, 'install', side_effect=runtime.SetupError('Your team’s server refused the connection key or login.'))
+        install, setup = self.patch(connect, 'install'), self.app.wizard
+        setup.mode.set('split')
+        setup.accounts.source.set('key')
+        for key in ('key', 'tba', 'hf'):
+            setup.values[key].set(FORM[key])
+        self.app.show('setup')
+        setup.credentials()
+        self.click('Install and connect')
+        self.wait_for('refused the connection key')
+        install.assert_not_called()
+        self.assertFalse(setup.running or setup.accounts.busy)
+
     def test_little_disk_space_asks_first(self):
         self.patch(wizard, 'WINDOWS', False)
         self.patch(wizard, 'free_space', return_value=10 * 2**30)

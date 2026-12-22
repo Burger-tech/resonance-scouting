@@ -993,6 +993,12 @@ describe("cloud GPUs", () => {
     expect((await service("GET", "/service/teams/3021/ai-key")).status).not.toBe(200);
     await change({ gpuSource: "cloud" });
     expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: true, gpuSource: "cloud" });
+    // Parallax on the team's own GPU and rankings from the account, chosen together.
+    expect((await change({ ...setup, gpuSource: "own" })).status).toBe(200);
+    expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: true, aiInsightsSetup: "account", gpuSource: "own" });
+    for (const bad of [{ gpuSource: "mainframe" }, { gpuSource: null }, { setup: "hybrid", gpuSource: "own" }, { enabled: false, gpuSource: "own" }]) {
+      expect((await change({ ...setup, ...bad })).status).toBe(400);
+    }
     await change({ enabled: false });
     expect((await change({ enabled: true })).status).toBe(200);
   });

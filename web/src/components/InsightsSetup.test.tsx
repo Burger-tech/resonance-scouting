@@ -23,7 +23,7 @@ const machine = (at: number, state = "waiting") =>
   })!;
 const toggle = () => document.querySelector<HTMLInputElement>('[role="switch"]')!;
 const button = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === text)!;
-const choose = async (i: number) => act(async () => document.querySelectorAll<HTMLInputElement>('input[type="radio"]')[i]!.click());
+const choose = async (source: string) => act(async () => document.querySelector<HTMLInputElement>(`input[type="radio"][value="${source}"]`)!.click());
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -46,7 +46,7 @@ it("skipping onboarding requires verification in Settings instead of a direct to
   await act(async () => root.render(<InsightsSetup key="settings" hosted={hosted} feed={feed} onSave={save} />));
   expect(toggle()).toBeNull();
   expect(button("Enable AI insights").disabled).toBe(true);
-  await choose(1);
+  await choose("hybrid");
   for (const ext of [".exe", ".deb", ".pkg.tar.zst"]) expect(document.querySelector(`a[href$="${ext}"]`)).toBeTruthy();
   expect(toggle()).toBeNull();
   expect(save).not.toHaveBeenCalled();
@@ -61,7 +61,7 @@ it("creates a connection key only on demand and waits for the local runner", asy
       root.render(<InsightsSetup hosted={hosted} feed={{ ...feed, gpus: [machine(Date.now() - age, state)] }} onSave={save} />),
     );
   await render(100_000);
-  await choose(2);
+  await choose("own");
   expect(create).not.toHaveBeenCalled();
   expect(document.querySelectorAll("form")).toHaveLength(1);
   await act(async () => button("Create connection key").click());
@@ -108,7 +108,7 @@ it("requires a ready RunPod setup and never starts a rental", async () => {
       ),
     );
   await render(false);
-  await choose(3);
+  await choose("cloud");
   expect(button("Enable AI insights").disabled).toBe(true);
   await render(true);
   await act(async () => button("Enable AI insights").click());
@@ -126,9 +126,9 @@ it("sets up a Claude or OpenAI key without a GPU, and never offers it before the
     return act(async () => root.render(<InsightsSetup hosted={{ ...hosted, cloud }} feed={feed} onSave={save} />));
   };
   await render(false);
-  expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(4);
+  expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(5);
   await render(true);
-  await choose(1);
+  await choose("api");
   expect(button("Enable AI insights").disabled).toBe(true);
   expect(button("Use for Parallax only")).toBeUndefined();
   const input = document.querySelector<HTMLInputElement>('input[type="password"]')!;
@@ -150,7 +150,7 @@ it("connects a computer signed in to ChatGPT or Claude, with no GPU steps", asyn
   const pc = { ...gpu, id: "gpu-laptop-account", role: "insights", runner: null, insights: { ...gpu.insights!, state: "off" as const, installed: true, provider: "openai" as const, via: "chatgpt" as const } };
   const render = (gpus: (typeof gpu)[], more = {}) => act(async () => root.render(<InsightsSetup hosted={hosted} feed={{ ...feed, gpus, ...more }} onSave={save} />));
   await render([gpu]);
-  await choose(0);
+  await choose("account");
   expect(document.body.textContent).toContain("Use an AI account");
   expect(document.body.textContent).not.toMatch(/VRAM|WSL drive|SAM 3/);
   expect(button("Enable AI insights").disabled).toBe(true);
@@ -158,10 +158,39 @@ it("connects a computer signed in to ChatGPT or Claude, with no GPU steps", asyn
   expect(document.body.textContent).toContain("signed in to ChatGPT");
   await act(async () => button("Enable AI insights").click());
   expect(save).toHaveBeenCalledWith(true, "account", "gpu-laptop-account");
-  const settings = toTeamSettings({ _id: "team-settings", gpuSource: "own", aiInsightsSetup: "account", aiInsights: true });
+  const settings = toTeamSettings({ _id: "team-settings", gpuSource: "cloud", aiInsightsSetup: "account", aiInsights: true });
   expect(settings).toMatchObject({ aiInsights: true, aiInsightsSetup: "account" });
   await render([pc], { settings });
   expect(toggle().checked).toBe(true);
+});
+
+it("runs Parallax on the team's own GPU with an account for rankings, from one choice", async () => {
+  const gpu = machine(Date.now());
+  const pc = { ...gpu, id: "gpu-team-pc-account", role: "insights", runner: null, insights: { ...gpu.insights!, provider: "anthropic" as const, via: "claude" as const } };
+  const render = (gpus: (typeof gpu | typeof pc)[], settings: ReturnType<typeof toTeamSettings> = null) =>
+    act(async () => root.render(<InsightsSetup hosted={hosted} feed={{ ...feed, gpus, settings }} onSave={save} onSaveSource={async () => {}} />));
+  await render([pc]);
+  await choose("split");
+  expect(document.body.textContent).toContain("Match video and an AI account");
+  expect(button("Use for Parallax only")).toBeUndefined();
+  // Both halves have to be there, and a local AI-only computer can't analyse video.
+  expect(button("Enable AI insights").disabled).toBe(true);
+  await render([gpu]);
+  expect(button("Enable AI insights").disabled).toBe(true);
+  await render([pc, { ...gpu, runner: { ...gpu.runner!, insightsOnly: true } }]);
+  expect(button("Enable AI insights").disabled).toBe(true);
+  await render([gpu, pc]);
+  await act(async () => button("Enable AI insights").click());
+  expect(save).toHaveBeenCalledWith(true, "account", "gpu-team-pc-account", "own");
+  const settings = toTeamSettings({ _id: "team-settings", gpuSource: "own", aiInsightsSetup: "account", aiInsights: true });
+  await render([gpu, pc], settings);
+  expect(toggle().checked).toBe(true);
+  expect(document.querySelector<HTMLInputElement>('input[value="split"]')!.checked).toBe(true);
+  // The account alone says that it moves video, then does.
+  await choose("account");
+  expect(document.body.textContent).toContain("switches match video to RunPod");
+  await act(async () => button("Enable AI insights").click());
+  expect(save).toHaveBeenLastCalledWith(true, "account", "gpu-team-pc-account", "cloud");
 });
 
 it("self-hosted, keeps the key on the agent's computer and waits for that agent", async () => {
@@ -169,7 +198,7 @@ it("self-hosted, keeps the key on the agent's computer and waits for that agent"
   const gpu = machine(Date.now());
   const render = (gpus: typeof gpu[]) => act(async () => root.render(<InsightsSetup local={local} feed={{ ...feed, gpus }} onSave={save} />));
   await render([gpu]);
-  await choose(1);
+  await choose("api");
   expect(document.querySelector('input[type="password"]')).toBeNull();
   expect(document.body.textContent).toContain("--couch 'http://192.168.1.20:5984/' --db 'scouting' --no-parallax");
   expect(button("Enable AI insights").disabled).toBe(true);
@@ -207,9 +236,9 @@ it("enrolls a local AI-only computer for hybrid use without RunPod keys or a ren
   const gpu = machine(Date.now());
   const local = { ...gpu, runner: { ...gpu.runner!, insightsOnly: true } };
   await act(async () => root.render(<InsightsSetup feed={{...feed, gpus:[local]}} hosted={hosted} onSave={save} />));
-  await choose(2);
+  await choose("own");
   expect(button("Enable AI insights").disabled).toBe(true);
-  await choose(1);
+  await choose("hybrid");
   expect(document.body.textContent).toContain("choose Local AI");
   expect(document.body.textContent).not.toContain("SAM 3 access");
   await act(async () => button("Enable AI insights").click());

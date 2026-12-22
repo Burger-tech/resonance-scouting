@@ -426,6 +426,9 @@ const isMode = (v: unknown): v is MatchScoutingMode => v === "people" || v === "
 /** Insights from an API key or account: independent of where Parallax runs. */
 export const noGpu = (setup: unknown): setup is "api" | "account" => setup === "api" || setup === "account";
 
+/** Parallax on the team's own GPU, rankings from an account: stored as the two separate settings. */
+export const ownVideoWithAccount = (s: Pick<TeamSettings, "aiInsightsSetup" | "gpuSource"> | null) => s?.aiInsightsSetup === "account" && s.gpuSource === "own";
+
 export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSettings | null {
   if (!doc || docId(doc) !== SETTINGS_ID) return null;
   return {
