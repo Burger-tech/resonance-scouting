@@ -1,6 +1,7 @@
 """Exercise the bundled Linux/WSL upgrade against a private fake service tree."""
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -56,6 +57,50 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.run_update(), 'newer')
         self.service.assert_not_called()
 
+    def make_app(self, vendor='amd', wsl='1', reader='local'):
+        # Run only the launcher's generation block. The fake app prints the flag inherited by its reader.
+        source = Path(__file__).with_name('connect-gpu.sh').read_text()
+        end = source.index('chmod 755 "$RUNNER_DIR/run-parallax.sh"')
+        script = source[source.rindex('\n{\n', 0, end):source.index('\n', end)]
+        checkout = self.home / 'GPU $test'
+        python = checkout / '.venv/bin/python'
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_text('#!/bin/bash\necho "${HF_DEACTIVATE_ASYNC_LOAD-unset}"\n')
+        python.chmod(0o755)
+        subprocess.run(['bash', '-eu', '-c', script], check=True,
+                       env=dict(PARALLAX_DIR=str(checkout), RUNNER_DIR=str(self.target),
+                                WSL=wsl, VENDOR=vendor, READER_ENV=reader))
+        return self.target / 'run-parallax.sh'
+
+    def test_only_amd_wsl_with_local_reader_loads_serially(self):
+        for options in [dict(vendor='nvidia'), dict(wsl='0'), dict(reader='')]:
+            self.assertEqual(subprocess.check_output([self.make_app(**options)], env={}), b'unset\n')
+        app = self.make_app()
+        self.assertEqual(subprocess.check_output([app], env={}), b'1\n')
+        self.assertEqual(subprocess.check_output([app], env={'HF_DEACTIVATE_ASYNC_LOAD': '0'}), b'0\n')
+
+    def test_existing_amd_wsl_reader_gets_same_launcher_when_idle_even_if_modules_current(self):
+        app = self.make_app()
+        expected = app.read_bytes()
+        old = self.make_app(reader='').read_bytes()
+        self.assertEqual(self.run_update(), 'updated')
+        for config in ['HSA_ENABLE_DXG_DETECTION=1\n', 'JEV_URL=http://127.0.0.1:8105/v1/systemone\n']:
+            self.env.write_text(config)
+            self.assertEqual(self.run_update(), 'current')
+        config = 'HSA_ENABLE_DXG_DETECTION=1\nJEV_URL=http://127.0.0.1:8105/v1/systemone\n'
+        self.env.write_text(config)
+        self.snapshot.write_text(json.dumps(dict(self.idle, phase='running')))
+        self.assertEqual(self.run_update(), 'busy')
+        self.assertEqual(app.read_bytes(), old)
+        self.snapshot.write_text(json.dumps(self.idle))
+        self.assertEqual(self.run_update(), 'updated')
+        self.assertEqual(self.run_update(), 'current')
+        self.assertEqual(app.read_bytes(), expected)
+        self.assertEqual(subprocess.check_output([app], env={}), b'1\n')
+        self.assertEqual(self.env.read_text(), config)
+        app.write_bytes(old + b'# custom\n')
+        self.assertEqual(self.run_update(), 'current')
+
     def test_defers_on_active_job_model_lost_connection_or_stale_status(self):
         for extra in [dict(phase='running'), dict(job={'match': 'qm2'}), dict(insights={'state': 'running'}),
                       dict(at=1), dict(reachable=False), dict(phase='stopping')]:
@@ -95,10 +140,14 @@ class Upgrade(unittest.TestCase):
             self.assertEqual(self.run_update(), 'busy')
             run.assert_not_called()
 
-    def test_failed_service_start_restores_previous_modules(self):
+    def test_failed_service_start_restores_previous_modules_and_launcher(self):
+        app = self.make_app(reader='')
+        old = app.read_bytes()
+        self.env.write_text('HSA_ENABLE_DXG_DETECTION=1\nJEV_URL=http://127.0.0.1:8105/v1/systemone\n')
         self.service.side_effect = [b'active', b'', b'', b'failed', b'']
         with self.assertRaises(RuntimeError):
             self.run_update()
+        self.assertEqual(app.read_bytes(), old)
         self.assertEqual(self.service.call_args.args, ('restart',))
         self.assertTrue(all((self.target / f).read_text() == '# old' for f in self.files))
         self.assertFalse((self.target / 'desktop-version').exists())

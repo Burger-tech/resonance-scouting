@@ -61,6 +61,21 @@ def restore_services():
     time.sleep(2)
 
 
+def serial_reader_launcher(app, env):
+    """Migrate only connect-gpu.sh's original AMD WSL local-reader launcher, not custom scripts."""
+    if app.is_symlink() or not app.is_file():
+        return None
+    config = env.read_bytes().splitlines()
+    if b'HSA_ENABLE_DXG_DETECTION=1' not in config or b'JEV_URL=http://127.0.0.1:8105/v1/systemone' not in config:
+        return None
+    lines = app.read_bytes().splitlines(keepends=True)
+    if (len(lines) != 3 or lines[0] != b'#!/usr/bin/env bash\n' or not lines[1].startswith(b'cd -- ')
+            or lines[2] != b'exec .venv/bin/python -m uvicorn --app-dir web app:app --host 127.0.0.1 --port 8004\n'):
+        return None
+    lines.insert(2, b'export HF_DEACTIVATE_ASYNC_LOAD="${HF_DEACTIVATE_ASYNC_LOAD:-1}"\n')
+    return b''.join(lines)
+
+
 def upgrade(bundle, home, snapshot):
     target = home / '.local/share/resonance-runner'
     unit = home / '.config/systemd/user/resonance-runner.service'
@@ -86,7 +101,9 @@ def upgrade(bundle, home, snapshot):
             return 'newer'
         if any((target / f).is_symlink() or not (target / f).is_file() for f in files):
             return 'unmanaged'
-        if all((bundle / f).read_bytes() == (target / f).read_bytes() for f in files):
+        app = target / 'run-parallax.sh'
+        launcher_update = serial_reader_launcher(app, home / '.config/resonance-runner/env')
+        if launcher_update is None and all((bundle / f).read_bytes() == (target / f).read_bytes() for f in files):
             return 'current'
         state = service('is-active')
         if not state and (idle(snapshot) or silent(snapshot)):  # no answer at all, and no work to interrupt
@@ -106,6 +123,12 @@ def upgrade(bundle, home, snapshot):
                     compile(data, name, 'exec')
                 (stage / name).write_bytes(data)
                 shutil.copy2(target / name, stage / (name + '.previous'))
+            if launcher_update is not None:
+                # Picked up the next time Parallax starts. Never interrupt it for an upgrade.
+                (stage / app.name).write_bytes(launcher_update)
+                shutil.copymode(app, stage / app.name)
+                shutil.copy2(app, stage / (app.name + '.previous'))
+                files.append(app.name)
             (stage / 'desktop-version').write_text(release + '\n')
             if active:
                 if not idle(snapshot):

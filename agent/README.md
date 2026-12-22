@@ -278,6 +278,13 @@ scratch: Parallax, its keys, and systemd user services for the app and the
 runner. The dashboard serves both scripts and gives the exact command under
 **Settings → AI insights → Our own computer**. See [Your own GPU](../docs/own-gpu.md).
 
+On AMD GPUs under WSL, Parallax loads the local bumper reader's weights one at
+a time (`HF_DEACTIVATE_ASYNC_LOAD=1`). Concurrent copies can crash the AMD
+bridge (`librocdxg`) during loading, leaving tracking running without bumper
+reads. Desktop updates the launcher when the runner is idle. After that update,
+use **Restart** in Desktop between runs to apply it to an already running Parallax.
+This changes how the weights load, not how much GPU memory the model needs.
+
 ### Limits and safety
 
 | Option | What |
