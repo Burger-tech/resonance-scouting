@@ -38,7 +38,7 @@ import { pitFormStarted } from "../lib/scout";
 import type { PitReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
 import type { ReportFeed } from "../lib/useReports";
-import { BigInput, UploadError, loadName, storeName } from "./Scout";
+import { BigInput, UploadError, loadName, storeName, useWakeLock } from "./Scout";
 
 type Show = "todo" | "done" | "all";
 
@@ -228,6 +228,7 @@ function PitReportForm({
   const uploaded = !outbox.pending.some((d) => d._id === saved?._id);
   const [processingPhoto, setProcessingPhoto] = useState(false);
   const teamInput = useRef<HTMLInputElement>(null);
+  useWakeLock();
 
   const [saveError, setError] = useState("");
   const errors: PitErrors = showErrors ? validatePit(form) : {};

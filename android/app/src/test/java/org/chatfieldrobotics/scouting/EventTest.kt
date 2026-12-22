@@ -41,5 +41,10 @@ class EventTest {
         assertEquals("", plan.seat("2","Ana"))
         assertNull(plan.seat("2","Jay"))
         assertNull(plan.seat("8","Ana"))
+        // Playoffs keep the last shift's seats; a blank or half-typed match has none.
+        assertEquals("R1", plan.seat("sf2m1","Kai"))
+        assertEquals("", plan.seat("sf2m1","Ana"))
+        assertNull(plan.seat("","Kai"))
+        assertNull(plan.seat("sf","Kai"))
     }
 }
