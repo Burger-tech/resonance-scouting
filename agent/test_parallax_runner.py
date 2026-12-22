@@ -1164,6 +1164,18 @@ class AlreadyAnalysed(unittest.TestCase):
         h.runner.tick()
         self.assertEqual(h.step(), "live")
 
+    def test_a_stop_during_the_wait_doesnt_shorten_the_next_one(self):
+        h = Harness(self, local=True)
+        h.db.down = True
+        h.command("start", event="2026cocc", hours=6)
+        h.calibrate()
+        h.command("stop", cid="c2")
+        self.assertEqual(h.runner.state["phase"], "idle")
+        h.now += pr.BOARD_WAIT_S
+        h.command("start", cid="c3", event="2026cocc", hours=6)
+        h.calibrate()
+        self.assertEqual((h.procs, h.runner.state["message"]), ([], pr.BOARD_WAIT))
+
     def test_a_resumed_runpod_queue_drops_them(self):
         h = Harness(self)
         self.board(h, "qm1", "qm2", "qm3", "qm4")

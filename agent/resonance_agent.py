@@ -531,19 +531,19 @@ def doc_parts(doc: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     return {str(doc.get("by") or ""): {k: doc[k] for k in PART_FIELDS if k in doc}}
 
 
-def combine_parts(parts: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+def combine_parts(parts: Dict[str, Dict[str, Any]], without: Iterable[str] = ()) -> Dict[str, Any]:
     """One team's numbers from several machines. A match two of them analysed counts once, for the one
     with more matches. Averages are weighted by matches, so they're close to, not exactly, what one
-    machine with every match would have worked out."""
+    machine with every match would have worked out. Matches in `without` are left out."""
     used: List[Tuple[Dict[str, Any], List[Dict[str, Any]], float]] = []
-    seen: set = set()
+    seen: set = set(without)
     for _, part in sorted(parts.items(), key=lambda kv: (-len(_rows(kv[1])), kv[0])):
         rows = [dict(r) for r in _rows(part) if str(r.get("key")) not in seen]
         if rows:
             used.append((part, rows, len(rows) / len(_rows(part))))
             seen |= {str(r.get("key")) for r in rows}
     if not used:
-        return dict(next(iter(parts.values())))
+        return {} if without else dict(next(iter(parts.values())))
     out: Dict[str, Any] = {
         "generatedAt": max((str(p["generatedAt"]) for p, _, _ in used if p.get("generatedAt")), default=None),
         "metrics": sorted({m for p, _, _ in used for m in p.get("metrics") or []}),
@@ -613,38 +613,64 @@ def combine_parts(parts: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     return out
 
 
-def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, Any]], source: str) -> Dict[str, Dict[str, Any]]:
-    """The event's team documents with this machine's share (`mine`) put in and every other machine's
-    kept. When this machine is the only one, they are `mine` as Parallax worked them out."""
+def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, Any]], source: str,
+                  done: List[Dict[str, Any]]) -> Dict[str, Optional[Dict[str, Any]]]:
+    """The event's team documents with this machine's share (`mine`, from its finished replays `done`)
+    put in and every other machine's kept; None for one with nothing left in it. When this machine is
+    the only one, they are `mine` as Parallax worked them out.
+
+    What this machine says now about a match in `done` replaces what it said before, for every team: a
+    corrected team number moves the match. Its earlier matches that aren't in `done` were deleted in
+    Parallax, unless none of its earlier replays are left: then Parallax was set up again, and their
+    results still stand."""
+    if not mine:
+        return {}
     before = f"{source}~before"
-    out: Dict[str, Dict[str, Any]] = {}
+    matches = {str(r.get("match_key")) for r in done}
+    ids = {str(r.get("id"))[:8] for r in done}
+    newest = {str(r.get("match_key")): str(r.get("id"))[:8] for r in sorted(done, key=lambda r: str(r.get("created_at") or ""))}
+    for doc in mine.values():
+        for row in _rows(doc):
+            row["replay"] = newest.get(str(row.get("key")))
+    stored = {k: d for k, d in stored.items() if d.get("type") == "ai"}
+    shares = {k: doc_parts(d) for k, d in stored.items()}
+    earlier = {r.get("replay") for parts in shares.values() for r in _rows(parts.get(source) or {})} - {None}
+    set_up_again = bool(earlier) and not earlier & ids
+
+    out: Dict[str, Optional[Dict[str, Any]]] = {}
     others = False
-    for doc_id in sorted(set(mine) | {k for k, d in stored.items() if d.get("type") == "ai"}):
-        parts = doc_parts(stored.get(doc_id))
+    for doc_id in sorted(set(mine) | set(stored)):
+        parts = shares.get(doc_id, {})
         own = mine.get(doc_id)
+        old = parts.pop(source, None)
+        if old and set_up_again:
+            parts[before] = combine_parts({"": old, before: parts.get(before) or {}})
+        # A document from before they said who wrote them may be another machine's: leave a team this one doesn't have.
+        for key in (before, "") if own else (before,):
+            if key in parts and _keys(parts[key]) & matches:
+                parts[key] = combine_parts({key: parts[key]}, without=matches)
+            if key in parts and not _rows(parts[key]):
+                del parts[key]
         if own:
-            old = parts.pop(source, None)
-            # Matches this machine no longer has: its Parallax was set up again since. Their results still stand.
-            if old and _keys(old) - _keys(own):
-                parts[before] = combine_parts({"": old, before: parts[before]}) if before in parts else old
-            for gone in ("", before):
-                if gone in parts and _keys(parts[gone]) <= _keys(own):
-                    del parts[gone]
             parts[source] = {k: own[k] for k in PART_FIELDS if k in own}
+        if not parts:
+            out[doc_id] = None
+            continue
         doc = {k: v for k, v in (own or stored[doc_id]).items() if k not in ("_rev", "by", "parts", "updatedAt")}
         if set(parts) == {source}:
             doc["by"] = source
         else:
             others = True
+            doc = {k: v for k, v in doc.items() if k not in PART_FIELDS}
             if len(parts) == 1:
-                doc["by"] = next(iter(parts))
+                by, only = next(iter(parts.items()))
+                doc.update(only, by=by)
             else:
-                doc = {k: v for k, v in doc.items() if k not in PART_FIELDS}
                 doc.update(combine_parts(parts), parts=parts)
         out[doc_id] = doc
     if others:  # a machine ranks only the teams and matches it has seen itself
         for metric, key in RANKED_BY.items():
-            values = {i: _num(d.get("summary", {}).get(key)) for i, d in out.items() if metric in (d.get("metrics") or [])}
+            values = {i: _num(d.get("summary", {}).get(key)) for i, d in out.items() if d and metric in (d.get("metrics") or [])}
             order = sorted((i for i, v in values.items() if v is not None), key=lambda i: (-values[i], int(_num(out[i].get("team")) or 0)))
             for i in values:
                 rank = order.index(i) + 1 if i in order else None
@@ -1279,16 +1305,19 @@ class Agent:
             docs = build_ai_docs(event, [e for e in envelopes if e], self.log)
             teams = len(docs)
             existing = self.db.by_prefix(f"ai-{slug(event)}-")
-            docs = merge_ai_docs(docs, existing, self.source)
+            merged = merge_ai_docs(docs, existing, self.source, done)
             written, conflicts = 0, 0
-            for doc_id, doc in docs.items():
-                if same_content(existing.get(doc_id), doc):
+            for doc_id, doc in merged.items():
+                if doc and same_content(existing.get(doc_id), doc):
                     continue
                 if doc_id not in existing:
                     self.db.revs.pop(doc_id, None)
-                doc["updatedAt"] = int(now * 1000)
                 try:
-                    self.db.put(doc, overwrite=False)
+                    if doc:
+                        doc["updatedAt"] = int(now * 1000)
+                        self.db.put(doc, overwrite=False)
+                    else:
+                        self.db.delete(doc_id)
                 except HttpError as e:
                     if e.status != 409:
                         raise

@@ -744,6 +744,7 @@ class Runner:
                 self._note(f"RunPod has no {option['name']} free right now. Pick another card, or try again later.", alert=True)
                 return
         self.tail.clear()
+        self.board_wait_since = None
         self.state.update({
             "phase": "starting", "event": event, "gpu": None if gpu == DEFAULT_GPU else gpu, "count": count, "hours": hours,
             "swarm": self.swarm_for(event), "startedAt": int(self.clock() * 1000), "endedAt": None,

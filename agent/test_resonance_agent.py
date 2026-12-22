@@ -220,8 +220,11 @@ def team_doc(team, p, **extra):
 class SeveralMachines(unittest.TestCase):
     """RunPod analysed some matches and the team's PC others: neither loses its results."""
 
-    def merge(self, source, stored, *docs):
-        merged = ra.merge_ai_docs({d["_id"]: d for d in docs}, stored, source)
+    def merge(self, source, stored, *docs, done=None, install=""):
+        """`done`: the matches in this machine's Parallax (default: the ones in `docs`); `install`: which install of it."""
+        numbers = done if done is not None else sorted({int(r["match"]) for d in docs for r in d["matches"]})
+        replays = [{"id": f"{source[:3]}{install}-{n:03}", "match_key": f"2026test_qm{n}", "created_at": "2026-03-07"} for n in numbers]
+        merged = ra.merge_ai_docs({d["_id"]: d for d in docs}, stored, source, replays)
         return json.loads(json.dumps(merged))  # as the database would give it back
 
     def numbers(self, doc):
@@ -229,7 +232,9 @@ class SeveralMachines(unittest.TestCase):
 
     def test_one_machine_keeps_parallaxs_own_numbers(self):
         doc = team_doc("254", part([1, 2]))
-        self.assertEqual(self.merge("pc", {}, doc), {doc["_id"]: {**doc, "by": "pc"}})
+        merged = self.merge("pc", {}, doc)
+        self.assertEqual([r["replay"] for r in merged[doc["_id"]]["matches"]], ["pc-001", "pc-002"])
+        self.assertEqual(merged, {doc["_id"]: {**doc, "by": "pc"}})
 
     def test_two_machines_add_up_and_settle(self):
         cloud = self.merge("cloud", {}, team_doc("254", part([1, 2, 30], speed=1.0, topSpeed=4.0)))
@@ -269,11 +274,44 @@ class SeveralMachines(unittest.TestCase):
         self.assertEqual(sorted(after["parts"]), ["cloud", "pc"])
 
     def test_a_reinstalled_machine_keeps_its_earlier_results(self):
-        first = self.merge("pc", {}, team_doc("254", part([1, 2, 3])))
-        again = self.merge("pc", first, team_doc("254", part([4])))
+        first = self.merge("pc", {}, team_doc("254", part([1, 2, 3])), team_doc("118", part([1])))
+        again = self.merge("pc", first, team_doc("254", part([4])), install="b")
         self.assertEqual(self.numbers(again["ai-2026test-254"]), ["1", "2", "3", "4"])
-        third = self.merge("pc", again, team_doc("254", part([5])))
+        self.assertEqual(self.numbers(again["ai-2026test-118"]), ["1"])
+        third = self.merge("pc", again, team_doc("254", part([5])), install="c")
         self.assertEqual(self.numbers(third["ai-2026test-254"]), ["1", "2", "3", "4", "5"])
+        # Analysed again since: the new result replaces the earlier one.
+        fourth = self.merge("pc", third, team_doc("254", part([3, 5], speed=9.0)), install="c")["ai-2026test-254"]
+        self.assertEqual(self.numbers(fourth), ["1", "2", "3", "4", "5"])
+        self.assertEqual({r["match"]: r["replay"][:3] for r in fourth["matches"]}["3"], "pcc")
+
+    def test_a_corrected_team_number_moves_the_match(self):
+        first = self.merge("pc", {}, team_doc("254", part([1, 2, 3], speed=3.0)), team_doc("999", part([2])))
+        fixed = self.merge("pc", first, team_doc("254", part([1, 2], speed=1.0)), team_doc("118", part([3])), done=[1, 2, 3])
+        doc = fixed["ai-2026test-254"]
+        self.assertEqual((self.numbers(doc), doc["summary"]["avgSpeed"], doc["by"], doc.get("parts")), (["1", "2"], 1.0, "pc", None))
+        self.assertEqual(self.numbers(fixed["ai-2026test-118"]), ["3"])
+        self.assertIsNone(fixed["ai-2026test-999"])  # a number no robot had after all
+        # The same with another machine's matches there, and in a document from before the split.
+        both = self.merge("cloud", first, team_doc("254", part([30])))
+        fixed = self.merge("pc", both, team_doc("254", part([1, 2])), done=[1, 2, 3])["ai-2026test-254"]
+        self.assertEqual((self.numbers(fixed), sorted(fixed["parts"])), (["1", "2", "30"], ["cloud", "pc"]))
+        old = {"ai-2026test-254": team_doc("254", part([1, 2, 3], speed=3.0))}
+        fixed = self.merge("pc", old, team_doc("254", part([1, 2], speed=1.0)), done=[1, 2, 3])["ai-2026test-254"]
+        self.assertEqual((self.numbers(fixed), fixed["summary"]["avgSpeed"]), (["1", "2"], 1.0))
+
+    def test_a_deleted_replay_leaves_the_board(self):
+        first = self.merge("pc", {}, team_doc("254", part([1, 2, 3])), team_doc("118", part([3])))
+        after = self.merge("pc", first, team_doc("254", part([1, 2])))
+        self.assertEqual(self.numbers(after["ai-2026test-254"]), ["1", "2"])
+        self.assertIsNone(after["ai-2026test-118"])
+        both = self.merge("cloud", first, team_doc("118", part([30])))
+        after = self.merge("pc", both, team_doc("254", part([1, 2])))["ai-2026test-118"]
+        self.assertEqual((self.numbers(after), after["by"]), (["30"], "cloud"))
+
+    def test_no_numbers_from_parallax_change_nothing(self):
+        first = self.merge("pc", {}, team_doc("254", part([1, 2, 3])))
+        self.assertEqual(self.merge("pc", first, done=[1, 2, 3]), {})
 
 
 def robot(team, alliance, pos, t, x, y, segments):
@@ -390,6 +428,11 @@ class FakeServers:
                 n = int(current["_rev"].split("-")[0]) + 1 if current else 1
                 self.docs[doc_id] = dict(body, _rev=f"{n}-x")
                 return 201, {"ok": True, "rev": f"{n}-x"}
+            if method == "DELETE":
+                if self.docs[doc_id]["_rev"] != urllib.parse.parse_qs(u.query)["rev"][0]:
+                    return 409, {"error": "conflict"}
+                del self.docs[doc_id]
+                return 200, {"ok": True}
         if u.netloc == "parallax.test":
             if u.path == "/api/status":
                 return 200, {"event_key": "2026test", "event_name": "Test"}
@@ -519,6 +562,15 @@ class AgentLoop(unittest.TestCase):
         self.assertEqual(sorted(doc["parts"]), ["cloud", "vast-5090"])
         self.assertIn("40", [r["match"] for r in doc["matches"]])
         self.assertIsNone(self.agent.import_results(raw))
+
+    def test_a_team_with_nothing_left_is_removed(self):
+        self.agent.run(once=True)
+        doc = json.loads(json.dumps(self.servers.docs["ai-2026test-254"]))
+        self.servers.docs["ai-2026test-999"] = dict(doc, _id="ai-2026test-999", team="999")
+        _, raw = self.agent.heartbeat()
+        self.agent.import_results(raw, force=True)
+        self.assertNotIn("ai-2026test-999", self.servers.docs)
+        self.assertIn("ai-2026test-254", self.servers.docs)
 
     def test_paths_another_machine_stored_since_stay(self):
         self.agent.run(once=True)
