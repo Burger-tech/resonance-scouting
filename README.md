@@ -144,3 +144,9 @@ Each project has its own workflow, triggered only by changes under its folder:
 - `.github/workflows/auth-ci.yml`: typecheck and tests; an end-to-end run against a real CouchDB with the Worker in `wrangler dev`; on `main` it configures CouchDB and deploys the Worker to https://auth.chatfieldrobotics.org (skipped until its secrets are set, see [`auth/README.md`](auth/README.md))
 - `.github/workflows/selfhost-ci.yml`: runs the installer on a runner with Docker and smoke-tests the stack
 - `.github/workflows/agent-ci.yml`: the agent's tests on the oldest and newest supported Python
+
+## License
+
+[MIT](LICENSE). The bundled Barlow and Rajdhani fonts keep their own
+[SIL Open Font License](android/app/src/main/assets/licenses/). Parallax and the
+AI models it downloads are separate projects with their own licenses.
