@@ -214,7 +214,7 @@ export async function importEvent(event: string, access: TbaAccess) {
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const summary =
     count(roster.length, "team", "teams") +
-    (schedule.length ? " and " + count(schedule.length, "match", "matches") + " imported." : " imported. The match schedule isn't published yet.") +
+    (schedule.length ? " and " + count(schedule.length, "match", "matches") + " imported." : skipped ? " imported." : " imported. The match schedule isn't published yet.") +
     (skipped ? ` ${count(skipped, "match", "matches")} left out: the lineup isn't six plain team numbers.` : "");
   return { patch, summary };
 }

@@ -66,7 +66,14 @@ describe("competition workflow", () => {
     expect(imported.summary).toBe("6 teams and 1 match imported.");
     expect(JSON.stringify(imported)).not.toContain("secret");
     games = [];
-    expect((await importEvent(event, access)).patch).toEqual({ roster: ["2", "3", "4", "5", "6", "7"] });
+    const early = await importEvent(event, access);
+    expect(early.patch).toEqual({ roster: ["2", "3", "4", "5", "6", "7"] });
+    expect(early.summary).toContain("isn't published yet");
+    // Published, but nothing usable in it.
+    games = [{ ...game, alliances: { red: game.alliances.red, blue: game.alliances.red } }];
+    const unusable = await importEvent(event, access);
+    expect(unusable.patch).not.toHaveProperty("schedule");
+    expect(unusable.summary).toBe("6 teams imported. 1 match left out: the lineup isn't six plain team numbers.");
     expect((await seasonEvents(2026, access)).map((e) => e.key)).toEqual(["2026a", "2026b"]);
   });
   it("separates legacy, current and historical reports and keeps corrections", () => {
