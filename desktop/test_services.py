@@ -78,7 +78,7 @@ class Windows(unittest.TestCase):
                     runtime.remove_stale_distro(name, {})
             run.assert_not_called()
             runtime.remove_stale_distro('Resonance-GPU', {})
-            self.assertEqual([c.args[0][1:] for c in run.call_args_list], [['--set-default', self.DISTRO], ['--unregister', 'Resonance-GPU']])
+            self.assertEqual([c.args[0][1:] for c in run.call_args_list], [['--unregister', 'Resonance-GPU']])
         self.assertEqual(set(self.entries), {self.DISTRO, 'Ubuntu'})
 
     def test_an_unplugged_drive_does_not_make_an_entry_old(self):

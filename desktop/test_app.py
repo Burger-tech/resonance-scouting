@@ -129,6 +129,18 @@ class AppTests(unittest.TestCase):
         app.messagebox.askyesno.assert_called_once()
         stop.assert_not_called()
 
+    def test_an_unreadable_status_never_starts_or_silently_stops_it(self):
+        start, stop = self.patch(services, 'start_runner'), self.patch(services, 'stop_runner')
+        self.see(runner=True, error='Can’t read its status right now.')
+        app.messagebox.askyesno.return_value = False
+        self.click('Stop')
+        stop.assert_not_called()
+        app.messagebox.askyesno.return_value = True
+        self.click('Stop')
+        self.wait(lambda: not self.app.action)
+        stop.assert_called_once()
+        start.assert_not_called()
+
     def test_windows_startup_reminder(self):
         self.patch(app, 'WINDOWS', True)
         change = self.patch(services, 'change_startup')
@@ -353,6 +365,38 @@ class AppTests(unittest.TestCase):
         self.app.wizard.values['name'].set('Shop PC')
         self.app.wizard.pairing()
         self.assertEqual(self.app.wizard.values['name'].get(), 'Shop PC')
+
+    def test_nothing_installs_during_a_move_or_an_update(self):
+        self.patch(wizard, 'WINDOWS', False)
+        install, account = self.patch(connect, 'install'), self.patch(background, 'install')
+        self.to_install()
+        for busy, action in (('the move', self.app.wizard.launch), ('the update', self.app.wizard.accounts.install),
+                             ('the update', self.app.wizard.accounts._claude_install)):
+            self.app.busy = busy
+            action()
+            self.app.root.update()
+            self.assertIn(f'Wait for {busy} to finish first.', self.shown())
+        self.app.busy = ''
+        install.assert_not_called()
+        account.assert_not_called()
+        self.assertFalse(self.app.wizard.running or self.app.wizard.accounts.busy)
+
+    def test_the_account_stays_connected_while_setup_runs(self):
+        self.patch(wizard, 'WINDOWS', False)
+        finish, disconnect = threading.Event(), self.patch(background, 'disconnect')
+        self.addCleanup(finish.set)
+        self.patch(connect, 'install', side_effect=lambda *a, **k: finish.wait(5) and None)
+        self.see(account=True, account_state=('Connected', ''))
+        self.to_install()
+        self.click('Install and connect')
+        self.app.show('settings')
+        self.click('Disconnect')
+        app.messagebox.showinfo.assert_called_once()
+        disconnect.assert_not_called()
+        self.app.show('setup')
+        finish.set()
+        self.wait_for('This computer is connected')
+        self.assertFalse(self.app.wizard.running)
 
     def test_failed_install_explains_and_retries(self):
         self.patch(wizard, 'WINDOWS', False)

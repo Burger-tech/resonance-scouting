@@ -213,10 +213,8 @@ def remove_stale_distro(name, env):
     """The only thing this app ever unregisters: an entry with nothing left behind it."""
     if name not in stale_distros():
         raise SetupError('That entry is in use or its disk still exists, so it was left alone.')
-    wsl, current = str(windows_dir() / 'wsl.exe'), Folders.load().distro
-    if installed_distro_dir(current):
-        run_hidden([wsl, '--set-default', current], env, timeout=30)
-    run_hidden([wsl, '--unregister', name], env, timeout=60)
+    # If it was the default, WSL picks another by itself.
+    run_hidden([str(windows_dir() / 'wsl.exe'), '--unregister', name], env, timeout=60)
     # WSL reports an error for the missing disk even when it removes the entry.
     if name in distro_entries():
         raise SetupError('Windows could not remove the old entry. Restart Windows and try again.')

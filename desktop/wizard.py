@@ -167,6 +167,12 @@ class Wizard:
         self.root.update_idletasks()
         self.scroll.canvas.yview_moveto(1)
 
+    def blocked(self):
+        """Moving the disk and updating the app can't share this computer with an installation."""
+        if self.app.busy:
+            self.problem(f'Wait for {self.app.busy} to finish first.')
+        return bool(self.app.busy)
+
     def link(self, title, url):
         ttk.Button(self.panel, text=title + '  ↗', command=lambda: webbrowser.open(url), style='Small.TButton').pack(anchor='w', pady=(0, self.theme.px(10)))
 
@@ -345,6 +351,8 @@ class Wizard:
         self.button('Install and connect', self.launch)
 
     def launch(self):
+        if self.blocked():
+            return
         only = self.mode.get() == 'local'
         try:
             payload = form_bytes({k: v.get() for k, v in self.values.items()}, self.hosted.get(), only)
