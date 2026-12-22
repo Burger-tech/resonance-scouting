@@ -29,6 +29,7 @@ import org.chatfieldrobotics.scouting.MatchData
 import org.chatfieldrobotics.scouting.ScoutingRepository
 import org.chatfieldrobotics.scouting.dataStore
 import org.chatfieldrobotics.scouting.loadAllMatchesLocally
+import org.chatfieldrobotics.scouting.rewriteMatchLocally
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -199,11 +200,51 @@ object SyncEngine {
         else remote.rosters.values.filter { active.event.isBlank() || it.event == active.event }
     }
 
+    /** Guards the tablet's report files, fixes and upload record, without waiting for a sync. */
+    private val fixLock = Mutex()
+
+    /**
+     * Rewrites this tablet's copy of [match] (same id) after [by] fixed it, and records the fix,
+     * so the next sync sends what changed from [before] over the server's copy.
+     */
+    suspend fun fix(context: Context, match: MatchData, before: MatchData, by: String): Boolean {
+        val done = fixLock.withLock {
+            withContext(Dispatchers.IO) {
+                if (!rewriteMatchLocally(context, match)) return@withContext false
+                Corrections.add(context, match.id, Corrections.Fix(by, System.currentTimeMillis(), Corrections.before(before)))
+                val state = SyncState.load(context)
+                state.forget(match.id)
+                state.save(context)
+                true
+            }
+        }
+        if (done) ScoutingRepository.onReportSaved(match, fixed = true)
+        return done
+    }
+
+    /** Saves [state], first undoing uploads of reports fixed since [since], so a fix made mid-sync still goes up. */
+    private suspend fun saveState(context: Context, state: SyncState, since: Long) = fixLock.withLock {
+        Corrections.load(context).forEach { (id, fixes) -> if (fixes.any { it.at >= since }) state.forget(id) }
+        state.save(context)
+    }
+
+    /** Sends [id]'s fixes oldest first, crossing each off as the server takes it. False: try the rest next sync. */
+    private suspend fun sendFixes(context: Context, id: String, url: String, headers: Map<String, String>, local: JSONObject, fixes: List<Corrections.Fix>): Boolean {
+        for (fix in fixes) {
+            if (!sendFix(url, headers, local, fix)) return false
+            fixLock.withLock { Corrections.done(context, id, fix.at) }
+        }
+        return true
+    }
+
     suspend fun syncNow(context: Context): SyncStatus = lock.withLock {
         withContext(Dispatchers.IO) { runSync(context) }.also { _status.value = it }
     }
 
     private suspend fun runSync(context: Context): SyncStatus {
+        val started = System.currentTimeMillis()
+        // Read before the reports: a fix saved after this goes up on the next sync, never with an older copy.
+        val fixes = fixLock.withLock { Corrections.load(context) }
         val localMatches = loadAllMatchesLocally(context)
         val localPits = PitStore.loadAll(context)
         // Everything this tablet scouted, as (id, document) pairs, oldest first.
@@ -293,9 +334,23 @@ object SyncEngine {
         for ((id, document) in local) {
             if (id in target.synced) continue
             try {
-                val res = Http.request("PUT", "$dbUrl/${Http.encode(id)}", headers, document().toString())
+                val url = "$dbUrl/${Http.encode(id)}"
+                val res = Http.request("PUT", url, headers, document().toString())
+                val fix = fixes[id]?.lastOrNull()
+                // A fixed report is already there: send each fix over it, unless someone changed it meanwhile.
+                if (res.status == 409 && fix != null) {
+                    val sent = try {
+                        sendFixes(context, id, url, headers, document(), fixes[id].orEmpty())
+                    } catch (e: HttpException) {
+                        if (!refusedOnlyThisReport(e.status)) throw e
+                        refused = refused ?: e
+                        continue
+                    }
+                    if (!sent) continue
+                }
                 // Only CouchDB's {"ok": true} counts: a Wi-Fi sign-in page also answers 200.
                 if (res.savedDocument || res.status == 409) {
+                    if (fix != null) fixLock.withLock { Corrections.done(context, id, fix.at) }
                     target.synced += id
                 } else {
                     val err = if (res.ok) HttpException(HttpResponse.NOT_JSON, null)
@@ -313,7 +368,7 @@ object SyncEngine {
                 break
             }
         }
-        state.save(context)
+        saveState(context, state, started)
         if (pushError != null) return failure(pushError)
 
         // Pull everything new since last time (from the start on each launch).
@@ -345,7 +400,7 @@ object SyncEngine {
                 }
             }
             target.lastSync = System.currentTimeMillis()
-            state.save(context)
+            saveState(context, state, started)
             // A failed status update must never cause reports to be retried.
             runCatching { EventCache.heartbeat(context, dbUrl, headers, plan.value, waiting()) }
                 .onFailure { Log.w(TAG, "Tablet status unavailable", it) }
@@ -473,6 +528,11 @@ object SyncEngine {
 internal class SyncState(private val targets: MutableMap<String, Target>) {
     class Target(val synced: MutableSet<String> = mutableSetOf(), var lastSync: Long? = null)
 
+    fun uploaded(id: String) = targets.values.any { id in it.synced }
+
+    /** Uploads [id] again everywhere, after its scout fixed it. */
+    fun forget(id: String) = targets.values.forEach { it.synced.remove(id) }
+
     /** Uploads to [key]; empty for a database this tablet hasn't synced with. */
     fun of(key: String): Target = targets[key] ?: Target().also { targets[key] = it }
 
@@ -531,6 +591,18 @@ internal fun atomicWrite(file: File, text: String) {
         file.writeText(text)
         tmp.delete()
     }
+}
+
+/** Puts [fix] over the server's copy at [url]. False: someone changed it since, so try again next sync. */
+private suspend fun sendFix(url: String, headers: Map<String, String>, local: JSONObject, fix: Corrections.Fix): Boolean {
+    val current = Http.request("GET", url, headers)
+    if (current.status == 404) return true
+    if (!current.ok) throw Http.errorOf(current, "Couldn't read a report to fix (HTTP ${current.status}).")
+    val body = Corrections.patch(current.json(), local, fix) ?: return true
+    val res = Http.request("PUT", url, headers, body.toString())
+    if (res.savedDocument) return true
+    if (res.status == 409) return false
+    throw Http.errorOf(res, "The server refused a fixed report (HTTP ${res.status}).")
 }
 
 /** HTTP statuses about one report (malformed, too large), not the connection or the login. */

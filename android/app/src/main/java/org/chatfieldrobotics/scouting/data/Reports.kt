@@ -78,11 +78,14 @@ object Reports {
      */
     fun isRemoved(doc: JSONObject): Boolean = doc.optString("type").let { it == "removed-match" || it == "removed-pit" }
 
-    /** Tablet reports first (they're the freshest copy), then everything else from the server. [removed] ones are left out. */
-    fun merge(local: List<MatchData>, remote: Collection<MatchData>, removed: Set<String> = emptySet()): List<MatchData> {
+    /**
+     * Tablet reports first (they're the freshest copy), then everything else from the server. [removed] ones are
+     * left out. A server copy someone corrected wins, unless the scout has a fix of their own on the way ([fixing]).
+     */
+    fun merge(local: List<MatchData>, remote: Collection<MatchData>, removed: Set<String> = emptySet(), fixing: Set<String> = emptySet()): List<MatchData> {
         val byId = LinkedHashMap<String, MatchData>()
         remote.forEach { byId[it.id] = it }
-        local.forEach { if (it.id !in removed && byId[it.id]?.corrected != true) byId[it.id] = it }
+        local.forEach { if (it.id !in removed && (byId[it.id]?.corrected != true || it.id in fixing)) byId[it.id] = it }
         return byId.values.sortedWith(compareBy({ it.matchNumber.toIntOrNull() ?: Int.MAX_VALUE }, { it.timestamp }))
     }
 }
