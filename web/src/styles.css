@@ -971,6 +971,16 @@ details.readings .table-wrap { max-height: 360px; overflow-y: auto; }
 .pick-table tr[draggable="true"] { cursor: grab; }
 .pick-table tr.dragging { opacity: 0.4; }
 .pick-table .pick-place { white-space: nowrap; font-weight: 700; }
+.pick-place-btn { all: unset; cursor: pointer; display: inline-grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0 4px; border-radius: 6px; border: 1px dashed var(--line); }
+.pick-place-btn:hover { background: var(--card-hover); }
+.pick-place-btn:focus-visible { outline: 2px solid var(--accent); }
+.pick-place-input { width: 4.5em; height: 36px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--silver); background: var(--black-soft); color: var(--text); font: inherit; font-size: 16px; font-weight: 700; }
+@media (pointer: coarse) { .pick-place-btn { min-width: 44px; min-height: 44px; } }
+.column-help { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+.column-help summary { cursor: pointer; display: inline-flex; align-items: center; min-height: 32px; color: var(--silver); font-weight: 600; }
+.column-help dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 20px; margin: 8px 0 4px; }
+.column-help dt { color: var(--text); font-weight: 600; }
+.column-help dd { margin: 2px 0 0; }
 .pick-arrows { display: inline-flex; margin-left: 8px; vertical-align: middle; }
 .pick-arrows button, .pick-star, .compare-remove, .pick-gone button { all: unset; cursor: pointer; display: inline-grid; place-items: center; min-width: 28px; height: 32px; border-radius: 6px; color: var(--muted); }
 .pick-arrows .up svg { transform: rotate(180deg); }
