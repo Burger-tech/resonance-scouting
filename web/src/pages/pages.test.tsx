@@ -790,7 +790,7 @@ describe("pages render", () => {
     const palette = render(<CommandPalette open onClose={() => {}} teams={teams} matches={summarizeMatches(reports)} />);
     expect(palette).toContain(`Team ${leader}`);
     expect(palette).toContain('href="docs/"');
-    for (const page of ["scout", "pit", "gpu"]) expect(palette).toContain(`href="#/${page}"`);
+    for (const page of ["scout", "pit", "ai"]) expect(palette).toContain(`href="#/${page}"`);
     expect(render(<CommandPalette open={false} onClose={() => {}} teams={teams} matches={[]} />)).toBe("");
   });
 });

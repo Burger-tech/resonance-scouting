@@ -576,8 +576,8 @@ export function App({ config }: { config: AppConfig }) {
               now={now}
             />
           )}
-          {practice.data && (route.name==="gpu"||route.name==="settings") && <div className="page"><Card>End practice to manage the live team or its GPUs.</Card></div>}
-          {!practice.data && route.name === "gpu" && <Gpu feed={raw} hosted={hosted} control={runnerControl} cloud={cloudGpu} />}
+          {practice.data && (route.name==="ai"||route.name==="settings") && <div className="page"><Card>End practice to manage the live team or its GPUs.</Card></div>}
+          {!practice.data && route.name === "ai" && <Gpu feed={raw} hosted={hosted} control={runnerControl} cloud={cloudGpu} />}
           {!practice.data && route.name === "settings" &&
             (settingsNav ? (
               <SettingsLayout

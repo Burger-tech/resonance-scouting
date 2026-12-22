@@ -19,7 +19,7 @@ describe("router", () => {
       { name: "pit" },
       { name: "pit", team: "254" },
       { name: "pit", team: "new" },
-      { name: "gpu" },
+      { name: "ai" },
       { name: "settings" },
       { name: "settings", page: "ai-insights" },
       { name: "settings", page: "members" },
@@ -35,6 +35,7 @@ describe("router", () => {
     expect(parseHash("#/settings")).toEqual({ name: "settings", discord: undefined });
     expect(href({ name: "settings" })).toBe("#/settings");
     expect(parseHash("#/settings/ai-insights")).toEqual({ name: "settings", page: "ai-insights" });
+    expect(parseHash("#/gpu")).toEqual({ name: "ai" });
     expect(parseHash("#/settings/nope")).toEqual({ name: "settings", discord: undefined });
   });
 

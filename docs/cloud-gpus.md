@@ -2,7 +2,7 @@
 
 Run [Parallax](ai-scouting.md) on GPUs rented on your team's own RunPod
 account, with no computer of your own. An admin saves the team's keys once,
-then presses **Start** on the GPU page at each event. Resonance rents the GPUs,
+then presses **Start** on the AI page at each event. Resonance rents the GPUs,
 runs Parallax on them, and gives them back when the event is done.
 
 RunPod bills your team directly, by the hour, only while a run is going.
@@ -38,7 +38,7 @@ chooses **Check and save**. You can also do this in the setup guide.
 
 ## Start a run
 
-On the **GPU** page, under **Cloud GPUs**, fill in **Start an event run**:
+On the **AI** page, under **Cloud GPUs**, fill in **Start an event run**:
 
 | Field | What |
 | --- | --- |
@@ -129,7 +129,7 @@ during and after the rental. The per-run checkbox below is for teams running
 both tasks on RunPod instead.
 
 Finish **Settings → AI insights → RunPod** first. This checks your saved
-keys without renting anything. On the **GPU** page, check **AI insights on
+keys without renting anything. On the **AI** page, check **AI insights on
 this run** before **Start**. This
 is optional for each run on both the hosted cloud runner and a standalone
 RunPod runner. The box starts unchecked and is unavailable when the team's

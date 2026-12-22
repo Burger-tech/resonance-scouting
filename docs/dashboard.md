@@ -78,9 +78,11 @@ event, and where each of its teams usually drives.
 
 The pit scouting checklist. See [Pit scouting](pit-scouting.md).
 
-### GPU
+### AI
 
-The GPUs running Parallax, and the controls to start and stop them. See
+(This page used to be called GPU; old links still open it.) Everything the AI
+is doing: what runs Parallax and your AI rankings, how far along they are, and
+the controls to start and stop them. See
 [Cloud GPUs](cloud-gpus.md), or [Your own GPU](own-gpu.md) for a computer of
 your own. For RunPod, check **AI insights on this run** before **Start**
 to [use an idle rented GPU](cloud-gpus.md#ai-insights-on-runpod) for rankings
@@ -114,7 +116,7 @@ Open **Settings → AI insights** or search for **AI insights** with Ctrl/⌘K.
 This page brings together GPU selection, downloads, keys and connection checks.
 Choose **RunPod video + local AI insights** to keep your rankings on a local PC.
 Select the active event under **Events**. The PC can run without a rental, and
-the **Start** button on RunPod runs only Parallax. The **GPU** page shows
+the **Start** button on RunPod runs only Parallax. The **AI** page shows
 whether the local computer is offline, waiting, working or up to date, and links
 to rankings and picks for the active event. You don't need to start a rental
 to refresh those results.

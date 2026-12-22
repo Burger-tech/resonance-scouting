@@ -12,7 +12,7 @@ const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
   { name: "pit", label: "Pit", icon: "pit" },
   { name: "events", label: "Events", icon: "list" },
   { name: "strategy", label: "Strategy", icon: "star" },
-  { name: "gpu", label: "GPU", icon: "memory" },
+  { name: "ai", label: "AI", icon: "spark" },
 ];
 
 /** Phone tab bar order: The primary scouting action sits in the middle, under the thumb. */

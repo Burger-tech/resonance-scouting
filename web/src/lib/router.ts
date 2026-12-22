@@ -6,7 +6,7 @@ export type SettingsPage = (typeof settingsPages)[number];
 
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
- * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/gpu, #/settings, #/settings/members (a page
+ * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/ai (was #/gpu), #/settings, #/settings/members (a page
  * of Settings; ?discord=linked after adding the Discord bot opens Alerts), #/setup, #/setup/tablets (the new-team
  * setup guide), #/invite/<token> (an email invite), #/login, #/signup, #/forgot (ask for a password
  * reset email), #/reset/<token> (the link in it), #/auth/callback?code=… (where the
@@ -21,7 +21,7 @@ export type Route =
   | { name: "matches"; match?: string }
   | { name: "scout"; match?: string; team?: string }
   | { name: "pit"; team?: string }
-  | { name: "gpu" }
+  | { name: "ai" }
   | { name: "settings"; page?: SettingsPage; discord?: string }
   | { name: "setup"; step?: string }
   | { name: "invite"; token?: string }
@@ -70,9 +70,12 @@ export function parseHash(hash: string): Route {
     case "settings":
       if (settingsPages.includes(param as SettingsPage)) return { name: "settings", page: param as SettingsPage };
       return { name: "settings", discord: new URLSearchParams(query).get("discord") ?? undefined };
+    // The page's old name: alerts, emails and the desktop app still link to it.
+    case "gpu":
+      return { name: "ai" };
     case "events":
     case "strategy":
-    case "gpu":
+    case "ai":
     case "login":
     case "signup":
     case "forgot":

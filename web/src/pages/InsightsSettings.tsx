@@ -23,8 +23,8 @@ export function InsightsSettings({ feed, hosted, local, onSave, onSaveSource }: 
         title="AI insights"
         subtitle="Set up Parallax and choose how your team generates rankings and alliance picks."
         trailing={
-          <SecondaryButton small href="#/gpu">
-            GPU page →
+          <SecondaryButton small href="#/ai">
+            AI page →
           </SecondaryButton>
         }
       />

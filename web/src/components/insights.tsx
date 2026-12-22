@@ -6,7 +6,7 @@ export function insightsHint(feed: ReportFeed) {
     ? "AI insights are off in Settings."
     : noGpu(feed.settings.aiInsightsSetup)
       ? "AI insights appear after the first check of the active event. Choose it under Events."
-      : "AI insights appear after the first analysis on your own GPU or RunPod. For RunPod, enable insights on the GPU page before pressing Start.";
+      : "AI insights appear after the first analysis on your own GPU or RunPod. For RunPod, enable insights on the AI page before pressing Start.";
 }
 
 export function InsightsCredit({ data }: { data: AiInsights }) {

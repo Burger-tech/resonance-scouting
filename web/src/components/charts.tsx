@@ -214,7 +214,7 @@ export function niceMax(v: number): number {
 }
 
 /**
- * One measure over a recent time window (the GPU page's small multiples).
+ * One measure over a recent time window (the AI page's small multiples).
  * A 2px line with a 10% wash, the latest reading marked, and a crosshair +
  * tooltip on hover or ← → keys. Gaps in the readings break the line.
  */
