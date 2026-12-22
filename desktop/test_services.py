@@ -33,6 +33,11 @@ class Redaction(unittest.TestCase):
         for line, clean in (('start 2026cocc: 3 x A40 GPU for up to 4 h (Ada (Pit) King)', 'start 2026cocc: 3 x A40 GPU for up to 4 h ([name])'),
                             ('Ignored a Start from Ada King that was sent while the runner was off. Start again.',
                              'Ignored a Start from [name] that was sent while the runner was off. Start again.'),
+                            ("parallax-runner 1.4.0: 'Ada King's PC' → hosted team database; video", "parallax-runner 1.4.0: '[name]' → hosted team database; video"),
+                            ("couldn't read runner-ada-king-s-pc: reading runner-ada-king-s-pc failed (HTTP 401): no",
+                             "couldn't read runner-[name]: reading runner-[name] failed (HTTP 401): no"),
+                            ("couldn't remove gpu-ada-pc-x1: deleting gpu-ada-pc-x1 failed (HTTP 0): no", "couldn't remove gpu-[name]: deleting gpu-[name] failed (HTTP 0): no"),
+                            ('listing gpu-ada-pc-* failed (HTTP 500): no', 'listing gpu-[name]* failed (HTTP 500): no'),
                             ('12-21 19:42:01 started as SHOP-PC', '12-21 19:42:01 started as [name]')):
             self.assertEqual(services.redact(line), clean)
         plain = 'token usage: 812 in, 90 out\n12-21 19:42:01 ranked 42 teams for 2026cocc'

@@ -171,6 +171,9 @@ SECRETS = (
     (re.compile(r'(Ignored a Start from )[^\n]+?(?= that was sent)'), r'\1[name]'),
     (re.compile(r'( for up to \S+ h \()[^\n]+(?=\)$)', re.M), r'\1[name]'),
     (re.compile(r'(\bstarted as )[^\n]+'), r'\1[name]'),
+    (re.compile(r"(\b(?:parallax-runner|resonance-agent) \S+: ')[^\n]+(?=' → )"), r'\1[name]'),
+    # Database errors name the document, and its ID is made from the computer's name.
+    (re.compile(r"\b((?:couldn't read|couldn't remove|reading|writing|deleting|listing) (?:runner|gpu)-)[\w-]+"), r'\1[name]'),
     # journalctl puts the computer's name after the time.
     (re.compile(r'^(\d{4}-\d\d-\d\dT\S+) \S+ (?=[\w.@-]+(?:\[\d+\])?: )', re.M), r'\1 '),
 )
