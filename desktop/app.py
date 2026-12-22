@@ -16,10 +16,10 @@ import background
 import connect
 import services
 import updates
-from activity import describe, elapsed, is_idle, performance, runner_state, size
+from activity import describe, elapsed, is_fresh, is_idle, performance, runner_state, size
 from connect import ROOT, SITE
 from history import UsageHistory, readings
-from runtime import (WINDOWS, Folders, SetupError, action, environment, installed_distro_dir, move_wsl_disk, old_startup_file, remove_stale_distro,
+from runtime import (WINDOWS, Folders, SetupError, action, environment, installed_distro_dir, move_wsl_disk, no_runner_file, old_startup_file, remove_stale_distro,
                      set_startup, stale_distros, startup_enabled)
 from theme import ACCENT, BG, CARD, FIELD, LINE, MUTED, RED_DARK, SIDE, TEXT, TONES, WHITE, Card, Label, Pill, Row, Scroll, Theme
 from wizard import Wizard, folder_row
@@ -76,6 +76,8 @@ class View:
 class State:
     """What the monitor thread last saw. The views only read it."""
     runner = account = False
+    distro = None
+    asleep = unavailable = False
     doc = None
     known = False
     error = ''
@@ -210,7 +212,10 @@ class Home(View):
             word, tone = 'Starting…', 'busy'  # its last status is from before
         if state.error:
             word, tone = 'Can’t check', 'warn'
-        if action in ('Starting…', 'Stopping…', 'Restarting…'):
+        retrying = self.app.reconnecting(state)
+        if retrying:
+            word, tone = 'Waiting to reconnect', 'warn'
+        if action:
             word, tone = action, 'busy'
         self.pill.set(word, tone)
         stopped = state.doc is None and not state.error
@@ -228,10 +233,15 @@ class Home(View):
                 self.bar.pack(fill='x', before=self.fresh, pady=(px(4), px(4)))
         else:
             self.bar.pack_forget()
-        self.fresh.configure(text=state.error or ('' if stopped else gpu if gpu != 'Waiting for usage readings' else fresh))
-        self.toggle.configure(text='Start' if stopped else 'Stop', style='Primary.TButton' if stopped else 'TButton')
+        hint = gpu if gpu != 'Waiting for usage readings' else fresh
+        if stopped:
+            hint = ('Desktop will retry automatically. Press Stop to stay offline.' if retrying else
+                    'Press Start to reconnect using your saved settings.')
+        self.fresh.configure(text=state.error or ('' if action else hint))
+        start = stopped and not retrying
+        self.toggle.configure(text='Start' if start else 'Stop', style='Primary.TButton' if start else 'TButton')
         for control in (self.toggle, self.restart):
-            control.state(['disabled' if action else '!disabled'])
+            control.state(['disabled' if action or state.unavailable else '!disabled'])
         if stopped:
             self.restart.state(['disabled'])
         if WINDOWS and not state.startup:
@@ -263,7 +273,8 @@ class Home(View):
 
     def toggle_runner(self):
         state = self.app.state
-        self.app.control_runner('start' if state.doc is None and not state.error else 'stop')
+        start = state.doc is None and not state.error and not self.app.reconnecting(state)
+        self.app.control_runner('start' if start else 'stop')
 
     def restart_runner(self):
         self.app.control_runner('restart')
@@ -654,6 +665,7 @@ class Settings(View):
             messagebox.showinfo('Move', 'Wait for the current step to finish first.', parent=app.root)
             return
         app.busy = 'the move'
+        app.follow_distro = None
         self.move_page()
         self.move.state(['disabled'])
         self.storage_bar.pack(fill='x', pady=(self.theme.px(12), 0))
@@ -727,6 +739,7 @@ class App:
         self.busy = self.action = self.account_action = ''  # what must finish before closing; what a card shows meanwhile
         self.notice, self.pending, self.closed = None, False, False
         self.wake, self.upgrade_after, self.settling = threading.Event(), 0.0, 0.0
+        self.follow_distro, self.retry_after = None, 0.0
         self.upgrading = threading.Lock()
 
         side = tk.Frame(root, bg=SIDE, width=px(196))
@@ -833,7 +846,12 @@ class App:
             seen = State()
             try:
                 seen.runner, seen.account = services.runner_installed(), background.installed()
-                if seen.runner:
+                if WINDOWS and not seen.runner and self.state.runner and not no_runner_file().exists():
+                    # An unavailable disk or registry is not a Disconnect. Don't send the user back to setup.
+                    seen.runner = seen.unavailable = True
+                    seen.error = 'Can’t find the WSL disk right now. Check the drive. Desktop will keep checking.'
+                elif seen.runner:
+                    seen.distro = Folders.load().distro if WINDOWS else None
                     seen.startup = startup_enabled() if WINDOWS else True
                     try:
                         if self.upgrading.locked() and self.state.known:
@@ -842,6 +860,9 @@ class App:
                         else:
                             with services.wsl:
                                 seen.doc = connect.read_activity()
+                                if WINDOWS and seen.doc is None and seen.distro == self.follow_distro:
+                                    # No activity file yet and a stopped distribution both return None.
+                                    seen.asleep = not services.distro_running()
                         if not isinstance(seen.doc, dict):
                             seen.doc = None
                         elif not WINDOWS and time.time() * 1000 - seen.doc.get('at', 0) > 45000 and not services.runner_active():
@@ -876,11 +897,31 @@ class App:
 
     def _seen(self, state):
         self.state = state
+        if WINDOWS:
+            self.follow_runner(state)
         self.redraw()
         # Often enough to follow a match, rarely enough not to notice when nobody is looking.
         self.interval = 4.0 if self.root.state() != 'iconic' else 30.0
         if self.pending and not self.busy and not self.wizard.running and is_idle(state.doc) and time.monotonic() > self.upgrade_after:
             self.upgrade()
+
+    def reconnecting(self, state):
+        return state.asleep and self.follow_distro is not None and state.distro == self.follow_distro
+
+    def follow_runner(self, state):
+        """Recover only a session we saw running. Opening Desktop must not boot a stopped WSL disk."""
+        if not state.runner or services.stopped.is_set() or self.busy or self.wizard.running:
+            self.follow_distro = None
+            return
+        if state.error or self.action or self.upgrading.locked():
+            return
+        at = (state.doc or {}).get('at')
+        if isinstance(at, (int, float)) and is_fresh(at, time.time() * 1000):
+            self.follow_distro = state.distro
+        elif self.reconnecting(state) and time.monotonic() >= self.retry_after:
+            # Windows can stop the whole distribution before the five-second keep-alive check.
+            self.retry_after = time.monotonic() + 60
+            self.control_runner('reconnect')
 
     def redraw(self):
         for view in (self.home, self.performance, self.settings):
@@ -942,7 +983,10 @@ class App:
     # --- Actions -------------------------------------------------------------
 
     def control_runner(self, what, then=None):
-        """start, stop, restart, repair or disconnect, one at a time."""
+        """Start, reconnect, stop, restart, repair or disconnect, one at a time."""
+        if self.state.unavailable:
+            messagebox.showinfo('GPU runner', self.state.error, parent=self.root)
+            return False
         if self.action or self.busy or self.wizard.running:
             messagebox.showinfo('GPU runner', 'Wait for the current step to finish first.', parent=self.root)
             return False
@@ -957,24 +1001,28 @@ class App:
                 question = 'The app can’t read the runner’s status, so it may be working on a match. Interrupt it?'
             if question and not messagebox.askyesno('GPU runner', question, default='no', parent=self.root):
                 return False
+        if what in ('stop', 'disconnect'):
+            self.follow_distro = None
+        distro = self.follow_distro
         action, self.action, message = {
+            'reconnect': (lambda: services.reconnect_runner(distro), 'Reconnecting…', ''),
             'start': (services.start_runner, 'Starting…', ''), 'stop': (services.stop_runner, 'Stopping…', ''),
             'restart': (services.restart_runner, 'Restarting…', ''), 'repair': (services.repair, 'Restarting…', 'Repaired. The runner is starting.'),
             'disconnect': (services.disconnect_runner, 'Stopping…', 'The GPU runner is disconnected. You can also revoke its key on the website.')}[what]
 
         def finish(problem=''):
             self.action = ''
-            if not problem and what in ('start', 'restart', 'repair'):
+            if not problem and what in ('start', 'restart', 'repair', 'reconnect'):
                 self.settling = time.monotonic() + 30
             self.say(problem or message, 'bad' if problem else 'ok')
             self.refresh()
-            if not problem and what in ('start', 'restart', 'repair'):
+            if not problem and what in ('start', 'restart', 'repair', 'reconnect'):
                 self.upgrade()
             if then:
                 then(problem)
         self.redraw()
         self.work(action, lambda _: finish(), finish)
-        if WINDOWS:
+        if WINDOWS and what != 'reconnect':
             self.keep_focus()
         return True
 

@@ -113,6 +113,16 @@ def start_runner():
     _expect_active()
 
 
+def reconnect_runner(distro):
+    """Recheck the exact installation just before booting. Never restart a live match on a stale reading."""
+    with wsl:
+        if (not WINDOWS or stopped.is_set() or Folders.load().distro != distro
+                or not runner_installed() or distro_running()):
+            return
+        action(f'{distro} went away while the runner was active; reconnecting')
+        start_runner()
+
+
 def stop_runner():
     """On Windows this also frees the memory our own WSL distribution uses. Others keep running."""
     action('Stop')

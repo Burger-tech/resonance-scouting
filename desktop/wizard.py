@@ -394,6 +394,7 @@ class Wizard:
         session = self.session = SetupSession()
         began, events = time.monotonic(), queue.Queue()
         self.running = True
+        self.app.follow_distro = None  # cancelling this setup may deliberately stop WSL
         self.page('Setting up this computer', 4)
         self.button('Cancel', self.cancel, False, True)
         done = Row(self.panel)
