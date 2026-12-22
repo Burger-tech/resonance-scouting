@@ -16,7 +16,7 @@ import {
   Tiles,
   type TileItem,
 } from "../components/ui";
-import { gpuOnline, gpuSource, matchName, noGpu, sessionCost, sessionDuration } from "../lib/teamdocs";
+import { BILLING, billingPods, gpuGone, gpuOnline, gpuSource, matchName, noGpu, sessionCost, sessionDuration } from "../lib/teamdocs";
 import type { CloudInfo } from "../lib/session";
 import type { GpuOption, GpuPrices, GpuStatus, ParallaxStatus, RunnerCommand, RunnerLimits, RunnerState, RunnerStatus } from "../lib/types";
 import { useNow } from "../lib/useNow";
@@ -83,7 +83,6 @@ function cardChoice(o: GpuOption) {
   };
 }
 const money = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(2)}`);
-const BILLING = new Set(["created", "ssh_wait", "pushing", "secrets", "bootstrapping", "ready", "setup_failed", "lost"]);
 
 const RUNNER_PILL: Record<RunnerState, { text: string; color: string }> = {
   idle: { text: "Idle", color: "var(--muted)" },
@@ -160,7 +159,7 @@ export function Gpu({
   const machines = useMemo(
     () =>
       feed.gpus
-        .filter((g) => g !== cloudDoc && g.role !== "insights")
+        .filter((g) => g !== cloudDoc && g.role !== "insights" && !gpuGone(g, now))
         .sort(
           (a, b) =>
             Number(!!b.runner) - Number(!!a.runner) || Number(gpuOnline(b, now)) - Number(gpuOnline(a, now)) || b.updatedAt - a.updatedAt,
@@ -188,7 +187,7 @@ export function Gpu({
     <PageHeading
       title="AI"
       subtitle={"Parallax video analysis and AI rankings. Readings update every 15 seconds." +
-        (feed.loaded && !feed.aiInsights.length && !feed.gpus.some((g) => g.insights) ? " " + insightsHint(feed) : "")}
+        (feed.loaded && !feed.aiInsights.length && !feed.gpus.some((g) => g.insights && !gpuGone(g, now)) ? " " + insightsHint(feed) : "")}
       trailing={
         <div className="toolbar">
           {(machines.length > 0 || cloudDoc) && <StatusPill text={headPill.text} color={headPill.color} icon={<Dot color={headPill.color} pulse={headPill.pulse} />} />}
@@ -233,7 +232,7 @@ export function Gpu({
       title="Connect your computer"
       body={
         <>
-          Your team runs Parallax on a computer of its own. Open Settings → AI insights to download Resonance Desktop for that computer. It shows up here with a Start button once it's connected.
+          Your team runs Parallax on a computer of its own. Open Settings → AI insights to download Resonance Desktop for that computer. It shows up here with a Start button once it's connected. If it's already set up, turn it on: computers off for more than a day are hidden until they're back.
         </>
       }
     >
@@ -339,7 +338,7 @@ function ApiStatus({ feed, now }: { feed: ReportFeed; now: number }) {
   const event = feed.settings?.activeEvent;
   const result = event && feed.aiInsights.find((doc) => doc.event === event);
   const account = feed.settings?.aiInsightsSetup === "account";
-  const computers = feed.gpus.filter((g) => g.insights?.via).sort((a, b) => b.updatedAt - a.updatedAt);
+  const computers = feed.gpus.filter((g) => g.insights?.via && !gpuGone(g, now)).sort((a, b) => b.updatedAt - a.updatedAt);
   const pc = account ? computers.find((g) => gpuOnline(g, now) && g.insights?.state !== "error") ?? computers[0] : undefined;
   const offline = pc && !gpuOnline(pc, now);
   const working = pc && !offline && pc.insights?.state !== "error";
@@ -930,11 +929,6 @@ function RunnerCard({
 
 function Dot({ color, pulse = false }: { color: string; pulse?: boolean }) {
   return <span className={`dot${pulse ? " pulse" : ""}`} style={{ background: color }} aria-hidden />;
-}
-
-/** Pods RunPod is (or may be) charging for. */
-function billingPods(r: RunnerStatus) {
-  return r.pods.filter((p) => BILLING.has(p.status ?? ""));
 }
 
 type NowKind = "running" | "starting" | "stopping" | "unknown" | "leftover" | "idle";

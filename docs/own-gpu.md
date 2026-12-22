@@ -295,6 +295,7 @@ shown in the `distro` field of `%LOCALAPPDATA%\Resonance\folders.json`.
 To disconnect the computer, press **Disconnect** under **Settings →
 Connections** in the app. It stops the runner and deletes its keys. Then revoke
 the key on the website under **Settings → AI insights → Our own computer**.
+The computer shows as offline on the **AI** page for a day, then disappears.
 
 Without the app, run
 `systemctl --user disable --now resonance-runner parallax-app`. The runner's

@@ -5,6 +5,7 @@ import {
   buildPitDoc,
   currentAi,
   eventRoster,
+  gpuGone,
   gpuOnline,
   latestPits,
   matchName,
@@ -196,6 +197,18 @@ describe("GPU helpers", () => {
     expect(gpuOnline(g, NOW)).toBe(true);
     expect(gpuOnline(g, NOW + 44_000)).toBe(false);
     expect(gpuOnline({ ...g, intervalS: 60 }, NOW + 100_000)).toBe(true);
+  });
+
+  it("drops a machine after a day of silence, unless it may be renting GPUs", () => {
+    const day = g.updatedAt + 24 * 3_600_000;
+    expect(gpuGone(g, day - 1)).toBe(false);
+    expect(gpuGone(g, day)).toBe(true);
+    const runner = (r: Record<string, unknown>) => toGpuStatus(gpuDoc({ runner: { id: "pc", state: "idle", ...r } }))!;
+    expect(gpuGone(runner({ mode: "local", state: "running" }), day)).toBe(true); // nothing rented
+    expect(gpuGone(runner({}), day)).toBe(true);
+    expect(gpuGone(runner({ state: "running" }), day)).toBe(false);
+    expect(gpuGone(runner({ endedAt: NOW, pods: [{ id: "p1", status: "ready" }] }), day)).toBe(false);
+    expect(gpuGone({ ...g, role: "rented" }, day)).toBe(false);
   });
 
   it("uses confirmed uptime for both duration and cost, including when updates resume", () => {
