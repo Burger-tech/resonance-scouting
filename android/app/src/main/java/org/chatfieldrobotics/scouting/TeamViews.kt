@@ -85,6 +85,19 @@ fun AiStatsCard(ai: AiStats, modifier: Modifier = Modifier) {
     }
 }
 
+/** A team's averages for the event's own number questions. */
+@Composable
+fun AnswerAveragesCard(averages: List<AnswerAverage>, modifier: Modifier = Modifier) {
+    BrandCard(modifier = modifier) {
+        SectionHeading(title = "Your questions", subtitle = "Average per match for this event's number questions.")
+        Spacer(Modifier.height(6.dp))
+        averages.forEach { a ->
+            val range = if (a.games > 1) " · ${dec(a.min, 1)} to ${dec(a.max, 1)}" else ""
+            KeyValue(a.label, dec(a.average, 1), note = "${a.games} ${if (a.games == 1) "match" else "matches"}$range")
+        }
+    }
+}
+
 /** What a pit visit found. */
 @Composable
 fun PitFactsCard(pit: PitReport?, modifier: Modifier = Modifier, title: String = "Pit report", action: (@Composable RowScope.() -> Unit)? = null) {

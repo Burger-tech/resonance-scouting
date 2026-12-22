@@ -62,7 +62,13 @@ A missing assignment leaves manual selection available.
 
 Add number, text or checkbox questions to the standard match or pit form.
 Copy questions from a previous event to reuse a season's form. Labels must
-be unique. Removing a question keeps earlier answers. Team branding changes
+be unique. Removing a question keeps earlier answers.
+
+Each number question on the match form gets an average on every team's page, on
+the dashboard and the tablets. See
+[Your own questions](scores.md#your-own-questions).
+
+Team branding changes
 the name in the dashboard event bar and the accent color.
 
 ## Check coverage

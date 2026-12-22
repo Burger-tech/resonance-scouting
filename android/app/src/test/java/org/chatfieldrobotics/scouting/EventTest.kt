@@ -3,6 +3,7 @@ package org.chatfieldrobotics.scouting
 import org.chatfieldrobotics.scouting.data.EventPlan
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.PitReport
+import org.chatfieldrobotics.scouting.data.Question
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -22,6 +23,13 @@ class EventTest {
         val row = processRobotStats(listOf(match, match.copy(id="m-b"),match.copy(matchNumber="2",autoPerformance="1"))).single()
         assertEquals(3f,row.avgAuto)
         assertEquals(3,row.matches.size)
+    }
+
+    @Test fun numberQuestionsAverageLikeTheDashboard() {
+        fun scouted(m: String, fuel: String) = match.copy(id = "m-$m-$fuel", matchNumber = m, answers = mapOf("Fuel" to fuel, "Color" to "2"))
+        val rows = listOf(scouted("1", "10"), scouted("1", "20"), scouted("2", " 3.5 "), scouted("3", ""), scouted("4", "lots"))
+        val questions = listOf(Question("match", "Hoops", "number"), Question("match", "Fuel", "number"), Question("match", "Color", "text"))
+        assertEquals(listOf(AnswerAverage("Fuel", 9.25, 3.5, 15.0, 2)), answerAverages(rows, questions))
     }
 
     @Test fun assignmentsBreaksAndLegacySeats() {

@@ -9,6 +9,7 @@ import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, SecondaryButton, Skeleton, StatusPill, TextAction, Tiles } from "../components/ui";
 import { href, navigate } from "../lib/router";
 import {
+  answerAverages,
   formatAverage,
   formatScore,
   issueBreakdown,
@@ -620,6 +621,7 @@ function TeamDetail({
   const issues = issueBreakdown(t.matches);
   const notes = [...t.matches].filter((m) => m.text.trim()).reverse();
   const scouts = new Set(t.matches.map((m) => m.scouterName)).size;
+  const averages = answerAverages(t.matches, feed.plan?.fields ?? []);
 
   return (
     <div className="page">
@@ -694,6 +696,21 @@ function TeamDetail({
           />
         </div>
       </Card>
+
+      {averages.length > 0 && (
+        <Card title="Your questions" subtitle="Average per match for this event's number questions">
+          {averages.map((a) => (
+            <div className="list-row" key={a.label}>
+              <span className="list-main">{a.label}</span>
+              <span className="t-body-sm c-muted tabular">
+                {pluralize(a.games, "match", "matches")}
+                {a.games > 1 && ` · ${formatAverage(a.min)} to ${formatAverage(a.max)}`}
+              </span>
+              <span className="t-label-lg tabular">{formatAverage(a.average)}</span>
+            </div>
+          ))}
+        </Card>
+      )}
 
       <div className="grid-2">
         <Card title="Match history" subtitle="Every synced report for this robot">

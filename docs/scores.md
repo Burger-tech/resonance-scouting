@@ -29,6 +29,16 @@ Rank 1 is the highest composite.
 | **Consistency** | How much the team's composite moves from match to match (the standard deviation). Lower is more consistent. |
 | **Flags** | Reports of a breakdown, disconnect or tip. See [Match scouting](match-scouting.md#robot-status). |
 
+## Your own questions
+
+If your event has [number questions](events.md#assign-scouts-and-customize-forms)
+on the match form, a team's page lists its average for each one under **Your
+questions**, with how many matches it covers and the lowest and highest match.
+Scouts who watched the same match are averaged first, so each match counts once.
+Blank answers, and answers that aren't plain numbers, are left out rather than
+counted as zero. A question you've removed no longer shows here. None of this
+changes the composite or the rankings.
+
 ## Strategy ratings
 
 [Strategy](events.md#alliance-selection) uses adjustable weights and divides by

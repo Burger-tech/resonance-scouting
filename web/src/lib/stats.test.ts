@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  answerAverages,
   distinctMatchCount,
   filterReports,
   formatReportTime,
@@ -45,6 +46,33 @@ describe("processRobotStats", () => {
   it("sorts each robot's matches numerically", () => {
     const [s] = processRobotStats([report({ matchNumber: "10" }), report({ matchNumber: "2" })]);
     expect(s!.matches.map((m) => m.matchNumber)).toEqual(["2", "10"]);
+  });
+});
+
+describe("answerAverages", () => {
+  const fuel = { label: "Fuel", kind: "number", form: "match" };
+  it("averages scouts within a match, then matches, and skips blanks and words", () => {
+    const rows = [
+      report({ matchNumber: "1", answers: { Fuel: "10" } }),
+      report({ matchNumber: "1", answers: { Fuel: "20" } }),
+      report({ matchNumber: "2", answers: { Fuel: " 3.5 " } }),
+      report({ matchNumber: "3", answers: { Fuel: "" } }),
+      report({ matchNumber: "4", answers: { Fuel: "lots" } }),
+      report({ matchNumber: "5" }),
+    ];
+    expect(answerAverages(rows, [fuel])).toEqual([{ label: "Fuel", average: 9.25, min: 3.5, max: 15, games: 2 }]);
+  });
+
+  it("keeps the form's order and leaves out other questions and ones nobody answered", () => {
+    const rows = [report({ answers: { Fuel: "0", Climbs: "1", Color: "2" } })];
+    const questions = [
+      { label: "Climbs", kind: "number", form: "match" },
+      fuel,
+      { label: "Color", kind: "text", form: "match" },
+      { label: "Weight", kind: "number", form: "pit" },
+      { label: "Hoops", kind: "number", form: "match" },
+    ];
+    expect(answerAverages(rows, questions).map((a) => [a.label, a.average])).toEqual([["Climbs", 1], ["Fuel", 0]]);
   });
 });
 
