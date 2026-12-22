@@ -44,8 +44,11 @@ sign-in fails in the browser (for example you cancelled it), the app says why;
 tap the button to try again.
 
 An admin makes the tablet login on the dashboard under **Settings → Tablets**.
-The password is shown once, so copy it onto each shared tablet then. If you
-reset it later, enter the new password on each tablet that uses it.
+The password is shown once, with a setup code beside it. On each shared tablet,
+tap **Use a tablet login → Scan setup code** and photograph the code to fill in
+the login, or type it. If you reset it later, scan or enter the new password on
+each tablet that uses it. Anyone who sees the code can sync as the team, so
+close the page once the tablets are set up.
 
 ## Set the scout's name
 

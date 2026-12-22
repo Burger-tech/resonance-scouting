@@ -127,11 +127,15 @@ Use **Export match CSV** and **Export pit CSV** for spreadsheets. These
 include custom answers. Photos and correction history stay in the dashboard.
 
 When a scouting device can't reach the network, open **Settings → QR transfer**
-in Android, or **Events → Reports** for a browser's queued reports. Display
-the report's QR code. On a second device in the same event, choose **Events →
-Reports → Scan code**, photograph each code in the set and confirm the scout
-and robot before importing. The receiving browser can queue the report while
-offline. The original ID prevents a later sync from counting it twice.
+in Android, or **Events → Reports** for a browser's queued reports. Android
+lists only reports that haven't uploaded yet unless you untick that. Tap
+**Play all codes** to show every code of every report in turn. On a second
+device in the same event, choose **Events → Reports → Scan with camera** and
+point it at the playing codes: each finished report is listed, and **Import
+all** queues them. You can also tap **Scan code** and photograph each code in
+a set by hand. Confirm the scout and robot before importing. The receiving
+browser can queue reports while offline. The original ID prevents a later sync
+from counting a report twice.
 
 For a browser-to-browser transfer, expand a queued report and select
 **Download report file**. Move that file to the receiving device and open

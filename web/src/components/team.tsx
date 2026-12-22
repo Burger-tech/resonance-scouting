@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, providerLabel, type InviteList, type InviteResult, type JoinRequest, type Member, type Session, type SyncLogin } from "../lib/session";
 import { formatReportTime, pluralize } from "../lib/stats";
 import { useNow } from "../lib/useNow";
@@ -152,6 +152,7 @@ export function TabletLoginFields({ state }: { state: SyncLoginState }) {
               {copied ? "Copied" : "Copy"}
             </SecondaryButton>
           </div>
+          <TabletSetupCode username={username} password={login.password} />
         </div>
       ) : (
         <div className="kv">
@@ -173,6 +174,25 @@ export function TabletLoginFields({ state }: { state: SyncLoginState }) {
       </div>
       {error && <div className="t-body-sm c-warning" style={{ marginTop: 8 }}>{error}</div>}
     </>
+  );
+}
+
+/**
+ * The tablet login as a QR code: on a tablet's Tablet login screen, Scan setup code fills it in.
+ * Shown only alongside the password itself, which is on screen at the same moment.
+ */
+function TabletSetupCode({ username, password }: { username: string; password: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    void import("qrcode").then((q) => {
+      if (canvas.current) void q.toCanvas(canvas.current, `RSTAB1:${username}:${password}`, { width: 220, margin: 2 }).catch(() => undefined);
+    });
+  }, [username, password]);
+  return (
+    <div style={{ marginTop: 10 }}>
+      <canvas ref={canvas} style={{ maxWidth: "100%", height: "auto", borderRadius: 6 }} aria-label="Tablet setup code" role="img" />
+      <div className="t-body-sm c-muted">On each tablet, open Tablet login and tap Scan setup code. Anyone who sees this code can sync as the team.</div>
+    </div>
   );
 }
 
