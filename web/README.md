@@ -2,7 +2,7 @@
 
 The stands dashboard. It pulls the match reports the tablets sync into
 CouchDB and shows them in Chatfield Robotics' colors: Overview, Scout, Teams
-(rankings + per-team detail), Matches, Pit, GPU, Settings. The Scout page
+(rankings + per-team detail), Matches, Pit, Events, Strategy, AI, Settings. The Scout page
 lets anyone on the team report a match from a laptop or phone, into the same
 database as the tablets.
 
@@ -32,12 +32,18 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   routines, scoring, endgame and notes. It can start from the last visit, and
   after saving it offers the next team on the list. Pit reports go through the
   same retrying outbox as match reports.
-- **GPU**: one section per GPU machine running the
+- **Events**: the active event, with its schedule and roster from The Blue
+  Alliance; scout shifts and custom questions; coverage and tablet readiness;
+  scouting accuracy; report corrections, CSV export and QR or file transfer;
+  a practice mode and offline copies.
+- **Strategy**: the pick list with adjustable weights, a match briefing with
+  robot paths, team comparison and the AI's suggested partners.
+- **AI**: one section per GPU machine running the
   [Resonance agent](../agent/README.md): online status and running cost; GPU
   load, VRAM, temperature and power as numbers and 30-minute charts; CPU,
   memory and disk; and Parallax's progress (current match, time per match,
   matches analysed, recent results). A
-  [Parallax runner](../agent/README.md#runner-runpod-gpus-from-the-gpu-page)
+  [Parallax runner](../agent/README.md#runner-runpod-gpus-from-the-ai-page)
   gets a card at the top with **Start** (event key, GPU type, how many, how
   long) and **Stop**, the GPUs it rented with their cost, and Parallax's
   output; each rented GPU then shows up as its own machine until it's given
@@ -51,8 +57,8 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   AI), and team pages add AI match stats, auto routine paths and match-by-match
   AI numbers. Overview gets an event-day row (Parallax and pit progress) and
   the AI leaders.
-- **Match scouting**: Account (hosted) or Settings (self-hosted) sets whether
-  people, AI or both scout matches. The tablets follow it. Account also holds
+- **Match scouting**: Settings sets whether people, AI or both scout matches.
+  The tablets follow it. On the hosted site Settings also holds
   the Parallax agent keys (only when GPUs is set to the team's own computer)
   and, for admins, the team's cloud GPU keys (checked
   when saved, never shown again).
@@ -224,19 +230,31 @@ the Scout page both write them with ids like
 }
 ```
 
-`type` and `source` (`"android"` or `"web"`) are optional. Design docs and
-documents without `matchNumber`/`robotNumber` aren't match reports. Rankings
-use the tablet's composite: `(avg auto × 0.75 + avg teleop) ÷ 2`.
+`type` and `source` (`"android"` or `"web"`) are optional. Reports from an
+active event add `event` (its key) and `answers` (custom questions, label →
+text); a corrected report adds `history` (`[{ by, at, before }]`, where
+`before` is the earlier fields as JSON). Design docs and
+documents without `matchNumber`/`robotNumber` aren't match reports. The composite is
+`(avg auto × 0.75 + avg teleop) ÷ 2`. Tablets and the dashboard's Overview rank
+by it. The Teams page ranks by Overall (composite, EPA and OPR,
+`src/lib/overall.ts`) unless **Rank by** is set to *Scouting only*; Strategy
+uses Overall with its own weights.
 
 The same database holds a few other kinds of document:
 
 | `_id` | `type` | Written by | What |
 | --- | --- | --- | --- |
-| `p-<team>-<timestamp>-<random>` | `pit` | tablets, Pit page | A pit visit: `team`, `drivetrain`, `weightLb`, `autoStarts`, `autoRoutines`, `scoring`, `endgame`, `notes`, `scouterName`. The newest per team counts |
+| `p-<team>-<timestamp>-<random>` | `pit` | tablets, Pit page | A pit visit: `team`, `drivetrain`, `weightLb`, `autoStarts`, `autoRoutines`, `scoring`, `endgame`, `notes`, `scouterName`, and optionally `event`, `answers`, `history` and `photo` (a small JPEG data URL). The newest per team counts |
 | `ai-<event>-<team>` | `ai` | [agent](../agent/README.md) | Parallax's per-team summary, ranks, auto routine paths and per-match numbers |
+| `ai-match-<event>-<match>` | `ai-match` | agent | Every robot's path in one match, for the briefing and replays |
+| `ai-insights-<event>` | `ai-insights` | agent, cloud runner | Ranked teams and suggested partners, with the model and time |
+| `event-<key>` | `event` | dashboard (admins set it up; any member orders the pick list) | An event: `event` (its key), `title`, `roster`, `schedule [{ match, teams[6], time? }]`, `shifts [{ from, to, names[6] }]`, `fields` (custom questions), `order` (pick list), `archived` |
+| `pick-<event>-<team>` | `pick` | dashboard | A team's place on the pick list: `favorite`, `selected`, `preference`, `note` |
+| `tablet-<uuid>` | `tablet` | tablets | A check-in: `scout`, `event`, `at`, `battery`, `pending`, `ready`, `seat` |
+| `usb-sync` | `usb` | self-hosted [USB sync](../selfhost/README.md) | The tablets plugged into the server computer |
 | `gpu-<machine>` | `gpu` | agent | GPU machine status and 30 minutes of readings, replaced every 15 s |
 | `runner-<name>` | `runner` | auth service (admins), or the dashboard when self-hosted | A runner's Start/Stop: `command {id, action, event, gpu, count, hours, requestedBy, requestedAt}` |
-| `team-settings` | | dashboard | `{ "matchScouting": "people" \| "ai" \| "both", "updatedAt", "updatedBy", "setupAt", "setupBy" }` (`setupAt`: when an admin finished or dismissed the setup guide) |
+| `team-settings` | | dashboard | `{ "matchScouting": "people" \| "ai" \| "both", "activeEvent", "brand", "color", "updatedAt", "updatedBy", "setupAt", "setupBy" }` (`setupAt`: when an admin finished or dismissed the setup guide). On the hosted site the auth service alone writes `aiInsights`, `aiInsightsSetup` and `gpuSource` |
 
 ## Scripts
 

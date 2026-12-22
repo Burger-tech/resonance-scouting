@@ -1,4 +1,4 @@
-# Connects this Windows PC's GPU to Resonance, so the dashboard's GPU page can run Parallax on it.
+# Connects this Windows PC's GPU to Resonance, so the dashboard's AI page can run Parallax on it.
 #
 #   $env:RESONANCE_AGENT_KEY='rsa_...'; $env:RESONANCE_AGENT_NAME='Team PC'
 #   irm https://<your dashboard>/connect-gpu.ps1 | iex

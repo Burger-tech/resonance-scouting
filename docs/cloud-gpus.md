@@ -134,7 +134,7 @@ this run** before **Start**. This
 is optional for each run on both the hosted cloud runner and a standalone
 RunPod runner. The box starts unchecked and is unavailable when the team's
 **Settings → AI insights** switch is off. You need an updated server runner.
-If you operate your own, [update the runner](../agent/README.md#runner-runpod-gpus-from-the-gpu-page)
+If you operate your own, [update the runner](../agent/README.md#runner-runpod-gpus-from-the-ai-page)
 and restart it before the event.
 
 - **Cost:** the runner never rents another GPU for insights. It uses an idle

@@ -265,7 +265,7 @@ results stay up.
 
 The second and third ways are covered step by step in the
 [event-day guide](../agent/README.md#event-day-guide) and the
-[runner guide](../agent/README.md#runner-runpod-gpus-from-the-gpu-page).
+[runner guide](../agent/README.md#runner-runpod-gpus-from-the-ai-page).
 
 ## Running Parallax yourself
 

@@ -180,7 +180,6 @@ you've set up.
   of the server.
 - **Slack:** in Slack, create an app with *Incoming Webhooks*, add one to the
   channel you want, and paste its address. Slack has no `/scout`.
-
 - **Email:** tick the teammates who should get alert emails, then tick the
   **Email** column for the alerts they should get (it starts off for every
   alert). Each alert is one email to everyone picked. A team gets at most 5

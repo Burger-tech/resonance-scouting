@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Connects this computer's GPU to Resonance, so the dashboard's GPU page can run Parallax on it.
+# Connects this computer's GPU to Resonance, so the dashboard's AI page can run Parallax on it.
 #
 #   curl -fsSL https://<your dashboard>/connect-gpu.sh | RESONANCE_AGENT_KEY='rsa_…' bash -s -- --name 'Team PC'
 #
@@ -11,11 +11,11 @@
 #      CUDA or ROCm PyTorch, as Parallax's README describes,
 #   4. puts The Blue Alliance and Hugging Face keys (asked once) in Parallax's .env,
 #   5. installs two systemd user services: Parallax's app, and the Resonance runner with --local-gpu,
-#      which reports this computer on the GPU page and runs an event when someone presses Start.
+#      which reports this computer on the AI page and runs an event when someone presses Start.
 #
 # Re-running it is safe: finished steps are skipped, and it updates the runner to this dashboard's
 # version. Options (or the environment variables in brackets):
-#   --name NAME          name on the GPU page [RESONANCE_AGENT_NAME] (default: the hostname)
+#   --name NAME          name on the AI page [RESONANCE_AGENT_NAME] (default: the hostname)
 #   --key KEY            agent key from Settings → AI insights → Our own computer [RESONANCE_AGENT_KEY]
 #   --auth-url URL       sign-in service, for a hosted site other than the default [RESONANCE_AUTH_URL]
 #   --couch URL          a self-hosted server's CouchDB instead of a key (with --db, --user;
@@ -23,7 +23,7 @@
 #   --site URL           where to download the runner from [RESONANCE_SITE] (default: the dashboard
 #                        this script came from, else https://scout.chatfieldrobotics.org)
 #   --parallax-dir DIR   Parallax checkout (default ~/parallax/frc-vision-scorer)
-#   --max-hours N        longest run the GPU page may start (default 12)
+#   --max-hours N        longest run the AI page may start (default 12)
 #   --no-insights        skip the local AI insights model and disable insights [RESONANCE_NO_INSIGHTS=1]
 #   --insights-model ID  Hugging Face model instead of automatic Qwen sizing [RESONANCE_INSIGHTS_MODEL]
 #   --no-services        set everything up but don't install or start the services
@@ -570,7 +570,7 @@ GPU_CMD=()
 # Compiling SAM3 (torch.compile) is very slow on AMD GPUs; NVIDIA cards keep it, it's faster there.
 [ "$VENDOR" != amd ] || GPU_CMD+=(--no-sam3-compile)
 if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ]; then
-  # rocm-smi can't reach the GPU under WSL, but Windows' own GPU counters can: the GPU page gets
+  # rocm-smi can't reach the GPU under WSL, but Windows' own GPU counters can: the AI page gets
   # load and memory from them (no temperature or power). Printed as one nvidia-smi CSV row.
   if [ "$GUI" = 1 ]; then
     cp "$BUNDLE/wsl-gpu.ps1" "$RUNNER_DIR/wsl-gpu.ps1.new"
@@ -647,7 +647,7 @@ EOF
 fi
 cat > "$UNIT_DIR/resonance-runner.service" <<EOF
 # Resonance runner for this computer's GPU (written by connect-gpu.sh): reports it on the
-# dashboard's GPU page and runs an event when someone presses Start there.
+# dashboard's AI page and runs an event when someone presses Start there.
 [Unit]
 Description=Resonance runner (own GPU)
 After=network-online.target
@@ -688,7 +688,7 @@ if [ "$GUI" = 1 ]; then
 fi
 cat <<EOF
 
-$(printf '\033[32m')Connected.$(printf '\033[0m') "$NAME" shows up on the dashboard's GPU page within a minute, with a Start button.
+$(printf '\033[32m')Connected.$(printf '\033[0m') "$NAME" shows up on the dashboard's AI page within a minute, with a Start button.
 
   Logs:        journalctl --user -u resonance-runner -f     (Parallax: -u parallax-app)
   Stop:        systemctl --user stop resonance-runner parallax-app

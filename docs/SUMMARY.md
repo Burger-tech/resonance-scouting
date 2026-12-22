@@ -20,7 +20,6 @@ in this folder must be listed here.
 ## Using the data
 
 - [Running an event](events.md)
-
 - [The dashboard](dashboard.md)
 - [Scores and rankings](scores.md)
 

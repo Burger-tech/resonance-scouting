@@ -10,6 +10,7 @@ FRC 9068's scouting system, in one repo, open to any FRC team.
 | [`web/`](web) | Stands dashboard (React, Vite): live stats from every tablet, plus a Scout page for reporting matches from a laptop or phone. Live at **https://scout.chatfieldrobotics.org** with accounts and teams | [![Web CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml) |
 | [`auth/`](auth) | Sign-in service for the public site (Cloudflare Worker): Google, GitHub and email accounts, teams, join approvals. All data in CouchDB | [![Auth CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml) |
 | [`agent/`](agent) | Runs beside [Parallax](https://github.com/Paradox2102/frc-vision-scorer) on a GPU machine: GPU status for the dashboard's AI page, and Parallax's AI match results for the team board. Also a runner that rents RunPod GPUs for an event when an admin presses Start. Includes the [event-day guide](agent/README.md) | [![Agent CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml) |
+| [`desktop/`](desktop) | Resonance Desktop (Windows and Linux): connects a team's own GPU, or a ChatGPT or Claude account for AI insights, without a terminal | (Web CI) |
 | [`docs/`](docs) | User docs: getting started, tablets, scouting, the dashboard, AI scouting, self-hosting. Built into **https://scout.chatfieldrobotics.org/docs/** | (Web CI) |
 | [`selfhost/`](selfhost) | One-command install of CouchDB + the dashboard for a single team, no accounts; copies reports off tablets plugged in by USB | [![Self-host CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml) |
 
@@ -36,7 +37,7 @@ the app on your tablets (https://scout.chatfieldrobotics.org/app), inviting
 your teammates and, for AI scouting, adding the keys for cloud GPUs.
 
 **Matches by people, AI or both.** Teams choose in the dashboard
-(Account → Match scouting). With AI, Parallax scouts the matches from video on a
+(Settings → Match scouting). With AI, Parallax scouts the matches from video on a
 rented GPU and people do pit scouting: the tablets and the dashboard put the pit
 checklist first and rank the team board by Parallax's numbers. On the hosted
 site a team admin saves the team's RunPod, Hugging Face and The Blue Alliance
@@ -46,7 +47,7 @@ run on the team's own RunPod account. Or the team runs Parallax on
 [a GPU of its own](docs/own-gpu.md), connected with [Resonance Desktop](desktop/README.md), and starts it
 from the same page. Self-hosted, see the
 [event-day guide](agent/README.md), or leave the
-[runner](agent/README.md#runner-runpod-gpus-from-the-gpu-page) on an always-on
+[runner](agent/README.md#runner-runpod-gpus-from-the-ai-page) on an always-on
 computer.
 
 **AI insights** explain team rankings and suggest alliance partners for your
@@ -98,7 +99,8 @@ off, and the app syncs both ways over the cable. See
 Scouting never waits on the network: reports save on the tablet first, then
 upload in the background (on save, every minute, and when the app opens). The
 team's other reports, AI results and pit reports are pulled down for the stats
-screens and kept in memory only, so the only reports stored on a tablet are its own. Its active event plan and drafts also survive offline restarts.
+screens and kept in memory only, so the only reports stored on a tablet are its
+own. Its active event plan and drafts also survive offline restarts.
 
 **Releases:** push a tag like `v1.2.0`. `android-release.yml` builds a signed
 APK and attaches it to a GitHub Release here; the in-app updater
@@ -140,7 +142,7 @@ Each project has its own workflow, triggered only by changes under its folder:
 
 - `.github/workflows/android-ci.yml`: unit tests and a debug APK (uploaded as an artifact)
 - `.github/workflows/android-release.yml`: signed release APK on `v*` tags
-- `.github/workflows/web-ci.yml` (also runs on changes under `docs/`): typecheck, tests, production build including the docs library; on `main` it also deploys to GitHub Pages at https://scout.chatfieldrobotics.org (reading team databases on https://db.burgernet.work), plus the self-host installer and bundle
+- `.github/workflows/web-ci.yml` (also runs on changes under `docs/` and `desktop/`): typecheck, tests, production build including the docs library, and the desktop app's packages; on `main` it also deploys to GitHub Pages at https://scout.chatfieldrobotics.org (reading team databases on https://db.burgernet.work), plus the self-host installer and bundle
 - `.github/workflows/auth-ci.yml`: typecheck and tests; an end-to-end run against a real CouchDB with the Worker in `wrangler dev`; on `main` it configures CouchDB and deploys the Worker to https://auth.chatfieldrobotics.org (skipped until its secrets are set, see [`auth/README.md`](auth/README.md))
 - `.github/workflows/selfhost-ci.yml`: runs the installer on a runner with Docker and smoke-tests the stack
 - `.github/workflows/agent-ci.yml`: the agent's tests on the oldest and newest supported Python

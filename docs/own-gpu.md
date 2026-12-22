@@ -268,7 +268,7 @@ under **Advanced** when creating a key. The installer:
 3. without a Jev token, sets up Parallax's own bumper reader in its own Python
    environment (`.venv-gemma4` in the Parallax folder),
 4. installs two systemd user services: `parallax-app` (Parallax) and
-   `resonance-runner`, the [runner](../agent/README.md#runner-runpod-gpus-from-the-gpu-page)
+   `resonance-runner`, the [runner](../agent/README.md#runner-runpod-gpus-from-the-ai-page)
    with `--local-gpu`, which runs events here instead of renting. On AMD cards
    it also passes `--no-sam3-compile`, because compiling Parallax's tracker is
    very slow on AMD's software. On Windows with AMD, it also passes `--gpu-cmd`
