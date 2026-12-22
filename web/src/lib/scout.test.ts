@@ -141,7 +141,7 @@ describe("robot status", () => {
     expect(problemsOf("Played Heavy Defense")).toEqual([]);
     const doc = buildDoc({ ...blankForm("Ana", "1"), robotNumber: "7", auto: 3, teleop: 3, special, defense: true }, "9068", 10, "aaa");
     expect(doc.defense).toBe(true);
-    expect(toMatchReport(doc)).toMatchObject({ special, defense: true });
+    expect(toMatchReport(doc as unknown as Record<string, unknown>)).toMatchObject({ special, defense: true });
     expect(buildDoc({ ...blankForm("Ana", "1"), robotNumber: "7", auto: 3, teleop: 3 }, "9068", 10, "aaa").defense).toBeUndefined();
   });
   it("reads an older defense report as a normal match with defense", () => {
