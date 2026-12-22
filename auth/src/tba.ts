@@ -4,7 +4,7 @@
  * An admin saves the team's TBA read key once (Settings, with the cloud GPU
  * keys; it's sealed and never shown again). Any member's dashboard can then
  * read official match results, rankings and OPRs through here without seeing
- * the key. Only a few read-only event paths are passed through.
+ * the key. Only a few read-only paths are passed through.
  */
 import { parseTeam, requireMember, requireUser, type Handler } from "./api";
 import { teamTbaKey } from "./cloud";
@@ -12,8 +12,8 @@ import { HttpError } from "./http";
 
 export const TBA_API = "https://www.thebluealliance.com/api/v3/";
 
-/** `event/<key>/<what>` for the few things the dashboard reads. */
-const ALLOWED = /^event\/20\d\d[a-z0-9]{2,16}\/(matches|matches\/simple|teams\/simple|oprs|coprs|rankings)$/;
+/** `event/<key>/<what>` for the few things the dashboard reads, and a season's event list. */
+const ALLOWED = /^(event\/20\d\d[a-z0-9]{2,16}\/(matches|matches\/simple|teams\/simple|oprs|coprs|rankings)|events\/20\d\d\/simple)$/;
 
 /** Results change during an event; a short cache keeps a busy stands from spending the team's TBA quota. */
 const CACHE_S = 60;

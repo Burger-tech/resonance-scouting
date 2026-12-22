@@ -519,7 +519,7 @@ export const deleteTeam: Handler = async (ctx) => {
     throw new HttpError(409, "Remove the other members before deleting the team.", "team_not_empty");
   }
   if (await ctx.store.cloudRunActive(n)) {
-    throw new HttpError(409, "Stop the team's cloud GPUs on the GPU page before deleting the team.", "busy");
+    throw new HttpError(409, "Stop the team's cloud GPUs on the AI page before deleting the team.", "busy");
   }
   await forgetAlerts(ctx.env, ctx.store, n);
   await ctx.store.deleteTeam(n);

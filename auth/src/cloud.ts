@@ -534,7 +534,7 @@ function runAlert(before: RunStatus | null | undefined, after: RunStatus) {
   if (before?.state === after.state) return null;
   const ev = after.event ?? before?.event ?? "the event";
   if (after.state === "running") return { title: `Cloud GPUs running for ${ev}`, body: "Parallax is scouting matches. AI results show up on the team board as they finish." };
-  if (after.state === "error") return { title: `Cloud GPU run failed for ${ev}`, body: after.message ?? "The run stopped with an error. Check the GPU page." };
+  if (after.state === "error") return { title: `Cloud GPU run failed for ${ev}`, body: after.message ?? "The run stopped with an error. Check the AI page." };
   if (before && ACTIVE.includes(before.state) && !ACTIVE.includes(after.state)) {
     const cost = after.cost != null ? ` It cost about $${after.cost.toFixed(2)}.` : "";
     return { title: `Cloud GPUs stopped for ${ev}`, body: `The GPUs were given back, so billing has stopped.${cost}` };
@@ -584,7 +584,7 @@ async function warnNearLimit(env: Env, store: Store, n: number, st: RunStatus, n
     body:
       `The run has used ${Math.round(USAGE_WARN_AT * 100)}% of its ${st.hours}-hour limit` +
       (st.cost != null ? ` (about $${st.cost.toFixed(2)} so far on the team's RunPod account)` : "") +
-      ". It stops by itself at the limit; to keep going, start a new run from the GPU page after it ends.",
+      ". It stops by itself at the limit; to keep going, start a new run from the AI page after it ends.",
     path: "#/gpu",
   });
 }
