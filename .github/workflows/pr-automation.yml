@@ -228,35 +228,6 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
-    outputs:
-      needs_token: ${{ steps.merge.outputs.needs_token }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 0
-          sparse-checkout: .github
-      - id: merge
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ needs.review-gate.outputs.number }}
-          SHA: ${{ needs.review-gate.outputs.head }}
-        run: .github/scripts/merge-if-ready.sh "$PR" "$SHA"
-
-  # The Actions token can't merge changes to .github/workflows/, but the owner's MERGE_TOKEN
-  # can. Limit the merge environment to the main branch, so no PR's workflow can read it.
-  merge-workflow-change:
-    needs: [review-gate, merge]
-    if: >-
-      !cancelled() && needs.merge.outputs.needs_token && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    environment:
-      name: merge
-      deployment: false
-    permissions:
-      contents: write
-      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -265,17 +236,10 @@ jobs:
           sparse-checkout: .github
       - env:
           GH_TOKEN: ${{ github.token }}
-          MERGE_TOKEN: ${{ secrets.MERGE_TOKEN }}
           REPO: ${{ github.repository }}
           PR: ${{ needs.review-gate.outputs.number }}
           SHA: ${{ needs.review-gate.outputs.head }}
-        run: |
-          if [ -n "$MERGE_TOKEN" ]; then
-            .github/scripts/merge-if-ready.sh "$PR" "$SHA"
-          else
-            gh api "repos/$REPO/issues/$PR/comments" >/dev/null \
-              -f body="CI and Claude's review passed at ${SHA:0:7}, but GitHub doesn't let Actions merge changes to workflow files, and the \`merge\` environment has no \`MERGE_TOKEN\` secret. This one needs merging by hand."
-          fi
+        run: .github/scripts/merge-if-ready.sh "$PR" "$SHA"
 
   delete-branch:
     if: >-

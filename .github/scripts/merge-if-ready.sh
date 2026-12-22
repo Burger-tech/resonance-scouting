@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Usage: merge-if-ready.sh PR_NUMBER HEAD_SHA
 # Needs GH_TOKEN, REPO, MAX_LINES and MAX_FILES. Run from a full checkout of main.
-# GitHub may refuse to let the Actions token merge a workflow change. This then sets
-# needs_token=true in GITHUB_OUTPUT, and works when run again with MERGE_TOKEN.
 set -euo pipefail
 PR="$1"
 HEAD_SHA="$2"
@@ -50,13 +48,8 @@ else
   why="It's small"
 fi
 
-if ! out="$(GH_TOKEN="${MERGE_TOKEN:-$GH_TOKEN}" gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=squash -f sha="$HEAD_SHA" 2>&1)"; then
+if ! out="$(gh api -X PUT "repos/$REPO/pulls/$PR/merge" -f merge_method=squash -f sha="$HEAD_SHA" 2>&1)"; then
   echo "$out"
-  if [ -z "${MERGE_TOKEN:-}" ] && grep -q '^\.github/workflows/' <<<"$changed" \
-    && grep -qiE 'workflow|not accessible' <<<"$out"; then
-    echo "needs_token=true" >> "$GITHUB_OUTPUT"
-    exit 0
-  fi
   gh api "repos/$REPO/issues/$PR/comments" -f body="$why, so this PR can merge on its own, but GitHub refused: \`$out\`. If the branch is behind \`main\`, rebase onto \`main\` and push; it merges once it's ready again." >/dev/null
   exit 0
 fi
@@ -66,7 +59,6 @@ branch="$(q .head.ref)"
 gh api -X DELETE "repos/$REPO/git/refs/heads/$branch" >/dev/null || echo "Branch $branch already deleted"
 
 # A merge made with the Actions token doesn't fire push workflows, so start the deploys here.
-[ -z "${MERGE_TOKEN:-}" ] || exit 0
 for wf in .github/workflows/*.yml; do
   yq -e '.on.push.branches[] | select(. == "main")' "$wf" >/dev/null 2>&1 || continue
   hit=false
