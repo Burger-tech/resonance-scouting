@@ -11,8 +11,13 @@ not look after a server, use the hosted site.
 ## Install
 
 You need a computer with [Docker](https://docs.docker.com/get-docker/) and
-Docker Compose. Install before the event, while you still have internet. After
-that everything runs offline.
+Docker Compose v2 or newer (the `docker compose` command). Install before the
+event, while you still have internet. After that everything runs offline.
+
+On Ubuntu, Linux Mint or Debian, install Compose with
+`sudo apt install docker-compose-v2` (or `docker-compose-plugin` if Docker came
+from docker.com). Don't use the old `docker-compose` package: it's Compose v1,
+which crashes on newer systems with `No module named 'distutils'`.
 
 ```sh
 curl -fsSL https://scout.chatfieldrobotics.org/install.sh | sh
