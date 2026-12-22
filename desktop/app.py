@@ -363,7 +363,7 @@ class Help(View):
         self.note.configure(text='Collecting the report…')
 
         def work():
-            logs = [(name, services.log(source)) for source, name in (('runner', 'GPU runner'), ('video', 'Match video'), ('account', 'AI account'))]
+            logs = [(name, services.log(source)) for source, name in (('runner', 'GPU runner'), ('video', 'Match video'), ('account', 'AI account'), ('actions', 'Desktop actions'))]
             Path(path).write_text(services.report(self.app.version, list(services.checks(connect.read_activity)), logs), encoding='utf-8')
         self.app.work(work, lambda _: self.note.configure(text=f'Saved {path}. Read it before you share it.'),
                       lambda message: self.note.configure(text='Could not save the report. ' + message))

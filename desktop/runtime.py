@@ -105,8 +105,12 @@ def windows_dir():
 def running_distros(env):
     result = run_hidden([str(windows_dir() / 'wsl.exe'), '--list', '--running', '--quiet'], env, timeout=10)
     if result.returncode:
-        if result.stdout.replace(b'\0', b'').strip():
-            return set()  # WSL's way of saying nothing is running: a message and a non-zero exit
+        # With nothing running, WSL prints a (localized) message and exits non-zero. Real errors do too,
+        # with a "Wsl/..." code, and then listing every distribution fails as well.
+        text = result.stdout.replace(b'\0', b'')
+        if text.strip() and b'Wsl/' not in text and run_hidden(
+                [str(windows_dir() / 'wsl.exe'), '--list', '--quiet'], env, timeout=10).returncode == 0:
+            return set()
         raise SetupError('Windows could not list running WSL distributions.')
     return distro_names(result.stdout)
 

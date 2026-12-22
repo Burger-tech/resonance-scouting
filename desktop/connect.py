@@ -277,8 +277,22 @@ def linux_clock(output, now):
         return json.loads(output)
     doc = json.loads(rest)
     skew = now - int(first)
-    if isinstance(doc, dict) and isinstance(doc.get('at'), (int, float)) and abs(skew) > 2000:
-        doc['at'] += skew
+    if not isinstance(doc, dict) or abs(skew) <= 2000:
+        return doc
+
+    def shift(parent, key):
+        if isinstance(parent, dict) and type(parent.get(key)) in (int, float):
+            parent[key] += skew
+    for key in ('at', 'sampledAt'):
+        shift(doc, key)
+    for sample in doc.get('samples') or []:
+        if isinstance(sample, list) and sample and type(sample[0]) in (int, float):
+            sample[0] += skew
+    shift(doc.get('job'), 'startedAt')
+    ai = doc.get('insights')
+    for key in ('at', 'nextAt'):
+        shift(ai, key)
+    shift((ai or {}).get('lastResult') if isinstance(ai, dict) else None, 'at')
     return doc
 
 

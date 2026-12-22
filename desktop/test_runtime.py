@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -204,12 +205,22 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(run.call_args_list[1].args[0][1:], ['--terminate', distro])
 
     def test_status_reads_survive_wsl_quirks(self):
-        with patch.object(runtime, 'windows_dir', return_value=self.folder), patch.object(runtime, 'run_hidden', return_value=result('There are no running distributions.'.encode('utf-16'), 4294967295)):
-            self.assertEqual(runtime.running_distros({}), set())  # not an error: nothing is running
-        with patch.object(runtime, 'windows_dir', return_value=self.folder), patch.object(runtime, 'run_hidden', return_value=result(b'', 1)), self.assertRaises(SetupError):
-            runtime.running_distros({})
-        doc = connect.linux_clock(b'1000000\n{"at": 999000}', 1060000)  # WSL's clock is a minute behind
-        self.assertEqual(doc['at'], 1059000)
+        none = result('There are no running distributions.'.encode('utf-16'), 4294967295)
+        broken = result('Error code: Wsl/Service/E_UNEXPECTED'.encode('utf-16'), 4294967295)
+        for outputs, expected in (([none, result(b'Resonance-GPU')], set()),  # not an error: nothing is running
+                                  ([none, result(b'', 1)], SetupError),  # WSL itself doesn't work
+                                  ([broken], SetupError), ([result(b'', 1)], SetupError)):
+            with self.subTest(outputs=outputs), patch.object(runtime, 'windows_dir', return_value=self.folder), \
+                    patch.object(runtime, 'run_hidden', side_effect=outputs):
+                if expected is SetupError:
+                    self.assertRaises(SetupError, runtime.running_distros, {})
+                else:
+                    self.assertEqual(runtime.running_distros({}), expected)
+        raw = {"at": 999000, "sampledAt": 998000, "samples": [[990000, 1, 2, 3, 4]], "job": {"startedAt": 900000},
+               "insights": {"at": 995000, "nextAt": 1005000, "lastResult": {"at": 980000}}}
+        doc = connect.linux_clock(b'1000000\n' + json.dumps(raw).encode(), 1060000)  # WSL's clock is a minute behind
+        self.assertEqual((doc['at'], doc['sampledAt'], doc['samples'][0][0], doc['job']['startedAt']), (1059000, 1058000, 1050000, 960000))
+        self.assertEqual((doc['insights']['at'], doc['insights']['nextAt'], doc['insights']['lastResult']['at']), (1055000, 1065000, 1040000))
         self.assertEqual(connect.linux_clock(b'1000000\n{"at": 999000}', 1000500)['at'], 999000)
         with patch.object(connect, 'WINDOWS', True), patch.object(connect, 'windows_dir', return_value=self.folder), \
                 patch.object(Folders, 'load', return_value=Folders(distro='Resonance-GPU')), \

@@ -1528,8 +1528,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     if not args.no_results and not args.insights_only and not (importer and importer.is_alive()):
                         importer = threading.Thread(target=import_in_background, args=(raw,), daemon=True, name="import")
                         importer.start()
-                    if args.local_gpu:
-                        runner.maybe_restart_app(doc["parallax"])
+                    if args.local_gpu and not (importer and importer.is_alive()):
+                        runner.maybe_restart_app(doc["parallax"])  # not mid-import: its requests would fail
                     if agent.insights and available:
                         block = {"reachable": True} if args.insights_only else doc["parallax"]
                         # Parallax retains the previous event after Stop. Only the

@@ -389,6 +389,31 @@ class LocalGpu(unittest.TestCase):
                     runner_cls.return_value.configure_pod_insights.assert_called_once_with(agent, enabled=True, every=15, team=None)
                     runner_cls.return_value.pod_insights.tick.assert_called_once_with(block)
 
+    def test_app_restart_waits_for_a_running_results_import(self):
+        h = Harness(self, local=True)
+        (h.parallax / "deploy" / "runpod" / "runpod_cli.py").touch()
+        release, started = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def slow_import(raw):
+            started.set()
+            release.wait(5)
+        patch = unittest.mock.patch
+        with (patch.object(pr, "Runner") as runner_cls, patch.object(ra, "Agent") as agent_cls,
+              patch.object(pr, "fetch_downloaded_weights"), patch.object(pr.signal, "signal"), patch("builtins.print"),
+              patch.object(pr.time, "sleep", side_effect=KeyboardInterrupt)):
+            runner = runner_cls.return_value
+            runner.max_hours, runner.state = 10, {"phase": "running", "current": "live"}
+            runner.matches_waiting.return_value = False
+            agent = agent_cls.return_value
+            agent.insights, agent.extras = None, {"insights": lambda: {}}
+            agent.heartbeat.return_value = ({"parallax": {"reachable": True, "job": None}}, "raw")
+            agent.import_results.side_effect = slow_import
+            pr.main(["--parallax-dir", str(h.parallax), "--key", "rsa_test", "--local-gpu"])
+            self.assertTrue(started.wait(5))
+            runner.maybe_restart_app.assert_not_called()  # the import is still talking to the app
+        release.set()
+
     def test_insights_only_needs_no_checkout_and_never_accepts_video_work(self):
         h = Harness(self, local=True)
         patch = unittest.mock.patch
