@@ -80,13 +80,18 @@ class Workspaces(unittest.TestCase):
 class FakeApi:
     def __init__(self):
         self.runs = []
+        self.insights = {}
+        self.ai_keys = {}
         self.reports = []
         self.key_calls = 0
         self.heartbeats = []
 
-    def heartbeat(self, limits, active):
+    def heartbeat(self, limits, active, api_insights=False):
         self.heartbeats.append((limits, active))
-        return self.runs
+        return self.runs, dict(self.insights)
+
+    def ai_key(self, team):
+        return self.ai_keys[team]
 
     def keys(self, team):
         self.key_calls += 1
@@ -200,6 +205,75 @@ class World:
         path = self.ws(team) / "deploy" / "runpod" / ".swarm" / "rs-2026cocc.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"members": members, "run": run}))
+
+
+class KeyInsights(unittest.TestCase):
+    """Insights with a team's own Claude or OpenAI key: no run, GPU or Parallax."""
+
+    def setUp(self):
+        self.w = w = World(self)
+        self.asked = []
+        epa = patch("insights.fetch_epa", return_value=({}, ""))
+        epa.start()
+        self.addCleanup(epa.stop)
+        couch = w.request
+
+        def request(method, url, body=None, headers=None, timeout=30):
+            if "api.anthropic.com" in url:
+                self.asked.append((headers["x-api-key"], body))
+                return 200, {"model": body["model"], "stop_reason": "end_turn", "content": [{"type": "text", "text": json.dumps(
+                    {"rankings": [{"team": "11", "reason": "3 cycles"}], "summary": "ok"})}]}
+            return couch(method, url, body, headers, timeout)
+
+        w.service.request = request
+        for team in (254, 9068):
+            w.api.insights[team] = 1
+            w.api.ai_keys[team] = {"provider": "anthropic", "model": "claude-opus-5-5", "key": f"key-{team}"}
+            w.docs[(f"team-{team}", "ai")] = {"type": "ai", "event": "2026cocc", "team": "11", "summary": {"cyclesAuto": 3}}
+        self.settings(254, True)
+        self.settings(9068, False)
+
+    def settings(self, team, on):
+        self.w.docs[(f"team-{team}", "team-settings")] = {"activeEvent": "2026cocc", "aiInsights": on, "aiInsightsSetup": "api"}
+
+    def tick(self):
+        self.w.service.tick()
+        for t in self.w.service.api_teams.values():
+            if t.worker.thread:
+                t.worker.thread.join(timeout=3)
+        self.w.now += 31
+        self.w.service.tick()
+
+    def test_each_team_uses_its_own_key_only_while_enabled(self):
+        w = self.w
+        self.tick()
+        self.assertEqual({k for k, _ in self.asked}, {"key-254"})
+        self.assertEqual(w.docs[("team-254", "ai-insights-2026cocc")]["device"], "api")
+        self.assertNotIn(("team-9068", "ai-insights-2026cocc"), w.docs)
+        status = w.docs[("team-254", "gpu-ai-insights")]
+        self.assertEqual((status["role"], status["insights"]["state"], status["insights"]["provider"]), ("insights", "ok", "anthropic"))
+        self.assertNotIn("key-254", json.dumps([d for k, d in w.docs.items() if k[0] == "team-254"]))
+        self.assertIsNone(w.service.api_teams[254].worker.account)
+        self.assertEqual((w.procs, w.service.teams), ([], {}))
+        self.settings(9068, True)
+        w.now += 31
+        self.tick()
+        self.assertEqual({k for k, _ in self.asked}, {"key-254", "key-9068"})
+
+    def test_removed_key_stops_and_an_outage_does_not(self):
+        w = self.w
+        self.tick()
+        worker = w.service.api_teams[254].worker
+        beat = w.api.heartbeat
+        w.api.heartbeat = Mock(side_effect=cr.ra.HttpError(0, "down"))
+        with self.assertRaises(cr.ra.HttpError):
+            w.service.tick()
+        self.assertIn(254, w.service.api_teams)
+        w.api.heartbeat = beat
+        w.api.insights = {}
+        w.service.tick()
+        self.assertEqual(w.service.api_teams, {})
+        self.assertTrue(worker.cancel.is_set())
 
 
 class CloudInsights(unittest.TestCase):
@@ -419,7 +493,7 @@ class CloudService(unittest.TestCase):
         w.swarm(9068, [{"pod_id": "pod-a", "status": "ready", "created_at": w.now, "cost_per_hr": 0.59}])
         up.code = 0
 
-        def down(limits, active):
+        def down(*_):
             raise cr.ra.HttpError(0, "can't reach auth")
 
         w.api.heartbeat = down

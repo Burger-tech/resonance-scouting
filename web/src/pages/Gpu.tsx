@@ -16,7 +16,7 @@ import {
   Tiles,
   type TileItem,
 } from "../components/ui";
-import { gpuOnline, gpuSource, matchName, sessionCost, sessionDuration } from "../lib/teamdocs";
+import { gpuOnline, gpuSource, matchName, noGpu, sessionCost, sessionDuration } from "../lib/teamdocs";
 import type { CloudInfo } from "../lib/session";
 import type { GpuOption, GpuPrices, GpuStatus, ParallaxStatus, RunnerCommand, RunnerLimits, RunnerState, RunnerStatus } from "../lib/types";
 import { useNow } from "../lib/useNow";
@@ -151,14 +151,16 @@ export function Gpu({
   // A team that runs Parallax on its own computer doesn't see the RunPod card (unless a cloud run is still going).
   const own = gpuSource(feed.settings) === "own";
   const hybrid = !own && feed.settings?.aiInsightsSetup === "hybrid";
-  const insightsEnabled = hybrid ? "local" : feed.settings?.aiInsights === true && feed.settings.aiInsightsSetup !== "own";
+  const apiKey = noGpu(feed.settings?.aiInsightsSetup);
+  // "local": something other than a rented GPU does the ranking, so Start doesn't offer it.
+  const insightsEnabled = hybrid || apiKey ? "local" : feed.settings?.aiInsights === true && feed.settings.aiInsightsSetup !== "own";
   // Runners first: that's where an event is started and stopped. The cloud one has its own card.
   const cloudDoc = cloud ? (feed.gpus.find((g) => g.runner?.id === CLOUD) ?? null) : null;
   const showCloud = !!cloud && (!own || (!!cloudDoc?.runner && runNow(cloudDoc.runner, gpuOnline(cloudDoc, now)).kind !== "idle"));
   const machines = useMemo(
     () =>
       feed.gpus
-        .filter((g) => g !== cloudDoc)
+        .filter((g) => g !== cloudDoc && g.role !== "insights")
         .sort(
           (a, b) =>
             Number(!!b.runner) - Number(!!a.runner) || Number(gpuOnline(b, now)) - Number(gpuOnline(a, now)) || b.updatedAt - a.updatedAt,
@@ -182,6 +184,7 @@ export function Gpu({
       : { text: online ? `Nothing running · ${online} online` : "Nothing running", color: "var(--muted)", pulse: false };
 
   const heading = (
+    <>
     <PageHeading
       title="GPU"
       subtitle={"Parallax video analysis and AI rankings. Readings update every 15 seconds." +
@@ -193,6 +196,8 @@ export function Gpu({
         </div>
       }
     />
+    {feed.loaded && apiKey && <ApiStatus feed={feed} now={now} />}
+    </>
   );
 
   if (!feed.loaded) {
@@ -326,6 +331,44 @@ export function Gpu({
         ),
       )}
     </div>
+  );
+}
+
+/** Rankings from the team's own Claude or OpenAI key: no machine to show, so just how it's going. */
+function ApiStatus({ feed, now }: { feed: ReportFeed; now: number }) {
+  const event = feed.settings?.activeEvent;
+  const result = event && feed.aiInsights.find((doc) => doc.event === event);
+  const account = feed.settings?.aiInsightsSetup === "account";
+  const computers = feed.gpus.filter((g) => g.insights?.via).sort((a, b) => b.updatedAt - a.updatedAt);
+  const pc = account ? computers.find((g) => gpuOnline(g, now) && g.insights?.state !== "error") ?? computers[0] : undefined;
+  const offline = pc && !gpuOnline(pc, now);
+  const ai = (pc ?? (account ? undefined : feed.gpus.find((g) => g.role === "insights" && !g.insights?.via) ?? feed.gpus.find((g) => g.insights?.provider && !g.insights.via && gpuOnline(g, now))))?.insights;
+  const via = ai?.via === "chatgpt" ? "a ChatGPT account" : ai?.via === "claude" ? "a Claude account" : ai?.via === "key" ? "an API key" : "a ChatGPT or Claude account";
+  return (
+    <Card title={account ? `AI insights with ${via}` : "AI insights with your API key"} subtitle={`Rankings and picks don't use a GPU or start a rental.${pc ? ` Running on ${pc.name}.` : ""}`}>
+      <div className="card-body stack t-body-sm">
+        <div role="status" className={(offline || ai?.state === "error") && feed.settings?.aiInsights ? "c-warning" : undefined}>
+          {!feed.settings?.aiInsights
+            ? "Off. Turn them on in AI insights settings."
+            : !event
+              ? <>Select an active event under <a className="text-link" href="#/events">Events</a> to start ranking.</>
+              : account && !pc
+                ? "No computer connected. Open Resonance Setup on the computer with the account."
+              : offline
+                ? `${pc.name} is offline. Rankings resume when it's on and connected.`
+              : ai && ai.state !== "off"
+                ? ai.message
+                : "Waiting for the first check."}
+        </div>
+        {result && (
+          <div className="toolbar">
+            <span className="c-muted">{result.model} · {ago(result.generatedAt, now)}</span>
+            <a className="text-link" href="#/teams">{result.rankings.length} ranked</a>
+            <a className="text-link" href="#/strategy">{result.picks.length} picks</a>
+          </div>
+        )}
+      </div>
+    </Card>
   );
 }
 

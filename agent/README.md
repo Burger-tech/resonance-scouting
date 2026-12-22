@@ -298,7 +298,7 @@ and never shown again.
 
 `cloud_runner.py` does this for every team from one always-on Linux machine.
 It needs `cloud_runner.py`, `parallax_runner.py`, `pod_videos.py`,
-`resonance_agent.py`, `insights.py`, `insights_llm.py` and `pod_insights.py` in
+`resonance_agent.py`, `insights.py`, `insights_api.py`, `insights_llm.py` and `pod_insights.py` in
 one folder, a Parallax checkout with its `.venv` (as in the
 runner setup above, but with no `.env`: each team's keys come from the sign-in
 service), `ffmpeg` and `deno`, and an SSH key for the pods. Each team with a run
@@ -322,7 +322,8 @@ systemctl --user enable --now resonance-cloud
 | `--workspaces`, `--port-base` | Where teams' workspaces go (`~/parallax/teams`), and their apps' first port (8100) |
 
 The sign-in service hands a team's keys and a database token (read team data,
-write AI results and GPU status only) to the runner only while that team has a run. After a run the
+write AI results and GPU status only) to the runner only while that team has a run. (With a saved [Claude or OpenAI key](#claude-or-openai-api-key), it can get that key and
+a database token without one, while those insights are on.) After a run the
 workspace's `.env` is deleted. If the runner goes quiet for 30
 minutes during a run, or a run goes 3 hours past its limit, the sign-in
 service terminates the team's GPUs itself with the team's RunPod key. A Stop
@@ -351,7 +352,7 @@ Insights start off. Use the team setup guide or **Settings → AI insights**
 to connect a machine and enable them. For desktop installation, see
 [Resonance Setup](../desktop/README.md).
 
-On your **own GPU** or an **idle GPU in your RunPod run**, a small model ranks up to 60 teams and suggests up
+With your **own API key**, on your **own GPU** or on an **idle GPU in your RunPod run**, a model ranks up to 60 teams and suggests up
 to 16 undrafted partners for your robot. The agent calculates the numbers, not
 the model. Its baseline weighs scouting at 50%, Statbotics EPA at 25% and
 Parallax teleop cycles at 25%, dropping missing measures. The model orders
@@ -364,7 +365,25 @@ insights in **Settings → AI insights** or with `--no-insights` on the runner.
 `--no-results` disables both results imports and insights. Hosted credentials
 supply your team number. Self-hosted, give `--team NUMBER` or `RESONANCE_TEAM`
 for picks; without it you get rankings only. Only the public event key or year
-goes to Statbotics for EPA. No reports go to a model service.
+goes to Statbotics for EPA. Only the API key option sends summaries to a model service.
+
+### Claude or OpenAI API key
+
+`insights_api.py` sends the same prompt to a hosted model instead of a GPU,
+with the free-text answers left out as for RunPod.
+
+- **Hosted site:** `cloud_runner.py` does this for every team with a saved key
+  and `aiInsightsSetup: "api"`. It needs no run, checks each team's settings
+  every 30 seconds, and writes its status to `gpu-ai-insights`.
+- **Self-hosted, or your own computer:** put `insights.py` and
+  `insights_api.py` beside `resonance_agent.py`, set `ANTHROPIC_API_KEY` or
+  `OPENAI_API_KEY`, and add `--insights-provider anthropic` (or `openai`).
+  `--insights-model` picks another model. Add `--no-parallax` if this computer
+  has no Parallax. Then enable **Claude or OpenAI API key** in the dashboard.
+
+**Updating the hosted runner for this:** copy `insights_api.py` along with the
+other files and restart `resonance-cloud`. Until then the dashboard doesn't
+offer the option.
 
 ### RunPod
 
@@ -384,7 +403,7 @@ A busy run may never produce insights. Failures don't stop scouting.
 **Updating an existing runner:** between runs, copy all six files from the
 [runner setup](#setting-up-the-computer) together from the same release,
 including `insights.py`, `insights_llm.py` and `pod_insights.py`. Include
-`cloud_runner.py` too for the hosted service. Restart the matching service
+`cloud_runner.py` and `insights_api.py` too for the hosted service. Restart the matching service
 (`systemctl --user restart resonance-runner` or `systemctl --user restart resonance-cloud`).
 Older installs without the helpers can still scout, but can't generate RunPod insights.
 
@@ -422,6 +441,7 @@ local insights are off.
 | `--gpu-cmd` | A command that prints `nvidia-smi` CSV, for a GPU on another machine (`$QUERY` becomes the field list) |
 | `--interval` | Seconds between updates (default 15) |
 | `--idle-interval` | While Parallax has no job running, seconds between updates unless something changes (default 60; `0` sends every `--interval`). The agent still takes a reading every `--interval`, so the charts keep their detail. Every update is downloaded by every open dashboard and tablet, so fewer of them while idle saves event Wi-Fi |
+| `--insights-provider`, `--insights-model` | Rank teams with a [Claude or OpenAI API key](#claude-or-openai-api-key) instead of a GPU |
 | `--once` | Send one update and exit |
 
 ## What it writes

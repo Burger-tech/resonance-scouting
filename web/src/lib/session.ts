@@ -68,6 +68,15 @@ export interface CloudInfo {
   cloud?: string;
   maxPods: number;
   maxHours: number;
+  /** The runner can also generate insights with a team's own Claude or OpenAI key. */
+  apiInsights?: boolean;
+}
+
+export type AiProvider = "anthropic" | "openai";
+/** The team's Claude or OpenAI key: never the key itself, only what was saved, and the models to pick from. */
+export interface AiKey {
+  models: Record<AiProvider, { id: string; name: string; price: [number, number] }[]>;
+  saved: { provider: AiProvider; model: string; last4: string; updatedAt: number; updatedBy: string } | null;
 }
 
 export type GpuKeyName = "runpod" | "hf" | "tba" | "jev";
@@ -308,6 +317,10 @@ export const api = {
   gpuOptions: (s: Session, n: number) => s.api<GpuPrices>("GET", `/teams/${n}/gpu-options`),
   /** A string saves a key (the server checks it first), null removes it, absent leaves it. */
   saveGpuKeys: (s: Session, n: number, patch: Partial<Record<GpuKeyName, string | null>>) => s.api<GpuKeys>("PATCH", `/teams/${n}/gpu-keys`, patch),
+  aiKey: (s: Session, n: number) => s.api<AiKey>("GET", `/teams/${n}/ai-key`),
+  /** Without a key, changes the model and keeps the saved one. */
+  saveAiKey: (s: Session, n: number, k: { provider: AiProvider; model: string; key?: string }) => s.api<AiKey>("PUT", `/teams/${n}/ai-key`, k),
+  deleteAiKey: (s: Session, n: number) => s.api<AiKey>("DELETE", `/teams/${n}/ai-key`),
   /** Start or Stop for a Parallax runner (admins). */
   runnerCommand: (s: Session, n: number, runner: string, command: RunnerCommand) =>
     s.api<{ ok: true; command: { id: string } }>("POST", `/teams/${n}/runners/${encodeURIComponent(runner)}/command`, command),

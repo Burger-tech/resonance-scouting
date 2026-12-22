@@ -25,6 +25,7 @@ def build():
             resources.extend(['--add-data', f'{copy}:.'])
         subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile', '--noupx',
                         '--distpath', str(DIST), '--specpath', work, '--workpath', work,
+                        '--paths', str(ROOT),
                         '--name', name, *(['--windowed'] if WINDOWS else []), *resources, str(HERE / 'connect.py')], check=True)
     exe = DIST / (name + ('.exe' if WINDOWS else ''))
     subprocess.run([exe, '--smoke-test'], check=True, timeout=60)

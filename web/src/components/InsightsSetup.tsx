@@ -4,8 +4,9 @@ import type { Session } from "../lib/session";
 import type { ReportFeed } from "../lib/useReports";
 import type { Cloud } from "../lib/useCloud";
 import { serverUrl } from "../lib/couch";
-import { gpuOnline, gpuSource } from "../lib/teamdocs";
+import { gpuOnline, gpuSource, noGpu } from "../lib/teamdocs";
 import { useNow } from "../lib/useNow";
+import { AiKeyCard, LocalApiAgent } from "./ApiInsights";
 import { CloudGpuKeys, OwnGpuConnect, SelfHostAgent, SetupDownloads, TbaKeyCard } from "./parallax";
 import { Card, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
 
@@ -42,7 +43,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
   const settings = feed.settings;
   const enabled = !!settings?.aiInsights;
   const video = gpuSource(settings);
-  const current = video === "cloud" && settings?.aiInsightsSetup === "hybrid" ? "hybrid" : video;
+  const current: InsightsMode = noGpu(settings?.aiInsightsSetup) ? settings!.aiInsightsSetup! : video === "cloud" && settings?.aiInsightsSetup === "hybrid" ? "hybrid" : video;
   const configured = settings?.aiInsightsSetup === current;
   const [choice, setChoice] = useState<InsightsMode>();
   // A fresh team has no saved preference. Don't assume a rental or show
@@ -50,12 +51,16 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
   const hasSource = enabled || configured || settings?.gpuSourceAt || current === "own" || hosted?.cloud?.keys?.keys.runpod.set;
   const source = choice ?? initial ?? (!onNext && hasSource ? current : undefined);
   const hybrid = source === "hybrid";
+  const byKey = source === "api";
+  const byAccount = source === "account";
+  const gpuless = byKey || byAccount;
   const changingSource = !!source && source !== current;
   const canToggle = !onNext && (enabled || configured) && !changingSource;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const now = useNow(5000);
+  const [keySaved, setKeySaved] = useState(false);
   const [pairing, setPairing] = useState<{ name: string; since: number }>();
   const cloud = hosted?.cloud;
   const localRunner = feed.gpus.find(
@@ -63,8 +68,14 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
   );
   const privateRunner = feed.gpus.find((g) => g.runner?.mode === "runpod" && g.runner.id !== "cloud" && readyRunner(g, now));
   const hostedCloud = !!cloud?.info && !!hosted;
-  const runner = hybrid || source === "own" ? localRunner : source === "cloud" && !cloud?.keys?.ready ? privateRunner : undefined;
-  const ready = feed.status === "live" && (!!runner || (source === "cloud" && hostedCloud && cloud.keys?.ready));
+  // Hosted, the shared runner does it. Self-hosted, an agent started with the key reports in.
+  const canUseKey = hosted ? !!cloud?.info?.apiInsights || current === "api" : true;
+  const keyAgent = local && feed.gpus.find((g) => g.insights?.provider && !g.insights.via && g.insights.state !== "error" && gpuOnline(g, now));
+  const accountPc = feed.gpus.find(
+    (g) => g.insights?.via && g.insights.state !== "error" && gpuOnline(g, now) && g.updatedAt <= now + 60_000 && (!pairing || (g.name === pairing.name && g.updatedAt >= pairing.since)),
+  );
+  const runner = byKey ? keyAgent || undefined : byAccount ? accountPc : hybrid || source === "own" ? localRunner : source === "cloud" && !cloud?.keys?.ready ? privateRunner : undefined;
+  const ready = feed.status === "live" && (!!runner || (byKey && !!hosted && keySaved) || (source === "cloud" && hostedCloud && cloud.keys?.ready));
   const locked = !onSave || busy;
 
   async function save(action: "toggle" | "enable" | "source") {
@@ -74,17 +85,17 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
     setNotice("");
     try {
       if (action === "source") {
-        if (!source || source === "hybrid" || !onSaveSource) return;
+        if ((source !== "own" && source !== "cloud") || !onSaveSource) return;
         await onSaveSource(source);
       } else if (action === "toggle") {
         await onSave(!enabled);
       } else {
         if (!source || !ready) return;
-        await onSave(true, source, runner?.id);
+        await onSave(true, source, byKey ? undefined : runner?.id);
       }
       if (onNext) onNext();
-      else if (action === "source") setNotice("GPU source saved. AI insights are off.");
-      else if (action === "enable") setNotice(hybrid || source === "own"
+      else if (action === "source") setNotice(noGpu(current) ? `GPU source saved. AI insights still use your ${current === "api" ? "API key" : "account"}.` : "GPU source saved. AI insights are off.");
+      else if (action === "enable") setNotice(gpuless ? "AI insights enabled for the active event under Events. No GPU is needed." : hybrid || source === "own"
         ? "AI insights enabled. Your idle computer will check the active event under Events. No video run is needed."
         : "AI insights enabled. Start an event separately on the GPU page.");
     } catch (e) {
@@ -101,8 +112,8 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
   return (
     <div className="stack" style={{ gap: 14 }}>
       <Card
-        title={onNext ? "Set up AI insights" : "GPU source"}
-        subtitle="A small model ranks teams and suggests partners between matches. Check its reasons against your scouting."
+        title={onNext ? "Set up AI insights" : "AI insights source"}
+        subtitle="An AI model ranks teams and suggests partners between matches. Check its reasons against your scouting."
         action={!onNext && <StatusPill text={enabled ? "On" : "Off"} color={enabled ? "var(--success)" : "var(--muted)"} />}
       >
         <div className="card-body stack">
@@ -128,8 +139,8 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
             </label>
           )}
           {canToggle && issue}
-          <div className="t-label c-silver">1 · Where should Parallax and insights run?</div>
-          {(["hybrid", "own", "cloud"] as const).map((option) => (
+          <div className="t-label c-silver">1 · What should run your insights?</div>
+          {(["account", ...(canUseKey ? ["api"] as const : []), "hybrid", "own", "cloud"] as const).map((option) => (
             <label className="mode-option" key={option}>
               <input
                 type="radio"
@@ -145,9 +156,13 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                 }}
               />
               <span className="mode-text">
-                <span className="t-label-lg">{option === "hybrid" ? "RunPod video + local AI insights · Recommended" : option === "own" ? "Our own computer" : "RunPod"}</span>
+                <span className="t-label-lg">{option === "account" ? "ChatGPT or Claude on a computer · No GPU" : option === "api" ? "Claude or OpenAI API key · No GPU" : option === "hybrid" ? "RunPod video + local AI insights · Recommended" : option === "own" ? "Our own computer" : "RunPod"}</span>
                 <span className="t-body-sm c-muted">
-                  {option === "hybrid"
+                  {option === "account"
+                    ? "Sign in to ChatGPT or Claude in our desktop app, on any computer you can leave on. Rankings use that person's plan and its limits."
+                    : option === "api"
+                    ? "Use your team's own API account for rankings and picks. Nothing to install on the hosted site, and Parallax can still run wherever you like."
+                    : option === "hybrid"
                     ? "Run Parallax on RunPod. Your PC ranks teams and suggests picks independently, even when no GPU is rented."
                     : option === "own"
                     ? "Install the desktop app on a PC with an NVIDIA or AMD GPU. No rental fees."
@@ -156,15 +171,61 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
               </span>
             </label>
           ))}
-          {changingSource && !hybrid && !onNext && (
+          {changingSource && !hybrid && !gpuless && !onNext && (
             <span className="t-body-sm c-muted">
-              Currently using {current === "hybrid" ? "RunPod video and local insights" : current === "own" ? "your own computer" : "RunPod"}. Use for Parallax only saves the new source and leaves
-              insights off.
+              Currently using {current === "account" ? "a ChatGPT or Claude account for insights" : current === "api" ? "your API key for insights" : current === "hybrid" ? "RunPod video and local insights" : current === "own" ? "your own computer" : "RunPod"}. Use for Parallax only saves the new source and{" "}
+              {current === "account" ? "keeps insights on that account" : current === "api" ? "keeps insights on your API key" : "leaves insights off"}.
             </span>
           )}
           {!onSave && <div role="status">Connect to the live team database to configure insights.</div>}
         </div>
       </Card>
+      {byKey && onSave && (hosted
+        ? <AiKeyCard session={hosted.session} team={hosted.team} onSaved={setKeySaved} />
+        : local && <LocalApiAgent couchUrl={safeAddress(local.url)} db={local.db} team={local.teamNumber} />)}
+      {byAccount && onSave && (
+        <>
+          <Card title="2 · Sign in with Resonance Setup">
+            <ul className="wizard-needs">
+              <li>Download Resonance Setup below, on a Windows or Linux computer that will stay on and online at the event. It doesn't need a graphics card.</li>
+              <li>
+                Choose <b>ChatGPT or Claude account</b>. ChatGPT opens a sign-in page in your browser. For Claude, Setup installs Anthropic's Claude Code
+                if needed and walks you through signing in to it.
+              </li>
+              <li>Paste your connection details when it asks. Setup installs a small background program, so you can close the app.</li>
+            </ul>
+            <div className="card-body stack t-body-sm c-muted">
+              <span>
+                Only that computer has the login. Resonance's servers and your teammates never get it. Rankings count toward the plan's limits, so use your own
+                account and check that your provider's terms and your school allow it.
+              </span>
+              <span>
+                The AI service gets team numbers, scouting averages, Statbotics EPA, Parallax cycle counts and fixed-choice pit answers. Not notes, photos or
+                scouts' names.
+              </span>
+            </div>
+          </Card>
+          {hosted ? (
+            <OwnGpuConnect
+              session={hosted.session}
+              team={hosted.team}
+              now={now}
+              account
+              onCreated={(name) => setPairing(name ? { name, since: Date.now() } : undefined)}
+            />
+          ) : (
+            <Card title="Connect your computer">
+              <div className="card-body stack">
+                <SetupDownloads gpu={false} />
+                <p>
+                  Choose Self-hosted. Enter the full CouchDB address <b>{safeAddress(local?.url)}</b>, database <b>{local?.db}</b>, your team number{" "}
+                  {local?.teamNumber} and any login required. Use the server’s LAN address if you’re on a different computer.
+                </p>
+              </div>
+            </Card>
+          )}
+        </>
+      )}
       {(source === "own" || hybrid) && onSave && (
         <>
           <Card title="2 · Prepare the GPU computer">
@@ -255,17 +316,21 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           action={<StatusPill text={ready ? "Ready" : "Waiting"} color={ready ? "var(--success)" : "var(--warning)"} />}
         >
           <div className="card-body stack t-body-sm" role="status">
-            {runner
-              ? `${runner.name} is online with insights installed.`
+            {byKey && hosted
+              ? !keySaved ? "Waiting for an API key." : cloud?.info?.online === false ? "Key saved. The shared runner is offline right now; insights start when it's back." : "Your API key is saved."
+              : runner
+              ? `${runner.name} is online${runner.insights?.via === "chatgpt" ? ", signed in to ChatGPT" : runner.insights?.via === "claude" ? ", using Claude Code" : " with insights installed"}.`
               : source === "cloud" && hostedCloud
                 ? ready
                   ? "All required keys are saved."
                   : "Waiting for the required keys."
                 : `Waiting for ${pairing ? pairing.name : "a runner with insights installed"} to connect. This updates automatically. Check the computer’s connection if it doesn’t appear.`}
-            {hybrid && <span>{settings?.activeEvent ? `Local AI event: ${settings.activeEvent}.` : "Select an active event under Events so your PC can start ranking teams."}</span>}
+            {(hybrid || gpuless) && <span>{settings?.activeEvent ? `AI insights event: ${settings.activeEvent}.` : "Select an active event under Events so ranking can start."}</span>}
             {!canToggle && (
               <span>
-                {source === "own" || hybrid
+                {gpuless
+                  ? "Insights follow the active event, with or without Parallax running."
+                  : source === "own" || hybrid
                   ? "Your computer checks the active event while idle. Select it under Events. You don't need to start video analysis."
                   : "Start an event on the GPU page and check “AI insights on this run” for each rental."}
                 {" "}See AI rank under Teams and suggestions under Strategy.
@@ -295,7 +360,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           </SecondaryButton>
         )}
         <span className="spacer" />
-        {changingSource && !hybrid && onSaveSource && (
+        {changingSource && !hybrid && !gpuless && onSaveSource && (
           <SecondaryButton disabled={locked} onClick={() => void save("source")}>
             Use for Parallax only
           </SecondaryButton>
@@ -306,7 +371,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           </PrimaryButton>
         )}
       </div>
-      {!onNext && !hybrid && local && onSave && (
+      {!onNext && !hybrid && !gpuless && local && onSave && (
         <details>
           <summary className="text-action">Advanced: standalone Parallax agent</summary>
           <SelfHostAgent couchUrl={safeAddress(local.url)} db={local.db} />

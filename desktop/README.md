@@ -6,6 +6,20 @@ Connected computers open the **Performance dashboard**. The default **AI insight
 
 Opening a newer packaged app runs `upgrade_runner.py` inside Linux or the selected WSL distribution as the normal desktop user. It stages and syntax-checks the runner modules, updates the Windows GPU sampler if present, and restarts only an idle runner. The previous files are restored if restart fails. The launcher, systemd configuration, keys and model caches are separate from those files. A stopped WSL distribution is not started until requested.
 
+## Insights with an account
+
+The **ChatGPT or Claude account** choice skips the GPU installer, WSL and `connect-gpu.sh`. [User guide](../docs/ai-scouting.md#insights-with-a-chatgpt-or-claude-account).
+
+- `account_ui.py`: the pages. `connect.py` passes them its page helpers.
+- `accounts.py`: ChatGPT sign-in and requests, and starting Claude Code.
+- `background.py`: installs and runs the background program. It's a copy of the packaged app started with `--background`, using `agent/insights_api.py` and `agent/resonance_agent.py` for everything except the model call. `team-settings.aiInsightsSetup` must be `account`. It reports as `gpu-<name>-account` with `insights.via`.
+
+**Files:** `~/.config/Resonance/insights` or `%LOCALAPPDATA%\Resonance\insights` holds the program, `config.json` (connection key and any API key), `chatgpt.json`, `status.json`, `log.txt` and a lock. Setup asks it to stop by creating `stop`, and knows it has stopped when the lock is free. It starts from the systemd user unit `resonance-insights.service` on Linux and the user's `Run` registry key on Windows. No administrator rights are used.
+
+**ChatGPT** uses OpenAI's [sign-in for open-source and local apps](https://developers.openai.com/siwc/token-sharing-open-source): a loopback callback with PKCE, no client secret, and only the plan-usage scope beyond identity. Once installed, only the background program refreshes the token, because each refresh replaces it. OpenAI requires `store: false` and `stream: true` and rejects `max_output_tokens`. This route is for open-source, locally run apps, so don't move it into the hosted Worker.
+
+**Claude** has no such route. [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) don't let other apps offer Claude sign-in or use subscription credentials for their users. So Setup only runs Anthropic's own installer and the unmodified `claude` program, and the person signs in to it in its own window. Never read, copy or ask for its credentials. Requests run `claude -p` with no tools, settings, plugins or saved session, in an empty folder, with `ANTHROPIC_*` and `CLAUDE*` variables removed.
+
 ## Storage, shutdown and updates
 
 The Folders step saves the two paths and, if necessary, a generated WSL distribution name in `Resonance/folders.json` under the user's configuration directory. On Windows, **WSL drive** sets the folder passed to `wsl --install --location`. Choosing a new empty folder installs directly there. If `Resonance-GPU` is already reserved, Setup gives the new distribution a unique suffix and remembers it for retries, startup, activity and shutdown. [Move WSL disk](../docs/own-gpu.md#moving-the-wsl-disk) is a separate, confirmed action only for a disk that exists. Setup never unregisters a distribution. The Linux setup script exports the selected cache roots for both the download and service environments.

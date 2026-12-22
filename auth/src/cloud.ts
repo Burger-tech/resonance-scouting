@@ -23,6 +23,7 @@ import {
   type Handler,
   type RunnerCommandBody,
 } from "./api";
+import { aiKeyId, type AiKeyDoc } from "./aikey";
 import { alertsId, notify, updateAlerts, type AlertsDoc } from "./alerts";
 import { appDb, type Env } from "./env";
 import { body, HttpError, json } from "./http";
@@ -46,7 +47,7 @@ const QUIET_MS = 30 * 60_000;
 /** ...or a run is this far past its hours (the runner itself stops at +2 h). */
 const OVERDUE_MS = 3 * 3_600_000;
 
-interface Sealed {
+export interface Sealed {
   iv: string;
   ct: string;
 }
@@ -95,6 +96,8 @@ interface ServiceDoc {
   limits: ServiceLimits;
   active: number;
   version: string | null;
+  /** This runner can generate insights with teams' Claude and OpenAI keys. */
+  apiInsights?: boolean;
 }
 
 type Cloud = "SECURE" | "COMMUNITY";
@@ -130,7 +133,7 @@ const enc = new TextEncoder();
 
 export const cloudConfigured = (env: Env) => !!env.GPU_KEYS_SECRET && !!env.RUNNER_SERVICE_TOKEN;
 
-function requireConfigured(env: Env): void {
+export function requireConfigured(env: Env): void {
   if (!cloudConfigured(env)) throw new HttpError(503, "Cloud GPUs aren't set up on this server.", "not_configured");
 }
 
@@ -166,7 +169,7 @@ export async function teamTbaKey(env: Env, store: Store, n: number): Promise<str
 
 // Checking keys with their services -------------------------------------------
 
-async function reach(url: string, init: RequestInit, service: string, purpose = "check the key"): Promise<Response> {
+export async function reach(url: string, init: RequestInit, service: string, purpose = "check the key"): Promise<Response> {
   try {
     return await fetch(url, { ...init, headers: { "User-Agent": "resonance-scouting-auth", ...(init.headers ?? {}) } });
   } catch {
@@ -228,22 +231,27 @@ function publicKeys(env: Env, doc: GpuKeysDoc | null) {
 type Source = "own" | "cloud";
 interface InsightsSettings {
   aiInsights?: boolean;
-  aiInsightsSetup?: Source | "hybrid";
+  /**
+   * "api": a hosted model with the team's own key (aikey.ts), wherever Parallax runs.
+   * "account": someone's ChatGPT or Claude account on their own computer (desktop/background.py). No login reaches this service.
+   */
+  aiInsightsSetup?: Source | "hybrid" | "api" | "account";
   gpuSource?: Source;
 }
 
 /** Enroll only after a recent heartbeat from the selected, insights-capable runner. */
-async function checkRunner(ctx: Ctx, n: number, source: Source | "hybrid", id: unknown) {
+async function checkRunner(ctx: Ctx, n: number, source: Source | "hybrid" | "account", id: unknown) {
   if (typeof id !== "string" || !/^gpu-[a-z0-9_-]{1,80}$/.test(id)) throw new HttpError(400, "Choose a runner.", "bad_request");
   const gpu = await ctx.store.couch.get<{
-    type: string; updatedAt: number; intervalS?: number; runner?: { mode?: string; insightsOnly?: boolean }; insights?: { state?: string; installed?: boolean };
+    type: string; updatedAt: number; intervalS?: number; runner?: { mode?: string; insightsOnly?: boolean }; insights?: { state?: string; installed?: boolean; via?: string };
   }>(teamDb(n), id);
   const age = Date.now() - (gpu?.updatedAt ?? 0);
   const mode = source === "cloud" ? "runpod" : "local";
   const status = gpu?.insights;
   const capable = status && status.installed !== false &&
     (["waiting", "running", "ok", "skipped"].includes(status.state ?? "") || (status.state === "off" && status.installed === true));
-  if (gpu?.type !== "gpu" || gpu.runner?.mode !== mode || (source === "own" && gpu.runner.insightsOnly) || !capable || !Number.isFinite(age) || age < -60_000 ||
+  const right = source === "account" ? !!status?.via : gpu?.runner?.mode === mode && !(source === "own" && gpu.runner.insightsOnly);
+  if (gpu?.type !== "gpu" || !right || !capable || !Number.isFinite(age) || age < -60_000 ||
       age >= Math.max(45_000, Math.min(gpu.intervalS || 15, 120) * 3000)) {
     throw new HttpError(409, "Wait for the selected runner to come online with AI insights installed.", "runner_not_ready");
   }
@@ -256,31 +264,39 @@ export const setInsights: Handler = async (ctx) => {
   requireAdmin(user, n);
   const { enabled, setup, gpuSource, runner } = await body<{ enabled?: unknown; setup?: unknown; gpuSource?: unknown; runner?: unknown }>(ctx.req);
   const changeSource = gpuSource !== undefined;
-  const source = changeSource ? gpuSource : setup === "hybrid" ? "cloud" : setup;
+  // An API key or account does the ranking only: the team's choice of where Parallax runs stays as it is.
+  const source = changeSource ? gpuSource : setup === "hybrid" ? "cloud" : setup === "api" || setup === "account" ? undefined : setup;
   if ((source !== undefined && source !== "own" && source !== "cloud") ||
       (changeSource ? enabled !== undefined || setup !== undefined : typeof enabled !== "boolean") ||
       (setup !== undefined && enabled !== true)) throw new HttpError(400, "Invalid insights settings.", "bad_request");
   await ensureAgentGuard(ctx, n);
   const { couch, db } = ctx.store;
-  if (setup === "cloud" && runner === undefined) {
+  if (setup === "api") {
+    requireConfigured(ctx.env);
+    if (!(await couch.get<AiKeyDoc>(db, aiKeyId(n)))) throw new HttpError(409, "Save the team's Claude or OpenAI API key first.", "keys_missing");
+  } else if (setup === "cloud" && runner === undefined) {
     requireConfigured(ctx.env);
     const keys = await couch.get<GpuKeysDoc>(db, keysId(n));
     if (!publicKeys(ctx.env, keys).ready) throw new HttpError(409, "Save the team's cloud GPU keys first.", "keys_missing");
-  } else if (setup === "own" || setup === "cloud" || setup === "hybrid") {
+  } else if (setup === "own" || setup === "cloud" || setup === "hybrid" || setup === "account") {
     await checkRunner(ctx, n, setup, runner);
   }
   const team = teamDb(n);
   await couch.create(team, { _id: "team-settings", aiInsights: false });
+  const hasAiKey = enabled === true && !setup && !!(await couch.get<AiKeyDoc>(db, aiKeyId(n)));
   const updated = await couch.update<InsightsSettings>(team, "team-settings", (doc) => {
     const configured = doc.aiInsightsSetup === "hybrid" ? "cloud" : doc.aiInsightsSetup;
-    if (enabled === true && !setup && (!configured || configured !== doc.gpuSource)) {
+    const api = doc.aiInsightsSetup === "api";
+    const account = doc.aiInsightsSetup === "account";
+    if (enabled === true && !setup && !account && (api ? !hasAiKey : !configured || configured !== doc.gpuSource)) {
       throw new HttpError(409, "Complete AI insights setup in Settings first.", "setup_required");
     }
     return {
       ...doc,
       ...(source ? { gpuSource: source, gpuSourceBy: user.name, gpuSourceAt: Date.now() } : {}),
-      ...(setup === "own" || setup === "cloud" || setup === "hybrid" ? { aiInsightsSetup: setup } : {}),
-      aiInsights: changeSource ? false : enabled === true,
+      ...(setup === "own" || setup === "cloud" || setup === "hybrid" || setup === "api" || setup === "account" ? { aiInsightsSetup: setup } : {}),
+      // Insights with an API key or account don't depend on the GPU source, so changing it leaves them alone.
+      aiInsights: changeSource ? (api || account) && doc.aiInsights === true : enabled === true,
     };
   });
   if (!updated) throw new HttpError(409, "Settings changed. Try again.", "conflict");
@@ -410,7 +426,7 @@ export const cloudCommand: Handler = async (ctx) => {
 
 // The runner service ------------------------------------------------------------
 
-async function requireService(ctx: Ctx): Promise<void> {
+export async function requireService(ctx: Ctx): Promise<void> {
   requireConfigured(ctx.env);
   const header = ctx.req.headers.get("Authorization") ?? "";
   const got = header.startsWith("Bearer ") ? header.slice(7) : "";
@@ -442,7 +458,7 @@ function parseMemory(v: unknown): [number, number] | null {
 /** Every few seconds: the runner says it's alive (and its limits) and gets the teams' runs. */
 export const serviceHeartbeat: Handler = async (ctx) => {
   await requireService(ctx);
-  const b = await body<{ limits?: Record<string, unknown>; active?: unknown; version?: unknown }>(ctx.req);
+  const b = await body<{ limits?: Record<string, unknown>; active?: unknown; version?: unknown; apiInsights?: unknown }>(ctx.req);
   const l = b.limits ?? {};
   const limits: ServiceLimits = {
     gpus: (Array.isArray(l.gpus) ? l.gpus : []).filter((g): g is string => typeof g === "string" && g.length <= 80).slice(0, 10),
@@ -455,7 +471,7 @@ export const serviceHeartbeat: Handler = async (ctx) => {
   const now = Date.now();
   const store = ctx.store;
   const current = await serviceDoc(store);
-  const same = current && JSON.stringify(current.limits) === JSON.stringify(limits) && current.active === Number(b.active);
+  const same = current && JSON.stringify(current.limits) === JSON.stringify(limits) && current.active === Number(b.active) && !!current.apiInsights === (b.apiInsights === true);
   // Writes at most every 30 s unless something changed.
   if (!current || !same || now - current.seenAt > 30_000) {
     const doc: ServiceDoc = {
@@ -465,14 +481,20 @@ export const serviceHeartbeat: Handler = async (ctx) => {
       limits,
       active: Math.floor(num(b.active, 0, 100, 0)),
       version: typeof b.version === "string" ? b.version.slice(0, 20) : null,
+      apiInsights: b.apiInsights === true,
     };
     await store.couch.put(store.db, current ? { ...doc, _rev: current._rev } : doc).catch((e) => {
       if (!(e instanceof HttpError && e.status === 409)) throw e;
     });
   }
-  const runs = await store.couch.byPrefix<CloudRunDoc>(store.db, "cloudrun:");
+  const [runs, aiKeys] = await Promise.all([
+    store.couch.byPrefix<CloudRunDoc>(store.db, "cloudrun:"),
+    b.apiInsights === true ? store.couch.byPrefix<AiKeyDoc>(store.db, "aikey:") : [],
+  ]);
   return json({
     runs: runs.filter((r) => r.command).map((r) => ({ team: r.team, command: r.command, status: r.status, failsafe: r.failsafe ?? null })),
+    // Teams with a Claude or OpenAI key saved. The key itself only comes from /service/teams/:team/ai-key.
+    insights: aiKeys.map((k) => ({ team: k.team, updatedAt: k.updatedAt })),
   });
 };
 
@@ -495,7 +517,8 @@ export const serviceKeys: Handler = async (ctx) => {
 export const serviceToken: Handler = async (ctx) => {
   await requireService(ctx);
   const n = parseTeam(ctx.params.team);
-  await requireRun(ctx, n);
+  // A run, or insights with the team's own Claude or OpenAI key.
+  if (!(await ctx.store.couch.get<AiKeyDoc>(ctx.store.db, aiKeyId(n)))) await requireRun(ctx, n);
   if (!(await ctx.store.getTeam(n))) throw new HttpError(404, `Team ${n} isn't registered.`, "not_found");
   await ensureAgentGuard(ctx, n);
   const now = Math.floor(Date.now() / 1000);
@@ -573,9 +596,9 @@ export const config: Handler = async (ctx) =>
 export async function cloudInfo(env: Env, store: Store) {
   if (!cloudConfigured(env)) return null;
   const s = await serviceDoc(store).catch(() => null);
-  if (!s) return { online: false, gpus: [], memory: null, cloud: "SECURE" as Cloud, maxPods: 1, maxHours: 10 };
+  if (!s) return { online: false, gpus: [], memory: null, cloud: "SECURE" as Cloud, maxPods: 1, maxHours: 10, apiInsights: false };
   const { gpus, maxPods, maxHours } = s.limits;
-  return { online: online(s), gpus, memory: s.limits.memory ?? null, cloud: s.limits.cloud ?? "SECURE", maxPods, maxHours };
+  return { online: online(s), gpus, memory: s.limits.memory ?? null, cloud: s.limits.cloud ?? "SECURE", maxPods, maxHours, apiInsights: s.apiInsights === true };
 }
 
 // GPU choices and prices ------------------------------------------------------------

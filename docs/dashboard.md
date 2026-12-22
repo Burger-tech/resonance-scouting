@@ -103,11 +103,18 @@ the **Start** button on RunPod runs only Parallax. The **GPU** page shows
 whether the local computer is offline, waiting, working or up to date, and links
 to rankings and picks for the active event. You don't need to start a rental
 to refresh those results.
+Choose **ChatGPT or Claude on a computer** to [rank teams with a plan you
+already have](ai-scouting.md#insights-with-a-chatgpt-or-claude-account), using
+Resonance Setup on any computer you can leave on.
+Choose **Claude or OpenAI API key** to [rank teams with your own API
+account](ai-scouting.md#insights-with-an-api-key) and no GPU. The GPU source for
+Parallax stays as it was: to change it, select a source and press **Use for
+Parallax only**, which keeps insights on your account or key.
 Choose **Our own computer** to [connect a computer](own-gpu.md#connect-it)
 or **RunPod** to [prepare cloud GPUs](cloud-gpus.md#save-the-keys).
 
 Selecting a source previews its setup. **Use for Parallax only** switches to
-that source without generating rankings. **Enable AI insights** requires a
+that source without generating rankings there. **Enable AI insights** requires a
 verified setup and also saves your source. Neither action starts a rental.
 Once configured, use the switch on this page to pause or resume insights.
 

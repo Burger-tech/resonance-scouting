@@ -43,6 +43,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import parallax_runner as pr  # noqa: E402
 import resonance_agent as ra  # noqa: E402
 
+try:
+    from insights_api import ApiInsights  # noqa: E402
+except ImportError:  # an install without the insights helpers still runs Parallax
+    ApiInsights = None
+
 #: The runner's id on every team's GPU page (`gpu-cloud`, `gpu-cloud-<pod>`).
 SLUG = "cloud"
 NAME = "Cloud GPUs"
@@ -160,9 +165,16 @@ class ServiceApi:
             raise ra.HttpError(status, msg or f"{method} {path} answered HTTP {status}")
         return res
 
-    def heartbeat(self, limits: Dict[str, Any], active: int) -> List[Dict[str, Any]]:
-        res = self.call("POST", "/service/heartbeat", {"limits": limits, "active": active, "version": ra.VERSION})
-        return [r for r in (res or {}).get("runs") or [] if isinstance(r, dict) and isinstance(r.get("team"), int)]
+    def heartbeat(self, limits: Dict[str, Any], active: int, api_insights: bool = False) -> Tuple[List[Dict[str, Any]], Dict[int, Any]]:
+        """The teams' runs, and which teams saved a Claude or OpenAI key (team → when it last changed)."""
+        res = self.call("POST", "/service/heartbeat",
+                        {"limits": limits, "active": active, "version": ra.VERSION, "apiInsights": api_insights}) or {}
+        ours = lambda key: [r for r in res.get(key) or [] if isinstance(r, dict) and isinstance(r.get("team"), int)]  # noqa: E731
+        return ours("runs"), {r["team"]: r.get("updatedAt") for r in ours("insights")}
+
+    def ai_key(self, team: int) -> Dict[str, str]:
+        """{provider, model, key}; refused unless the team has insights with an API key turned on."""
+        return self.call("GET", f"/service/teams/{team}/ai-key")
 
     def keys(self, team: int) -> Dict[str, str]:
         return dict((self.call("GET", f"/service/teams/{team}/keys") or {}).get("env") or {})
@@ -432,6 +444,37 @@ class Team:
             raise errors[0]
 
 
+class ApiTeam:
+    """Insights with a team's own Claude or OpenAI key. Needs no run, GPU or Parallax."""
+
+    def __init__(self, service: "Service", team: int):
+        self.team, self.clock = team, service.clock
+        self.log = lambda m: service.log(f"team {team}: {m}")
+        db = lambda: TeamDatabase(service.api, team, request=service.request)  # noqa: E731  one per thread
+        self.db = db()
+        self.worker = ApiInsights(db(), lambda: service.api.ai_key(team), service.opts.get("insights_every", 15), str(team),
+                                  self.log, service.clock, service.request)
+        self.key_version: Any = None
+        self.reported: Any = None
+        self.report_at = 0.0
+
+    def tick(self, key_version: Any) -> None:
+        if key_version != self.key_version:
+            self.key_version = key_version
+            self.worker.refresh()
+        self.worker.tick({"reachable": True, "idle": True})
+        status = self.worker.snapshot()
+        news = {k: v for k, v in status.items() if k not in ("at", "nextAt")}
+        now = self.clock()
+        if news == self.reported or now < self.report_at:
+            return
+        self.report_at = now + 10
+        # The GPU page shows this on a card of its own (role "insights"), not as a machine.
+        self.db.put({"_id": "gpu-ai-insights", "type": "gpu", "name": "AI insights", "role": "insights",
+                     "agentVersion": ra.VERSION, "updatedAt": int(now * 1000), "insights": status})
+        self.reported = news
+
+
 class Service:
     def __init__(self, api: ServiceApi, opts: Dict[str, Any], *, log: Callable[[str], None] = print,
                  clock: Callable[[], float] = time.time, popen: Callable[..., Any] = subprocess.Popen,
@@ -441,6 +484,8 @@ class Service:
         self.killpg, self.ssh_run = killpg, ssh_run
         self.teams: Dict[int, Team] = {}
         self.ports: Dict[int, int] = {}
+        self.api_teams: Dict[int, ApiTeam] = {}
+        self.api_insights = ApiInsights is not None and not (opts.get("no_insights") or opts.get("no_results"))
 
     def port_for(self, team: int) -> int:
         if team not in self.ports:
@@ -464,9 +509,10 @@ class Service:
         active = sum(1 for t in self.teams.values() if t.active())
         error: Optional[ra.HttpError] = None
         try:
-            runs = self.api.heartbeat(self.limits(), active)
+            runs, keys = self.api.heartbeat(self.limits(), active, self.api_insights)
         except ra.HttpError as e:
-            runs, error = [], e  # runs already going carry on with the commands they have
+            # Runs already going carry on with the commands they have, and so do insights.
+            runs, keys, error = [], {n: t.key_version for n, t in self.api_teams.items()}, e
         for r in runs:
             team = self.teams.get(r["team"])
             if team is None:
@@ -479,6 +525,15 @@ class Service:
                 team.log(f"couldn't update: {e}")
             except Exception as e:  # one team's trouble mustn't stop the others
                 team.log(f"error: {type(e).__name__}: {e}")
+        for n in [n for n in self.api_teams if n not in keys]:
+            self.api_teams.pop(n).worker.cancel.set()  # the key was removed: publish nothing more with it
+        for n, version in keys.items() if self.api_insights else ():
+            if n not in self.api_teams:
+                self.api_teams[n] = ApiTeam(self, n)
+            try:
+                self.api_teams[n].tick(version)
+            except Exception as e:  # one team's trouble mustn't stop the others
+                self.log(f"team {n}: AI insights: {e}")
         if error:
             raise error
 
@@ -486,6 +541,8 @@ class Service:
         # Signal every worker before waiting on any team's Parallax processes.
         for team in self.teams.values():
             team.runner.cancel_pod_insights()
+        for api_team in self.api_teams.values():
+            api_team.worker.cancel.set()
         for team in self.teams.values():
             team.runner.shutdown()
             team.app.stop()

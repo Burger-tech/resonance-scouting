@@ -46,7 +46,7 @@ it("skipping onboarding requires verification in Settings instead of a direct to
   await act(async () => root.render(<InsightsSetup key="settings" hosted={hosted} feed={feed} onSave={save} />));
   expect(toggle()).toBeNull();
   expect(button("Enable AI insights").disabled).toBe(true);
-  await choose(0);
+  await choose(1);
   for (const ext of [".exe", ".deb", ".pkg.tar.zst"]) expect(document.querySelector(`a[href$="${ext}"]`)).toBeTruthy();
   expect(document.querySelector('a[href="#/settings"]')?.textContent).toBe("Back to Settings");
   expect(toggle()).toBeNull();
@@ -62,7 +62,7 @@ it("creates a connection key only on demand and waits for the local runner", asy
       root.render(<InsightsSetup hosted={hosted} feed={{ ...feed, gpus: [machine(Date.now() - age, state)] }} onSave={save} />),
     );
   await render(100_000);
-  await choose(1);
+  await choose(2);
   expect(create).not.toHaveBeenCalled();
   expect(document.querySelectorAll("form")).toHaveLength(1);
   await act(async () => button("Create connection key").click());
@@ -109,12 +109,74 @@ it("requires a ready RunPod setup and never starts a rental", async () => {
       ),
     );
   await render(false);
-  await choose(2);
+  await choose(3);
   expect(button("Enable AI insights").disabled).toBe(true);
   await render(true);
   await act(async () => button("Enable AI insights").click());
   expect(save).toHaveBeenCalledWith(true, "cloud", undefined);
   expect(start).not.toHaveBeenCalled();
+});
+
+it("sets up a Claude or OpenAI key without a GPU, and never offers it before the runner can use it", async () => {
+  const models = { anthropic: [{ id: "claude-opus-5-5", name: "Claude Opus 5.5", price: [4, 20] as [number, number] }], openai: [] };
+  const saved = { provider: "anthropic" as const, model: "claude-opus-5-5", last4: "1234", updatedAt: 1, updatedBy: "Ada" };
+  vi.spyOn(api, "aiKey").mockResolvedValue({ models, saved: null });
+  const put = vi.spyOn(api, "saveAiKey").mockResolvedValue({ models, saved });
+  const render = (apiInsights: boolean) => {
+    const cloud = { info: { online: true, gpus: [], maxPods: 1, maxHours: 10, apiInsights }, keys: null, prices: null, pricesError: null, setKeys() {}, reloadKeys() {} };
+    return act(async () => root.render(<InsightsSetup hosted={{ ...hosted, cloud }} feed={feed} onSave={save} />));
+  };
+  await render(false);
+  expect(document.querySelectorAll('input[type="radio"]')).toHaveLength(4);
+  await render(true);
+  await choose(1);
+  expect(button("Enable AI insights").disabled).toBe(true);
+  expect(button("Use for Parallax only")).toBeUndefined();
+  const input = document.querySelector<HTMLInputElement>('input[type="password"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " sk-ant-api03-secret ");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => button("Check and save").click());
+  expect(put).toHaveBeenCalledWith(session, 9068, { provider: "anthropic", model: "claude-opus-5-5", key: "sk-ant-api03-secret" });
+  expect(document.body.innerHTML).not.toContain("sk-ant-api03-secret");
+  await act(async () => button("Enable AI insights").click());
+  expect(save).toHaveBeenCalledWith(true, "api", undefined);
+  const settings = toTeamSettings({ _id: "team-settings", gpuSource: "own", aiInsightsSetup: "api", aiInsights: true });
+  expect(settings).toMatchObject({ aiInsights: true, aiInsightsSetup: "api", gpuSource: "own" });
+});
+
+it("connects a computer signed in to ChatGPT or Claude, with no GPU steps", async () => {
+  const gpu = machine(Date.now());
+  const pc = { ...gpu, id: "gpu-laptop-account", role: "insights", runner: null, insights: { ...gpu.insights!, state: "off" as const, installed: true, provider: "openai" as const, via: "chatgpt" as const } };
+  const render = (gpus: (typeof gpu)[], more = {}) => act(async () => root.render(<InsightsSetup hosted={hosted} feed={{ ...feed, gpus, ...more }} onSave={save} />));
+  await render([gpu]);
+  await choose(0);
+  expect(document.body.textContent).toContain("ChatGPT or Claude account");
+  expect(document.body.textContent).not.toMatch(/VRAM|WSL drive|SAM 3/);
+  expect(button("Enable AI insights").disabled).toBe(true);
+  await render([gpu, pc]);
+  expect(document.body.textContent).toContain("signed in to ChatGPT");
+  await act(async () => button("Enable AI insights").click());
+  expect(save).toHaveBeenCalledWith(true, "account", "gpu-laptop-account");
+  const settings = toTeamSettings({ _id: "team-settings", gpuSource: "own", aiInsightsSetup: "account", aiInsights: true });
+  expect(settings).toMatchObject({ aiInsights: true, aiInsightsSetup: "account" });
+  await render([pc], { settings });
+  expect(toggle().checked).toBe(true);
+});
+
+it("self-hosted, keeps the key on the agent's computer and waits for that agent", async () => {
+  const local = { url: "http://192.168.1.20:5984", db: "scouting", teamNumber: "9068" };
+  const gpu = machine(Date.now());
+  const render = (gpus: typeof gpu[]) => act(async () => root.render(<InsightsSetup local={local} feed={{ ...feed, gpus }} onSave={save} />));
+  await render([gpu]);
+  await choose(1);
+  expect(document.querySelector('input[type="password"]')).toBeNull();
+  expect(document.body.textContent).toContain("--couch 'http://192.168.1.20:5984/' --db 'scouting' --no-parallax");
+  expect(button("Enable AI insights").disabled).toBe(true);
+  await render([{ ...gpu, runner: null, insights: { ...gpu.insights!, state: "off", provider: "anthropic" } }]);
+  await act(async () => button("Enable AI insights").click());
+  expect(save).toHaveBeenCalledWith(true, "api", undefined);
 });
 
 it("allows a completed source to resume; members can't start setup", async () => {
@@ -146,9 +208,9 @@ it("enrolls a local AI-only computer for hybrid use without RunPod keys or a ren
   const gpu = machine(Date.now());
   const local = { ...gpu, runner: { ...gpu.runner!, insightsOnly: true } };
   await act(async () => root.render(<InsightsSetup feed={{...feed, gpus:[local]}} hosted={hosted} onSave={save} />));
-  await choose(1);
+  await choose(2);
   expect(button("Enable AI insights").disabled).toBe(true);
-  await choose(0);
+  await choose(1);
   expect(document.body.textContent).toContain("AI insights only");
   expect(document.body.textContent).not.toContain("SAM 3 access");
   await act(async () => button("Enable AI insights").click());

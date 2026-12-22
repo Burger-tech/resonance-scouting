@@ -50,7 +50,9 @@ from the same page. Self-hosted, see the
 computer.
 
 **AI insights** explain team rankings and suggest alliance partners for your
-robot. An admin enables them in the team setup guide or Settings. On RunPod, opt in on the GPU page before pressing **Start**. The runner
+robot. An admin enables them in the team setup guide or Settings. With a
+ChatGPT or Claude account signed in on one of your computers, or the team's own
+Claude or OpenAI API key, they need no GPU: scouting summaries go to that service. On RunPod, opt in on the GPU page before pressing **Start**. The runner
 sends scouting summaries to an idle pod from that run, not to a separate AI
 service. It never rents an extra pod for insights. The model download and
 inference use paid time on the existing rental. On your own GPU, the model

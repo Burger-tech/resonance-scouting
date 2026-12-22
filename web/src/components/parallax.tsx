@@ -20,7 +20,7 @@ export function servedUrl(file: string): string {
 
 const psQuote = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
-const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+export const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 /** Who scouts matches: people, Parallax, or both. Saved in the team database for every tablet and dashboard. */
 export function ModeCard({
@@ -295,7 +295,7 @@ export function connectCommands(key: string, name: string, authUrl: string) {
 }
 
 const downloads = "https://scout.chatfieldrobotics.org/downloads/Resonance-Setup-";
-export function SetupDownloads() {
+export function SetupDownloads({ gpu = true }: { gpu?: boolean }) {
   return (
     <div className="stack t-body-sm">
       <div className="toolbar">
@@ -310,9 +310,9 @@ export function SetupDownloads() {
         </SecondaryButton>
       </div>
       <span>
-        Windows: choose a WSL drive and model folder. Setup installs Ubuntu directly in the empty folder you select.
-        Approve WSL if prompted, then restart and reopen if needed. Linux: open the package in your software manager,
-        then launch Resonance Setup.
+        {gpu &&
+          "Windows: choose a WSL drive and model folder. Setup installs Ubuntu directly in the empty folder you select. Approve WSL if prompted, then restart and reopen if needed. "}
+        Linux: open the package in your software manager, then launch Resonance Setup.
       </span>
       <span className="c-muted">
         No package manager? Download the{" "}
@@ -332,12 +332,15 @@ export function OwnGpuConnect({
   now,
   onCreated,
   insightsOnly = false,
+  account = false,
 }: {
   session: Session;
   team: number;
   now: number;
   onCreated: (name: string | null) => void;
   insightsOnly?: boolean;
+  /** For an account on any computer, rather than a GPU. */
+  account?: boolean;
 }) {
   const [keys, setKeys] = useState<AgentKeyInfo[] | null>(null);
   const [created, setCreated] = useState<{ id: string; name: string; key: string } | null>(null);
@@ -396,11 +399,11 @@ export function OwnGpuConnect({
   return (
     <Card
       title="Connect your computer"
-      subtitle="Open Resonance Setup on the GPU computer. Choose Hosted and paste the key you create below."
+      subtitle={account ? "Setup asks for a connection key. Create one here and paste it there." : "Open Resonance Setup on the GPU computer. Choose Hosted and paste the key you create below."}
       action={<TextAction href="#/gpu">GPU page →</TextAction>}
     >
       <div className="card-body stack" style={{ gap: 12 }}>
-        <SetupDownloads />
+        <SetupDownloads gpu={!account} />
         {cmds && created ? (
           <div className="secret-box">
             <div className="t-body-sm c-muted">
@@ -408,7 +411,7 @@ export function OwnGpuConnect({
               never reports or settings.
             </div>
             <CopyBox label={`Agent key for ${created.name}`} text={created.key} />
-            {!insightsOnly && <>
+            {!insightsOnly && !account && <>
               <details>
                 <summary>Advanced: terminal commands</summary>
                 <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
@@ -420,7 +423,7 @@ export function OwnGpuConnect({
               </details>
             </>}
             <div className="t-body-sm c-muted">
-              Choose <b>{insightsOnly ? "AI insights only" : "Parallax + AI insights"}</b> in the installer.
+              Choose <b>{account ? "ChatGPT or Claude account" : insightsOnly ? "AI insights only" : "Parallax + AI insights"}</b> in the installer.{" "}
               Your computer will appear on the GPU page. To disconnect, revoke the key in the list below.
             </div>
             <div>

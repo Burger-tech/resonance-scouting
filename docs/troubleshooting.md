@@ -168,6 +168,40 @@ now" means RunPod ran out of that card in the minutes after the list was
 loaded (the list can be up to 5 minutes old). Pick another card, or **Any free
 48 GB card**, and press **Start** again.
 
+### AI insights with a ChatGPT or Claude account stopped
+
+Open Resonance Setup on that computer. Its status page shows the reason.
+
+- **Usage limit was reached**: the plan's allowance ran out. It tries again
+  every hour. ChatGPT may also have a lower limit set just for Resonance, under
+  [usage settings](https://chatgpt.com/settings/usage).
+- **Sign in again**: choose **Change account or team** and sign in. ChatGPT
+  signs Resonance out if the computer is off for about a month.
+- **Stopped** or **offline**: the computer is asleep, off, signed out or has no
+  internet. Press **Start** if it says Stopped, and keep the computer awake.
+- **Connected, but turned off**: choose **ChatGPT or Claude on a computer** in
+  **Settings → AI insights** and press **Enable AI insights**.
+- **The Claude Code window doesn't open** on Linux: run `claude auth login` in a
+  terminal. Setup notices when you're signed in.
+
+For more detail, open `log.txt` in `~/.config/Resonance/insights` on Linux or
+`%LOCALAPPDATA%\Resonance\insights` on Windows. Don't share the other files in
+that folder: they hold your sign-in and connection key.
+
+### AI insights with an API key show an error
+
+The **GPU** page shows the reason, and it tries again after 10 minutes. Saving
+the key again under **Settings → AI insights** retries right away.
+
+- **Out of credit or over its rate limit**, or **needs billing**: add credit or
+  raise the limit in your Claude or OpenAI account. A ChatGPT or Claude
+  subscription doesn't count as API credit.
+- **Rejected the API key**: the key was deleted or replaced. Make a new one and
+  save it.
+- **Can't use** the model: pick another model.
+- **Waiting for scouting data**: nothing is wrong. Check the active event under
+  **Events**; ranking starts with its first reports.
+
 ### A GPU stays on "Setting up" for a long time
 
 The GPU is probably on a machine with slow internet: setup downloads about

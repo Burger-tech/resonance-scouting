@@ -90,7 +90,7 @@ export function Overview({
   const eventDay = <EventDay feed={feed} now={now} mode={mode} />;
   const hasAi = feed.ai.length > 0;
 
-  if (reports.length === 0 && (mode === "ai" || hasAi || feed.pits.length > 0 || feed.gpus.length > 0)) {
+  if (reports.length === 0 && (mode === "ai" || hasAi || feed.pits.length > 0 || feed.gpus.some((g) => g.role !== "insights"))) {
     return (
       <div className="page">
         {heading}
@@ -270,9 +270,10 @@ function MatchPerformance({ matches }: { matches: MatchSummary[] }) {
 function EventDay({ feed, now, mode }: { feed: ReportFeed; now: number; mode: MatchScoutingMode }) {
   const pits = useMemo(() => latestPits(feed.pits), [feed.pits]);
   const list = useMemo(() => pitChecklist(feed), [feed]);
-  if (mode === "people" && feed.gpus.length === 0 && feed.pits.length === 0) return null;
+  // API key insights report a status too, but there's no machine behind it.
+  const machines = feed.gpus.filter((g) => g.role !== "insights").sort((a, b) => b.updatedAt - a.updatedAt);
+  if (mode === "people" && machines.length === 0 && feed.pits.length === 0) return null;
 
-  const machines = [...feed.gpus].sort((a, b) => b.updatedAt - a.updatedAt);
   const live = machines.filter((g) => gpuOnline(g, now));
   const p = (live[0] ?? machines[0])?.parallax ?? null;
   const visited = list.teams.filter((t) => pits.has(t)).length;

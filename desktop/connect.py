@@ -14,18 +14,21 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 import webbrowser
 
 import updates
 from activity import Transfer, describe, elapsed, performance, size, transfer
-from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, distro_names, installed_distro_dir,
+from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, distro_names, environment, installed_distro_dir,
                      keep_wsl, move_wsl_disk, registered_distro_dir, run_hidden, running_distros, set_startup, stop_wsl,
                      windows_dir, windows_drives)
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
 FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py',
          'upgrade_runner.py', 'wsl-gpu.ps1')
+#: Linux keeps its certificates in different places, and a packaged app only knows its build machine's.
+CERTIFICATES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem', '/etc/ssl/ca-bundle.pem')
 SITE = 'https://scout.chatfieldrobotics.org/'
 # Must match the --desktop read loop in connect-gpu.sh.
 FIELDS = ('name', 'key', 'server', 'db', 'user', 'password', 'team', 'tba', 'hf', 'jev')
@@ -76,13 +79,13 @@ def form_bytes(values: dict[str, str], hosted: bool, insights_only=False) -> byt
     return ''.join(form[k] + '\0' for k in FIELDS).encode()
 
 
-def environment() -> dict[str, str]:
-    # Do not let a PyInstaller library path or inherited CLI overrides change setup.
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('RESONANCE_', '_PYI_', 'LD_LIBRARY_PATH', 'SUDO_ASKPASS', 'BASH_ENV', 'WSLENV'))}
-    if os.environ.get('LD_LIBRARY_PATH_ORIG'):
-        env['LD_LIBRARY_PATH'] = os.environ['LD_LIBRARY_PATH_ORIG']
-    env.update(PYINSTALLER_RESET_ENVIRONMENT='1', GIT_TERMINAL_PROMPT='0', WSL_UTF8='1')
-    return env
+def find_certificates():
+    import ssl
+    if WINDOWS or ssl.get_default_verify_paths().cafile:
+        return
+    found = next((path for path in CERTIFICATES if Path(path).is_file()), None)
+    if found:
+        os.environ['SSL_CERT_FILE'] = found
 
 
 def askpass(wrapper: Path) -> None:
@@ -274,6 +277,8 @@ def read_activity():
 
 def gui(smoke=False):
     import tkinter as tk
+    from account_ui import AccountPages
+    import background
     from history import UsageHistory, readings
     from tkinter import filedialog, messagebox, simpledialog, ttk
     root = tk.Tk()
@@ -339,6 +344,7 @@ def gui(smoke=False):
     panel = ttk.Frame(root, padding=(22, 17), relief='solid', borderwidth=1)
     panel.pack(fill='both', expand=True, padx=24)
     hosted = tk.BooleanVar(value=True)
+    mode = tk.StringVar(value='local')  # 'account': no GPU, the pages are in account_ui.py
     local_ai = tk.BooleanVar(value=True)
     vendor = tk.StringVar(value='nvidia')
     values = {k: tk.StringVar() for k in FIELDS}
@@ -387,6 +393,7 @@ def gui(smoke=False):
         elif not rail.winfo_manager():
             rail.pack(fill='x', before=footer, padx=22, pady=(0, 12))
         bars[-1][1].configure(text='Install' if local_ai.get() else 'Keys')
+        bars[1][1].configure(text='AI account' if mode.get() == 'account' else 'Folders')
         for index, (line, label) in enumerate(bars, 1):
             line.configure(bg=accent if index == number else '#6e0b12' if index < number else border)
             label.configure(fg=white if index == number else muted)
@@ -413,14 +420,23 @@ def gui(smoke=False):
         modes.pack(anchor='w', pady=(0, 6))
         detail = text('')
 
+        account = mode.get() == 'account'
+
         def mode_changed():
+            local_ai.set(mode.get() != 'full')
+            if account != (mode.get() == 'account'):
+                start()  # the GPU questions don't apply
+                return
             bars[-1][1].configure(text='Install' if local_ai.get() else 'Keys')
-            detail.configure(text=('Recommended with RunPod video. This PC runs the ranking model only, even without a rental. No video keys or tracking models needed.' if local_ai.get() else
+            detail.configure(text=('Your ChatGPT or Claude account ranks teams. No graphics card, model download or video keys. Any computer that stays on and online will do.' if account else
+                                   'Recommended with RunPod video. This PC runs the ranking model only, even without a rental. No video keys or tracking models needed.' if local_ai.get() else
                                    'Process video here as well. Allow 20–40 minutes, 16 GB VRAM, 32 GB RAM and 60 GB free. Have your TBA and Hugging Face keys ready.'))
-        for label, value in [('AI insights only', True), ('Parallax + AI insights', False)]:
-            ttk.Radiobutton(modes, text=label, variable=local_ai, value=value, command=mode_changed).pack(side='left', padx=(0, 8))
+        for label, value in [('ChatGPT or Claude account · No GPU', 'account'), ('AI insights only · Local GPU', 'local'), ('Parallax + AI insights · Local GPU', 'full')]:
+            ttk.Radiobutton(modes, text=label, variable=mode, value=value, command=mode_changed).pack(fill='x', pady=1)
         mode_changed()
-        if WINDOWS:
+        if account:
+            pass
+        elif WINDOWS:
             text('Install your Windows GPU driver first. Setup uses Ubuntu 24.04 in WSL 2.')
             row = ttk.Frame(panel)
             row.pack(fill='x', pady=(0, 10))
@@ -434,10 +450,13 @@ def gui(smoke=False):
         ttk.Button(panel, text='Check for updates', command=update_app).pack(side='left', anchor='n', pady=(12, 0))
         if existing:
             ttk.Button(panel, text='Move WSL disk', command=move_page).pack(side='left', anchor='n', padx=8, pady=(12, 0))
-        button('Performance dashboard', open_desktop if packaged and existing else monitor, False)
-        if WINDOWS:
-            button('Stop WSL & exit', stop, False, True)
-        button('Continue', storage)
+        if background.installed():
+            button('Account status', accounts.status, False)
+        if not account:
+            button('Performance dashboard', open_desktop if packaged and existing else monitor, False)
+            if WINDOWS:
+                button('Stop WSL & exit', stop, False, True)
+        button('Continue', accounts.choose if account else storage)
 
     def update_app():
         nonlocal updating
@@ -658,8 +677,8 @@ def gui(smoke=False):
             field('team', 'Your team number')
             field('user', 'Username (if required)')
             field('password', 'Password (if required)', True)
-        button('Back', storage, False)
-        button('Continue', credentials)
+        button('Back', accounts.choose if mode.get() == 'account' else storage, False)
+        button('Continue', accounts.ready if mode.get() == 'account' else credentials)
 
     def credentials():
         if local_ai.get():
@@ -1003,6 +1022,9 @@ def gui(smoke=False):
         if moving:
             messagebox.showinfo('Moving WSL disk', 'Wait for the disk move to finish before closing Setup.', parent=root)
             return
+        if accounts.busy:
+            messagebox.showinfo('Resonance Setup', 'Wait for this step to finish.')
+            return
         if updating:
             messagebox.showinfo('Updating', 'Wait for the desktop update to finish.')
             return
@@ -1010,14 +1032,36 @@ def gui(smoke=False):
             stop()
         else:
             root.destroy()
+    def account_form():
+        form = {k: v.get() for k, v in values.items()}
+        form_bytes(form, hosted.get(), True)  # the same checks as the GPU installer
+        return form, hosted.get()
+
+    def clear_secrets():
+        for key in ('key', 'password'):
+            values[key].set('')
+
+    accounts = AccountPages(SimpleNamespace(root=root, panel=panel, page=page, text=text, button=button, schedule=schedule, start=start,
+                                            pairing=pairing, form=account_form, clear_secrets=clear_secrets), current_version, SITE)
     root.protocol('WM_DELETE_WINDOW', close)
     packaged = getattr(sys, 'frozen', False) and not smoke
     if packaged and (installed_distro_dir(defaults.distro) if WINDOWS else
                      (Path.home() / '.local/share/resonance-runner/run-runner.sh').is_file()):
         open_desktop()
+    elif background.installed() and not smoke:
+        mode.set('account')
+        accounts.open_installed()
     else:
         start()
     if smoke:
+        for source in ('chatgpt', 'key'):
+            mode.set('account')
+            accounts.source.set(source)
+            start()
+            accounts.choose()
+            accounts.ready()
+        accounts.status()
+        mode.set('local')
         storage()
         pairing()
         credentials()
@@ -1030,8 +1074,13 @@ def gui(smoke=False):
 
 
 if __name__ == '__main__':
+    find_certificates()
+    if '--background' in sys.argv:
+        import background
+        sys.exit(background.run())
     if '--smoke-test' in sys.argv:
         import tkinter
+        import account_ui  # and through it the agent's modules
         tkinter.Tcl()
         sys.exit(0 if all((ROOT / name).is_file() for name in FILES) else 1)
     sys.exit(gui('--smoke-gui' in sys.argv))
