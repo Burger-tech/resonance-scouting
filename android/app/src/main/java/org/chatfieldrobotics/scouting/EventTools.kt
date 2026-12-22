@@ -44,9 +44,6 @@ import kotlinx.coroutines.delay
 import org.chatfieldrobotics.scouting.data.SyncState
 import org.chatfieldrobotics.scouting.ui.KeepScreenOn
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.EventPlan
 import org.chatfieldrobotics.scouting.data.PitStore
