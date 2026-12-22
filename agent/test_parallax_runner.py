@@ -370,6 +370,7 @@ class LocalGpu(unittest.TestCase):
                   patch.object(pr, "fetch_downloaded_weights"), patch.object(pr.signal, "signal"), patch("builtins.print"),
                   patch.object(pr.time, "sleep", side_effect=KeyboardInterrupt)):
                 runner_cls.return_value.max_hours = 10
+                runner_cls.return_value.matches_waiting.return_value = False
                 runner_cls.return_value.state = {"phase": phase, "current": step}
                 agent = agent_cls.return_value
                 agent.insights = unittest.mock.Mock(next_at=0, event=None) if local else None
@@ -644,6 +645,45 @@ class LocalGpu(unittest.TestCase):
         h.runner._save()
         h.runner.state_path.write_text("")  # what a hard stop can leave behind
         self.assertEqual(h.make().state["event"], "2026cocc")
+
+    def live_run(self, statuses):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
+        self.assertEqual(h.step(), "live")
+        path = h.parallax / "deploy" / "runpod" / ".swarm" / f"{h.runner.state['swarm']}.json"
+        write = lambda st: path.write_text(json.dumps({"run": {"items": {f"qm{i}": {"status": x} for i, x in enumerate(st)}}}))  # noqa: E731
+        write(statuses)
+        h.runner.run_cmd = Mock(return_value=subprocess.CompletedProcess([], 0))
+        return h, write
+
+    def test_insights_wait_while_a_match_is_queued(self):
+        h, write = self.live_run(["done", "pending"])
+        self.assertTrue(h.runner.matches_waiting())
+        write(["done", "retry"])
+        self.assertTrue(h.runner.matches_waiting())
+        write(["done", "failed"])
+        self.assertFalse(h.runner.matches_waiting())
+
+    def test_app_restarts_between_matches_every_few_matches(self):
+        h, write = self.live_run(["done"])
+        idle = {"reachable": True, "job": None}
+        self.assertFalse(h.runner.maybe_restart_app(idle))  # counts from here
+        write(["done"] * 4 + ["running"])
+        self.assertFalse(h.runner.maybe_restart_app(idle))  # never while a match runs
+        write(["done"] * 5)
+        self.assertFalse(h.runner.maybe_restart_app(dict(idle, job={"match": "qm6"})))
+        self.assertTrue(h.runner.maybe_restart_app(idle))
+        self.assertIn(["systemctl", "--user", "restart", "--no-block", "parallax-app.service"],
+                      [c.args[0] for c in h.runner.run_cmd.call_args_list])
+        h.now += 600
+        self.assertFalse(h.runner.maybe_restart_app(idle))  # the next one, 4 matches later
+        h.runner.run_cmd.return_value = subprocess.CompletedProcess([], 3)
+        write(["done"] * 9)
+        self.assertFalse(h.runner.maybe_restart_app(idle))  # an app someone runs by hand is left alone
+        h.runner.app_restart_every = 0
+        h.runner.run_cmd.return_value = subprocess.CompletedProcess([], 0)
+        self.assertFalse(h.runner.maybe_restart_app(idle))
 
     def test_stop_while_calibrating(self):
         h = Harness(self, local=True)

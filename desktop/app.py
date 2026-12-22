@@ -836,8 +836,12 @@ class App:
                 if seen.runner:
                     seen.startup = startup_enabled() if WINDOWS else True
                     try:
-                        with services.wsl:
-                            seen.doc = connect.read_activity()
+                        if self.upgrading.locked() and self.state.known:
+                            # An update holds the WSL lock for minutes: show what we had instead of waiting.
+                            seen.doc = self.state.doc
+                        else:
+                            with services.wsl:
+                                seen.doc = connect.read_activity()
                         if not isinstance(seen.doc, dict):
                             seen.doc = None
                         elif not WINDOWS and time.time() * 1000 - seen.doc.get('at', 0) > 45000 and not services.runner_active():
@@ -941,6 +945,9 @@ class App:
         """start, stop, restart, repair or disconnect, one at a time."""
         if self.action or self.busy or self.wizard.running:
             messagebox.showinfo('GPU runner', 'Wait for the current step to finish first.', parent=self.root)
+            return False
+        if self.upgrading.locked():  # it holds the WSL lock until it's done: a click would just hang
+            messagebox.showinfo('GPU runner', 'The runner is updating. Try again when the update finishes.', parent=self.root)
             return False
         if what in ('stop', 'restart', 'repair'):
             # A stale status ("Not reporting") isn't proof it's idle: it may be in the middle of a match.

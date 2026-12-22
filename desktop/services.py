@@ -172,9 +172,13 @@ def watch_keep_alive():
     if not WINDOWS or stopped.is_set() or not runner_installed():
         return
     distro = Folders.load().distro
-    with wsl:
-        if not kept(distro) and not stopped.is_set() and distro_running():
+    if kept(distro) or not wsl.acquire(blocking=False):
+        return  # whoever holds the lock runs a wsl.exe of its own, e.g. a minutes-long upgrade
+    try:
+        if not stopped.is_set() and distro_running():
             keep_wsl(environment(), distro)
+    finally:
+        wsl.release()
 
 
 # --- Logs --------------------------------------------------------------------
