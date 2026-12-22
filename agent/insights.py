@@ -511,7 +511,8 @@ class Insights:
             self.next_at = generated / 1000 + self.every_s
             self._status("skipped", "Recently generated.", last)
             return
-        own = team_number(self.db.team) or self.team
+        # A command-line agent on a team's own server may not know its team, but the account's last result does.
+        own = team_number(self.db.team) or self.team or (team_number(last.get("ownTeam")) if backup else None)
         roster = (block.get("teams") or []) if block.get("event") == event and not backup else []
         self._status("running", f"Reading scouting and EPA for {event}.")
         facts, drafted, scope = gather(self.db, event, roster, own, remote=self.summaries_only or backup)
@@ -522,14 +523,19 @@ class Insights:
         robot = next((r for r in facts if r["team"] == own), {"team": own}) if own else None
         candidates = [r for r in facts if r["team"] != own and r["team"] not in drafted][:MAX_TEAMS] if own else []
         model_id = self._model_id()
-        def fingerprint(*extra: str) -> str:
-            return hashlib.sha256(json.dumps([event, scope, rows, robot, candidates, *extra],
-                                             sort_keys=True, allow_nan=False).encode()).hexdigest()
-        data = fingerprint()
-        digest = fingerprint(model_id) if model_id else data
+        def fingerprint(*inputs) -> str:
+            return hashlib.sha256(json.dumps(inputs, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        data = fingerprint(event, scope, rows, robot, candidates)
+        digest = fingerprint(event, scope, rows, robot, candidates, model_id) if model_id else data
+        # The same without EPA or anything computed from it.
+        scouted = [{k: v for k, v in r.items() if k not in ("epa", "score", "baselineRank")} for r in facts]
+        scouted = sorted((r for r in scouted if any(v for k, v in r.items() if k != "team")), key=lambda r: int(r["team"]))
+        scouting_only = fingerprint(event, own, scouted, sorted(drafted))
         self.next_at = self.clock() + self.every_s
-        # A smaller local model never replaces the account's ranking of the same data.
-        if last.get("inputsHash") == digest or (backup and last.get("dataHash") == data):
+        # A smaller local model never replaces the account's ranking of the same data, nor of the
+        # same scouting when only this computer couldn't get EPA.
+        same = last.get("dataHash") == data or (not scope and last.get("scoutingHash") == scouting_only)
+        if last.get("inputsHash") == digest or (backup and same):
             self._status("skipped", "Inputs unchanged.", last)
             return
         self._status("running", f"Ranking {len(rows)} teams at {event}.")
@@ -575,7 +581,7 @@ class Insights:
         published = int(self.clock() * 1000)
         self.db.put({"_id": doc_id, "type": "ai-insights", "version": 1, "event": event, "ownTeam": own,
                      "generatedAt": published, "model": result["model"], "device": result["device"],
-                     "seconds": seconds, "inputsHash": digest, "dataHash": data, "source": source, "rankings": rankings,
+                     "seconds": seconds, "inputsHash": digest, "dataHash": data, "scoutingHash": scouting_only, "source": source, "rankings": rankings,
                      "picks": picks, "summary": summary, "notes": notes})
         self.last_result = {"at": published, "ranked": len(rankings), "picks": len(picks)}
         self.next_at = self.clock() + self.every_s

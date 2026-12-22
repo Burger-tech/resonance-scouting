@@ -255,7 +255,7 @@ class Schedule(unittest.TestCase):
         self.tick()
         doc = self.docs[DOC_ID]
         self.assertEqual(set(doc), {"_id", "type", "version", "event", "ownTeam", "generatedAt", "model", "device",
-                                    "seconds", "inputsHash", "dataHash", "source", "rankings", "picks", "summary", "notes"})
+                                    "seconds", "inputsHash", "dataHash", "scoutingHash", "source", "rankings", "picks", "summary", "notes"})
         self.assertEqual([doc[k] for k in ("type", "version", "event", "ownTeam", "generatedAt", "model", "device", "seconds", "source")],
                          ["ai-insights", 1, EVENT, "1", int(self.now * 1000), "fake", "cuda", 3, "llm"])
         self.assertEqual(doc["rankings"][0], {"team": "1", "rank": 1, "baselineRank": 4, "reason": "4 auto"})
@@ -417,6 +417,33 @@ class Schedule(unittest.TestCase):
         self.tick()
         self.assertEqual(self.worker.status["message"], "Inputs unchanged.")
         self.assertEqual(self.docs[DOC_ID]["model"], "claude")
+
+    def test_backup_without_a_team_number_keeps_the_accounts_picks(self):
+        self.account()
+        self.tick()  # as the account: team 1
+        self.db.team = self.worker.team = None
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.worker.status["message"], "Inputs unchanged.")
+        self.inputs.append(report(1, 2, 5, 4))
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.db.put.call_count, 2)
+        self.assertEqual(self.docs[DOC_ID]["ownTeam"], "1")
+        self.assertTrue(self.docs[DOC_ID]["picks"])
+
+    def test_backup_without_epa_waits_for_new_scouting(self):
+        self.account()
+        with patch.object(ins, "fetch_epa", return_value=({"2": 50, "4": 9, "77": 30}, "event")):
+            self.tick()
+        self.now += 900
+        self.tick()  # Statbotics is unreachable
+        self.assertEqual(self.worker.status["message"], "Inputs unchanged.")
+        self.db.put.assert_called_once()
+        self.inputs.append(report(1, 2, 5, 4))
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.db.put.call_count, 2)
 
     def test_drops_its_result_if_the_account_ranked_first_or_setup_changed(self):
         self.account()

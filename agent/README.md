@@ -392,7 +392,8 @@ A local GPU agent stands by, reading the `gpu-*` status docs with
 `insights.via` about once a minute. If none is online without an error, it
 ranks the active event from the same summaries the account gets and reports
 `insights.covering: true`. `dataHash` in `ai-insights-*` identifies the data
-apart from the model, so it skips data the account already ranked. RunPod and API key
+apart from the model, so it skips data the account already ranked.
+`scoutingHash` leaves EPA out, for when the backup can't reach Statbotics. RunPod and API key
 runners never do this.
 
 ### RunPod
