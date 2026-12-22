@@ -377,6 +377,12 @@ class AppTests(unittest.TestCase):
             self.app.root.update()
             self.assertIn(f'Wait for {busy} to finish first.', self.shown())
         self.app.busy = ''
+        for name in ('action', 'account_action'):
+            setattr(self.app, name, 'Disconnecting…')
+            self.app.wizard.launch()
+            self.app.root.update()
+            self.assertIn('Wait for the current step to finish first.', self.shown())
+            setattr(self.app, name, '')
         install.assert_not_called()
         account.assert_not_called()
         self.assertFalse(self.app.wizard.running or self.app.wizard.accounts.busy)
