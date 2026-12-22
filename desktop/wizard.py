@@ -22,6 +22,8 @@ from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSessi
                      stop_wsl, windows_dir, windows_drives)
 from theme import ACCENT, BG, CARD, FIELD, LINE, MUTED, RED_DARK, TEXT, WHITE, Card, Label, Row, Scroll
 
+DOCS = SITE + 'docs/'
+
 MODES = (('account', 'ChatGPT or Claude account', 'No graphics card needed',
           'Your plan or API key ranks teams. Any computer that stays on and online will do.'),
          ('local', 'Local AI', 'Uses this computer’s GPU',
@@ -222,6 +224,7 @@ class Wizard:
             self.graphics_note = Label(self.panel, '', 9, MUTED, wrap=True)
             self.graphics_note.pack(fill='x', pady=(0, px(12)))
             self._describe_graphics()
+        self.link('What each choice needs', DOCS + 'own-gpu/#what-the-computer-needs')
         self.caption('WHERE YOUR TEAM’S DATA IS')
         self.options(self.hosted, [(True, 'Resonance website'), (False, 'Our own server')])
         self.button('Continue', self.accounts.choose if self.mode.get() in ('account', 'split') else self.storage)
@@ -236,8 +239,9 @@ class Wizard:
         note = getattr(self, 'graphics_note', None)
         if note is None or not note.winfo_exists():
             return
-        driver = ('Install its Windows driver first. Setup runs in its own Linux environment (WSL 2).' if WINDOWS
-                  else 'Install its driver first. AMD cards also need ROCm. Linux asks for your password to install system packages.')
+        driver = ('Install its Windows driver first. Setup runs inside WSL 2, the Linux that comes with Windows.' if WINDOWS
+                  else 'Install its driver first. AMD cards also need ROCm, AMD’s toolkit that lets programs use the card. '
+                  'Linux asks for your password to install system packages.')
         if self.cards is None:
             note.configure(text='Looking for a graphics card…', fg=MUTED)
         elif self.cards:
@@ -245,6 +249,13 @@ class Wizard:
         else:
             note.configure(text='No supported graphics card found. Local AI needs an NVIDIA or AMD Radeon RX card. ' +
                            'An account works without one.', fg=ACCENT)
+            if getattr(self, 'use_account', None) is None or not self.use_account.winfo_exists():
+                self.use_account = ttk.Button(self.panel, text='Use an AI account instead', style='Small.TButton', command=self._choose_account)
+                self.use_account.pack(anchor='w', after=note, pady=(0, self.theme.px(12)))
+
+    def _choose_account(self):
+        self.mode.set('account')
+        self.start()
 
     def after_account(self):
         (self.storage if self.mode.get() == 'split' else self.pairing)()
@@ -354,8 +365,10 @@ class Wizard:
             self.link('Get a Blue Alliance key', 'https://www.thebluealliance.com/account')
             self.field('tba', 'The Blue Alliance read key', True)
             self.link('Ask for SAM 3 access', 'https://huggingface.co/facebook/sam3')
-            self.field('hf', 'Hugging Face token', True, 'Its account needs access to SAM 3.')
-            self.field('jev', 'Jev token (optional)', True, 'Reads bumper numbers. Leave blank to install a free reader instead (about 10 GB).')
+            self.field('hf', 'Hugging Face token', True, 'Lets Parallax download SAM 3, the model that follows each robot in the video. Request access early: approval can take a while. '
+                       'The token’s account needs access to SAM 3.')
+            self.field('jev', 'Jev token (optional)', True, 'Jev reads the robots’ bumper numbers. '
+                       'Leave blank to install a free reader instead (about 10 GB).')
             if self.mode.get() == 'split':
                 self.text('For rankings: ' + SENT[0].lower() + SENT[1:])
         self.button('Back', self.pairing, False)
