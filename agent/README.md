@@ -233,7 +233,8 @@ run card. They come from `nvidia-smi`, `rocm-smi` for AMD, or `--gpu-cmd`.
 
 A Start:
 
-1. loads the event into the local Parallax app,
+1. loads the event into the local Parallax app, waiting up to 5 minutes for the app
+   to start listening (after a reboot it starts alongside the runner),
 2. has the app calibrate the event's cameras and confirms the result, since
    nobody is at the app. Until the main camera is calibrated, no match starts,
    and the runner tries again every 10 minutes (an event with no videos yet),

@@ -117,6 +117,8 @@ class Harness:
     def request(self, method, url, body=None, headers=None, timeout=30):
         self.requests.append((method, url, body))
         if url.endswith("/api/event/load"):
+            if self.load_status == 0:
+                raise ra.HttpError(0, "can't reach 127.0.0.1:8004: [Errno 111] Connection refused")
             if self.load_status == 200:
                 self.app_event = body["event_key"]
                 return 200, {"ok": True}
@@ -489,6 +491,33 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(block["pods"], [])
         self.assertEqual(block["limits"], {"gpus": [], "maxPods": 1, "maxHours": 10, "memory": None, "cloud": None,
                                            "options": [], "parallaxPrice": None, "optionsError": None, "local": True})
+
+    def test_waits_for_the_app_to_listen_before_loading_the_event(self):
+        h = Harness(self, local=True)
+        h.load_status = 0  # the app service hasn't opened its port yet
+        h.command("start", event="2026cocc", hours=4)
+        self.assertEqual(h.runner.state["next"], "load")
+        self.assertNotEqual(h.runner.state["phase"], "error")
+        self.assertIn("Waiting for Parallax on this machine to start", h.runner.state["message"])
+        h.now += 60
+        h.runner.tick()
+        self.assertEqual(h.runner.state["next"], "load")
+        h.load_status = 200
+        h.now += 60
+        h.runner.tick()
+        self.assertEqual(h.app_event, "2026cocc")
+        self.assertEqual(h.runner.state["phase"], "running")
+        self.assertIn("Calibrating 2026cocc's main camera", h.runner.state["message"])
+
+    def test_gives_up_when_the_app_never_listens(self):
+        h = Harness(self, local=True)
+        h.load_status = 0
+        h.command("start", event="2026cocc", hours=4)
+        h.now += pr.APP_WAIT_S + 1
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "error")
+        self.assertIn("Connection refused", h.runner.state["message"])
+        self.assertEqual(h.procs, [])
 
     def test_each_event_is_calibrated_and_confirmed_afresh(self):
         h = Harness(self, local=True)

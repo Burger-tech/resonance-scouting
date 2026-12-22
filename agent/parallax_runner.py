@@ -103,6 +103,8 @@ COMMAND_TTL_S = 15 * 60
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
 ACTIVE = ("starting", "running", "stopping", "finishing")
 #: Each camera's calibration is started at most this many times in a row.
+#: How long a local run waits for the Parallax app to start listening before its event load fails.
+APP_WAIT_S = 5 * 60
 CALIB_TRIES = 2
 SETTLED = ("ready", "verified", "confirmed")
 #: How often a run on this machine's GPU checks its calibration while it waits for one.
@@ -415,6 +417,7 @@ class Runner:
         self.db, self.name, self.dir = db, name, Path(parallax_dir)
         #: Runs on this machine's GPU instead of renting (--local-gpu).
         self.local = local
+        self.app_wait_since: Optional[float] = None
         #: The settings each match runs with here (SAM3 isn't compiled on AMD GPUs).
         self.job_knobs = dict(JOB_KNOBS, **({} if compile_sam3 else NO_COMPILE))
         if local:
@@ -1087,11 +1090,20 @@ class Runner:
         try:
             status, res = self.request("POST", f"{self.app_url}/api/event/load", {"event_key": event}, None, 120)
         except ra.HttpError as e:
-            status, res = 0, {"error": str(e)}
+            status, res = e.status, {"error": str(e)}
         if status == 200:
             self.event_checked = self.clock()
+            self.app_wait_since = None
             return True
         why = (res or {}).get("error") if isinstance(res, dict) else None
+        if self.local and status == 0:
+            # The app service starts with the runner but takes a while to listen (after a reboot, say).
+            now = self.clock()
+            self.app_wait_since = self.app_wait_since or now
+            if now - self.app_wait_since < APP_WAIT_S:
+                self._note(f"Waiting for Parallax on this machine to start before loading {event}.")
+                return False
+        self.app_wait_since = None
         self.state.update(phase="error", next=None, endedAt=int(self.clock() * 1000))
         self._note(f"Parallax on this machine couldn't load {event}: {why or f'HTTP {status}'}. Nothing was rented.")
         return False
