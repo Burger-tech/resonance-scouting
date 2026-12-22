@@ -205,6 +205,7 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                 if (!/^[1-9]\d{0,4}$/.test(String(next.robotNumber ?? next.team)) || !next.scouterName)
                   throw Error("Enter a team number and scout name.");
                 if (match) {
+                  next.defense = f.get("defense") === "on" || undefined;
                   if (!next.matchNumber || !["autoPerformance", "pointScoring"].every((k) => /^[1-5]$/.test(String(next[k]))))
                     throw Error("Enter a match and ratings from 1 to 5.");
                 } else {
@@ -223,7 +224,7 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                   _rev: report.rev,
                   history: [
                     ...(report.history ?? []),
-                    { by, at: Date.now(), before: JSON.stringify({ ...values, answers: report.answers }) },
+                    { by, at: Date.now(), before: JSON.stringify({ ...values, ...(match && { defense: !!Reflect.get(report, "defense") }), answers: report.answers }) },
                   ],
                 });
               });
@@ -244,6 +245,11 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                   )}
                 </label>
               ))}
+              {match && (
+                <label>
+                  <input type="checkbox" name="defense" defaultChecked={!!Reflect.get(report, "defense")} /> played heavy defense
+                </label>
+              )}
               {Object.entries(report.answers ?? {}).map(([k, v], i) => (
                 <label key={k}>
                   {k}
