@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { upsertDoc } from "../lib/couch";
 import type { Patch } from "../lib/events";
 import type { MatchReport } from "../lib/types";
 import { canFix, FIX_WINDOW_MS, FixReport } from "./FixReport";
@@ -55,4 +56,23 @@ it("saves the fix as a correction that keeps the earlier values", async () => {
   expect(history[1]).toMatchObject({ by: "Ana" });
   expect(JSON.parse(history[1]!.before)).toMatchObject({ robotNumber: "254" });
   expect(done).toHaveBeenCalled();
+});
+
+it("won't write over a report someone changed after the form opened, and drops leading zeros", async () => {
+  const fix = vi.fn(async (_id: string, _patch: Patch) => {});
+  await act(async () => root.render(<FixReport report={{ ...report, rev: "1-a" }} by="Ana" fix={fix} onDone={() => {}} />));
+  const team = document.querySelector<HTMLInputElement>("input[inputmode=numeric]")!;
+  await act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    set.call(team, "01678");
+    team.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent === "Save fix")!.click());
+  const patch = fix.mock.calls[0]![1] as (c: Record<string, unknown> | null) => Record<string, unknown>;
+  expect(patch(null)).toMatchObject({ _rev: "1-a", robotNumber: "1678" });
+  const request = vi.fn(async () => Response.json({ _id: report.id, _rev: "2-b", robotNumber: "118" }));
+  vi.stubGlobal("fetch", request);
+  await expect(upsertDoc({ url: "/db", db: "test", username: "", password: "" }, report.id, patch)).rejects.toThrow("changed");
+  expect(request).toHaveBeenCalledTimes(1);
+  vi.unstubAllGlobals();
 });

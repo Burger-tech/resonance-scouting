@@ -505,7 +505,7 @@ export function App({ config }: { config: AppConfig }) {
             <Scout
               key={scope + JSON.stringify(route)}
               feed={feed}
-              fix={!archive && !practice.data ? write : undefined}
+              fix={!archive && !practice.data && !demo ? writeTarget?.upsert : undefined}
               outbox={outbox}
               canSave={canSave}
               blocked={

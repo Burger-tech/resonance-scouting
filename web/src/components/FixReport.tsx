@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Write } from "../lib/events";
 import { RATING_HINTS, STATUS_OPTIONS } from "../lib/scout";
+import { canonicalNumber } from "../lib/couch";
 import type { MatchReport } from "../lib/types";
 import { PrimaryButton, SecondaryButton } from "./ui";
 
@@ -15,6 +16,8 @@ export const canFix = (r: MatchReport, now: number) => now - r.timestamp < FIX_W
  * like an admin's correction under Events → Reports.
  */
 export function FixReport({ report, by, fix, onDone }: { report: MatchReport; by: string; fix: Write; onDone: () => void }) {
+  // The report as it was when the form opened; a newer copy from someone else stops the save.
+  const [opened] = useState(report);
   const [robot, setRobot] = useState(report.robotNumber);
   const [auto, setAuto] = useState(report.autoPerformance);
   const [teleop, setTeleop] = useState(report.pointScoring);
@@ -23,19 +26,21 @@ export function FixReport({ report, by, fix, onDone }: { report: MatchReport; by
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const save = async () => {
-    if (!/^[1-9]\d{0,4}$/.test(robot.trim())) return setError("Enter a team number.");
+    const team = canonicalNumber(robot.trim());
+    if (!/^[1-9]\d{0,4}$/.test(team)) return setError("Enter a team number.");
     setBusy(true);
     setError("");
     const before = JSON.stringify({
-      robotNumber: report.robotNumber,
-      autoPerformance: report.autoPerformance,
-      pointScoring: report.pointScoring,
-      special: report.special,
-      text: report.text,
+      robotNumber: opened.robotNumber,
+      autoPerformance: opened.autoPerformance,
+      pointScoring: opened.pointScoring,
+      special: opened.special,
+      text: opened.text,
     });
     try {
-      await fix(report.id, (current) => ({
-        robotNumber: robot.trim(),
+      await fix(opened.id, (current) => ({
+        ...(opened.rev && { _rev: opened.rev }),
+        robotNumber: team,
         autoPerformance: auto,
         pointScoring: teleop,
         special,
