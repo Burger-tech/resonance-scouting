@@ -737,7 +737,7 @@ function Compare({
     }),
   );
   const answerLabels = [...new Set([...answers.values()].flatMap((rows) => rows.map((r) => r.label)))];
-  const facts: { label: string; of: (c: Candidate) => ReactNode }[] = [
+  const facts: { label: string; key?: string; of: (c: Candidate) => ReactNode }[] = [
     {
       label: "Last 5 matches",
       of: (c) =>
@@ -753,7 +753,7 @@ function Compare({
     { label: "Latest scout note", of: (c) => c.notes.find((r) => r.text)?.text },
     { label: "Our note", of: (c) => c.pick?.note },
     // The event's own questions, one row each, from every match scouted.
-    ...answerLabels.map((label) => ({ label, of: (c: Candidate) => answers.get(c.team)?.find((a) => a.label === label)?.value })),
+    ...answerLabels.map((label) => ({ label, key: "q:" + label, of: (c: Candidate) => answers.get(c.team)?.find((a) => a.label === label)?.value })),
     { label: "Photo", of: (c) => c.pit?.photo && <img className="robot-photo" src={c.pit.photo} alt={"Robot " + c.team} /> },
   ];
 
@@ -820,7 +820,7 @@ function Compare({
                   const values = chosen.map(f.of);
                   if (!values.some(Boolean)) return null;
                   return (
-                    <tr key={f.label}>
+                    <tr key={f.key ?? f.label}>
                       <th scope="row">{f.label}</th>
                       {values.map((v, i) => (
                         <td key={chosen[i]!.team}>{v || "—"}</td>

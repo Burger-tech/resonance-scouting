@@ -43,4 +43,23 @@ class AnswersTest {
         val plan = EventPlan.parse("2026test", JSONObject("""{"event":"2026test","fields":[{"form":"match","label":"Start","kind":"choice","options":["Left","Right"]}]}"""))
         assertEquals(listOf("Left", "Right"), plan.fields.single().options)
     }
+
+    @Test fun countsEachMatchOnceWhenTwoScoutsWatchedIt() {
+        val rows = Answers.summarize(listOf(
+            report("1", mapOf("Climbed" to "Yes")),
+            report("1", mapOf("Climbed" to "Yes")).copy(id = "m-1b"),
+            report("2", mapOf("Climbed" to "No")),
+        ), fields)
+        assertEquals(listOf(AnswerSummary("Climbed", "50%", "yes in 1 of 2 matches")), rows)
+        val tie = Answers.summarize(listOf(
+            report("1", mapOf("Climbed" to "Yes")),
+            report("1", mapOf("Climbed" to "No")).copy(id = "m-1b", timestamp = 2),
+        ), fields)
+        assertEquals("0%", tie.first().value)
+    }
+
+    @Test fun savesUntouchedCountersAndCheckboxesAsZeroAndNo() {
+        assertEquals(mapOf("Start" to "Left", "Fuel" to "0", "Climbed" to "No"), Answers.fillUntouched(mapOf("Start" to "Left"), fields))
+        assertEquals(mapOf("Fuel" to "3", "Climbed" to "Yes"), Answers.fillUntouched(mapOf("Fuel" to "3", "Climbed" to "Yes"), fields))
+    }
 }

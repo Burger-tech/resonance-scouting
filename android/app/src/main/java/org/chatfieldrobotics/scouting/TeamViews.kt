@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.PitReport
@@ -136,7 +137,15 @@ internal fun KeyValue(label: String, value: String, note: String? = null) {
                 Text(note, color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.width(10.dp))
             }
-            Text(value, color = ResonanceText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            // A long answer wraps instead of squeezing out the label.
+            Text(
+                value,
+                color = ResonanceText,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f, fill = false),
+            )
         }
     }
 }

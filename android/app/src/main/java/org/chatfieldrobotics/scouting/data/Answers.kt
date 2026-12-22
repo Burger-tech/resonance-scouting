@@ -10,9 +10,30 @@ data class AnswerSummary(val label: String, val value: String, val detail: Strin
  * Number, counter and rating questions are averaged by answerAverages in Stats.kt.
  */
 object Answers {
+    /** Each match's answer once: the most common one among its scouts, the latest report breaking a tie. */
+    private fun perMatch(given: List<Pair<MatchData, String>>): List<Pair<MatchData, String>> =
+        given.groupBy { it.first.event to it.first.matchNumber }.values.map { xs ->
+            val counts = xs.groupingBy { it.second }.eachCount()
+            val top = counts.values.max()
+            xs.sortedByDescending { it.first.timestamp }.first { counts[it.second] == top }
+        }
+
+    /** Untouched counters and checkboxes, saved as 0 and No so those matches still count. */
+    fun fillUntouched(answers: Map<String, String>, fields: List<Question>): Map<String, String> {
+        val filled = answers.toMutableMap()
+        for (q in fields) {
+            if (q.form != "match" || !filled[q.label].isNullOrBlank()) continue
+            when (q.kind) {
+                "counter" -> filled[q.label] = "0"
+                "check" -> filled[q.label] = "No"
+            }
+        }
+        return filled
+    }
+
     fun summarize(reports: List<MatchData>, fields: List<Question>): List<AnswerSummary> =
         fields.filter { it.form == "match" && it.kind in setOf("check", "choice", "text") }.mapNotNull { q ->
-            val given = reports.mapNotNull { r -> r.answers[q.label]?.trim()?.takeIf(String::isNotEmpty)?.let { r to it } }
+            val given = perMatch(reports.mapNotNull { r -> r.answers[q.label]?.trim()?.takeIf(String::isNotEmpty)?.let { r to it } })
             if (given.isEmpty()) return@mapNotNull null
             val of = "${given.size} ${if (given.size == 1) "match" else "matches"}"
             when (q.kind) {

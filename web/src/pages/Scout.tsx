@@ -1,3 +1,4 @@
+import { fillUntouched } from "../lib/answers";
 import { canonicalNumber } from "../lib/couch";
 import { assigned, roster, seats, shiftNames, suggestedMatch } from "../lib/events";
 import { Questions, useDraft } from "../components/Questions";
@@ -191,7 +192,7 @@ export function Scout({
     try {
       const doc = buildDoc(form, scoutingTeam, Date.now());
       if (feed.event) doc.event = feed.event;
-      doc.answers = form.answers;
+      doc.answers = fillUntouched(form.answers, feed.plan?.fields);
       setError("");
       if (feed.scope !== "practice") storeName(doc.scouterName);
       await outbox.submit(doc);
