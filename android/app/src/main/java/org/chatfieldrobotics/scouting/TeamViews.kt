@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -134,19 +133,11 @@ internal fun KeyValue(label: String, value: String, note: String? = null) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine.copy(alpha = 0.6f)))
         Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            if (note != null) {
-                Text(note, color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.width(10.dp))
+            // Half the row each, so a long answer or note wraps instead of squeezing out the label.
+            Column(Modifier.weight(1f).padding(start = 10.dp), horizontalAlignment = Alignment.End) {
+                Text(value, color = ResonanceText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+                if (note != null) Text(note, color = ResonanceMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
             }
-            // A long answer wraps instead of squeezing out the label.
-            Text(
-                value,
-                color = ResonanceText,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.End,
-                modifier = Modifier.widthIn(max = 200.dp),
-            )
         }
     }
 }
