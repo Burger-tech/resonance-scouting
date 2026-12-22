@@ -22,7 +22,16 @@ Several agents work in this repo at the same time. To keep them from colliding:
 - Stay inside the folder of your task. If another folder needs a change, say so in the PR rather than spreading the change around.
 - The report format is shared. If you change match, pit or status fields, update both apps in the same PR: Android `MatchScoring.kt` (`MatchData`) and `data/Reports.kt`, `PitScouting.kt`; web `lib/scout.ts`, `lib/couch.ts`, `lib/transfer.ts`, `lib/types.ts`, `lib/teamdocs.ts`, and `web/README.md`.
 - If your PR conflicts with `main`, rebase and resolve it on your own branch. Never force-push to someone else's branch.
-- Commenting `@claude rebase onto main and fix the conflicts` on a PR asks the Claude GitHub Action to do that on the PR's branch. A person still reviews and merges.
+- Commenting `@claude rebase onto main and fix the conflicts` on a PR asks the Claude GitHub Action to do that on the PR's branch.
+
+## How PRs merge
+
+`.github/workflows/pr-automation.yml` handles merging, so don't merge PRs yourself.
+
+- **Small PRs** (under 200 changed lines and 10 files or fewer) from the owner or a collaborator squash-merge on their own once `All checks passed` is green and the branch is up to date with `main`. If the branch is behind, the workflow comments; rebase and push, and it merges after CI passes again.
+- **Large PRs**, PRs that touch `.github/`, and PRs from anyone else wait for a person. Large ones get one Claude review when they're opened or marked ready (not on drafts or later pushes); fix what it finds. Comment `@claude review this again` for another pass.
+- Keep PRs small when you can, and split big work into several PRs. Open a draft to keep a small PR from merging.
+- Merged branches are deleted, so start each new task from a fresh branch off `main`.
 
 ## Things to keep in mind
 
