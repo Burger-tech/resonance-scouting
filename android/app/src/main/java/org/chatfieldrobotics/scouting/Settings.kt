@@ -93,6 +93,8 @@ fun Settings(
             TransferCard()
 
             Spacer(Modifier.height(14.dp))
+            DisplayCard()
+            Spacer(Modifier.height(14.dp))
             UpdateCard(onUpdateSeen)
             Spacer(Modifier.height(14.dp))
 
@@ -126,6 +128,8 @@ private fun ScoutCard(documentsPath: String) {
         savedTeam = prefs[TEAM_NUMBER].orEmpty(); team = savedTeam
     }
     val changed = name.trim() != savedName || team.trim() != savedTeam
+    val plan by SyncEngine.plan.collectAsState()
+    val roster = remember(plan) { (plan.roster + plan.shifts.flatMap { it.names }).map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase) }
 
     BrandCard {
         SectionHeading(
@@ -133,6 +137,7 @@ private fun ScoutCard(documentsPath: String) {
             subtitle = "Who's scouting. Every report is saved here first, so scouting never waits on the network.",
         )
         Spacer(Modifier.height(12.dp))
+        org.chatfieldrobotics.scouting.ui.RosterPicker(roster, name) { name = it }
         BoxWithConstraints {
             val inline = maxWidth >= 480.dp
             val nameField = @Composable { m: Modifier ->
@@ -470,3 +475,22 @@ private fun SettingRow(label: String, value: String, valueColor: androidx.compos
 
 @Suppress("unused")
 private fun hostOf(url: String) = Http.hostOf(url)
+
+/** Brighter text and clearer edges for bright gyms and glare. */
+@Composable
+private fun DisplayCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    BrandCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                SectionHeading(title = "High contrast", subtitle = "Brighter text and clearer edges for bright venues.")
+            }
+            Spacer(Modifier.width(12.dp))
+            androidx.compose.material3.Switch(
+                checked = org.chatfieldrobotics.scouting.ui.theme.Contrast.high,
+                onCheckedChange = { on -> scope.launch { context.dataStore.edit { it[HIGH_CONTRAST] = on } } },
+            )
+        }
+    }
+}

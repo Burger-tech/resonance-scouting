@@ -8,7 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val ResonanceColorScheme = darkColorScheme(
+private fun resonanceColorScheme() = darkColorScheme(
     primary = ResonanceBrand,
     onPrimary = Color.White,
     primaryContainer = ResonanceAccentDark,
@@ -42,7 +42,7 @@ private val ResonanceShapes = Shapes(
 @Composable
 fun ScoutingTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = ResonanceColorScheme,
+        colorScheme = resonanceColorScheme(),
         typography = Typography,
         shapes = ResonanceShapes,
         content = content,

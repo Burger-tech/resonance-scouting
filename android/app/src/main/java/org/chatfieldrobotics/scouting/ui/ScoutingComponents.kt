@@ -95,6 +95,11 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlackSoft
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceCard
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceControlLine
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalView
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceSuccess
@@ -658,7 +663,7 @@ fun SecondaryButton(
         enabled = enabled,
         modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, if (enabled) ResonanceLine else ResonanceLine.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, if (enabled) ResonanceControlLine else ResonanceLine.copy(alpha = 0.5f)),
         colors = ButtonDefaults.buttonColors(
             containerColor = Color.Transparent,
             contentColor = ResonanceSilver,
@@ -738,7 +743,7 @@ fun BrandTextField(
             disabledContainerColor = ResonanceBlackSoft,
             cursorColor = ResonanceAccent,
             focusedBorderColor = ResonanceAccent,
-            unfocusedBorderColor = ResonanceLine,
+            unfocusedBorderColor = ResonanceControlLine,
             errorBorderColor = ResonanceError,
             focusedLabelColor = ResonanceAccent,
             unfocusedLabelColor = ResonanceMuted,
@@ -815,7 +820,7 @@ fun ScoutingSearchField(
 @Composable
 fun RatingSelector(
     value: Int?,
-    onValueChange: (Int) -> Unit,
+    onValueChange: (Int?) -> Unit,
     hints: List<String>,
     modifier: Modifier = Modifier,
     isError: Boolean = false,
@@ -835,13 +840,13 @@ fun RatingSelector(
                         .weight(1f)
                         .heightIn(min = if (showHints) 66.dp else 56.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) ResonanceBrand else ResonanceBlackSoft)
+                        .background(if (isSelected) ResonanceText else ResonanceBlackSoft)
                         .border(
                             width = 1.dp,
                             color = when {
-                                isSelected -> ResonanceBrand
+                                isSelected -> ResonanceText
                                 isError -> ResonanceError.copy(alpha = 0.6f)
-                                else -> ResonanceLine
+                                else -> ResonanceControlLine
                             },
                             shape = RoundedCornerShape(8.dp),
                         )
@@ -851,7 +856,8 @@ fun RatingSelector(
                             onClick = {
                                 focus.clearFocus()
                                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                onValueChange(rating)
+                                // Tapping the chosen rating again clears it.
+                                onValueChange(if (isSelected) null else rating)
                             },
                         )
                         .semantics { selected = isSelected },
@@ -860,14 +866,14 @@ fun RatingSelector(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = rating.toString(),
-                            color = if (isSelected) Color.White else ResonanceSilver,
+                            color = if (isSelected) ResonanceBlack else ResonanceSilver,
                             fontFamily = DisplayFont,
                             fontWeight = FontWeight.Bold,
                             fontSize = 26.sp,
                             lineHeight = 30.sp,
                         )
                         if (showHints) {
-                            Text(hints[rating - 1], color = if (isSelected) Color.White else ResonanceMuted, style = MaterialTheme.typography.labelSmall)
+                            Text(hints[rating - 1], color = if (isSelected) ResonanceBlack else ResonanceMuted, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
@@ -949,4 +955,44 @@ fun EmptyStateCard(
             style = MaterialTheme.typography.bodyMedium,
         )
     }
+}
+
+/** Keeps the screen awake while this is on screen: scouts watch the field, not the tablet. */
+@Composable
+fun KeepScreenOn() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+}
+
+/**
+ * The event's scouts as chips, so a name matches the shift list exactly.
+ * Typing a name is still possible underneath, for anyone not on the list.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RosterPicker(roster: List<String>, selected: String, onPick: (String) -> Unit) {
+    if (roster.isEmpty()) return
+    Text("Who's scouting?", color = ResonanceMuted, style = MaterialTheme.typography.labelSmall)
+    Spacer(Modifier.height(6.dp))
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        roster.forEach { name ->
+            val on = name.equals(selected.trim(), ignoreCase = true)
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (on) ResonanceText else Color.Transparent)
+                    .border(1.dp, if (on) ResonanceText else ResonanceControlLine, RoundedCornerShape(12.dp))
+                    .selectable(selected = on, role = Role.RadioButton, onClick = { onPick(name) })
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(name, color = if (on) ResonanceBlack else ResonanceSilver, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
 }

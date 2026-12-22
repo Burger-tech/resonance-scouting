@@ -352,6 +352,7 @@ private fun PitReportForm(
     val haptics = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
     val plan by SyncEngine.plan.collectAsState()
+    org.chatfieldrobotics.scouting.ui.KeepScreenOn()
     var answers by rememberSaveable(initialTeam) { mutableStateOf<Map<String,String>>(hashMapOf()) }
     var photo by rememberSaveable(initialTeam) { mutableStateOf("") }
     val robotFields = remember { BringIntoViewRequester() }

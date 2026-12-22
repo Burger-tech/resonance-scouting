@@ -55,6 +55,9 @@ import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.SyncStatus
 import org.chatfieldrobotics.scouting.ui.BrandCard
+import org.chatfieldrobotics.scouting.ui.KeepScreenOn
+import org.chatfieldrobotics.scouting.ui.RosterPicker
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceControlLine
 import org.chatfieldrobotics.scouting.ui.BrandTextField
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import org.chatfieldrobotics.scouting.ui.RatingSelector
@@ -296,6 +299,10 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
     val ratingArea = remember { BringIntoViewRequester() }
     val reportArea = remember { BringIntoViewRequester() }
 
+    // Everyone's reports for this event, to show who already covered a robot.
+    var teamReports by remember { mutableStateOf(ScoutingRepository.matchesSnapshot().orEmpty()) }
+    LaunchedEffect(sync.lastSync, saved) { teamReports = ScoutingRepository.loadMatches(context) }
+
     val draft = remember(plan.event) { Draft(context, "match-" + plan.event) }
     var ready by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -436,6 +443,13 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
         }
     }
 
+    KeepScreenOn()
+    val matchKey = Reports.canonicalNumber(matchNumber.trim())
+    val inMatch = teamReports.filter { it.matchNumber == matchKey }
+    val scoutsByTeam = inMatch.groupBy({ it.robotNumber }, { it.scouterName.ifBlank { "someone" } })
+    val roster = remember(plan) { (plan.roster + plan.shifts.flatMap { it.names }).map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase) }
+    val offShifts = plan.shifts.isNotEmpty() && scoutName.isNotBlank() && roster.none { it.equals(scoutName.trim(), ignoreCase = true) }
+
     ScoutingBackdrop {
         Column(Modifier.fillMaxSize()) {
             ScrollPage(modifier = Modifier.weight(1f), maxWidth = 1160.dp, scrollState = scroll) {
@@ -457,6 +471,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                             robotNumber = robotNumber,
                             schedule = schedule,
                             station = assignment ?: station,
+                            covered = scoutsByTeam,
                             showErrors = showErrors,
                             order = scheduleOrder(matchRegistry),
                             onMatchNumberChange = ::selectMatch,
@@ -484,6 +499,8 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                             notes = notes,
                             scoutName = scoutName,
                             teamLabel = teamLabel,
+                            roster = roster,
+                            offShifts = offShifts,
                             showErrors = showErrors,
                             editingScout = editingScout,
                             onSpecialChange = { special = it },
@@ -612,7 +629,7 @@ private fun SavedBanner(match: MatchData, sync: SyncStatus, onUndoAdvance: () ->
             )
         }
         Text(
-            "Edit match #",
+            "Back to M${match.matchNumber}",
             color = ResonanceAccent,
             style = MaterialTheme.typography.labelLarge,
             modifier = Modifier
@@ -630,6 +647,8 @@ private fun MatchPanel(
     robotNumber: String,
     schedule: MatchSchedule?,
     station: String?,
+    /** Teams in this match that already have reports, with who scouted them. */
+    covered: Map<String, List<String>>,
     showErrors: Boolean,
     /** The event's matches in playing order (empty without a schedule). */
     order: List<String>,
@@ -699,9 +718,18 @@ private fun MatchPanel(
 
         if (schedule != null) {
             Spacer(Modifier.height(14.dp))
-            AllianceRow("Red", schedule.redTeams, RedAlliance, robotNumber, onRobotNumberChange)
+            AllianceRow("Red", schedule.redTeams, RedAlliance, robotNumber, covered.keys, onRobotNumberChange)
             Spacer(Modifier.height(8.dp))
-            AllianceRow("Blue", schedule.blueTeams, BlueAlliance, robotNumber, onRobotNumberChange)
+            AllianceRow("Blue", schedule.blueTeams, BlueAlliance, robotNumber, covered.keys, onRobotNumberChange)
+        }
+        covered[Reports.canonicalNumber(robotNumber.trim())]?.let { scouts ->
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Team $robotNumber already has ${if (scouts.size == 1) "a report" else "${scouts.size} reports"} in this match " +
+                    "(${scouts.distinct().joinToString(", ")}). Saving adds a second opinion.",
+                color = ResonanceWarning,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
 
         Spacer(Modifier.height(12.dp))
@@ -746,7 +774,7 @@ private fun StepButton(label: String, enabled: Boolean = true, onClick: () -> Un
             .fillMaxHeight()
             .clip(RoundedCornerShape(8.dp))
             .background(ResonanceBlackSoft)
-            .border(1.dp, ResonanceLine, RoundedCornerShape(8.dp))
+            .border(1.dp, ResonanceControlLine, RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = if (label == "+") "Next match" else "Previous match" },
         contentAlignment = Alignment.Center,
@@ -756,7 +784,7 @@ private fun StepButton(label: String, enabled: Boolean = true, onClick: () -> Un
 }
 
 @Composable
-private fun AllianceRow(label: String, teams: List<String>, color: Color, selectedTeam: String, onPick: (String) -> Unit) {
+private fun AllianceRow(label: String, teams: List<String>, color: Color, selectedTeam: String, covered: Set<String>, onPick: (String) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).background(color, CircleShape))
         Spacer(Modifier.width(8.dp))
@@ -770,11 +798,18 @@ private fun AllianceRow(label: String, teams: List<String>, color: Color, select
                         .height(52.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (selected) color.copy(alpha = 0.22f) else ResonanceBlackSoft)
-                        .border(if (selected) 2.dp else 1.dp, if (selected) color else ResonanceLine, RoundedCornerShape(8.dp))
-                        .selectable(selected = selected, role = Role.RadioButton, onClick = { onPick(team) }),
+                        .border(if (selected) 2.dp else 1.dp, if (selected) color else ResonanceControlLine, RoundedCornerShape(8.dp))
+                        .selectable(selected = selected, role = Role.RadioButton, onClick = { onPick(team) })
+                        .semantics { if (team in covered) contentDescription = "$team, already scouted" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(team, color = if (selected) ResonanceText else color, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 22.sp)
+                    Text(
+                        if (team in covered) "$team ✓" else team,
+                        color = if (selected) ResonanceText else color,
+                        fontFamily = DisplayFont,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp,
+                    )
                 }
             }
         }
@@ -791,7 +826,7 @@ internal fun ChoiceChip(text: String, selected: Boolean, color: Color, onClick: 
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) color.copy(alpha = 0.18f) else Color.Transparent)
-            .border(1.dp, if (selected) color else ResonanceLine, RoundedCornerShape(12.dp))
+            .border(1.dp, if (selected) color else ResonanceControlLine, RoundedCornerShape(12.dp))
             .selectable(selected = selected, role = role, onClick = {
                 haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                 onClick()
@@ -804,7 +839,7 @@ internal fun ChoiceChip(text: String, selected: Boolean, color: Color, onClick: 
 }
 
 @Composable
-private fun RatingBlock(title: String, value: Int?, onValueChange: (Int) -> Unit, isError: Boolean) {
+private fun RatingBlock(title: String, value: Int?, onValueChange: (Int?) -> Unit, isError: Boolean) {
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
             Text(title, color = ResonanceText, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -830,6 +865,10 @@ private fun ReportPanel(
     notes: String,
     scoutName: String,
     teamLabel: String,
+    /** The event's scouts; empty without an event plan. */
+    roster: List<String>,
+    /** The name isn't on any shift, so no seat gets assigned. */
+    offShifts: Boolean,
     showErrors: Boolean,
     editingScout: Boolean,
     onSpecialChange: (String) -> Unit,
@@ -863,13 +902,18 @@ private fun ReportPanel(
         )
         Spacer(Modifier.height(10.dp))
         if (editingScout) {
+            RosterPicker(roster, scoutName, onScoutChange)
             BrandTextField(
                 value = scoutName,
                 onValueChange = onScoutChange,
-                label = "Scout",
+                label = if (roster.isEmpty()) "Scout" else "Or type a name",
                 placeholder = "Your name",
                 isError = showErrors && scoutName.isBlank(),
-                supportingText = if (teamLabel.isNotBlank()) "Scouting for FRC $teamLabel" else null,
+                supportingText = when {
+                    offShifts -> "Not on this event's shifts, so no seat is assigned. Pick your name above if it's there."
+                    teamLabel.isNotBlank() -> "Scouting for FRC $teamLabel"
+                    else -> null
+                },
             )
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -880,6 +924,13 @@ private fun ReportPanel(
                     modifier = Modifier.weight(1f),
                 )
                 TextAction(text = "Change", onClick = onEditScout, color = ResonanceSilver)
+            }
+            if (offShifts) {
+                Text(
+                    "Not on this event's shifts, so no seat is assigned.",
+                    color = ResonanceWarning,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
     }
