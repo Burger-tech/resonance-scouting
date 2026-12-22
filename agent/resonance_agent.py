@@ -47,7 +47,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 USER_AGENT = f"resonance-agent/{VERSION}"
 DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
 DEFAULT_PARALLAX = "http://127.0.0.1:8004"
@@ -1301,6 +1301,13 @@ class Agent:
         if not done:
             self.import_sig, self.last_import = sig, now
             return None
+        # Matches needs only the replay's paths. Publish them before the much slower
+        # event-wide metrics, and let either side succeed even if the other fails.
+        path_error = None
+        try:
+            paths, more = self.import_match_paths(event, done, now)
+        except HttpError as e:
+            paths, more, path_error = 0, True, e
         try:
             available = self.parallax.get(f"/api/scouting/{urllib.parse.quote(event)}/metrics") or {}
             keys = {str(m.get("key") or m.get("metric")) for m in available.get("metrics") or [] if isinstance(m, dict)}
@@ -1328,7 +1335,8 @@ class Agent:
                     conflicts += 1  # another machine wrote it just now: merge again with what it wrote
                     continue
                 written += 1
-            paths, more = self.import_match_paths(event, done, now)
+            if path_error:
+                raise path_error
             more = more or conflicts > 0
             written += paths
             info = {"at": int(now * 1000), "event": event, "teams": teams, "written": written,
@@ -1359,6 +1367,7 @@ class Agent:
                 return True
             return old.get("replay") != rid and (old.get("replay") in made or made[rid] > (_num(old.get("updatedAt")) or 0))
         todo = [(mk, rid) for mk, rid in newest.items() if stale(mk, rid)]
+        todo.sort(key=lambda pair: made[pair[1]], reverse=True)  # newest match before a backlog
         for mk, rid in todo[:MATCH_PATHS_PER_IMPORT]:
             q = urllib.parse.quote
             try:
@@ -1368,9 +1377,11 @@ class Agent:
                 continue
             doc = build_match_doc(event, payload or {}, replay=rid)
             if doc is None:
+                self.log(f"robot paths for {mk}: no match in Parallax's response")
                 continue
             doc["updatedAt"] = int(now * 1000)
             self.db.put(doc)
+            self.log(f"published {mk} to Matches ({len(doc['robots'])} robots)")
             written += 1
         return written, len(todo) > MATCH_PATHS_PER_IMPORT
 

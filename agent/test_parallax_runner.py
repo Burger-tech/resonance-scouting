@@ -696,6 +696,35 @@ class LocalGpu(unittest.TestCase):
         h.runner.run_cmd = Mock(return_value=subprocess.CompletedProcess([], 0))
         return h, write
 
+    def test_desktop_shows_finalizing_then_backlog_until_the_next_job(self):
+        h, write = self.live_run([])
+        h.runner._write_swarm({"run": {"items": {
+            "2026cocc_qm4": {"status": "running", "driver_status": "finalizing", "message": "private"},
+            "2026cocc_qm5": {"status": "pending"}, "2026cocc_qm6": {"status": "retry"}}}})
+        beat = {"updatedAt": int(h.now * 1000), "parallax": {"reachable": True, "job": None}}
+
+        def job():
+            h.runner.desktop_activity(beat, None)
+            return json.loads((h.state_dir / "activity.json").read_text())["job"]
+
+        finishing = job()
+        self.assertEqual(finishing["match"], "2026cocc_qm4")
+        self.assertEqual(finishing["message"], "Finishing replay · 2 matches queued")
+        self.assertIsNone(finishing["progress"])
+        self.assertIsNone(beat["parallax"]["job"])
+        self.assertIn(finishing["message"], h.runner.block()["message"])
+        h.runner._note("Keep this warning", alert=True)
+        self.assertEqual(h.runner.block()["message"], "Keep this warning")
+        write(["done", "pending", "failed"])
+        self.assertEqual(job()["message"], "1 match queued")
+        beat["parallax"]["job"] = {"match": "2026cocc_qm5", "progress": 0.2}
+        self.assertEqual(job()["progress"], 0.2)
+        beat["parallax"] = {"reachable": False}
+        self.assertIsNone(job())
+        beat["parallax"] = {"reachable": True}
+        write(["done", "failed"])
+        self.assertIsNone(job())
+
     def test_insights_wait_while_a_match_is_queued(self):
         h, write = self.live_run(["done", "pending"])
         self.assertTrue(h.runner.matches_waiting())

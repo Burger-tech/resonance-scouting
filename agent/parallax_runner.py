@@ -609,6 +609,9 @@ class Runner:
             samples.append([beat["updatedAt"], gpu.get("util"), gpu.get("memUsedMb"),
                             metrics["cpu"]["util"], metrics["memory"]["usedMb"]])
         job = p.get("job") or {}
+        if not job and p.get("reachable") and not only:
+            # Display only: don't invent an active Parallax job for the scheduler.
+            job = self._queue_activity()
         step = s.get("current") or s.get("next")
         status = insights or {}
         # Failed inference can include a library exception. Don't persist that text here.
@@ -1273,6 +1276,34 @@ class Runner:
         items = run.get("items") if isinstance(run, dict) else None
         return [it for it in (items or {}).values() if isinstance(it, dict)] if isinstance(items, dict) else []
 
+    def _queue_activity(self, sw: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+        """Parallax drops /job/active before the live driver finishes saving the replay.
+        Keep showing that match, then the backlog, until the next job appears."""
+        if not (self.local and self.state.get("phase") == "running" and self.step and self.step.name == "live"):
+            return {}
+        run = (self.swarm() if sw is None else sw).get("run")
+        items = run.get("items") if isinstance(run, dict) else None
+        if not isinstance(items, dict):
+            return {}
+        waiting = 0
+        current = None
+        for key, item in items.items():
+            if not isinstance(item, dict):
+                continue
+            if item.get("status") == "running":
+                current = (item.get("match_key") or key, item.get("driver_status"))
+            elif item.get("status") in ("pending", "retry"):
+                waiting += 1
+        queue = f"{waiting} {'match' if waiting == 1 else 'matches'} queued"
+        if current:
+            match, driver = current
+            task = {"finalizing": "Finishing replay", "starting": "Starting video analysis",
+                    "loading_event": "Loading event"}.get(driver, "Assigned to this GPU")
+            return {"match": match, "status": "running", "message": f"{task} · {queue}" if waiting else task}
+        if waiting:
+            return {"match": "Video queue", "status": "queued", "message": queue}
+        return {}
+
     def matches_waiting(self) -> bool:
         """A local live run with a match running or queued: the GPU is about to be needed."""
         return any(it.get("status") in QUEUED for it in self._run_items())
@@ -1464,12 +1495,16 @@ class Runner:
                 "match": (items.get(cur) or {}).get("match_key") if cur else None,
                 "doc": f"gpu-{self.slug}-{ra.slug(m['pod_id'], 24)}",
             })
+        message = s.get("message")
+        activity = self._queue_activity(sw)
+        if activity and not s.get("alert"):
+            message = f"{activity['match']} · {activity['message']}"
         return {
             "id": self.slug, "controlId": self.control_id, "mode": "local" if self.local else "runpod",
             "state": s.get("phase", "idle"), "step": self.step.name if self.step else s.get("next"),
             "event": s.get("event"), "gpu": s.get("gpu"), "count": s.get("count"), "hours": s.get("hours"),
             "startedAt": s.get("startedAt"), "endedAt": s.get("endedAt"), "handled": s.get("handled"),
-            "message": s.get("message"), "alert": bool(s.get("alert")), "log": list(self.tail)[-10:],
+            "message": message, "alert": bool(s.get("alert")), "log": list(self.tail)[-10:],
             "limits": self.limits(),
             "pods": pods, "cost": round(total, 2), "runtimeMs": round(rental_seconds(periods) * 1000),
         }
