@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed, suggestedMatch } from "./events";
+import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed, seasonEvents, suggestedMatch } from "./events";
 import { toTeamSettings } from "./teamdocs";
 import { TeamDocs } from "./useReports";
 import { simulation } from "./practice";
@@ -14,6 +14,7 @@ const event = "2026test";
 const doc = { ...buildDoc({ ...blankForm("Ana", "1"), robotNumber: "7", auto: 5, teleop: 2 }, "9068", 10, "aaa"), event };
 const teams = ["7", "2", "3", "4", "5", "6"];
 const keys = teams.map((s) => "frc" + s);
+const listed = keys.map((key) => ({ key }));
 const game = {
   key: event + "_qm1",
   comp_level: "qm",
@@ -23,7 +24,7 @@ const game = {
 const plan = planSchema.parse({
   type: "event",
   event,
-  ...scheduleFromTba([game], keys),
+  ...scheduleFromTba([game], listed),
   shifts: [
     { from: 1, to: 1, names: ["Ana", "", "", "Kai", "", ""] },
     { from: 2, to: 3, names: ["Kai", "", "", "", "", ""] },
@@ -36,16 +37,37 @@ describe("competition workflow", () => {
     expect(plan.schedule[0]?.teams).toEqual(teams);
     expect(assigned(plan, "1", " kai ")).toMatchObject({ seat: "B1", team: "4" });
     expect(assigned(plan, "2", "Ana").onBreak).toBe(true);
-    expect(scheduleFromTba([{ ...game, key: event + "_sf2m1", comp_level: "sf" }], keys).schedule[0]?.match).toBe("sf2m1");
-    expect(() => scheduleFromTba([{ ...game, alliances: { red: game.alliances.red, blue: game.alliances.red } }], keys)).toThrow();
+    expect(scheduleFromTba([{ ...game, key: event + "_sf2m1", comp_level: "sf" }], listed).schedule[0]?.match).toBe("sf2m1");
   });
-  it("imports both TBA resources without storing the read key", async () => {
-    const request = vi.fn(async (url: string) => Response.json(url.endsWith("keys") ? keys : [game]));
+  it("leaves out matches it can't use instead of failing the import", () => {
+    const none = { team_keys: [] };
+    const r = scheduleFromTba(
+      [
+        game,
+        { ...game, match_number: 2, alliances: { red: game.alliances.red, blue: game.alliances.red } },
+        { ...game, match_number: 3, alliances: { ...game.alliances, red: { team_keys: ["frc9999B", ...keys.slice(1, 3)] } } },
+        { ...game, key: event + "_sf1m1", comp_level: "sf", alliances: { red: none, blue: none } },
+      ],
+      [...listed, { key: "frc9999B" }],
+    );
+    expect(r.schedule.map((m) => m.match)).toEqual(["1"]);
+    expect(r.roster).toEqual(["2", "3", "4", "5", "6", "7"]);
+    // The semifinal is only waiting for alliance selection.
+    expect(r.skipped).toBe(2);
+  });
+  it("imports teams and matches without keeping the read key, and never an empty schedule", async () => {
+    let games: unknown[] = [game];
+    const request = vi.fn(async (url: string) => Response.json(url.endsWith("teams/simple") ? listed : url.endsWith("events/2026/simple") ? [{ key: "2026b", name: "B" }, { key: "2026a", name: "A" }] : games));
     vi.stubGlobal("fetch", request);
-    const imported = await importEvent(event, "secret");
+    const access = { kind: "direct" as const, key: "secret" };
+    const imported = await importEvent(event, access);
     expect(request).toHaveBeenCalledTimes(2);
-    expect(imported.schedule[0]?.teams).toEqual(teams);
+    expect(imported.patch.schedule?.[0]?.teams).toEqual(teams);
+    expect(imported.summary).toBe("6 teams and 1 match imported.");
     expect(JSON.stringify(imported)).not.toContain("secret");
+    games = [];
+    expect((await importEvent(event, access)).patch).toEqual({ roster: ["2", "3", "4", "5", "6", "7"] });
+    expect((await seasonEvents(2026, access)).map((e) => e.key)).toEqual(["2026a", "2026b"]);
   });
   it("separates legacy, current and historical reports and keeps corrections", () => {
     const docs = new TeamDocs();

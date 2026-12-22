@@ -19,18 +19,24 @@ waiting to upload continue to sync.
    upload reports, but their reports go into **Unassigned**.
 2. On the hosted dashboard sign in as a team admin. On a self-hosted server
    use a connection with write access.
-3. In **Events**, enter a [The Blue Alliance read key](https://www.thebluealliance.com/account),
-   pick a season and choose **Find events**. Select the competition or type
-   its key, such as `2026cocc`, then **Import and activate**. The browser sends
-   the key to [The Blue Alliance](https://www.thebluealliance.com/apidocs/v3)
-   for the lookup and import. It isn't saved in the team database.
+3. In **Events**, pick a season and choose **Find events**. Select the
+   competition or type its key, such as `2026cocc`, then **Import and
+   activate**. This uses the Blue Alliance key saved under
+   [**Settings → The Blue Alliance**](scores.md#official-numbers): the team's on
+   the hosted site, this browser's on a self-hosted server. Without a saved key,
+   paste a [read key](https://www.thebluealliance.com/account) into **TBA read
+   key**. It's sent to The Blue Alliance for this import only and isn't saved.
 4. If the qualification schedule isn't published yet, import the roster now.
-   Repeat the import with the same key when matches are published, changed
-   or added for playoffs. Reimporting preserves reports and assignments.
+   When matches are published, changed or added for playoffs, press **Update
+   from TBA** beside the active event (it needs a saved key), or import it
+   again. Reports, assignments and questions stay. An empty schedule never
+   replaces the one you have. A match with anything but six plain team numbers
+   (an off-season `9999B` robot, say) is left out, and the message says how many.
 5. Without TBA, give the event a unique lowercase key and use **Enter schedule
    manually**. Paste one row per match with the match number followed by
    Red 1–3 and Blue 1–3. For example, `1,9068,254,1619,2102,111,222`.
-   Pasting replaces that event's schedule. You can also start without a schedule.
+   Pasting replaces that event's schedule. Then choose **Save without
+   importing**. You can also start without a schedule.
 6. For AI, use the same event key when starting Parallax. Activating an event
    does not start or change a GPU rental.
 
@@ -110,7 +116,7 @@ and any robot photo, so share it only with your team.
 The Blue Alliance. It needs the event in view to be a real FRC event key, such
 as `2026cocc`. On the hosted site it uses the TBA key an admin saved in
 **Settings** (see [Official numbers](scores.md#official-numbers)). Self-hosted,
-type a TBA read key into the page once. It stays in that browser.
+type a TBA read key here or in **Settings** once. It stays in that browser.
 
 Scouts rate robots from 1 to 5 and don't count points. So for each played
 qualification match, the page adds up the three robots' composites for that

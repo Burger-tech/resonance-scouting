@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tbaGet, type TbaAccess } from "./tba";
 import type { ReportFeed } from "./useReports";
 const byTeamNumber = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
@@ -164,44 +165,64 @@ export function roster(feed: ReportFeed) {
     .sort(byTeamNumber);
 }
 
-export function scheduleFromTba(matches: unknown, keys: unknown) {
+/**
+ * The schedule and team list from TBA's matches and teams. A match the
+ * dashboard can't use is left out instead of failing the import: playoff
+ * matches with no alliances yet, or an off-season "9999B" robot. `skipped`
+ * counts the ones that did have teams.
+ */
+export function scheduleFromTba(matches: unknown, teams: unknown) {
   const side = z.object({ team_keys: z.array(z.string()) });
-  const games = z
-    .array(
-      z.object({
-        key: z.string(),
-        comp_level: z.string(),
-        match_number: z.number(),
-        alliances: z.object({ red: side, blue: side }),
-        time: z.number().nullish(),
-      }),
-    )
-    .parse(matches);
+  const game = z.object({
+    key: z.string(),
+    comp_level: z.string(),
+    match_number: z.number(),
+    alliances: z.object({ red: side, blue: side }),
+    time: z.number().nullish(),
+  });
   const number = (s: string) => s.replace(/^frc/, "");
-  const schedule = games
-    .map((m) =>
-      lineup.parse({
-        match: m.comp_level === "qm" ? String(m.match_number) : m.key.split("_").pop(),
-        teams: [...m.alliances.red.team_keys, ...m.alliances.blue.team_keys].map(number),
-        time: m.time ?? undefined,
-      }),
-    )
-    .sort((a, b) => (a.time ?? 0) - (b.time ?? 0) || byTeamNumber(a.match, b.match));
-  const roster = [...new Set([...z.array(z.string()).parse(keys).map(number), ...schedule.flatMap((m) => m.teams)])].sort(byTeamNumber);
-  return { schedule, roster: z.array(teamNumber).min(1).parse(roster) };
-}
-export async function importEvent(event: string, key: string) {
-  const get = async (path: string) => {
-    const res = await fetch("https://www.thebluealliance.com/api/v3/event/" + eventKey.parse(event) + "/" + path, {
-      headers: { "X-TBA-Auth-Key": key.trim() },
-      redirect: "error",
-      signal: AbortSignal.timeout(20000),
+  const schedule: Lineup[] = [];
+  let skipped = 0;
+  for (const row of z.array(z.unknown()).parse(matches)) {
+    const m = game.safeParse(row).data;
+    const robots = m ? [...m.alliances.red.team_keys, ...m.alliances.blue.team_keys].map(number) : [];
+    const parsed = lineup.safeParse({
+      match: m?.comp_level === "qm" ? String(m.match_number) : m?.key.split("_").pop(),
+      teams: robots,
+      time: m?.time ?? undefined,
     });
-    if (!res.ok) throw Error("TBA returned " + res.status + ". Check the event and API key.");
-    return res.json();
-  };
-  const [games, teams] = await Promise.all([get("matches/simple"), get("teams/keys")]);
-  return scheduleFromTba(games, teams);
+    if (parsed.success) schedule.push(parsed.data);
+    else if (!m || robots.length) skipped++;
+  }
+  schedule.sort((a, b) => (a.time ?? 0) - (b.time ?? 0) || byTeamNumber(a.match, b.match));
+  const listed = z.array(z.object({ key: z.string() })).parse(teams).map((t) => number(t.key));
+  const roster = [...new Set([...listed, ...schedule.flatMap((m) => m.teams)])].filter((t) => teamNumber.safeParse(t).success).sort(byTeamNumber);
+  return { schedule, roster, skipped };
+}
+
+/**
+ * An event's teams and matches from TBA, as fields for its plan. Before the
+ * schedule is published only the roster is included, so a schedule entered by
+ * hand isn't replaced by an empty one.
+ */
+export async function importEvent(event: string, access: TbaAccess) {
+  const path = "event/" + eventKey.parse(event) + "/";
+  const [games, teams] = await Promise.all([tbaGet(access, path + "matches/simple"), tbaGet(access, path + "teams/simple")]);
+  const { schedule, roster, skipped } = scheduleFromTba(games, teams);
+  if (!roster.length) throw Error("The Blue Alliance has no teams for " + event + " yet.");
+  const patch: Pick<Plan, "roster"> & Partial<Pick<Plan, "schedule">> = schedule.length ? { roster, schedule } : { roster };
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const summary =
+    count(roster.length, "team", "teams") +
+    (schedule.length ? " and " + count(schedule.length, "match", "matches") + " imported." : " imported. The match schedule isn't published yet.") +
+    (skipped ? ` ${count(skipped, "match", "matches")} left out: the lineup isn't six plain team numbers.` : "");
+  return { patch, summary };
+}
+
+/** A season's events, for picking one by name. */
+export async function seasonEvents(year: number, access: TbaAccess) {
+  const events = z.array(z.object({ key: z.string(), name: z.string() })).parse(await tbaGet(access, `events/${year}/simple`));
+  return events.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function csv(rows: unknown[][]) {

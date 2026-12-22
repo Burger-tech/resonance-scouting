@@ -1,23 +1,29 @@
 import { useMemo, useState } from "react";
 import { Card, PageHeading } from "../components/ui";
 import { ScoutingAccuracy } from "../components/official";
-import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, seats, shiftSchema, type Plan } from "../lib/events";
+import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, seasonEvents, seats, shiftSchema, type Plan } from "../lib/events";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
 
 import { distinctMatchCount, formatReportTime, processRobotStats } from "../lib/stats";
 import { reviewIndex } from "../lib/strategy";
+import { isFrcEventKey } from "../lib/statbotics";
+import type { TbaAccess } from "../lib/tba";
+import { useTbaAccess } from "../lib/useOfficial";
 import type { Outbox } from "../lib/useOutbox";
 import { ReportTools } from "./ReportTools";
 
+/** Runs a job and shows how it went: the text it returns, or `message`. */
 type Run = (job: () => Promise<unknown>, message?: string) => void;
-function Setup({ raw, write, run }: { raw: ReportFeed; write: Write; run: Run }) {
+function Setup({ raw, write, run, saved }: { raw: ReportFeed; write: Write; run: Run; saved: TbaAccess | null }) {
   const [key, setKey] = useState(raw.settings?.activeEvent ?? "");
   const [token, setToken] = useState("");
   const [title, setTitle] = useState("");
   const [manual, setManual] = useState("");
   const [options, setOptions] = useState<{ key: string; name: string }[]>([]);
   const [year, setYear] = useState(new Date().getFullYear());
-  const save = () =>
+  // A key typed here is used once, ahead of the saved one.
+  const access: TbaAccess | null = token.trim() ? { kind: "direct", key: token } : saved?.kind === "none" ? null : saved;
+  const save = (from: TbaAccess | null) =>
     run(async () => {
       if (!eventKey.safeParse(key).success || ["practice", "unassigned"].includes(key))
         throw Error("Enter a valid event key, such as 2026cocc.");
@@ -37,18 +43,25 @@ function Setup({ raw, write, run }: { raw: ReportFeed; write: Write; run: Run })
         if (new Set(schedule.map((m) => m.match)).size !== schedule.length) throw Error("Match numbers must be unique.");
         patch.schedule = schedule;
         patch.roster = [...new Set(schedule.flatMap((m) => m.teams))].sort((a, b) => +a - +b);
-      } else if (token.trim()) Object.assign(patch, await importEvent(key, token));
+      }
+      let summary = "Event activated.";
+      if (from) {
+        const imported = await importEvent(key, from);
+        Object.assign(patch, imported.patch);
+        summary = "Event activated. " + imported.summary;
+      }
       if (!planSchema.safeParse(patch).success) throw Error("Each line needs a match number and six different team numbers.");
       await write("event-" + key, patch);
       await write("team-settings", { activeEvent: key });
       setToken("");
       setManual("");
       setTitle("");
-    }, "Event activated. Tablets will update on their next sync.");
+      return summary + " Tablets will update on their next sync.";
+    });
   return (
     <Card>
       <h2>Set active event</h2>
-      <p>Import from The Blue Alliance or enter a local key. Saving the same key refreshes the schedule and keeps existing reports.</p>
+      <p>Import from The Blue Alliance, or save a key of your own without importing. Importing the same event again updates its schedule and keeps reports and assignments.</p>
       <div className="work-row">
         <label>
           TBA read key
@@ -57,23 +70,18 @@ function Setup({ raw, write, run }: { raw: ReportFeed; write: Write; run: Run })
             autoComplete="off"
             value={token}
             onChange={(e) => setToken(e.target.value)}
-            placeholder="Used for this import only"
+            placeholder={saved?.kind === "auth" ? "Blank: the team's saved key" : saved?.kind === "direct" ? "Blank: the key saved here" : "Used for this import only"}
           />
         </label>
         <label>
           Season
-          <input type="number" min="1992" max="2100" value={year} onChange={(e) => setYear(+e.target.value)} />
+          <input type="number" min="2000" max="2099" value={year} onChange={(e) => setYear(+e.target.value)} />
         </label>
         <button
-          disabled={!token.trim()}
+          disabled={!access}
           onClick={() =>
             run(async () => {
-              const res = await fetch("https://www.thebluealliance.com/api/v3/events/" + year + "/simple", {
-                headers: { "X-TBA-Auth-Key": token.trim() },
-                redirect: "error",
-              });
-              if (!res.ok) throw Error("Could not load TBA events (" + res.status + ").");
-              setOptions((await res.json()).sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)));
+              setOptions(await seasonEvents(year, access!));
             }, "Choose an event below.")
           }
         >
@@ -106,13 +114,16 @@ function Setup({ raw, write, run }: { raw: ReportFeed; write: Write; run: Run })
           Display name
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Optional" />
         </label>
-        <button disabled={!key} onClick={save}>
-          {token && !manual ? "Import and activate" : "Save and activate"}
+        <button disabled={!key || !access || !!manual.trim()} onClick={() => save(access)}>
+          Import and activate
+        </button>
+        <button disabled={!key} onClick={() => save(null)}>
+          Save without importing
         </button>
       </div>
       <details>
         <summary>Enter schedule manually</summary>
-        <p>One line per match, in order M, R1, R2, R3, B1, B2, B3. This replaces the schedule.</p>
+        <p>One line per match, in order M, R1, R2, R3, B1, B2, B3. This replaces the schedule. Then choose Save without importing.</p>
         <textarea rows={4} placeholder="1,9068,254,1619,2102,111,222" value={manual} onChange={(e) => setManual(e.target.value)} />
       </details>
     </Card>
@@ -151,7 +162,8 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              const f = new FormData(e.currentTarget);
+              const form = e.currentTarget;
+              const f = new FormData(form);
               run(async () => {
                 const shift = shiftSchema.safeParse({
                   from: Number(f.get("from")),
@@ -165,13 +177,14 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
                   if (overlaps(cur.shifts)) throw Error("Another coordinator just added an overlapping shift. Check the list and try again.");
                   return { shifts: [...cur.shifts, shift!].sort((a, b) => a.from - b.from) };
                 });
+                form.reset();
               });
             }}
           >
             <div className="work-grid">
               {["from", "to", ...seats].map((s, i) => (
                 <label key={s}>
-                  {s}
+                  {i === 0 ? "From match" : i === 1 ? "To match" : s}
                   <input name={s} type={i < 2 ? "number" : "text"} min="1" required={i < 2} />
                 </label>
               ))}
@@ -394,10 +407,10 @@ export function Events({
   const run: Run = async (job, msg = "Saved") => {
     setMessage("Working…");
     try {
-      await job();
-      setMessage(msg);
+      const done = await job();
+      setMessage(typeof done === "string" ? done : msg);
     } catch (e) {
-      setMessage(String(e));
+      setMessage(e instanceof Error ? e.message : String(e));
     }
   };
   const reports = visibleReports(raw);
@@ -413,6 +426,7 @@ export function Events({
     ]),
   ];
   const canEdit = admin && write && !practice;
+  const tba = useTbaAccess();
   return (
     <div className="page work">
       <PageHeading
@@ -469,6 +483,19 @@ export function Events({
                     <button aria-pressed={k === (feed.event ?? "")} onClick={() => view(k === active ? undefined : k)}>
                       View
                     </button>
+                    {canEdit && k === active && isFrcEventKey(k) && tba && tba.kind !== "none" && (
+                      <button
+                        onClick={() =>
+                          run(async () => {
+                            const { patch, summary } = await importEvent(k, tba);
+                            await write("event-" + k, { type: "event", event: k, ...patch });
+                            return summary;
+                          })
+                        }
+                      >
+                        Update from TBA
+                      </button>
+                    )}
                     {canEdit && p && k !== active && (
                       <>
                         <button onClick={() => run(() => write("event-" + k, { archived: !p.archived }))}>
@@ -497,7 +524,7 @@ export function Events({
               </label>
             </Card>
           )}
-          {canEdit && <Setup raw={raw} write={write} run={run} />}
+          {canEdit && <Setup raw={raw} write={write} run={run} saved={tba} />}
           {!practice && !canEdit && <p>Connect as an administrator to import schedules or activate events.</p>}
           {!practice && raw.scope && raw.status !== "demo" && (
             <Card>
