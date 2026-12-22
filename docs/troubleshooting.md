@@ -187,6 +187,16 @@ On Windows, open Resonance Desktop and press **Start with Windows** on **Home**,
 then **Start**. If the button isn't there, the runner already starts with
 Windows: it starts when you sign in, not before.
 
+### The desktop app says it can't reach your team
+
+The GPU runner is running, but the website isn't answering it.
+
+1. Check the computer's internet connection.
+2. If other sites load, the runner's connection key was probably revoked. Create
+   a new one on the website under **Settings → AI insights**, then open **Set
+   up** in the app and enter it. Keep the same folder, so nothing downloads
+   again.
+
 ### Windows won't open the installer
 
 The installer isn't code-signed, so Windows may say it protected your PC. Check

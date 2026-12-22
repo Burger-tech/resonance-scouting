@@ -272,6 +272,10 @@ def _runner_checks(read_activity):
     if word in ('Stopped', 'Not reporting'):
         yield 'GPU runner', 'bad', f'{word}. Repairing restarts it.', 'repair'
         return
+    if 'sampledAt' in doc and doc['sampledAt'] is None:
+        yield ('GPU runner', tone, word + '. Check the internet connection. If that’s fine, its connection key may have been revoked: '
+               'create a new one on the website under Settings → AI insights, then enter it in Set up.', '')
+        return  # no readings to judge the graphics card by
     yield 'GPU runner', tone, word + '.', '' if tone != 'bad' or not is_idle(doc) else 'repair'
     cards = (doc.get('metrics') or {}).get('gpus') or []
     if cards:

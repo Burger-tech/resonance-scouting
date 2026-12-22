@@ -370,6 +370,21 @@ class AppTests(unittest.TestCase):
         self.click('Continue')
         self.assertIn('Connect to your team', self.shown())
 
+    def test_only_the_disk_it_already_has_skips_the_space_question(self):
+        self.patch(wizard, 'WINDOWS', False)
+        self.patch(wizard, 'free_space', return_value=10 * 2**30)
+        app.messagebox.askyesno.return_value = False
+        self.app.wizard.open('full')
+        self.click('Continue')
+        self.app.wizard.existing = self.tmp / 'disk'
+        self.app.wizard.location.set(str(self.tmp / 'new'))
+        self.click('Continue')
+        app.messagebox.askyesno.assert_called_once()
+        self.app.wizard.location.set(str(self.tmp / 'disk'))
+        self.click('Continue')
+        app.messagebox.askyesno.assert_called_once()
+        self.assertIn('Connect to your team', self.shown())
+
     def test_setting_up_again_offers_the_name_it_already_has(self):
         self.see(runner=True, doc=dict(self.doc, name='Team PC'))
         self.app.wizard.mode.set('local')

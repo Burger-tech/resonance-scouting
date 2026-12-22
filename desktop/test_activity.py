@@ -79,6 +79,14 @@ class ProgressTests(unittest.TestCase):
         self.assertIn('unknown', activity.describe(doc, 150000)[3])
         self.assertIn('Calibrating', activity.describe(dict(doc, step='calibrate'), 100000)[1])
 
+    def test_a_clock_slightly_ahead_is_still_fresh(self):
+        doc = dict(at=100600, sampledAt=100600, phase='idle', reachable=True, insights=dict(state='waiting'), metrics={})
+        self.assertEqual(activity.runner_state(doc, 100000)[0], 'Ready')
+        self.assertIn('Runner update: 0s ago', activity.describe(doc, 100000)[4])
+        self.assertIn('Sampled 0s ago', activity.performance(doc, 100000)[2])
+        self.assertEqual(activity.runner_state(doc, 90000)[0], 'Not reporting')
+        self.assertIn('clock', activity.describe(doc, 90000)[4])
+
     def test_state_pill_and_when_an_upgrade_may_interrupt(self):
         doc = dict(at=100000, sampledAt=100000, phase='idle', reachable=True, insights=dict(state='waiting'))
         cases = [(None, 'Stopped'), (dict(doc, at=1000), 'Not reporting'), (doc, 'Ready'), (dict(doc, sampledAt=None), 'Can’t reach your team'),
@@ -88,5 +96,7 @@ class ProgressTests(unittest.TestCase):
             with self.subTest(word):
                 self.assertEqual(activity.runner_state(value, 101000)[0], word)
         self.assertTrue(activity.is_idle(doc))
+        self.assertTrue(activity.is_idle(dict(doc, sampledAt=None, reachable=None)))  # a revoked key
+        self.assertFalse(activity.is_idle(dict(doc, sampledAt=None, reachable=None, phase='error')))
         for busy in (None, dict(doc, phase='running'), dict(doc, job=dict(match='qm1')), dict(doc, insights=dict(state='running'))):
             self.assertFalse(activity.is_idle(busy))

@@ -157,6 +157,9 @@ class Windows(unittest.TestCase):
         self.assertEqual((healthy['GPU runner'], healthy['Graphics card']), (('ok', ''), ('ok', '')))
         self.assertEqual(found(services=False)['Linux services'], ('bad', 'repair'))
         self.assertEqual(found(doc=dict(doc, at=1))['GPU runner'], ('bad', 'repair'))
+        lost = found(doc=dict(doc, sampledAt=None, metrics=dict(gpus=[])))
+        self.assertEqual(lost['GPU runner'], ('warn', ''))
+        self.assertNotIn('Graphics card', lost)  # the driver isn't the problem
         self.running = {'ubuntu'}
         self.assertEqual(found()['GPU runner'], ('warn', 'start'))
 

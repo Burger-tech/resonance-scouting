@@ -64,6 +64,14 @@ class Upgrade(unittest.TestCase):
         self.assertTrue(all(c.args == ('is-active',) for c in self.service.call_args_list))
         self.assertFalse((self.target / 'desktop-version').exists())
 
+    def test_an_idle_runner_without_a_team_still_updates(self):
+        lost = dict(self.idle, sampledAt=None, reachable=None)
+        for busy in (dict(phase='running'), dict(phase='error'), dict(insights={'state': 'running'})):
+            self.snapshot.write_text(json.dumps(dict(lost, **busy)))
+            self.assertEqual(self.run_update(), 'busy')
+        self.snapshot.write_text(json.dumps(dict(lost, at=lost['at'] + 2000)))  # WSL's clock can be ahead
+        self.assertEqual(self.run_update(), 'updated')
+
     def test_restores_unreachable_wsl_services_only_when_nothing_is_interrupted(self):
         with patch.dict(update.os.environ, {'WSL_DISTRO_NAME': 'Resonance-GPU-0123456789ab'}), \
                 patch.object(update.subprocess, 'run') as run:

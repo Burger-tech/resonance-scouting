@@ -5,6 +5,8 @@ import re
 from runtime import WINDOWS
 
 
+# WSL's clock can run slightly ahead of Windows', so a fresh time may be in the future.
+CLOCK_AHEAD, STALE = 5000, 45000
 MODELS = {'bumper': 'Gemma bumper reader', 'speech': 'Whisper speech model', 'ranking': 'Qwen ranking model'}
 
 
@@ -47,6 +49,10 @@ def transfer(line):
     return None
 
 
+def is_fresh(at, now):
+    return -CLOCK_AHEAD <= now - at <= STALE
+
+
 def elapsed(seconds):
     minutes, sec = divmod(max(0, int(seconds)), 60)
     return f'{minutes}:{sec:02d}'
@@ -59,7 +65,7 @@ def performance(doc, now):
     if not isinstance(doc, dict):
         return empty
     sampled = doc.get('sampledAt')
-    if not isinstance(sampled, (int, float)) or not 0 <= now - sampled <= 45000:
+    if not isinstance(sampled, (int, float)) or not is_fresh(sampled, now):
         return empty
     metrics = doc.get('metrics') or {}
     cards = metrics.get('gpus') or []
@@ -89,7 +95,7 @@ def performance(doc, now):
         aux.append(f"{gpu['powerW']:.0f} W")
     tiles = ((percent(gpu.get('util')), ' · '.join(aux)), capacity(gpu.get('memUsedMb'), gpu.get('memTotalMb')),
              (percent(cpu.get('util')), ''), capacity(ram.get('usedMb'), ram.get('totalMb')))
-    details = [f'Sampled {int((now - sampled) / 1000)}s ago']
+    details = [f'Sampled {int(max(0, now - sampled) / 1000)}s ago']
     if valid(disk.get('usedGb')) and valid(disk.get('totalGb')):
         # A WSL disk claims it can grow to 1 TB, whatever the real drive has left.
         details.append(f"Disk {disk['usedGb']:.1f}" + (' GB used' if WINDOWS else f" / {disk['totalGb']:.1f} GB"))
@@ -102,8 +108,8 @@ def describe(doc, now):
         return 'Waiting for the runner', 'Install and connect this computer first.', None, 'No activity reported.', 'Checking again automatically.'
     age = now - doc['at']
     event = str(doc.get('event') or 'No active event')
-    fresh = f'Runner update: {int(age / 1000)}s ago' if age >= 0 else 'Check the computer clock.'
-    if not 0 <= age <= 45000:
+    fresh = f'Runner update: {int(max(0, age) / 1000)}s ago' if age >= -CLOCK_AHEAD else 'Check the computer clock.'
+    if not is_fresh(doc['at'], now):
         return event, 'No recent runner updates.', None, 'Current activity unknown. Check that the runner is running.', fresh
     if 'sampledAt' in doc and doc['sampledAt'] is None:
         return event, 'No fresh team heartbeat.', None, 'Waiting for the team database. Check your connection and agent key.', fresh
@@ -160,8 +166,8 @@ def describe(doc, now):
         info += ' · Next check in ' + elapsed((due - now) / 1000)
     last = ai.get('lastResult')
     if (isinstance(last, dict) and all(type(last.get(k)) is int for k in ('at', 'ranked', 'picks'))
-            and 0 < last['at'] <= now and ai.get('state') != 'off'):
-        minutes = int((now - last['at']) / 60000)
+            and 0 < last['at'] <= now + CLOCK_AHEAD and ai.get('state') != 'off'):
+        minutes = int(max(0, now - last['at']) / 60000)
         ago = 'just now' if minutes == 0 else f'{minutes} min ago' if minutes < 60 else f'{minutes // 60} h ago'
         fresh = f"Last result · {last['ranked']} ranked · {last['picks']} picks · {ago}     |     {fresh}"
     return event, current, percent, info, fresh
@@ -171,7 +177,7 @@ def runner_state(doc, now):
     """(word, tone) for the status pill. Times in ms."""
     if not isinstance(doc, dict) or not isinstance(doc.get('at'), (float, int)):
         return 'Stopped', 'off'
-    if not 0 <= now - doc['at'] <= 45000:
+    if not is_fresh(doc['at'], now):
         return 'Not reporting', 'bad'
     ai = doc.get('insights') or {}
     if 'sampledAt' in doc and doc['sampledAt'] is None:
@@ -186,5 +192,7 @@ def runner_state(doc, now):
 
 
 def is_idle(doc):
-    return bool(isinstance(doc, dict) and doc.get('phase') in ('idle', 'error') and doc.get('reachable')
+    # Without a team (a rejected key, no internet) Parallax's state is unknown, but an idle runner started nothing.
+    return bool(isinstance(doc, dict) and doc.get('phase') in ('idle', 'error')
+                and (doc.get('reachable') or (doc['phase'] == 'idle' and 'sampledAt' in doc and doc['sampledAt'] is None))
                 and not doc.get('job') and (doc.get('insights') or {}).get('state') != 'running')
