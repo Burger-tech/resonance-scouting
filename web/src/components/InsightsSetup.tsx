@@ -346,7 +346,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
         </div>
       )}
       <div className="wizard-nav">
-        {onNext ? (
+        {onNext && (
           <TextAction
             onClick={() => {
               if (!busy) onNext();
@@ -354,10 +354,6 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           >
             {enabled ? "Keep current setup" : "Skip for now"}
           </TextAction>
-        ) : (
-          <SecondaryButton href="#/settings" disabled={busy}>
-            Back to Settings
-          </SecondaryButton>
         )}
         <span className="spacer" />
         {changingSource && !hybrid && !gpuless && onSaveSource && (

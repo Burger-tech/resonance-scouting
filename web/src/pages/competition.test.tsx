@@ -125,10 +125,10 @@ it("keeps insights on a separate Settings route and preserves the active event",
   await go("settings");
   expect(document.querySelector('[role="switch"][aria-label="AI insights"]')).toBeNull();
   const link = document.querySelector('main a[href="#/settings/ai-insights"]')!;
-  expect(link.textContent).toBe("Manage AI insights");
+  expect(link.textContent).toBe("AI insights");
   await go(link.getAttribute("href")!.slice(2));
   expect(document.querySelector("main h1")?.textContent).toBe("AI insights");
-  expect(document.querySelector('main .crumbs a')?.getAttribute('href')).toBe("#/settings");
+  expect(document.querySelector('main nav [aria-current="page"]')?.textContent).toBe("AI insights");
   expect(document.body.textContent).not.toContain("Stands database");
   const toggle = input('[role="switch"][aria-label="AI insights"]');
   expect(toggle.checked).toBe(true);

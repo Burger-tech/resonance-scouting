@@ -1,9 +1,13 @@
 import { useEffect, useState } from "react";
 
+/** The pages of Settings, as in #/settings/members. Which ones someone sees is in settingsPages.ts. */
+const settingsPages = ["team", "members", "alerts", "match-scouting", "ai-insights", "blue-alliance", "tablets", "usb", "offline", "profile", "database"] as const;
+export type SettingsPage = (typeof settingsPages)[number];
+
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
- * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/gpu, #/settings/ai-insights, #/settings
- * (?discord=linked after adding the Discord bot), #/setup, #/setup/tablets (the new-team
+ * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report), #/gpu, #/settings, #/settings/members (a page
+ * of Settings; ?discord=linked after adding the Discord bot opens Alerts), #/setup, #/setup/tablets (the new-team
  * setup guide), #/invite/<token> (an email invite), #/login, #/signup, #/forgot (ask for a password
  * reset email), #/reset/<token> (the link in it), #/auth/callback?code=… (where the
  * auth service sends people back after Google/GitHub sign-in). Hash routing
@@ -18,7 +22,7 @@ export type Route =
   | { name: "scout"; match?: string; team?: string }
   | { name: "pit"; team?: string }
   | { name: "gpu" }
-  | { name: "settings"; page?: "ai-insights"; discord?: string }
+  | { name: "settings"; page?: SettingsPage; discord?: string }
   | { name: "setup"; step?: string }
   | { name: "invite"; token?: string }
   | { name: "login" }
@@ -64,7 +68,7 @@ export function parseHash(hash: string): Route {
     case "reset":
       return { name: "reset", token: param || undefined };
     case "settings":
-      if (param === "ai-insights") return { name: "settings", page: param };
+      if (settingsPages.includes(param as SettingsPage)) return { name: "settings", page: param as SettingsPage };
       return { name: "settings", discord: new URLSearchParams(query).get("discord") ?? undefined };
     case "events":
     case "strategy":

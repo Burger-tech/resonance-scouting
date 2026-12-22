@@ -48,7 +48,6 @@ it("skipping onboarding requires verification in Settings instead of a direct to
   expect(button("Enable AI insights").disabled).toBe(true);
   await choose(1);
   for (const ext of [".exe", ".deb", ".pkg.tar.zst"]) expect(document.querySelector(`a[href$="${ext}"]`)).toBeTruthy();
-  expect(document.querySelector('a[href="#/settings"]')?.textContent).toBe("Back to Settings");
   expect(toggle()).toBeNull();
   expect(save).not.toHaveBeenCalled();
 });

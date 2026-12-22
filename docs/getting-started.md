@@ -38,7 +38,7 @@ can skip any of them.
    off. Turning them on in Settings later opens the same walkthrough.
 
 Until you finish or dismiss the guide, the Overview page offers it again. You
-can reopen it any time from **Settings → Setup guide**.
+can reopen it any time from **Settings → Team details → Setup guide**.
 
 ## 4. Before your first event
 

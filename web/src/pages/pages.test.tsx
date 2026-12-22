@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ComponentProps, ReactElement } from "react";
 import { renderToString as rts } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
@@ -24,6 +24,9 @@ import { Pit } from "./Pit";
 import { Scout } from "./Scout";
 import type { Outbox } from "../lib/useOutbox";
 import { Settings } from "./Settings";
+import { SettingsLayout } from "../components/SettingsLayout";
+import { settingsGroups, settingsPage, type SettingsContext } from "../lib/settingsPages";
+import type { SettingsPage } from "../lib/router";
 import { needsSetup, Setup, setupSteps } from "./Setup";
 import { InvitePage } from "./Invite";
 import { Teams } from "./Teams";
@@ -32,6 +35,18 @@ import { simulation } from "../lib/practice";
 
 // Strip the <!-- --> markers React puts between adjacent text nodes.
 const render = (el: ReactElement) => rts(el).replaceAll("<!-- -->", "");
+
+/** Every page of Settings this person sees, one after another. */
+const allSettings = (ctx: SettingsContext, page: (p: SettingsPage) => ReactElement) =>
+  settingsGroups(ctx)
+    .flatMap((g) => g.links)
+    .filter((l) => l.page !== "ai-insights")
+    .map((l) => render(page(l.page)))
+    .join("");
+const localSettings = (props: Omit<ComponentProps<typeof Settings>, "page" | "offline">) =>
+  allSettings({ hosted: false, admin: false, connected: props.settings.source !== "demo" && props.settings.url !== "" }, (p) => <Settings {...props} page={p} offline="ready" />);
+const hostedSettings = (props: Omit<ComponentProps<typeof Account>, "page" | "offline">) =>
+  allSettings({ hosted: true, admin: props.me.team.role === "admin", connected: true }, (p) => <Account {...props} page={p} offline="ready" />);
 
 const NOW = 1_750_000_000_000;
 const reports = demoReports(NOW);
@@ -531,19 +546,37 @@ describe("pages render", () => {
   });
 
   it("local settings: database, mode and the agent command", () => {
-    expect(render(<Settings settings={defaultSettings()} feed={empty} onSave={() => {}} />)).toContain("enable_cors");
+    expect(localSettings({ settings: defaultSettings(), feed: empty, onSave: () => {} })).toContain("enable_cors");
     const connected = { ...defaultSettings(), source: "couch" as const, url: "http://10.0.0.5:5984", db: "scouting" };
-    const html = render(
-      <Settings settings={connected} feed={{ ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard", setupAt: null, setupBy: "" } }} onSave={() => {}} onSaveMode={async () => {}} now={NOW} />,
-    );
-    for (const s of ["AI insights", 'href="#/settings/ai-insights"', "Match scouting", "by Dashboard", 'href="docs/"']) expect(html).toContain(s);
+    const html = localSettings({ settings: connected, feed: { ...live, status: "live", settings: { matchScouting: "ai", updatedAt: NOW - 60_000, updatedBy: "Dashboard", setupAt: null, setupBy: "" } }, onSave: () => {}, onSaveMode: async () => {}, now: NOW });
+    for (const s of ["Match scouting", "by Dashboard", "Works offline"]) expect(html).toContain(s);
     expect(html).not.toContain("resonance-agent.py");
     const insights = render(<InsightsSettings feed={live} local={connected} onSave={async () => {}} />);
-    for (const s of ["--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", "Back to Settings"]) expect(insights).toContain(s);
+    for (const s of ["--couch http://10.0.0.5:5984 --db scouting", "resonance-agent.py", "Enable AI insights"]) expect(insights).toContain(s);
     expect(html).toMatch(/checked=""[^>]*\/?>\s*<span class="mode-text"><span class="t-label-lg">AI does matches/);
     // No USB sync on this server: how to get it, and how to set up a tablet.
     for (const s of ["Tablets over USB", "Not running", "USB_SYNC=on", "python3 usb/resonance_usb.py", "USB debugging", 'href="docs/self-hosting/#getting-reports-off-the-tablets"'])
       expect(html).toContain(s);
+  });
+
+  it("settings sidebar: each person's pages, with the open one marked", () => {
+    const pages = (ctx: SettingsContext) => settingsGroups(ctx).flatMap((g) => g.links.map((l) => l.page));
+    const admin = settingsGroups({ hosted: true, admin: true, connected: true });
+    expect(pages({ hosted: true, admin: true, connected: true })).toEqual(["team", "members", "alerts", "match-scouting", "ai-insights", "blue-alliance", "tablets", "offline", "profile"]);
+    expect(pages({ hosted: true, admin: false, connected: true })).not.toContain("alerts");
+    expect(pages({ hosted: false, admin: false, connected: true })).toEqual(["database", "match-scouting", "ai-insights", "blue-alliance", "usb", "offline"]);
+    expect(pages({ hosted: false, admin: false, connected: false })).toEqual(["database", "ai-insights", "blue-alliance"]);
+    // A page this person can't open falls back to the first.
+    expect(settingsPage(admin, "alerts")).toBe("alerts");
+    expect(settingsPage(admin, "usb")).toBe("team");
+    expect(settingsPage(settingsGroups({ hosted: true, admin: false, connected: true }), "alerts")).toBe("team");
+    const html = render(
+      <SettingsLayout groups={admin} page="tablets" requests={2}>
+        body
+      </SettingsLayout>,
+    );
+    expect(html).toMatch(/href="#\/settings\/tablets" aria-current="page"/);
+    for (const s of ['aria-label="Members, 2 pending"', 'aria-expanded="true"', "<h1 class=\"sr-only\">Tablets</h1>", "body"]) expect(html).toContain(s);
   });
 
   it("local settings: tablets plugged in by USB", () => {
@@ -560,7 +593,7 @@ describe("pages render", () => {
         { ...tablet, key: "9c0d1e2f", model: "Galaxy Tab A9", connected: false, lastSeen: NOW - 2 * 3_600_000, reports: 9 },
       ],
     };
-    const html = render(<Settings settings={connected} feed={{ ...live, status: "live", usb }} onSave={() => {}} now={NOW} />);
+    const html = localSettings({ settings: connected, feed: { ...live, status: "live", usb }, onSave: () => {}, now: NOW });
     expect(html).toContain("The Blue Alliance");
     expect(html).toContain("Kept in this browser only");
     for (const s of [
@@ -575,11 +608,11 @@ describe("pages render", () => {
       "http://localhost:8080",
     ])
       expect(html).toContain(s);
-    expect(render(<Settings settings={connected} feed={{ ...live, status: "live", usb: { ...usb, dashboardPort: null } }} onSave={() => {}} now={NOW} />)).not.toContain(
+    expect(localSettings({ settings: connected, feed: { ...live, status: "live", usb: { ...usb, dashboardPort: null } }, onSave: () => {}, now: NOW })).not.toContain(
       "Scouting in a browser instead",
     );
-    expect(render(<Settings settings={connected} feed={{ ...live, status: "live", usb: { ...usb, tablets: [] } }} onSave={() => {}} now={NOW} />)).toContain("No tablets plugged in yet");
-    const stale = render(<Settings settings={connected} feed={{ ...live, status: "live", usb }} onSave={() => {}} now={NOW + 3_600_000} />);
+    expect(localSettings({ settings: connected, feed: { ...live, status: "live", usb: { ...usb, tablets: [] } }, onSave: () => {}, now: NOW })).toContain("No tablets plugged in yet");
+    const stale = localSettings({ settings: connected, feed: { ...live, status: "live", usb }, onSave: () => {}, now: NOW + 3_600_000 });
     for (const s of ["Stopped", "stopped reporting 1h ago"]) expect(stale).toContain(s);
   });
 
@@ -621,29 +654,19 @@ describe("pages render", () => {
     const session = new Session(new AuthClient("https://auth.example"), "rt", { onMe() {}, onExpired() {} });
     const team = { number: 9068, name: "Resonance", role: "admin" as const, db: "team-9068" };
     const me = { user: { id: "u_1", name: "Ada", email: "ada@example.com", logins: ["email" as const] }, team, request: null };
-    const html = render(
-      <Account session={session} me={me} feed={live} couchUrl="https://db.example/" onSignOut={() => {}} onSaveMode={async () => {}} />,
-    );
-    expect(html).toContain("Set up AI insights");
+    const html = hostedSettings({ session, me, feed: live, couchUrl: "https://db.example/", onSignOut: () => {}, onSaveMode: async () => {} });
     for (const s of ["FRC 9068", "Rename team", "Setup guide", "Members", "Invite teammates", "Send invite", "#/signup", "Tablets", "team-9068-sync", "https://db.example", "Change password", "Match scouting", "AI does matches"]) {
       expect(html).toContain(s);
     }
-    expect(html).toContain('href="#/settings/ai-insights"');
     expect(html).not.toContain("Create connection key");
     const ownFeed = { ...live, settings: { matchScouting: "ai" as const, gpuSource: "own" as const, updatedAt: 0, updatedBy: "", setupAt: null, setupBy: "" } };
-    const ownHtml = render(
-      <Account session={session} me={me} feed={ownFeed} couchUrl="https://db.example/" onSignOut={() => {}} onSaveMode={async () => {}} />,
-    );
+    const ownHtml = hostedSettings({ session, me, feed: ownFeed, couchUrl: "https://db.example/", onSignOut: () => {}, onSaveMode: async () => {} });
     expect(ownHtml).not.toContain("Connect your computer");
     const localSetup = render(<InsightsSettings hosted={{ session, team: 9068, admin: true }} feed={ownFeed} onSave={async () => {}} />);
     for (const s of ["Connect your computer", "Parallax", "Create connection key"]) expect(localSetup).toContain(s);
     expect(localSetup).not.toContain("RunPod API key");
     expect(html).toContain("Not set yet, so it&#x27;s People and AI.");
-    expect(html).toContain('href="docs/" target="_blank"');
-    const member = render(
-      <Account session={session} me={{ ...me, team: { ...team, role: "member" } }} feed={live} couchUrl="https://db.example" onSignOut={() => {}} />,
-    );
-    expect(member).toContain("View AI insights");
+    const member = hostedSettings({ session, me: { ...me, team: { ...team, role: "member" } }, feed: live, couchUrl: "https://db.example", onSignOut: () => {} });
     expect(member).not.toContain('role="switch" aria-label="AI insights"');
     expect(member).not.toContain("Rename team");
     expect(member).not.toContain("Setup guide");
@@ -668,7 +691,7 @@ describe("pages render", () => {
       updatedBy: "Ada",
     };
     const cloud = { info, keys, reloadKeys: () => {}, setKeys: () => {}, prices: null, pricesError: null };
-    const main = render(<Account session={session} me={me} feed={live} couchUrl="https://db.example" onSignOut={() => {}} cloud={cloud} />);
+    const main = hostedSettings({ session, me, feed: live, couchUrl: "https://db.example", onSignOut: () => {}, cloud });
     expect(main).not.toContain("RunPod API key");
     expect(main).toContain("The Blue Alliance key");
     const withCloud = render(<InsightsSettings hosted={{ session, team: 9068, admin: true, cloud }} feed={live} onSave={async () => {}} />);
@@ -681,7 +704,7 @@ describe("pages render", () => {
     expect(memberCloud).toContain("A team admin can change this.");
     expect(memberCloud).not.toContain("RunPod API key");
     expect(memberCloud).not.toContain("Check and save");
-    expect(render(<Account session={session} me={me} feed={live} couchUrl="https://db.example" onSignOut={() => {}} />)).not.toContain("Cloud GPUs");
+    expect(hostedSettings({ session, me, feed: live, couchUrl: "https://db.example", onSignOut: () => {} })).not.toContain("Cloud GPUs");
   });
 
   it("setup guide: scouting, tablets, team, cloud GPUs, done", () => {

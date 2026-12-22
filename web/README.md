@@ -104,9 +104,9 @@ npm install
 npm run dev        # http://localhost:5173
 ```
 
-Open **Settings**, enter the CouchDB URL and database, and hit *Save & connect*.
+Open **Settings → Database**, enter the CouchDB URL and database, and hit *Save & connect*.
 A fresh local install without a server URL opens with labeled demo data.
-Use **Connect database** to set up a server or **Settings → Exit demo** to clear
+Use **Connect database** to set up a server or **Settings → Database → Exit demo** to clear
 the sample view. You can return to it with **Load demo**.
 
 `npm run build` writes a static site to `dist/`. Any static file server works

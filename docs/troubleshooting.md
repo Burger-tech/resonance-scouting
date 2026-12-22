@@ -13,7 +13,7 @@ Check the tablet's **Settings → Connection**:
   because it's off Wi-Fi. The reports are safe on the tablet. Reconnect and tap
   **Sync now**.
 - **Waiting for team:** the scout's account isn't on the team yet. An admin
-  approves the request on the dashboard under **Settings**.
+  approves the request on the dashboard under **Settings → Members**.
 - **On tablet:** no server is connected. With a self-hosted server, plug the
   tablet into the server computer by USB; otherwise choose **Connect a
   server**.
@@ -116,7 +116,7 @@ An app update is out. See
 ### An invite email didn't arrive
 
 Ask them to check their spam folder. An admin can send it again from
-**Settings → Invite teammates** after a minute, or copy the link from there
+**Settings → Members** after a minute, or copy the link from there
 and send it another way. A team can send up to 20 invite emails a day.
 
 ### An invite link says it can't be used
@@ -125,7 +125,7 @@ Invite links work once, for 7 days. Ask an admin to send a new one.
 
 ### Someone asked to join but you can't see the request
 
-Requests show up on the dashboard under **Settings** for admins only. Check
+Requests show up on the dashboard under **Settings → Members** for admins only. Check
 that they entered your team number, not another one.
 
 ## AI scouting

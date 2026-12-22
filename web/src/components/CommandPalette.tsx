@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { docsUrl, href, navigate, type Route } from "../lib/router";
 import { formatScore, pluralize, type TeamRow } from "../lib/stats";
+import type { SettingsGroup } from "../lib/settingsPages";
 import type { MatchSummary } from "../lib/types";
 import { Icon } from "./icons";
 
@@ -24,7 +25,6 @@ const pages: Item[] = [
   { key: "p-pit", group: "Pages", title: "Pit", detail: "Visit checklist", route: { name: "pit" } },
   { key: "p-gpu", group: "Pages", title: "GPU", detail: "Parallax and cloud GPUs", route: { name: "gpu" } },
   { key: "p-settings", group: "Pages", title: "Settings", detail: "Connection & account", route: { name: "settings" } },
-  { key: "p-insights", group: "Pages", title: "AI insights", detail: "Settings · Parallax, RunPod, installer and keys", route: { name: "settings", page: "ai-insights" } },
   { key: "p-docs", group: "Pages", title: "Docs", detail: "Help and how-to guides", route: { name: "overview" }, url: docsUrl() },
 ];
 
@@ -34,11 +34,14 @@ export function CommandPalette({
   onClose,
   teams,
   matches,
+  settings = [],
 }: {
   open: boolean;
   onClose: () => void;
   teams: TeamRow[];
   matches: MatchSummary[];
+  /** The Settings pages this person can open. */
+  settings?: SettingsGroup[];
 }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
@@ -83,8 +86,15 @@ export function CommandPalette({
         route: { name: "matches", match: m.matchNumber },
       }));
     const pageItems = pages.filter((p) => !q || `${p.title} ${p.detail}`.toLowerCase().includes(q));
-    return [...teamItems, ...matchItems, ...pageItems];
-  }, [open, query, teams, matches]);
+    // Only when searching: listed up front they'd bury everything else.
+    const settingsItems: Item[] = !raw
+      ? []
+      : settings
+          .flatMap((g) => g.links)
+          .filter((l) => `settings ${l.label} ${l.detail}`.toLowerCase().includes(q))
+          .map((l) => ({ key: `s-${l.page}`, group: "Settings", title: l.label, detail: l.detail, route: { name: "settings", page: l.page } }));
+    return [...teamItems, ...matchItems, ...pageItems, ...settingsItems];
+  }, [open, query, teams, matches, settings]);
 
   useEffect(() => {
     if (!open) return;

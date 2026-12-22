@@ -54,7 +54,7 @@ export function AlertsCard({ session, team, discordResult }: { session: Session;
       () => live && setMembers([]),
     );
     // Shown once: drop ?discord=… so a reload doesn't repeat it.
-    if (discordResult) navigate({ name: "settings" }, { replace: true });
+    if (discordResult) navigate({ name: "settings", page: "alerts" }, { replace: true });
     return () => {
       live = false;
     };
