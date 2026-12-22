@@ -1672,7 +1672,7 @@ describe("integrations", () => {
         { match: "2", teams: ["971", "4003", "1323", "604", "3476", "1690"] },
       ],
     } as never);
-    db.set("m-1", { _id: "m-1", _rev: "1-a", type: "match", event: "2026test", matchNumber: "1", robotNumber: "254", autoPerformance: "4", pointScoring: "5", text: "Fast <@everyone> cycles", special: "None / Normal Operation", timestamp: 1 } as never);
+    db.set("m-1", { _id: "m-1", _rev: "1-a", type: "match", event: "2026test", matchNumber: "1", robotNumber: "254", autoPerformance: "4", pointScoring: "5", text: "Fast <@everyone> cycles", special: "Played Heavy Defense", timestamp: 1 } as never);
     const interact = async (payload: unknown, sign = true) => {
       const raw = JSON.stringify(payload);
       const ts = String(Math.floor(Date.now() / 1000));
@@ -1698,6 +1698,8 @@ describe("integrations", () => {
     expect(next.embeds[0].description).toContain("Against: 604, 3476, 1690");
     const team = (await cmd("team", [{ type: 4, name: "number", value: 254 }])).data.data;
     expect(team.embeds[0].description).toContain("**1** report");
+    // Heavy defense isn't a problem with the robot, here or on the dashboard.
+    expect(team.embeds[0].description).toContain("No breakdowns reported");
     expect(team.embeds[0].description).toContain("Fast <@everyone> cycles");
     expect(team.allowed_mentions).toEqual({ parse: [] });
     expect((await cmd("status")).data.data.embeds[0].description).toContain("Match reports: **1**");

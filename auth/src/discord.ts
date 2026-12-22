@@ -28,6 +28,7 @@ import { sealValue, unsealValue } from "./cloud";
 import { origins, type Env } from "./env";
 import { body, HttpError, json } from "./http";
 import { b64url, b64urlDecode, hmac, hmacVerify } from "./jwt";
+import { flagged } from "./scouting";
 import { teamDb } from "./store";
 
 const STATE_TTL_MS = 15 * 60 * 1000;
@@ -289,7 +290,7 @@ async function teamSummary(ctx: Ctx, n: number, who: number): Promise<Response> 
   const reports = (await ctx.store.couch.find<Report>(teamDb(n), selector)).sort((a, b) => (b.timestamp ?? 0) - (a.timestamp ?? 0));
   const where = ` at ${plan.event}`;
   if (!reports.length) return reply(`No match reports for ${who}${where} yet.`);
-  const issues = reports.filter((r) => r.special && !/^none/i.test(r.special)).length;
+  const issues = reports.filter(flagged).length;
   const notes = reports
     .filter((r) => r.text?.trim())
     .slice(0, 3)
