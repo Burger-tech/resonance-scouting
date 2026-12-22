@@ -447,7 +447,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
     val matchKey = Reports.canonicalNumber(matchNumber.trim())
     val inMatch = teamReports.filter { it.matchNumber == matchKey }
     val scoutsByTeam = inMatch.groupBy({ it.robotNumber }, { it.scouterName.ifBlank { "someone" } })
-    val roster = remember(plan) { (plan.roster + plan.shifts.flatMap { it.names }).map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase) }
+    val roster = remember(plan) { plan.shifts.flatMap { it.names }.map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase) }
     val offShifts = plan.shifts.isNotEmpty() && scoutName.isNotBlank() && roster.none { it.equals(scoutName.trim(), ignoreCase = true) }
 
     ScoutingBackdrop {
@@ -865,7 +865,7 @@ private fun ReportPanel(
     notes: String,
     scoutName: String,
     teamLabel: String,
-    /** The event's scouts; empty without an event plan. */
+    /** The scouts on the event's shifts; empty without shifts. */
     roster: List<String>,
     /** The name isn't on any shift, so no seat gets assigned. */
     offShifts: Boolean,

@@ -129,7 +129,7 @@ private fun ScoutCard(documentsPath: String) {
     }
     val changed = name.trim() != savedName || team.trim() != savedTeam
     val plan by SyncEngine.plan.collectAsState()
-    val roster = remember(plan) { (plan.roster + plan.shifts.flatMap { it.names }).map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase) }
+    val roster = remember(plan) { plan.shifts.flatMap { it.names }.map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase) }
 
     BrandCard {
         SectionHeading(

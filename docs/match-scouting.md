@@ -69,7 +69,7 @@ moves to the next match and clears the ratings, ready for the next robot. If
 you're staying on the same match, tap **Back to M12** (with the match you
 saved) in the banner to go back to it.
 
-- When the event has a roster, tap your name in **Who's scouting?** so your
+- When the event has scout shifts, tap your name in **Who's scouting?** so your
   seat matches the shift list. A typed name that isn't on any shift gets no
   seat.
 - A ✓ on an alliance button means that robot already has a report in this
