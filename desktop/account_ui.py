@@ -201,6 +201,8 @@ class AccountPages:
         self._work(lambda: accounts.claude_account(self.claude, environment()), checked, lambda msg: checked(None), status)
 
     def _claude_install(self):
+        if self.ui.blocked():
+            return
         ui = self.ui
         ui.page('Installing Claude Code', 2)
         status = ui.text('Downloading it from Anthropic. This usually takes a minute or two.')
@@ -309,6 +311,8 @@ class AccountPages:
 
     def install(self):
         ui = self.ui
+        if ui.blocked():
+            return
         try:
             form, hosted = ui.form()
         except SetupError as e:

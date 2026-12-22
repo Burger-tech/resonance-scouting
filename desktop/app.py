@@ -260,7 +260,8 @@ class Home(View):
         self.app.work(lambda: services.change_startup(True), lambda _: self.app.refresh(), failed)
 
     def toggle_runner(self):
-        self.app.control_runner('start' if self.app.state.doc is None else 'stop')
+        state = self.app.state
+        self.app.control_runner('start' if state.doc is None and not state.error else 'stop')
 
     def restart_runner(self):
         self.app.control_runner('restart')
@@ -647,7 +648,7 @@ class Settings(View):
 
     def move_disk(self, source, target):
         app = self.app
-        if app.busy or app.wizard.running:
+        if app.busy or app.action or app.wizard.running or app.wizard.accounts.busy:
             messagebox.showinfo('Move', 'Wait for the current step to finish first.', parent=app.root)
             return
         app.busy = 'the move'
@@ -686,6 +687,9 @@ class Settings(View):
 
     def disconnect_account(self):
         app = self.app
+        if app.busy or app.account_action or app.wizard.running or app.wizard.accounts.busy:
+            messagebox.showinfo('AI account', 'Wait for the current step to finish first.', parent=app.root)
+            return
         if not messagebox.askyesno('Disconnect the AI account?', 'This stops rankings from this computer, signs Resonance out of ChatGPT and removes the '
                                    'saved connection. Results on the website stay. Claude Code stays installed and signed in.', default='no', parent=app.root):
             return
@@ -852,7 +856,7 @@ class App:
         self.redraw()
         # Often enough to follow a match, rarely enough not to notice when nobody is looking.
         self.interval = 4.0 if self.root.state() != 'iconic' else 30.0
-        if self.pending and is_idle(state.doc) and time.monotonic() > self.upgrade_after:
+        if self.pending and not self.busy and not self.wizard.running and is_idle(state.doc) and time.monotonic() > self.upgrade_after:
             self.upgrade()
 
     def redraw(self):
@@ -916,11 +920,15 @@ class App:
 
     def control_runner(self, what, then=None):
         """start, stop, restart, repair or disconnect, one at a time."""
-        if self.action or self.wizard.running:
+        if self.action or self.busy or self.wizard.running:
             messagebox.showinfo('GPU runner', 'Wait for the current step to finish first.', parent=self.root)
             return False
-        if what in ('stop', 'restart', 'repair') and self.state.doc and not is_idle(self.state.doc) and runner_state(self.state.doc, time.time() * 1000)[1] == 'busy':
-            if not messagebox.askyesno('It’s working', 'The runner is in the middle of something. Interrupt it?', default='no', parent=self.root):
+        if what in ('stop', 'restart', 'repair'):
+            working = self.state.doc and not is_idle(self.state.doc) and runner_state(self.state.doc, time.time() * 1000)[1] == 'busy'
+            question = 'The runner is in the middle of something. Interrupt it?' if working else ''
+            if self.state.error and what != 'repair':
+                question = 'The app can’t read the runner’s status, so it may be working on a match. Interrupt it?'
+            if question and not messagebox.askyesno('GPU runner', question, default='no', parent=self.root):
                 return False
         action, self.action, message = {
             'start': (services.start_runner, 'Starting…', ''), 'stop': (services.stop_runner, 'Stopping…', ''),
@@ -951,7 +959,7 @@ class App:
             self.root.after(1500, lambda: self.root.focus_force() if foreground_program() == 'msrdc.exe' else None)
 
     def control_account(self, start, then=None):
-        if self.account_action:
+        if self.account_action or self.wizard.accounts.busy:
             return
         self.account_action = 'Starting…' if start else 'Stopping…'
 
