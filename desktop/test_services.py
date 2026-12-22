@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -181,6 +182,21 @@ class Windows(unittest.TestCase):
             self.assertEqual(services.keep_wsl.call_count, 1)
             services.start_runner()
             self.assertFalse(services.stopped.is_set())
+            count = services.keep_wsl.call_count
+            held = threading.Event()
+            done = threading.Event()
+
+            def hold():  # an update holds the lock for minutes
+                with services.wsl:
+                    held.set()
+                    done.wait(5)
+            holder = threading.Thread(target=hold)
+            holder.start()
+            held.wait(5)
+            services.watch_keep_alive()  # returns at once instead of queueing behind it
+            done.set()
+            holder.join()
+            self.assertEqual(services.keep_wsl.call_count, count)
         log = services.log('actions')
         for word in ('Stop', 'Start'):
             self.assertIn(word, log)

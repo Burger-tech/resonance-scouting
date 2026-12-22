@@ -245,6 +245,9 @@ Each Start uses a new Parallax swarm (`rs-<event>-local-<MMDDHHMM>`), so it runs
 with that Start's settings instead of resuming an earlier run. Matches already
 finished in the local database are skipped. Stop ends the run; there's nothing
 to give back.
+Between matches the runner restarts the `parallax-app` service every 4 matches
+(`--app-restart-every N`, `0` to turn it off), since Parallax leaks about 0.7 GB of
+GPU memory per job otherwise. Local AI insights wait while a match is running or queued.
 `connect-gpu.sh` (Linux, WSL) and `connect-gpu.ps1` (Windows) set this up from
 scratch: Parallax, its keys, and systemd user services for the app and the
 runner. The dashboard serves both scripts and gives the exact command under

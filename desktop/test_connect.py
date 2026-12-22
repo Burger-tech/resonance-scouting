@@ -13,12 +13,13 @@ import runtime
 
 
 def setUpModule():
-    # runtime.action() appends to the real per-user log otherwise.
+    # Otherwise runtime.action() and setup's "no-runner" marker write to the real per-user folder.
     folder = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(folder.cleanup)
-    p = patch.object(runtime, 'actions_file', return_value=Path(folder.name) / 'actions.log')
-    p.start()
-    unittest.addModuleCleanup(p.stop)
+    for p in (patch.object(runtime, 'actions_file', return_value=Path(folder.name) / 'actions.log'),
+              patch.object(runtime, 'preferences_file', return_value=Path(folder.name) / 'folders.json')):
+        p.start()
+        unittest.addModuleCleanup(p.stop)
 
 
 
