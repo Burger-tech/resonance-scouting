@@ -37,6 +37,11 @@ data class EventPlan(
         return if (shifts.any { s -> s.names.any { it.equals(name.trim(), true) } }) "" else null
     }
 
+    /** Everyone on the shifts, once each: the names scouts pick from. The roster lists teams, not scouts. */
+    val scoutNames: List<String> by lazy {
+        shifts.flatMap { it.names }.map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase)
+    }
+
     companion object {
         private val PLAYOFF = Regex("^(ef|qf|sf|f)\\d+m\\d+$")
 

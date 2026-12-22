@@ -962,10 +962,14 @@ fun EmptyStateCard(
 fun KeepScreenOn() {
     val view = LocalView.current
     DisposableEffect(view) {
+        // Counted: the next form can start before the last one is gone, and only the last to leave lets go.
+        keepScreenOnHolders++
         view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
+        onDispose { if (--keepScreenOnHolders == 0) view.keepScreenOn = false }
     }
 }
+
+private var keepScreenOnHolders = 0
 
 /**
  * The event's scouts as chips, so a name matches the shift list exactly.

@@ -47,4 +47,13 @@ class EventTest {
         assertNull(plan.seat("","Kai"))
         assertNull(plan.seat("sf","Kai"))
     }
+
+    @Test fun scoutNamesComeFromShiftsNotTheTeamRoster() {
+        val plan = EventPlan.parse("2026test",JSONObject("""{
+          "event":"2026test","roster":["254","1678"],
+          "shifts":[{"from":1,"to":2,"names":["Ana","","","Kai","",""]},{"from":3,"to":4,"names":[" kai","Jo","","","",""]}]
+        }"""))
+        assertEquals(listOf("Ana","Kai","Jo"), plan.scoutNames)
+        assertTrue(EventPlan("2026test", roster = listOf("254")).scoutNames.isEmpty())
+    }
 }

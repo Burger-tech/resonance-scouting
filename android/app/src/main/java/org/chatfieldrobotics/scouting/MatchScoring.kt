@@ -447,7 +447,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
     val matchKey = Reports.canonicalNumber(matchNumber.trim())
     val inMatch = teamReports.filter { it.matchNumber == matchKey }
     val scoutsByTeam = inMatch.groupBy({ it.robotNumber }, { it.scouterName.ifBlank { "someone" } })
-    val roster = remember(plan) { plan.shifts.flatMap { it.names }.map(String::trim).filter(String::isNotEmpty).distinctBy(String::lowercase) }
+    val roster = plan.scoutNames
     val offShifts = plan.shifts.isNotEmpty() && scoutName.isNotBlank() && roster.none { it.equals(scoutName.trim(), ignoreCase = true) }
 
     ScoutingBackdrop {
