@@ -166,6 +166,26 @@ export function roster(feed: ReportFeed) {
 }
 
 /**
+ * Everyone who has scouted or been assigned, for suggesting names. Assignments
+ * match names whatever their case, so each name is listed once, spelled as on
+ * a tablet if there is one.
+ */
+export function scoutNames(raw: ReportFeed): string[] {
+  const names = new Map<string, string>();
+  for (const name of [
+    ...(raw.tablets ?? []).map((t) => t.scout),
+    ...(raw.plans ?? []).flatMap((p) => p.shifts.flatMap((s) => s.names)),
+    ...raw.reports.map((r) => r.scouterName),
+    ...raw.pits.map((p) => p.scouterName),
+  ]) {
+    const trimmed = name.trim();
+    const key = trimmed.toLowerCase();
+    if (key && key !== "unknown" && !names.has(key)) names.set(key, trimmed);
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/**
  * The schedule and team list from TBA's matches and teams. A match the
  * dashboard can't use is left out instead of failing the import: playoff
  * matches with no alliances yet, or an off-season "9999B" robot. `skipped`

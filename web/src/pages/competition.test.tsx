@@ -336,6 +336,9 @@ it("stores the old report and revision when an admin corrects it", async () => {
 });
 it("writes shifts without overwriting the schedule, and reports missing coverage", async () => {
   await click("Forms & shifts");
+  // Ana is on a shift and has scouted, but is suggested once.
+  expect(input("[name=B1]").getAttribute("list")).toBe("scout-names");
+  expect(Array.from(document.querySelectorAll("#scout-names option"), (o) => o.getAttribute("value"))).toEqual(["Ana"]);
   input("[name=from]").value = "3";
   input("[name=to]").value = "12";
   input("[name=B1]").value = "Kai";

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Card, PageHeading } from "../components/ui";
 import { ScoutingAccuracy } from "../components/official";
-import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, seasonEvents, seats, shiftSchema, type Plan } from "../lib/events";
+import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftSchema, type Plan } from "../lib/events";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
 
 import { distinctMatchCount, formatReportTime, processRobotStats } from "../lib/stats";
@@ -137,6 +137,7 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
   };
   const save = (patch: Partial<Plan> | ((current: Plan) => Partial<Plan>)) =>
     write("event-" + plan!.event, typeof patch === "function" ? (cur) => patch(current(cur)) : patch);
+  const names = useMemo(() => scoutNames(raw), [raw]);
   return (
     <>
       {plan && (
@@ -185,10 +186,15 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
               {["from", "to", ...seats].map((s, i) => (
                 <label key={s}>
                   {i === 0 ? "From match" : i === 1 ? "To match" : s}
-                  <input name={s} type={i < 2 ? "number" : "text"} min="1" required={i < 2} />
+                  {i < 2 ? <input name={s} type="number" min="1" required /> : <input name={s} list="scout-names" autoComplete="off" />}
                 </label>
               ))}
             </div>
+            <datalist id="scout-names">
+              {names.map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
             <button>Add shift</button>
           </form>
         </Card>
