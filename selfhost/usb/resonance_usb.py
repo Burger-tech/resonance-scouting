@@ -131,6 +131,7 @@ def match_doc(file_name: str, data: object, now: int) -> Optional[dict]:
         "autoPerformance": _text(data, "autoPerformance", "0"),
         "pointScoring": _text(data, "pointScoring", "0"),
         "special": _text(data, "special", "None"),
+        **({"defense": True} if data.get("defense") is True else {}),
         "text": _text(data, "text", ""),
         "timestamp": ts if ts > 0 else now,
     }

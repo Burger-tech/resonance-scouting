@@ -5,6 +5,8 @@ import {
   buildDoc,
   flushOutbox,
   formStarted,
+  joinProblems,
+  problemsOf,
   loadOutbox,
   matchId,
   nextMatch,
@@ -128,5 +130,24 @@ describe("typed matches and drafts", () => {
     expect(formStarted({ ...blank, answers: { Fuel: "" } })).toBe(false);
     for (const change of [{ auto: 1 }, { text: "Fast" }, { special: "Tipped Over" }, { answers: { Fuel: "3" } }])
       expect(formStarted({ ...blank, ...change })).toBe(true);
+  });
+});
+
+describe("robot status", () => {
+  it("keeps several problems in one status and reads defense apart from them", () => {
+    const special = joinProblems(["Tipped Over", "Lost Connection / Died"]);
+    expect(problemsOf(special)).toEqual(["Tipped Over", "Lost Connection / Died"]);
+    expect(joinProblems([])).toBe(NORMAL_STATUS);
+    expect(problemsOf("Played Heavy Defense")).toEqual([]);
+    const doc = buildDoc({ ...blankForm("Ana", "1"), robotNumber: "7", auto: 3, teleop: 3, special, defense: true }, "9068", 10, "aaa");
+    expect(doc.defense).toBe(true);
+    expect(toMatchReport(doc)).toMatchObject({ special, defense: true });
+    expect(buildDoc({ ...blankForm("Ana", "1"), robotNumber: "7", auto: 3, teleop: 3 }, "9068", 10, "aaa").defense).toBeUndefined();
+  });
+  it("reads an older defense report as a normal match with defense", () => {
+    expect(toMatchReport({ _id: "m", type: "match", matchNumber: "1", robotNumber: "7", special: "Played Heavy Defense" })).toMatchObject({
+      special: NORMAL_STATUS,
+      defense: true,
+    });
   });
 });

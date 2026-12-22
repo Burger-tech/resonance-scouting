@@ -118,4 +118,16 @@ class TeamDataTest {
         assertEquals(3L, latest["254"]!!.timestamp)
         assertNotNull(latest["118"])
     }
+
+    @Test fun robotStatusKeepsDefenseApartFromProblems() {
+        val special = joinProblems(listOf("Tipped Over", "Lost Connection / Died"))
+        assertEquals(listOf("Tipped Over", "Lost Connection / Died"), problemsOf(special))
+        assertEquals(specialOptions.first(), joinProblems(emptyList()))
+        val match = MatchData("1", "A", "9068", "254", "3", "3", special, "", now, "m-1", defense = true)
+        assertEquals(match, Reports.fromDocument(Reports.toDocument(match)))
+        val old = Reports.fromDocument(JSONObject().put("_id", "m-2").put("matchNumber", "2").put("robotNumber", "254").put("special", LEGACY_DEFENSE))!!
+        assertEquals(specialOptions.first(), old.special)
+        assertTrue(old.defense)
+        assertEquals("Tipped over, Lost connection, Defense", statusLabel(match))
+    }
 }

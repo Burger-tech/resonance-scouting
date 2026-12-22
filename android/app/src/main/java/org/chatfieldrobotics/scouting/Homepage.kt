@@ -751,9 +751,10 @@ private fun RecentReportRow(match: MatchData, onClick: () -> Unit) {
             )
         }
         // Only problems get a tag; a normal match needs no badge.
-        if (match.special !in listOf(specialOptions.first(), "Played Heavy Defense", "None")) {
+        val problems = problemsOf(match.special)
+        if (problems.isNotEmpty()) {
             Spacer(Modifier.width(8.dp))
-            StatusPill(text = shortStatus(match.special), color = ResonanceWarning)
+            StatusPill(text = problems.joinToString(", ") { shortStatus(it) }, color = ResonanceWarning)
         }
     }
 }
@@ -774,6 +775,10 @@ internal fun shortStatus(special: String): String = when (special) {
     "Broke Down (Mechanical)" -> "Broke down"
     "Lost Connection / Died" -> "Lost connection"
     "Tipped Over" -> "Tipped over"
-    "Played Heavy Defense" -> "Defense"
+    LEGACY_DEFENSE -> "Defense"
     else -> special
 }
+
+/** A report's problems and defense for a history row, or "" for a normal match. */
+internal fun statusLabel(match: MatchData): String =
+    (problemsOf(match.special).map { shortStatus(it) } + listOfNotNull("Defense".takeIf { match.defense })).joinToString(", ")

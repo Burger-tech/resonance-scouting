@@ -146,6 +146,8 @@ describe("dashboard views", () => {
   it("summarizes scouts and issues", () => {
     expect(summarizeScouts(reports)).toMatchObject([{ name: "A", reports: 2 }, { name: "B", reports: 1 }]);
     expect(issueBreakdown(reports)).toEqual([{ label: "Tipped Over", count: 1 }]);
+    const both = reports.map((r, i) => (i ? r : { ...r, special: "Tipped Over + Broke Down (Mechanical)" }));
+    expect(issueBreakdown(both).map((b) => b.label).sort()).toEqual(["Broke Down (Mechanical)", "Tipped Over"]);
   });
 });
 

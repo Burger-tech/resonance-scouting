@@ -1,4 +1,5 @@
-import { NORMAL_STATUS, type MatchReport, type MatchSummary, type RobotStats } from "./types";
+import { type MatchReport, type MatchSummary, type RobotStats } from "./types";
+import { problemsOf } from "./scout";
 
 const PLAYOFF_LEVELS = ["ef", "qf", "sf", "f"];
 
@@ -117,8 +118,7 @@ export function summarizeMatches(reports: MatchReport[]): MatchSummary[] {
     .sort((a, b) => matchRank(b.matchNumber) - matchRank(a.matchNumber));
 }
 
-export const isFlagged = (r: MatchReport) =>
-  r.special.trim() !== "" && r.special !== NORMAL_STATUS && r.special !== "None" && r.special !== "Played Heavy Defense";
+export const isFlagged = (r: MatchReport) => problemsOf(r.special).length > 0;
 
 export function reportMatchesQuery(r: MatchReport, query: string): boolean {
   const needle = query.trim().toLowerCase();
@@ -243,6 +243,6 @@ export function summarizeScouts(reports: MatchReport[]): ScoutSummary[] {
 /** Count of each non-normal status across reports, most common first. */
 export function issueBreakdown(reports: MatchReport[]): { label: string; count: number }[] {
   const by = new Map<string, number>();
-  for (const r of reports) if (isFlagged(r)) by.set(r.special, (by.get(r.special) ?? 0) + 1);
+  for (const r of reports) for (const p of problemsOf(r.special)) by.set(p, (by.get(p) ?? 0) + 1);
   return [...by.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count);
 }

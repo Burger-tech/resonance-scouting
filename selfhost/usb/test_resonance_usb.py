@@ -175,6 +175,8 @@ class ReportsTest(unittest.TestCase):
         doc = usb.match_doc("1.json", {"event": "2026test", "answers": {"Fuel": "8"}}, 5)
         self.assertEqual(doc["event"], "2026test")
         self.assertEqual(doc["answers"], {"Fuel": "8"})
+        self.assertIs(usb.match_doc("2.json", {"defense": True}, 5)["defense"], True)
+        self.assertNotIn("defense", usb.match_doc("3.json", {"defense": "yes"}, 5))
 
     def test_pit_files_are_already_documents(self):
         pit = {"_id": "pit-254-1", "_rev": "3-a", "type": "pit", "team": "254"}

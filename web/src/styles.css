@@ -709,6 +709,7 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
 .status-option:hover { border-color: var(--muted); }
 .status-option:has(input:checked) { color: var(--text); background: var(--accent-dark); border-color: var(--brand); }
 .status-option.flag:has(input:checked) { color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, transparent); border-color: var(--warning); }
+.status-defense { margin-top: 10px; }
 
 .scout-textarea { display: block; width: 100%; min-height: 92px; padding: 10px 12px; resize: vertical; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); color: var(--text); font: inherit; outline: none; }
 .scout-textarea::placeholder { color: var(--muted); }
