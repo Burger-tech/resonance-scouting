@@ -25,15 +25,21 @@ data class EventPlan(
     /** Null leaves manual seat selection in charge. An empty string denotes a break. */
     fun seat(match: String, name: String): String? {
         if (name.isBlank()) return null
-        // Qualifications by number; playoffs ("sf2m1") keep the seats of the last shift.
+        // Qualifications by number; playoffs ("sf2m1") keep the seats of the last shift; anything else has none.
         val number = match.toIntOrNull()
-        val shift = (if (number != null) shifts.find { number in it.from..it.to } else shifts.maxByOrNull { it.to }) ?: return null
+        val shift = when {
+            number != null -> shifts.find { number in it.from..it.to }
+            PLAYOFF.matches(match.trim().lowercase()) -> shifts.maxByOrNull { it.to }
+            else -> null
+        } ?: return null
         val index = shift.names.indexOfFirst { it.equals(name.trim(), true) }
         if (index >= 0) return listOf("R1","R2","R3","B1","B2","B3").getOrNull(index)
         return if (shifts.any { s -> s.names.any { it.equals(name.trim(), true) } }) "" else null
     }
 
     companion object {
+        private val PLAYOFF = Regex("^(ef|qf|sf|f)\\d+m\\d+$")
+
         fun parse(key: String, doc: JSONObject?): EventPlan {
             if (key.isBlank() || doc?.optString("event") != key) return EventPlan(key)
             val schedule = doc.objects("schedule").mapNotNull { row ->

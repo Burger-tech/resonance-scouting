@@ -438,7 +438,8 @@ export function App({ config }: { config: AppConfig }) {
       <Shell
         route={route}
         status={feed.status}
-        pending={outbox.pending.length}
+        // Every event's waiting reports: a scout switching events still has these to upload.
+        pending={practice.data ? outbox.pending.length : queue.pending.length}
         lastSync={feed.lastSync}
         now={now}
         team={team}
@@ -460,7 +461,7 @@ export function App({ config }: { config: AppConfig }) {
           </div>
         )}
         <main>
-          <div className={`event-bar work ${route.name === "scout" || route.name === "pit" ? "while-scouting" : ""}`}>
+          <div className={`event-bar work ${(route.name === "scout" || route.name === "pit") && !archive && !practice.data ? "while-scouting" : ""}`}>
             <a href="#/events">
               {raw.settings?.brand || "Events"} · {feed.plan?.title || feed.event || "Unassigned"}
             </a>

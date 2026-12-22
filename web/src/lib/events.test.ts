@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed, scoutNames, seasonEvents, suggestedMatch } from "./events";
+import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed, seasonEvents, shiftNames, suggestedMatch } from "./events";
 import { toTeamSettings } from "./teamdocs";
 import { TeamDocs } from "./useReports";
 import { simulation } from "./practice";
@@ -242,7 +242,9 @@ it("suggests uncovered assignments across breaks, partial matches and team links
   expect(suggestedMatch(eventPlan, reports, "Ana")).toBe("");
   expect(assigned(eventPlan, "sf2m1", "Kai")).toMatchObject({ seat: "R1", team: "7" });
   expect(assigned(eventPlan, "sf2m1", "Ana").onBreak).toBe(true);
-  expect(scoutNames(eventPlan)).toEqual(["Ana", "Kai"]);
+  expect(shiftNames(eventPlan)).toEqual(["Ana", "Kai"]);
+  expect(assigned(eventPlan, "", "Kai").seat).toBeUndefined();
+  expect(assigned(eventPlan, "sf", "Kai").seat).toBeUndefined();
   expect(suggestedMatch(eventPlan, reports, "New scout")).toBe("1");
   expect(suggestedMatch(eventPlan, reports, "Kai", "7")).toBe("2");
   expect(suggestedMatch(eventPlan, reports, "Kai", "999")).toBe("");

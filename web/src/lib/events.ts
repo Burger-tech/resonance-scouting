@@ -86,16 +86,19 @@ export function assigned(plan: Plan | undefined, match: string, name: string) {
 }
 
 /** Everyone on the event's shifts, once each, in shift order: the names scouts pick from. */
-export function scoutNames(plan: Plan | undefined): string[] {
+export function shiftNames(plan: Plan | undefined): string[] {
   const seen = new Set<string>();
   return (plan?.shifts ?? [])
     .flatMap((s) => s.names.map((n) => n.trim()))
     .filter((n) => n && !seen.has(n.toLowerCase()) && seen.add(n.toLowerCase()));
 }
 
-/** Qualifications by number; playoffs ("sf2m1") keep the seats of the last shift. */
-function shiftFor(plan: Plan | undefined, match: string) {
+const PLAYOFF = /^(ef|qf|sf|f)\d+m\d+$/;
+
+/** Qualifications by number; playoffs ("sf2m1") keep the seats of the last shift; anything else has none. */
+export function shiftFor(plan: Plan | undefined, match: string) {
   if (/^\d+$/.test(match)) return plan?.shifts.find((s) => +match >= s.from && +match <= s.to);
+  if (!PLAYOFF.test(match)) return undefined;
   return plan?.shifts.reduce<Plan["shifts"][number] | undefined>((last, s) => (!last || s.to > last.to ? s : last), undefined);
 }
 

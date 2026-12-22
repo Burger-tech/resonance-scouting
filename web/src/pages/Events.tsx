@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Card, PageHeading } from "../components/ui";
 import { ScoutingAccuracy } from "../components/official";
-import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftSchema, type Plan } from "../lib/events";
+import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftFor, shiftSchema, type Plan } from "../lib/events";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
 
 import { distinctMatchCount, formatReportTime, processRobotStats } from "../lib/stats";
@@ -354,7 +354,7 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
               {games.map((m, i) => {
                 const cells = m.teams.map((team) => (i <= last ? review(m.match, team) : { team, done: false, review: "" }));
                 if (only && (i > last || cells.every((c) => c.done && !c.review))) return null;
-                const shift = feed.plan?.shifts.find((s) => +m.match >= s.from && +m.match <= s.to);
+                const shift = shiftFor(feed.plan, m.match);
                 return (
                   <tr key={m.match}>
                     <td>

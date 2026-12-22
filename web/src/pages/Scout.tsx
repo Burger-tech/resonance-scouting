@@ -1,5 +1,5 @@
 import { canonicalNumber } from "../lib/couch";
-import { assigned, roster, scoutNames, seats, suggestedMatch } from "../lib/events";
+import { assigned, roster, seats, shiftNames, suggestedMatch } from "../lib/events";
 import { Questions, useDraft } from "../components/Questions";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Icon } from "../components/icons";
@@ -156,12 +156,13 @@ export function Scout({
   const name = form.scouterName.trim();
   const assignment = assigned(feed.plan, match, name);
   /** The robot in this scout's own seat, when no shift assigns one. */
-  const seatTeam = (id: string) => (seat ? feed.plan?.schedule.find((row) => row.match === id)?.teams[seats.indexOf(seat)] : undefined);
-  const autoTeam = assignment.team ?? (assignment.onBreak ? undefined : seatTeam(match));
+  const seatTeam = (id: string) =>
+    seat && !assigned(feed.plan, id, name).onBreak ? feed.plan?.schedule.find((row) => row.match === id)?.teams[seats.indexOf(seat)] : undefined;
+  const autoTeam = assignment.team ?? seatTeam(match);
   useEffect(() => {
     if (autoTeam && !prefill.team) setForm((f) => (f.auto || f.teleop || f.text || f.robotNumber ? f : { ...f, robotNumber: autoTeam }));
   }, [match, autoTeam, prefill.team, setForm]);
-  const names = useMemo(() => scoutNames(feed.plan), [feed.plan]);
+  const names = useMemo(() => shiftNames(feed.plan), [feed.plan]);
   const offShifts = names.length > 0 && !!name && !names.some((n) => n.toLowerCase() === name.toLowerCase());
   const mine: (MatchReport & { waiting?: boolean })[] = reports.filter((r) => r.scouterName === name).slice(0, 8);
   const following = (number: string) => {
@@ -291,7 +292,8 @@ export function Scout({
                 setForm((f) => ({
                   ...f,
                   matchNumber: scheduled ? v.toLowerCase() : v,
-                  robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat || seat ? "" : f.robotNumber)),
+                  // A seat only clears a typed team where the schedule can fill it in.
+                  robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat || (seat && scheduled) ? "" : f.robotNumber)),
                 }));
               }}
               error={errors.matchNumber}
@@ -455,7 +457,7 @@ export function Scout({
                     setSaved(null);
                     setShowErrors(false);
                     setError("");
-                    replaceDraft({ ...blankForm(form.scouterName, form.matchNumber), robotNumber: assignment.team ?? "" });
+                    replaceDraft({ ...blankForm(form.scouterName, form.matchNumber), robotNumber: autoTeam ?? "" });
                   })
                 }
               >
