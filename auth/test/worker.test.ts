@@ -500,8 +500,19 @@ describe("agent keys", () => {
     expect((await typed("ai-insights-2026test", "ai-insights")).status).toBe(201);
 
     const id = made.data.agent.id;
+    const second = await call("POST", "/teams/2102/agents", { token: t, body: { name: "Vast 5090" } });
     expect((await call("DELETE", `/teams/2102/agents/${id}`, { token: t })).status).toBe(200);
-    expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(401);
+    // The computer hears that it was revoked and when; admins also see by whom.
+    const refused = await call("POST", "/agent/token", { body: { key: made.data.key } });
+    expect(refused.status).toBe(401);
+    expect(refused.data).toMatchObject({ error: "key_revoked", message: expect.stringMatching(/^That agent key was revoked at \d{4}-\d\d-\d\d \d\d:\d\d UTC/) });
+    expect(refused.data.message).not.toMatch(/Ada|Vast/);
+    const listed = (await call("GET", "/teams/2102/agents", { token: t })).data;
+    expect(listed.agents.map((a: { id: string }) => a.id)).toEqual([second.data.agent.id]);
+    expect(listed.revoked).toMatchObject([{ id, name: "Vast 5090", revokedBy: "Ada" }]);
+    expect(JSON.stringify(listed)).not.toContain("secretHash");
+    // A key made or revoked beside it doesn't touch another one with the same name.
+    expect((await call("POST", "/agent/token", { body: { key: second.data.key } })).status).toBe(200);
     expect((await call("DELETE", `/teams/2102/agents/${id}`, { token: t })).status).toBe(404);
   });
 
@@ -577,6 +588,14 @@ describe("agent keys", () => {
     const extra = await call("POST", "/teams/2105/agents", { token: t, body: { name: "one more" } });
     expect(extra.status).toBe(409);
     expect(extra.data.error).toBe("too_many_keys");
+    // Revoked keys don't count, and only the last 10 stay on record.
+    for (let i = 0; i < 12; i++) {
+      const [first] = (await call("GET", "/teams/2105/agents", { token: t })).data.agents;
+      expect((await call("DELETE", `/teams/2105/agents/${first.id}`, { token: t })).status).toBe(200);
+      expect((await call("POST", "/teams/2105/agents", { token: t, body: { name: `r${i}` } })).status).toBe(201);
+    }
+    const { agents, revoked } = (await call("GET", "/teams/2105/agents", { token: t })).data;
+    expect([agents.length, revoked.length]).toEqual([10, 10]);
   });
 
   it("lets only admins start and stop a Parallax runner", async () => {

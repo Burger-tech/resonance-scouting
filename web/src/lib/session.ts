@@ -99,6 +99,11 @@ export interface AgentKeyInfo {
   lastUsedAt: string | null;
 }
 
+export interface RevokedKeyInfo extends AgentKeyInfo {
+  revokedAt: string;
+  revokedBy: string;
+}
+
 export class AuthError extends Error {
   constructor(
     message: string,
@@ -302,7 +307,7 @@ export const api = {
   renameTeam: (s: Session, n: number, name: string) => s.api<{ number: number; name: string }>("PATCH", `/teams/${n}`, { name }),
   deleteTeam: (s: Session, n: number) => s.api<TokenResponse>("DELETE", `/teams/${n}`).then((r) => s.accept(r)),
   syncLogin: (s: Session, n: number) => s.api<SyncLogin>("GET", `/teams/${n}/sync`),
-  agents: (s: Session, n: number) => s.api<{ agents: AgentKeyInfo[] }>("GET", `/teams/${n}/agents`),
+  agents: (s: Session, n: number) => s.api<{ agents: AgentKeyInfo[]; revoked?: RevokedKeyInfo[] }>("GET", `/teams/${n}/agents`),
   createAgent: (s: Session, n: number, name: string) => s.api<{ agent: AgentKeyInfo; key: string }>("POST", `/teams/${n}/agents`, { name }),
   deleteAgent: (s: Session, n: number, id: string) => s.api<{ ok: true }>("DELETE", `/teams/${n}/agents/${encodeURIComponent(id)}`),
   resetSyncLogin: (s: Session, n: number) => s.api<SyncLogin>("POST", `/teams/${n}/sync`),

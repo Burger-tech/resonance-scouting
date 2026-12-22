@@ -125,7 +125,7 @@ teams, join requests and sessions all live in CouchDB.
 | `GET /invites/:token` | Public: the team and who sent an invite link |
 | `POST /invites/:token/accept` | Join the invite's team (signed in, not on a team) → new session |
 | `GET`/`POST /teams/:n/sync` | Tablet login details / create or reset its password (admin) |
-| `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
+| `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin). The list also has the last 10 revoked keys, with who revoked each and when |
 | `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
 | `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours, runpodInsights?}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin). Only `runpodInsights: true` opts this rental into AI insights. |
 | `POST /teams/:n/insights` | Admin: `{enabled, setup?: "own", "cloud", "hybrid", "api" or "account", runner?: GPU document id}` verifies setup or toggles a configured source. `{gpuSource}` changes the source and turns insights off, unless they use an API key or account. `{enabled: true, setup: "account", gpuSource}` sets both at once. `account` needs a live computer running [Resonance Desktop's background program](../desktop/README.md#insights-with-an-account); its login never comes here. |

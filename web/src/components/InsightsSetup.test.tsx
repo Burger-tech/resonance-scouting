@@ -219,14 +219,19 @@ it("allows a completed source to resume; members can't start setup", async () =>
 
 it("manages existing machine keys without creating another one", async () => {
   const revoke = vi.spyOn(api, "deleteAgent").mockResolvedValue({ ok: true });
-  const agent = { id: "agent-1", name: "Spare laptop", createdAt: new Date().toISOString(), lastUsedAt: null };
-  vi.mocked(api.agents).mockResolvedValueOnce({ agents: [agent] });
-  vi.stubGlobal("confirm", () => true);
+  const at = new Date().toISOString();
+  const agent = { id: "agent-1", name: "Spare laptop", createdAt: at, lastUsedAt: at };
+  vi.mocked(api.agents)
+    .mockResolvedValueOnce({ agents: [agent] })
+    .mockResolvedValueOnce({ agents: [], revoked: [{ ...agent, revokedAt: at, revokedBy: "Ada" }] });
+  const confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
   await act(async () => root.render(<InsightsSetup hosted={hosted} feed={feed} onSave={save} initial="own" />));
   expect(document.body.textContent).toContain(agent.name);
   await act(async () => button("Revoke").click());
   expect(revoke).toHaveBeenCalledWith(session, 9068, agent.id);
-  expect(document.body.textContent).not.toContain(agent.name);
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining("using this key right now"));
+  expect(document.body.textContent).toContain("Spare laptop: revoked by Ada");
   expect(save).not.toHaveBeenCalled();
 });
 
