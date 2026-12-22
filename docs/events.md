@@ -54,8 +54,9 @@ number under **Event history**. Old reports without an event key remain under
 ## Assign scouts and customize forms
 
 Under **Events → Forms & shifts**, enter a qualification range and a different
-scout name for each staffed seat. Match the names on the devices. Case doesn't
-matter. Add consecutive ranges to rotate scouts. A scout assigned in another
+scout name for each staffed seat. As you type, the box suggests everyone who has
+scouted, checked in on a tablet or been on a shift before. Pick a suggestion so
+the name matches the one on their device. Case doesn't matter. Add consecutive ranges to rotate scouts. A scout assigned in another
 range but omitted from the current one is on break. Ranges cannot overlap.
 A missing assignment leaves manual selection available.
 
