@@ -12,12 +12,15 @@ import webbrowser
 import accounts
 import background
 import insights_api as api
+from background import SPLIT
 from runtime import SetupError, environment
 from theme import WHITE, Label
 
 NAMES = {'chatgpt': 'ChatGPT account', 'claude': 'Claude account', 'key': 'API key'}
 KEY_MODELS = {'anthropic': {'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5'}, 'openai': {'gpt-6.2-sol': 'GPT-6.2 Sol', 'gpt-6.3-astra': 'GPT-6.3 Astra', 'gpt-6-luna': 'GPT-6 Luna'}}
 KEY_PAGES = {'anthropic': 'https://platform.claude.com/settings/keys', 'openai': 'https://platform.openai.com/api-keys'}
+SENT = ('The AI service gets team numbers, scouting averages, Statbotics EPA, cycle counts and fixed-choice pit answers. '
+        'Not notes, photos or scouts’ names.')
 CLAUDE_USAGE = 'https://claude.ai/settings/usage'
 
 
@@ -113,7 +116,7 @@ class AccountPages:
         ui.button('Back', ui.start, False)
 
     def _next(self):
-        self.ui.button('Continue', self.ui.pairing)
+        self.ui.button('Continue', self.ui.after_account)
 
     def _chatgpt(self):
         ui = self.ui
@@ -280,7 +283,7 @@ class AccountPages:
             except SetupError as e:
                 ui.problem(str(e))
                 return
-            ui.pairing()
+            ui.after_account()
         ui.button('Continue', go)
 
     # --- 04: install -------------------------------------------------------
@@ -303,8 +306,7 @@ class AccountPages:
         ui.page('Ready to install', 4)
         ui.text(f'A small background program connects to your team and ranks teams with your {NAMES[self.source.get()]}'
                 ' whenever this computer is on and online.')
-        ui.text('The AI service gets team numbers, scouting averages, Statbotics EPA, cycle counts and fixed-choice pit answers. '
-                'Not notes, photos or scouts’ names.')
+        ui.text(SENT)
         ttk.Checkbutton(ui.panel, text='  Start when I sign in to this computer', variable=self.startup).pack(anchor='w')
         ui.button('Back', ui.pairing, False)
         ui.button('Install and connect', self.install)
@@ -337,7 +339,7 @@ class AccountPages:
             ui.clear_secrets()
             ui.page('This computer is connected')
             ui.text('Two things left on the website:')
-            ui.text('1.  Settings → AI insights: choose “ChatGPT or Claude on a computer” and press Enable AI insights.\n2.  Events: choose your active event.')
+            ui.text(f'1.  Settings → AI insights: choose “ChatGPT or Claude on a computer” and press Enable AI insights. If Parallax runs on your own GPU, choose “{SPLIT}” instead.\n2.  Events: choose your active event.')
             ui.text('You can close this app. It keeps working in the background' + (' and starts when you sign in.' if startup else ' until you sign out.'))
             if hosted:
                 ui.button('Open the website', lambda: webbrowser.open(self.site + '#/settings/ai-insights'), False)
@@ -351,6 +353,15 @@ class AccountPages:
             ui.button('Back', ui.pairing, False)
             ui.button('Try again', self.install)
         self._work(lambda: background.install(config, account, self.version, startup, steps.put), done, failed, label, tick)
+
+    def connect(self, config: dict, account: dict | None, startup: bool, progress) -> None:
+        """The account's part of setting up both. The wizard calls this from its installer thread."""
+        self.busy = True
+        try:
+            background.install(config, account, self.version, startup, progress)
+            self.account = None  # the background program renews it from here on, and a retry keeps that one
+        finally:
+            self.busy = False
 
     def forget(self):
         """After disconnecting: the next setup starts from the sign-in."""

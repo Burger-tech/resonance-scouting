@@ -216,7 +216,8 @@ Open Resonance Desktop on that computer. **Home** shows the reason.
 - **Stopped** or **offline**: the computer is asleep, off, signed out or has no
   internet. Press **Start** if it says Stopped, and keep the computer awake.
 - **Connected, but turned off**: choose **ChatGPT or Claude on a computer** in
-  **Settings → AI insights** and press **Enable AI insights**.
+  **Settings → AI insights** and press **Enable AI insights**. If Parallax runs on
+  your own GPU, choose **Parallax on our own GPU + ChatGPT or Claude account**.
 - **The Claude Code window doesn't open** on Linux: run `claude auth login` in a
   terminal. The app notices when you're signed in.
 

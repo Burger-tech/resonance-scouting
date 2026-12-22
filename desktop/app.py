@@ -184,7 +184,7 @@ class Home(View):
                 self.more_gpu.configure(text='Use the graphics card', style='Primary.TButton')
             elif state.account:
                 self.more_title.configure(text='Add local AI as a backup')
-                self.more_text.configure(text='If this computer has a graphics card, local AI takes over when your account hits its limit.')
+                self.more_text.configure(text='If this computer has a graphics card, local AI takes over when your account hits its limit. It can process match videos too.')
                 self.more_gpu.configure(text='Set up local AI', style='TButton')
             else:
                 self.more_title.configure(text='Add a ChatGPT or Claude account')
@@ -1150,7 +1150,7 @@ def smoke(version):
         app.show(name)
         app.root.update()
     wizard = app.wizard
-    for mode in ('account', 'local', 'full'):
+    for mode in ('account', 'local', 'full', 'split'):
         wizard.mode.set(mode)
         for page in (wizard.start, wizard.storage, wizard.pairing, wizard.credentials):
             page()

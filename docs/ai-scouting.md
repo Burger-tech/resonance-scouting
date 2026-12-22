@@ -81,6 +81,8 @@ not Parallax match scouting. The last results stay visible.
 - **[Claude or OpenAI API key](#insights-with-an-api-key):** use your team's
   own API account. No GPU, no rental and, on the hosted site, nothing to
   install. Parallax can still run on RunPod, your own computer or not at all.
+- **[Parallax on your own GPU + a ChatGPT or Claude account](#parallax-on-your-gpu-rankings-from-an-account):**
+  your computer analyses match videos, and your AI plan ranks teams. No rental.
 - **RunPod video + local AI insights (recommended for a team with a GPU):** install **Local AI**
   on a local PC, or upgrade an existing runner. Choose an active event. Rankings
   work with or without a rental. Start video processing separately on RunPod;
@@ -162,6 +164,37 @@ it works again. Local models are smaller, so local AI only ranks when
 there's new data and never replaces the account's ranking of the same data. It
 also waits while Parallax is using the GPU. It needs version 1.6.0 or
 newer of the app on each computer.
+
+#### Parallax on your GPU, rankings from an account
+
+A computer that can [run Parallax](own-gpu.md#what-the-computer-needs) can do
+both jobs: Parallax analyses match videos on its GPU, and your ChatGPT or Claude
+account ranks teams. Video and account requests don't compete for the GPU.
+
+1. In the dashboard, open **Settings → AI insights** and choose **Parallax on
+   our own GPU + ChatGPT or Claude account**. On the hosted site, press
+   **Create connection key**. One key does both jobs.
+2. In Resonance Desktop 2.1.0 or newer, press **Use the graphics card** and
+   choose **Match video and an AI account**. Sign in to the account, choose
+   folders, then enter the connection key and
+   [video keys](own-gpu.md#connect-it). An API key works in place of a plan.
+3. Press **Install and connect**. The account is connected first, so rankings
+   can start while Parallax installs. If Parallax fails to install, press **Try
+   again**. The account stays connected.
+4. When the dashboard shows both parts as ready, press **Enable AI insights**.
+   Choose the active event under **Events**, and start video analysis on the
+   **AI** page.
+
+If this computer already runs Parallax, open the latest app, press **Add an
+account** on **Home**, then do steps 1 and 4. The account can also be on a different
+computer from Parallax: choose **ChatGPT or Claude account** there and give it
+its own connection key.
+
+Setup also installs the local ranking model, which is the backup described
+above. It only ranks when Parallax isn't using the GPU.
+
+To go back, choose another option in **Settings → AI insights**. Choosing **ChatGPT
+or Claude on a computer** by itself switches match video to RunPod.
 
 **Whose account:** use your own, with its owner's agreement. Both companies
 design these plans for one person's use, and neither says clearly whether

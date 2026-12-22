@@ -544,7 +544,10 @@ class Runner:
                 "sampledAt": beat.get("updatedAt"), "metrics": metrics, "runnerVersion": ra.VERSION,
                 "samples": list(samples), "intervalS": self.interval,
                 "insightsOnly": only or bool(status.get("hybrid")),
-                "reachable": True if only else p.get("reachable"), "analysed": p.get("analysed"), "scheduled": p.get("scheduled"),
+                "reachable": True if only else p.get("reachable"),
+                # Why the app didn't answer: "can't reach 127.0.0.1:8004: timed out" and the like, never a key.
+                "parallaxError": None if only or p.get("reachable") else str(p.get("error") or "")[:160] or None,
+                "analysed": p.get("analysed"), "scheduled": p.get("scheduled"),
                 "job": {k: job.get(k) for k in ("match", "status", "message", "progress", "startedAt")} if job else None,
                 "insights": summary}
         try:

@@ -333,6 +333,7 @@ export function OwnGpuConnect({
   onCreated,
   insightsOnly = false,
   account = false,
+  split = false,
 }: {
   session: Session;
   team: number;
@@ -341,6 +342,8 @@ export function OwnGpuConnect({
   insightsOnly?: boolean;
   /** For an account on any computer, rather than a GPU. */
   account?: boolean;
+  /** Match video on this GPU and an account for rankings: one key does both. */
+  split?: boolean;
 }) {
   const [keys, setKeys] = useState<AgentKeyInfo[] | null>(null);
   const [created, setCreated] = useState<{ id: string; name: string; key: string } | null>(null);
@@ -411,7 +414,7 @@ export function OwnGpuConnect({
               never reports or settings.
             </div>
             <CopyBox label={`Agent key for ${created.name}`} text={created.key} />
-            {!insightsOnly && !account && <>
+            {!insightsOnly && !account && !split && <>
               <details>
                 <summary>Advanced: terminal commands</summary>
                 <CopyBox label="Linux (Ubuntu, Arch, Fedora…) or a WSL terminal" text={cmds.linux} />
@@ -423,7 +426,7 @@ export function OwnGpuConnect({
               </details>
             </>}
             <div className="t-body-sm c-muted">
-              Choose <b>{account ? "ChatGPT or Claude account" : insightsOnly ? "AI insights only" : "Parallax + AI insights"}</b> in the installer.{" "}
+              Choose <b>{split ? "Match video and an AI account" : account ? "ChatGPT or Claude account" : insightsOnly ? "Local AI" : "Local AI and match video"}</b> in the app.{" "}
               Your computer will appear on the AI page. To disconnect, revoke the key in the list below.
             </div>
             <div>

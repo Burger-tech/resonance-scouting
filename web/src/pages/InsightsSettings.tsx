@@ -1,10 +1,11 @@
 import { InsightsSetup, type InsightsProps } from "../components/InsightsSetup";
 import { Card, PageHeading, SecondaryButton, StatusPill } from "../components/ui";
-import { gpuSource } from "../lib/teamdocs";
+import { gpuSource, ownVideoWithAccount } from "../lib/teamdocs";
 import type { TeamSettings } from "../lib/types";
 
 function sourceLabel(settings: TeamSettings | null) {
   if (settings?.aiInsightsSetup === "api") return "Claude or OpenAI API key";
+  if (ownVideoWithAccount(settings)) return "Your own GPU for video · ChatGPT or Claude account";
   if (settings?.aiInsightsSetup === "account") return "ChatGPT or Claude on a computer";
   if (settings?.aiInsightsSetup === "hybrid" && gpuSource(settings) === "cloud") return "RunPod video · Local AI insights";
   return gpuSource(settings) === "own" ? "Your own computer" : "RunPod";
