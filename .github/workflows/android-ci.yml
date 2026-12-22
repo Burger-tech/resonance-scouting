@@ -7,6 +7,11 @@ on:
       - "android/**"
       - ".github/workflows/android-ci.yml"
   workflow_call:
+    inputs:
+      skip-release:
+        description: Don't build the release APK (PRs leave it to main)
+        type: boolean
+        default: false
   workflow_dispatch:
 
 concurrency:
@@ -53,6 +58,7 @@ jobs:
 
   release:
     name: Release APK
+    if: ${{ !inputs.skip-release }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +73,7 @@ jobs:
           build-root-directory: android
 
       # Same R8 shrinking as a tagged release (signed with the debug key here),
-      # so a missing keep rule fails CI instead of a release.
+      # so a missing keep rule fails on main instead of in a release.
       - name: Assemble release APK
         run: |
           ./gradlew validateSigningDebug # makes the debug key
