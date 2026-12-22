@@ -460,6 +460,12 @@ class LocalGpu(unittest.TestCase):
         h.runner.desktop_activity(beat, {"state": "error", "message": "private"})
         self.assertIsNone(json.loads(path.read_text())["job"])
         self.assertEqual(json.loads(path.read_text())['metrics']['gpus'], [])
+        self.assertIsNone(json.loads(path.read_text())["parallaxError"])
+        down = dict(beat, updatedAt=int(h.now * 1000),
+                    parallax={"reachable": False, "error": "can't reach 127.0.0.1:8004: timed out"})
+        h.runner.desktop_activity(down, status)
+        doc = json.loads(path.read_text())
+        self.assertEqual((doc["reachable"], doc["parallaxError"]), (False, "can't reach 127.0.0.1:8004: timed out"))
         self.assertNotIn("private", path.read_text())
 
     def test_start_calibrates_then_goes_live_here(self):
