@@ -318,6 +318,15 @@ class Background(unittest.TestCase):
                 proc.kill()
                 proc.wait()
 
+    def test_upgrade_replaces_an_older_program_and_keeps_it_stopped_if_it_was(self):
+        accounts.write_private(self.home / 'config.json', self.CONFIG)
+        for old, was_running, changed in [('1.5.0', True, True), ('1.5.0', False, True), ('1.6.0', True, False), ('2.0.0', True, False)]:
+            (self.home / 'VERSION').write_text(old)
+            with patch.object(background.sys, 'frozen', True, create=True), patch.object(background, 'running', return_value=was_running), \
+                    patch.object(background, 'stop') as stop, patch.object(background, 'start') as start, patch.object(background, 'install_program') as install:
+                self.assertEqual(background.upgrade('1.6.0'), changed)
+            self.assertEqual((stop.called, install.called, start.called), (changed, changed, changed and was_running))
+
     def test_install_tries_the_connection_before_changing_anything(self):
         with patch.object(ra.Database, 'get', side_effect=ra.HttpError(401, 'no')), patch.object(background, 'stop') as stop:
             with self.assertRaisesRegex(SetupError, 'refused the connection key'):

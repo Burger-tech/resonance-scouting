@@ -16,6 +16,15 @@ FORM = dict(name='Team PC', key='rsa_' + 'a' * 16 + '_' + 'b' * 32, tba='blue-al
 
 
 class Setup(unittest.TestCase):
+    def test_gpu_runner_and_account_program_upgrade_together(self):
+        import background
+        with patch.object(background, 'upgrade') as upgrade:
+            self.assertEqual(connect.upgrade_account_program('9.9.9'), '')
+            upgrade.assert_called_once_with('9.9.9')
+            for error in (connect.SetupError('busy'), PermissionError()):
+                upgrade.side_effect = error
+                self.assertIn('Account status', connect.upgrade_account_program('9.9.9'))
+
     def test_backend_protocol_and_no_cross_mode_credentials(self):
         script = (connect.ROOT / 'connect-gpu.sh').read_text(encoding='utf-8')
         fields = script.split('for field in ', 1)[1].split(';', 1)[0].split()
