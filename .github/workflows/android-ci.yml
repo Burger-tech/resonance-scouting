@@ -69,4 +69,6 @@ jobs:
       # Same R8 shrinking as a tagged release (signed with the debug key here),
       # so a missing keep rule fails CI instead of a release.
       - name: Assemble release APK
-        run: ./gradlew assembleRelease
+        run: |
+          ./gradlew validateSigningDebug # makes the debug key
+          ./gradlew assembleRelease
