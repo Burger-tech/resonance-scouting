@@ -104,9 +104,9 @@ COMMAND_TTL_S = 15 * 60
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\r")
 ACTIVE = ("starting", "running", "stopping", "finishing")
 #: Each camera's calibration is started at most this many times in a row.
-#: With --local-gpu: restart the parallax-app service after this many matches (Parallax leaks about
-#: 0.7 GB of GPU memory per job when it isn't restarted, and live mode mustn't restart a service's app).
-APP_RESTART_EVERY = 4
+#: With --local-gpu: between matches, restart the parallax-app service when GPU memory use is at least this
+#: share of the card. A safety net: Parallax fixed its per-job leak (9d700812), so it shouldn't happen.
+APP_RESTART_VRAM = 0.9
 #: Match states in a live run that will need the GPU soon.
 QUEUED = ("pending", "retry", "running")
 #: How long a local run waits for the Parallax app to start listening before its event load fails.
@@ -434,8 +434,7 @@ class Runner:
         self.local = local
         self.app_wait_since: Optional[float] = None
         self.control_failures = 0
-        self.app_restart_every = APP_RESTART_EVERY
-        self.app_jobs_base: Optional[int] = None
+        self.app_restart_vram = APP_RESTART_VRAM
         self.app_restarted_at = 0.0
         self.run_cmd: Callable[..., Any] = subprocess.run
         #: The settings each match runs with here (SAM3 isn't compiled on AMD GPUs).
@@ -1145,18 +1144,19 @@ class Runner:
         """A local live run with a match running or queued: the GPU is about to be needed."""
         return any(it.get("status") in QUEUED for it in self._run_items())
 
-    def maybe_restart_app(self, parallax: Optional[Dict[str, Any]]) -> bool:
-        """Between matches of a local live run, every few matches, give Parallax a fresh app process."""
+    def maybe_restart_app(self, parallax: Optional[Dict[str, Any]], gpus: Optional[List[Dict[str, Any]]],
+                          other_gpu_work: bool = False) -> bool:
+        """Between matches of a local live run, give Parallax a fresh app process if GPU memory is nearly full."""
         s = self.state
-        if not (self.local and self.app_restart_every and s.get("phase") == "running" and s.get("current") == "live"):
+        if not (self.local and self.app_restart_vram and s.get("phase") == "running" and s.get("current") == "live"):
             return False
         p = parallax or {}
-        done = sum(it.get("status") == "done" for it in self._run_items())
-        if self.app_jobs_base is None or done < self.app_jobs_base:
-            self.app_jobs_base = done  # counted from when this runner started, or the run changed
-        if not p.get("reachable") or p.get("job") or any(it.get("status") == "running" for it in self._run_items()):
-            return False
-        if done - self.app_jobs_base < self.app_restart_every or self.clock() - self.app_restarted_at < 300:
+        if other_gpu_work or not p.get("reachable") or p.get("job") or self.clock() - self.app_restarted_at < 300:
+            return False  # local insights' model isn't Parallax's to free
+        cards = [g for g in gpus or [] if isinstance(g, dict) and isinstance(g.get("memUsedMb"), (int, float))
+                 and isinstance(g.get("memTotalMb"), (int, float)) and g["memTotalMb"] > 0]
+        used = max((g["memUsedMb"] / g["memTotalMb"] for g in cards), default=0.0)
+        if used < self.app_restart_vram or any(it.get("status") == "running" for it in self._run_items()):
             return False
         try:
             active = self.run_cmd(["systemctl", "--user", "is-active", "--quiet", "parallax-app.service"], timeout=15)
@@ -1166,9 +1166,9 @@ class Runner:
         except (OSError, subprocess.SubprocessError) as e:
             self.log(f"couldn't restart parallax-app: {e}")
             return False
-        self.app_jobs_base, self.app_restarted_at = done, self.clock()
+        self.app_restarted_at = self.clock()
         self.event_checked = 0.0  # load the event again as soon as it answers
-        self.log(f"restarting parallax-app after {self.app_restart_every} matches to free leaked GPU memory")
+        self.log(f"restarting parallax-app between matches: GPU memory {used:.0%} full")
         return True
 
     def hours_left(self) -> float:
@@ -1428,8 +1428,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--app", default="http://127.0.0.1:8004", help="the local Parallax app (default http://127.0.0.1:8004)")
     p.add_argument("--ssh-key", type=Path, help="private key Parallax uses for the pods (sets RUNPOD_SSH_KEY)")
     p.add_argument("--local-gpu", action="store_true", help="rent nothing: run events on this machine's own GPU")
-    p.add_argument("--app-restart-every", type=int, default=APP_RESTART_EVERY, metavar="N",
-                   help="with --local-gpu: restart parallax-app after every N matches to free leaked GPU memory (0: never)")
+    p.add_argument("--app-restart-vram", type=int, default=round(APP_RESTART_VRAM * 100), metavar="PCT",
+                   help="with --local-gpu: between matches, restart parallax-app when GPU memory is at least PCT%% full "
+                        "(0: never)")
     p.add_argument("--insights-only", action="store_true", help="Local rankings only; no Parallax server, video jobs or rentals")
     p.add_argument("--no-sam3-compile", action="store_true",
                    help="with --local-gpu: don't compile SAM3 (torch.compile is very slow on AMD GPUs)")
@@ -1463,7 +1464,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     max_pods=max(1, args.max_pods), max_hours=max(0.5, args.max_hours), cloud=args.cloud,
                     app_url=args.app, ssh_key=args.ssh_key, state_dir=args.state_dir, interval=interval, log=stamp,
                     gpu_memory=gpu_memory, local=args.local_gpu, compile_sam3=not args.no_sam3_compile)
-    runner.app_restart_every = max(0, args.app_restart_every)
+    runner.app_restart_vram = min(100, max(0, args.app_restart_vram)) / 100
     machine = ra.Machine(gpu_cmd=args.gpu_cmd, has_gpu=args.local_gpu)
     app = None if args.insights_only else ra.Parallax(args.app)
     agent = ra.Agent(db, app, machine, args.name, None, interval, log=stamp, role="coordinator")
@@ -1528,8 +1529,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                     if not args.no_results and not args.insights_only and not (importer and importer.is_alive()):
                         importer = threading.Thread(target=import_in_background, args=(raw,), daemon=True, name="import")
                         importer.start()
-                    if args.local_gpu and not (importer and importer.is_alive()):
-                        runner.maybe_restart_app(doc["parallax"])  # not mid-import: its requests would fail
+                    if args.local_gpu and not (importer and importer.is_alive()):  # not mid-import: its requests would fail
+                        thinking = bool(agent.insights and getattr(agent.insights, "thread", None)
+                                        and agent.insights.thread.is_alive())
+                        runner.maybe_restart_app(doc["parallax"], doc.get("gpus"), other_gpu_work=thinking)
                     if agent.insights and available:
                         block = {"reachable": True} if args.insights_only else doc["parallax"]
                         # Parallax retains the previous event after Stop. Only the
