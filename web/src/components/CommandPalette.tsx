@@ -17,7 +17,9 @@ interface Item {
 
 const pages: Item[] = [
   { key:"p-events",group:"Pages",title:"Events",detail:"Schedule, shifts and coverage",route:{name:"events"} },
-  { key:"p-strategy",group:"Pages",title:"Strategy",detail:"Pick list and match briefing",route:{name:"strategy"} },
+  { key:"p-strategy",group:"Pages",title:"Strategy",detail:"Pick list for alliance selection",route:{name:"strategy"} },
+  { key: "p-match-plan", group: "Pages", title: "Match plan", detail: "Strategy · your next match, robot by robot", route: { name: "strategy", tab: "match" } },
+  { key: "p-compare", group: "Pages", title: "Compare teams", detail: "Strategy · side by side", route: { name: "strategy", tab: "compare" } },
   { key: "p-overview", group: "Pages", title: "Overview", detail: "Event summary", route: { name: "overview" } },
   { key: "p-teams", group: "Pages", title: "Teams", detail: "Rankings", route: { name: "teams" } },
   { key: "p-matches", group: "Pages", title: "Matches", detail: "Reports by match", route: { name: "matches" } },

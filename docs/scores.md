@@ -32,9 +32,8 @@ Rank 1 is the highest composite.
 ## Strategy ratings
 
 [Strategy](events.md#alliance-selection) uses adjustable weights and divides by
-their sum for a five-point rating. Its confidence label counts distinct matches.
-One or two is low, three or four is medium, and five or more is high. The label
-describes sample size and makes no guarantee about the result.
+their sum for a five-point rating. A team seen in fewer than three matches is marked **Only 1
+match** or **Only 2 matches**: treat its numbers as a first guess.
 
 ## Reading it well
 
@@ -74,8 +73,8 @@ numbers:
 
 Hover an Overall score to see its three percentiles. **Rank by → Scouting
 only** on the Teams page goes back to the composite order the tablets show
-(the tablets always rank by composite). On the Strategy page, the **EPA
-weight** and **OPR weight** sliders set how much each counts against your
+(the tablets always rank by composite). On the Strategy page, the
+**Statbotics EPA** and **TBA OPR** sliders under **How teams are ranked** set how much each counts against your
 scouting (which counts 100); set both to 0 to rank by scouting alone. On the
 AI board, Parallax's teleop cycles stand in for your scouting.
 

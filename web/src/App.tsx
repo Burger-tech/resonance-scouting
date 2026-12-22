@@ -485,7 +485,7 @@ export function App({ config }: { config: AppConfig }) {
               correct={!archive && !practice.data && (!hosted || admin) ? write : undefined}
             />
           )}
-          {route.name === "strategy" && <Strategy key={scope} feed={feed} team={team ?? ""} write={archive ? undefined : write} />}
+          {route.name === "strategy" && <Strategy key={scope} tab={route.tab} feed={feed} team={team ?? ""} write={archive ? undefined : write} />}
           {(route.name === "overview" ||
             route.name === "login" ||
             route.name === "signup" ||

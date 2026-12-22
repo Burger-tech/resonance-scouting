@@ -137,13 +137,22 @@ describe("pages render", () => {
     data.picks.reverse().push({ rank: 4, team: "9068", role: "first", reason: "Own robot" });
     feed.picks = [{ type: "pick", team: "2240", event: data.event, selected: true }];
     const html = render(<Strategy feed={feed} team="9068" write={async () => {}} />);
-    const panel = html.split("</details>")[0]!;
-    for (const text of ["AI pick list", "For team 9068", data.model, "Generated", "First", "Second", "Either", 'class="drafted"', "Drafted", "Apply AI order"])
+    const panel = html.split("How teams are ranked")[0]!;
+    for (const text of ["AI pick list", "For team 9068", data.model, "Generated", "First", "Second", "Either", 'class="drafted"', "Taken", "Use this order"])
       expect(panel).toContain(text);
     expect(panel).toContain(data.picks[0]!.reason);
     expect(panel.indexOf("#/teams/2240")).toBeLessThan(panel.indexOf("#/teams/6391"));
     expect(panel).not.toContain("Own robot");
-    expect(render(<Strategy feed={feed} team="9068" />)).not.toContain("Apply AI order");
+    expect(render(<Strategy feed={feed} team="9068" />)).not.toContain("Use this order");
+    // The list itself: nobody can pick their own team, and taken teams move below it.
+    const list = html.split("How teams are ranked")[1]!;
+    expect(list).not.toContain('aria-label="Pick 9068"');
+    expect(list).not.toContain('aria-label="Pick 2240"');
+    expect(list).toContain('aria-label="Put 2240 back"');
+    const plan = render(<Strategy feed={feed} team="9068" tab="match" />);
+    for (const s of ["Red alliance", "Blue alliance", "Your alliance", "Could their autos collide?"]) expect(plan).toContain(s);
+    expect(render(<Strategy feed={empty} team="" tab="match" />)).toContain("No schedule yet");
+    expect(render(<Strategy feed={feed} team="9068" tab="compare" />)).toContain("Top 3 available");
     expect(render(<Strategy feed={empty} team="" />)).toContain("AI insights are off");
     expect(render(<Strategy feed={{ ...feed, aiInsights: [{ ...data, ownTeam: null }] }} team="" />)).toContain("doesn’t know your team number yet");
   });

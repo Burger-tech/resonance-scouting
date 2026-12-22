@@ -17,7 +17,7 @@ reload. The dot next to your team number shows the connection:
 ## Events and strategy
 
 Use [Running an event](events.md) for schedule imports, shifts, coverage,
-report corrections, offline copies, match briefings and alliance selection.
+report corrections, offline copies, match plans and alliance selection.
 **Events → Accuracy** checks your scouting against the official scores: see
 [Scouting accuracy](events.md#scouting-accuracy).
 
@@ -62,9 +62,13 @@ See [Scores and rankings](scores.md) for what the numbers mean.
 
 ### Strategy
 
-Under **Pick list**, open **AI pick list** to see suggested partners for
-your robot. Drafted teams are crossed out. **Apply AI order** copies the
-suggestions to your shared order. See [Alliance selection](events.md#alliance-selection).
+- **Pick list:** your team's shared list for alliance selection. See
+  [Alliance selection](events.md#alliance-selection). Open **AI pick list** to
+  see suggested partners for your robot; **Use this order** copies them to the
+  shared list.
+- **Match plan:** your next match, robot by robot. See
+  [Plan a match](events.md#plan-a-match).
+- **Compare:** a few teams side by side.
 
 ### Matches
 

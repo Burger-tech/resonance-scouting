@@ -101,9 +101,9 @@ Where to find the results:
   before the model reordered the teams. **Overall** stays the default.
 - **Strategy → Pick list:** expand **AI pick list** for suggested first or
   second picks and why they might fit. The agent needs your team number for
-  this. Teams you've marked as drafted are crossed out. **Apply AI order**
+  this. Teams you've marked as taken are crossed out. **Use this order**
   puts the suggestions at the top of your shared list. It asks before
-  replacing a manual order and leaves notes and drafted marks alone.
+  replacing a manual order and leaves notes and taken marks alone.
 - **AI:** check the **AI insights** line under the runner for progress.
   Rankings appear after the first completed analysis. Check the model and
   generation time on a team page or pick list to see how recent the advice is.
