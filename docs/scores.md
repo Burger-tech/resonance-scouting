@@ -100,8 +100,10 @@ the table says which of those is missing. Demo data has neither.
 ## AI numbers
 
 When Parallax is running, it measures robots from match video instead of
-rating them. The AI view of the team board ranks teams by teleop scoring
-cycles per match, and a team's page shows:
+rating them. The dashboard's AI team board ranks teams by **Overall**, with
+teleop scoring cycles per match in place of your scouts' ratings and EPA and
+OPR added as above. Click a column to sort by it instead. The tablets rank by
+teleop cycles alone. A team's page shows:
 
 | Stat | What it is |
 | --- | --- |

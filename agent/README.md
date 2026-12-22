@@ -39,8 +39,8 @@ Python 3.10+ standard library, and you can download it from the dashboard:
    → Keys). RunPod works too. Parallax needs Ampere or newer (RTX 30xx, A-series,
    40xx, 50xx, H100); older cards such as the V100 aren't supported by its
    PyTorch build.
-3. **Choose who scouts matches.** On the dashboard open **Account** (or
-   **Settings** on a self-hosted server) → *Match scouting*:
+3. **Choose who scouts matches.** On the dashboard open **Settings** →
+   *Match scouting*:
    - **People**: scouts on tablets, as before.
    - **AI**: Parallax scouts every match. On tablets the Pit tab takes the
      Scout tab's place and Home points to the next pit to visit (scouting a
@@ -79,7 +79,7 @@ Python 3.10+ standard library, and you can download it from the dashboard:
        --name "Vast 5090" --cost-per-hour 0.62 > agent.log 2>&1 &
    ```
 
-   Use the price you rented at for `--cost-per-hour`. The GPU page shows the
+   Use the price you rented at for `--cost-per-hour`. The AI page shows the
    machine within 15 seconds. Run with `--once` first if you want a quick
    connection test.
 
@@ -120,7 +120,7 @@ second one and start an agent with a different `--name` on it.
 ### After the event
 
 1. Stop the machine from your Parallax checkout (`rp terminate`, see its
-   README). Rented GPUs keep billing until you do. The GPU page shows the
+   README). Rented GPUs keep billing until you do. The AI page shows the
    machine offline within a minute.
 2. Revoke the key: **Settings → AI insights → Our own computer → Revoke**. Make a fresh one for the
    next event.
@@ -128,11 +128,11 @@ second one and start an agent with a different `--name` on it.
 The AI results stay in your team's database with the event key in their ids, so
 the next event's numbers don't mix with these.
 
-## Runner: RunPod GPUs from the GPU page
+## Runner: RunPod GPUs from the AI page
 
 Instead of renting and starting a GPU yourself, leave a runner on an always-on
 Linux computer (a home server or an old laptop; it needs no GPU) and press
-**Start** on the GPU page. `parallax_runner.py` then uses Parallax's own swarm
+**Start** on the AI page. `parallax_runner.py` then uses Parallax's own swarm
 tooling:
 
 1. It loads the event into a Parallax install on that computer.
@@ -148,7 +148,7 @@ tooling:
 4. After the hours you chose, it finishes the last matches and gives the GPUs
    back. **Stop** does that right away.
 
-Meanwhile the GPU page shows the run (state, GPUs, cost so far, Parallax's
+Meanwhile the AI page shows the run (state, GPUs, cost so far, Parallax's
 output), each rented GPU as its own machine, and the results reach the team
 board like the agent's. On the hosted site only team admins can press Start or
 Stop.
@@ -157,7 +157,7 @@ Stop.
 RunPod's secure cloud, and one GPU takes about 7 minutes a match, so one or two
 cover a regional. The Start form lists every 32-48 GB card RunPod rents with its
 price per GPU-hour (looked up with `RUNPOD_API` from Parallax's `.env`), and the
-GPU page shows the real rate once they're rented. 32 GB cards such as the RTX
+AI page shows the real rate once they're rented. 32 GB cards such as the RTX
 5090 work; Parallax uses smaller pieces on them, so matches can take a little
 longer.
 
@@ -189,7 +189,7 @@ longer.
    loginctl enable-linger "$USER"     # keep them running after you log out
    ```
 
-The runner shows up on the GPU page as **Idle** with a Start form. Parallax's
+The runner shows up on the AI page as **Idle** with a Start form. Parallax's
 app listens on `127.0.0.1` only. It has no login, so don't expose it.
 
 ### Videos through a residential proxy
@@ -228,7 +228,7 @@ cd /workspace/frc && .venv/bin/python -m yt_dlp --proxy 'http://USER:PASSWORD@HO
 ### Your own GPU instead of RunPod
 
 With `--local-gpu` the runner rents nothing: **Start** runs the event on its own
-machine's GPU, and the GPU page shows that machine's GPU readings under the Event
+machine's GPU, and the AI page shows that machine's GPU readings under the Event
 run card. They come from `nvidia-smi`, `rocm-smi` for AMD, or `--gpu-cmd`.
 
 A Start:
@@ -294,7 +294,7 @@ the team's keys in **Settings → AI insights → RunPod**:
 - optionally a Jev token (without it, Parallax reads robot numbers with its own
   model on the GPU).
 
-Then **Start** on the GPU page rents the GPUs on the team's own RunPod account,
+Then **Start** on the AI page rents the GPUs on the team's own RunPod account,
 and they're given back when the event's done or on **Stop**. Each key is
 checked with its service when saved, stored encrypted by the sign-in service,
 and never shown again.
@@ -365,7 +365,7 @@ teams and explains its choices. If it returns too few valid teams, you get the
 baseline order instead. Check the reasons against your scouts' reports.
 
 Updates require changed inputs and run at most every 15 minutes
-(`--insights-every MINUTES`). The GPU page shows the status. Disable new
+(`--insights-every MINUTES`). The AI page shows the status. Disable new
 insights in **Settings → AI insights** or with `--no-insights` on the runner.
 `--no-results` disables both results imports and insights. Hosted credentials
 supply your team number. Self-hosted, give `--team NUMBER` or `RESONANCE_TEAM`
@@ -455,7 +455,7 @@ local insights are off.
 | `--parallax URL` | Parallax's API (default `http://127.0.0.1:8004`; `http://localhost:8014` through `rp tunnel`) |
 | `--no-parallax` | GPU status only |
 | `--no-results` | Report status but don't copy results |
-| `--name` | Machine name on the GPU page (default: hostname) |
+| `--name` | Machine name on the AI page (default: hostname) |
 | `--cost-per-hour` | $/hour, for the running cost |
 | `--gpu-cmd` | A command that prints `nvidia-smi` CSV, for a GPU on another machine (`$QUERY` becomes the field list) |
 | `--interval` | Seconds between updates (default 15) |
