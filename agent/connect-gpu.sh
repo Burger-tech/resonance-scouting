@@ -117,9 +117,9 @@ sudo_() {
   elif [ -n "${SUDO_ASKPASS:-}" ]; then sudo -A "$@"
   else sudo "$@"; fi
 }
-# The runner is a systemd user service. WSL can fail to start those, or lose them while setup is
-# downloading, especially when another distro has a user with the same id
-# (https://github.com/microsoft/WSL/issues/13826). Starting them over usually works.
+# The runner is a systemd user service. WSL can fail to start those, or mount over /run/user after
+# they start, which leaves them running but out of reach: "systemctl start" then does nothing.
+# Starting them and their folder over fixes it. See https://github.com/microsoft/WSL/issues/13826.
 user_services() {
   local uid try
   systemctl --user show-environment >/dev/null 2>&1 && return 0

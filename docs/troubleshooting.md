@@ -171,8 +171,8 @@ loaded (the list can be up to 5 minutes old). Pick another card, or **Any free
 ### Resonance Setup says WSL couldn't start Linux user services
 
 Older versions said "systemd isn't on in this WSL distro" for this too. WSL
-sometimes fails to start background services, most often when another Linux
-distribution such as Ubuntu or Docker is also running.
+sometimes starts without its background services, or starts them where Setup
+can't reach them.
 
 1. Open the latest Resonance Setup. Since 1.6.1 it restarts those services by itself.
 2. If it still stops, open PowerShell and run `wsl --update`, then

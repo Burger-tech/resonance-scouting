@@ -118,7 +118,7 @@ case ${0##*/} in
 esac
 ''')
             mock.chmod(0o755)
-            for tool in ('id', 'wsl.exe', 'rocminfo', 'nvidia-smi', 'rocm-smi', 'curl'):
+            for tool in ('id', 'wsl.exe', 'rocminfo', 'nvidia-smi', 'rocm-smi', 'curl', 'systemctl'):
                 (home / tool).symlink_to(mock)
 
             def probe(vendor='amd', success=True, **extras):
