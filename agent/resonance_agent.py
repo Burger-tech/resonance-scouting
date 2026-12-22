@@ -31,6 +31,7 @@ import base64
 from http.client import HTTPException
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -483,6 +484,212 @@ def build_ai_docs(event_key: str, envelopes: Iterable[Dict[str, Any]], log: Call
     return out
 
 
+# ---------------------------------------------------------------------------
+# One event analysed on several machines (RunPod one day, the team's PC the next)
+# ---------------------------------------------------------------------------
+# Each machine's Parallax only knows the matches it analysed itself, and they all write the same
+# `ai-<event>-<team>` documents. With one machine the document says who wrote it (`by`). With more,
+# `parts` keeps each machine's own numbers and the top level is worked out from them, so a machine
+# replaces its own share and never another's.
+
+PART_FIELDS = ("generatedAt", "metrics", "summary", "routines", "matches", "heatmap", "field", "install")
+#: What Parallax ranks teams by, per metric.
+RANKED_BY = {"cycles": "cyclesPerMin", "movement": "avgSpeed", "defense": "oppSideFrac"}
+#: Parallax calls a team's numbers low on data below this many counted matches.
+MIN_COUNTED = 2
+#: Auto paths closer than this on average are the same routine (Parallax's own threshold).
+SAME_ROUTINE_M = 0.9
+
+
+def _rows(part: Dict[str, Any]) -> List[Dict[str, Any]]:
+    return [r for r in part.get("matches") or [] if isinstance(r, dict)]
+
+
+def _keys(part: Dict[str, Any]) -> set:
+    return {str(r.get("key")) for r in _rows(part)}
+
+
+def _play_order(row: Dict[str, Any]) -> Tuple[int, List[int], str]:
+    key = str(row.get("key"))
+    level = {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}.get(str(row.get("level")), 9)
+    return level, [int(n) for n in re.findall(r"\d+", key.rsplit("_", 1)[-1])], key
+
+
+def _same_routine(a: List[Any], b: List[Any]) -> bool:
+    if len(a) < 2 or len(b) < 2:
+        return False
+    at = lambda path, i: path[round(i * (len(path) - 1) / 10)]
+    return sum(math.dist(at(a, i)[:2], at(b, i)[:2]) for i in range(11)) / 11 < SAME_ROUTINE_M
+
+
+def doc_parts(doc: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Each machine's share of a stored team document. "" is a document from before they said who wrote them."""
+    if not doc:
+        return {}
+    if isinstance(doc.get("parts"), dict):
+        return {str(k): v for k, v in doc["parts"].items() if isinstance(v, dict)}
+    return {str(doc.get("by") or ""): {k: doc[k] for k in PART_FIELDS if k in doc}}
+
+
+def combine_parts(parts: Dict[str, Dict[str, Any]], without: Iterable[str] = ()) -> Dict[str, Any]:
+    """One team's numbers from several machines. A match two of them analysed counts once, for the one
+    with more matches. Averages are weighted by matches, so they're close to, not exactly, what one
+    machine with every match would have worked out. Matches in `without` are left out."""
+    used: List[Tuple[Dict[str, Any], List[Dict[str, Any]], float]] = []
+    seen: set = set(without)
+    for _, part in sorted(parts.items(), key=lambda kv: (-len(_rows(kv[1])), kv[0])):
+        rows = [dict(r) for r in _rows(part) if str(r.get("key")) not in seen]
+        if rows:
+            used.append((part, rows, len(rows) / len(_rows(part))))
+            seen |= {str(r.get("key")) for r in rows}
+    if not used:
+        return {} if without else dict(next(iter(parts.values())))
+    out: Dict[str, Any] = {
+        "generatedAt": max((str(p["generatedAt"]) for p, _, _ in used if p.get("generatedAt")), default=None),
+        "metrics": sorted({m for p, _, _ in used for m in p.get("metrics") or []}),
+    }
+
+    summaries = [(p.get("summary") or {}, rows, share) for p, rows, share in used]
+    counted = [sum(1 for r in rows if r.get("counted")) for _, rows, _ in used]
+    summary: Dict[str, Any] = {}
+    for key in dict.fromkeys(k for s, _, _ in summaries for k in s):
+        values = [(_num(s.get(key)), rows, share, n) for (s, rows, share), n in zip(summaries, counted)]
+        values = [v for v in values if v[0] is not None]
+        if key == "lowData":
+            summary[key] = all(s.get(key) for s, _, _ in summaries) and sum(counted) < MIN_COUNTED
+        elif not values:
+            summary[key] = None
+        elif key in ("matches", "matchesLong", "autoPaths", "autoRoutines"):
+            summary[key] = round(sum(v * share for v, _, share, _ in values))
+        elif key == "counted":
+            summary[key] = sum(counted)
+        else:
+            weights = [len(rows) if key in ("coverage", "cyclesCoverage") else n for _, rows, _, n in values]
+            if not sum(weights):
+                weights = [len(rows) for _, rows, _, _ in values]
+            summary[key] = round(sum(v[0] * w for v, w in zip(values, weights)) / sum(weights), 3)
+    out["summary"] = summary
+
+    # Every machine numbers its auto routines from its own matches: match them up by path.
+    routines: List[Dict[str, Any]] = []
+    next_id = 0
+    for part, rows, share in used:
+        ids: Dict[Any, int] = {}
+        for c in part.get("routines") or []:
+            count = c.get("count") if share == 1 else sum(1 for r in rows if r.get("routine") == c.get("id"))
+            if not count:
+                continue
+            same = next((r for r in routines if _same_routine(r["path"], c.get("path") or [])), None)
+            if same:
+                ids[c.get("id")] = same["id"]
+                same["count"] += count
+                if summary.get("autoRoutines"):
+                    summary["autoRoutines"] -= 1
+            else:
+                ids[c.get("id")] = next_id
+                routines.append(dict(c, id=next_id, count=count, path=c.get("path") or []))
+                next_id += 1
+        for r in rows:
+            if r.get("routine") is not None:
+                if r["routine"] not in ids:  # a routine too rare to be listed
+                    ids[r["routine"]], next_id = next_id, next_id + 1
+                r["routine"] = ids[r["routine"]]
+    out["routines"] = sorted(routines, key=lambda r: -r["count"])[:4]
+    out["matches"] = sorted((r for _, rows, _ in used for r in rows), key=_play_order)
+
+    maps = [(p["heatmap"], share) for p, _, share in used if isinstance(p.get("heatmap"), dict)]
+    if maps:
+        first = maps[0][0]
+        cells: Dict[Tuple[int, int], float] = {}
+        for h, share in maps:
+            if h.get("cellM") == first.get("cellM"):
+                for ix, iy, sec in h.get("cells") or []:
+                    cells[(ix, iy)] = cells.get((ix, iy), 0.0) + sec * share
+        out["heatmap"] = dict(first, seconds=round(sum(cells.values()), 1),
+                              cells=sorted([ix, iy, round(v, 1)] for (ix, iy), v in cells.items() if round(v, 1) > 0))
+    field = next((p["field"] for p, _, _ in used if p.get("field")), None)
+    if field:
+        out["field"] = field
+    return out
+
+
+def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, Any]], source: str,
+                  done: List[Dict[str, Any]]) -> Dict[str, Optional[Dict[str, Any]]]:
+    """The event's team documents with this machine's share (`mine`, from its finished replays `done`)
+    put in and every other machine's kept; None for one with nothing left in it. When this machine is
+    the only one, they are `mine` as Parallax worked them out.
+
+    What this machine says now about a match in `done` replaces what it said before, for every team: a
+    corrected team number moves the match. Its earlier matches that aren't in `done` were deleted in
+    Parallax, unless they're from another `install` of it (none of whose replays are left): then
+    Parallax was set up again, and their results still stand. Each part says which install it's from,
+    since an import can stop with only some documents written."""
+    if not mine:
+        return {}
+    before = f"{source}~before"
+    matches = {str(r.get("match_key")) for r in done}
+    ids = {str(r.get("id"))[:8] for r in done}
+    newest = {str(r.get("match_key")): str(r.get("id"))[:8] for r in sorted(done, key=lambda r: str(r.get("created_at") or ""))}
+    for doc in mine.values():
+        for row in _rows(doc):
+            row["replay"] = newest.get(str(row.get("key")))
+    stored = {k: d for k, d in stored.items() if d.get("type") == "ai"}
+    shares = {k: doc_parts(d) for k, d in stored.items()}
+    known = {str(part["install"]) for part in (parts.get(source) or {} for parts in shares.values())
+             if part.get("install") and ids & {r.get("replay") for r in _rows(part)}}
+    install = min(known or ids)  # a new install is named after one of its replays
+    for doc in mine.values():
+        doc["install"] = install
+
+    out: Dict[str, Optional[Dict[str, Any]]] = {}
+    others = False
+    for doc_id in sorted(set(mine) | set(stored)):
+        parts = shares.get(doc_id, {})
+        own = mine.get(doc_id)
+        old = parts.pop(source, None)
+        if old and old.get("install") != install:
+            parts[before] = combine_parts({"": old, before: parts.get(before) or {}})
+        # A document from before they said who wrote them may be another machine's: leave a team this one doesn't have.
+        for key in (before, "") if own else (before,):
+            if key in parts and _keys(parts[key]) & matches:
+                parts[key] = combine_parts({key: parts[key]}, without=matches)
+            if key in parts and not _rows(parts[key]):
+                del parts[key]
+        if own:
+            parts[source] = {k: own[k] for k in PART_FIELDS if k in own}
+        if not parts:
+            out[doc_id] = None
+            continue
+        doc = {k: v for k, v in (own or stored[doc_id]).items() if k not in ("_rev", "by", "parts", "updatedAt")}
+        if set(parts) == {source}:
+            doc["by"] = source
+        else:
+            others = True
+            doc = {k: v for k, v in doc.items() if k not in PART_FIELDS}
+            if len(parts) == 1:
+                by, only = next(iter(parts.items()))
+                doc.update(only, by=by)
+            else:
+                doc.update(combine_parts(parts), parts=parts)
+        out[doc_id] = doc
+    if others:  # a machine ranks only the teams and matches it has seen itself
+        for metric, key in RANKED_BY.items():
+            values = {i: _num(d.get("summary", {}).get(key)) for i, d in out.items() if d and metric in (d.get("metrics") or [])}
+            order = sorted((i for i, v in values.items() if v is not None), key=lambda i: (-values[i], int(_num(out[i].get("team")) or 0)))
+            for i in values:
+                rank = order.index(i) + 1 if i in order else None
+                out[i]["ranks"] = {**(out[i].get("ranks") or {}), metric: {"rank": rank, "of": len(order)}}
+    return out
+
+
+def analysed_matches(db: "Database", event_key: str) -> List[str]:
+    """Match keys whose results are on the team board, whichever machine analysed them."""
+    prefix = f"ai-{slug(event_key)}-"
+    docs = db.find({"_id": {"$gte": prefix, "$lt": prefix + "\ufff0"}, "type": "ai", "event": event_key}, ["matches"])
+    keys = {str(r.get("key")) for d in docs for r in _rows(d)}
+    return sorted(k for k in keys if k.startswith(f"{event_key}_"))
+
+
 def match_doc_id(event_key: str, match_key: str) -> str:
     """`ai-match-2026code-qm12` (agent keys may only write `ai-*` and `gpu-*` documents)."""
     short = match_key[len(event_key) + 1:] if match_key.startswith(f"{event_key}_") else match_key
@@ -774,8 +981,9 @@ class Database:
                 raise HttpError(status, "incomplete scouting data: missing CouchDB bookmark")
             query["bookmark"] = res["bookmark"]
 
-    def put(self, doc: Dict[str, Any]) -> None:
-        """Create or replace a document, fetching the current revision once on a conflict."""
+    def put(self, doc: Dict[str, Any], overwrite: bool = True) -> None:
+        """Create or replace a document, fetching the current revision once on a conflict. Without
+        `overwrite`, a document changed since it was read stays as it is and raises HttpError(409)."""
         doc_id = doc["_id"]
         for attempt in range(2):
             body = dict(doc)
@@ -785,7 +993,7 @@ class Database:
             if status in (200, 201):
                 self.revs[doc_id] = res.get("rev", "")
                 return
-            if status == 409 and attempt == 0:
+            if status == 409 and attempt == 0 and overwrite:
                 current = self.get(doc_id)
                 self.revs[doc_id] = (current or {}).get("_rev", "")
                 continue
@@ -1070,6 +1278,11 @@ class Agent:
         self.last_write, self.last_sig = now, sig
         return doc, raw
 
+    @property
+    def source(self) -> str:
+        """This machine in shared team documents: its GPU document's name."""
+        return self.doc_id.removeprefix("gpu-")
+
     def import_results(self, raw: Any, force: bool = False) -> Optional[Dict[str, Any]]:
         """Writes per-team AI summaries when Parallax has finished new matches."""
         if not self.parallax or not raw:
@@ -1094,39 +1307,57 @@ class Agent:
             envelopes = [self.parallax.get(f"/api/scouting/{urllib.parse.quote(event)}/metric/{k}", timeout=300)
                          for k in METRICS if not keys or k in keys]
             docs = build_ai_docs(event, [e for e in envelopes if e], self.log)
+            teams = len(docs)
             existing = self.db.by_prefix(f"ai-{slug(event)}-")
-            written = 0
-            for doc_id, doc in docs.items():
-                if same_content(existing.get(doc_id), doc):
+            merged = merge_ai_docs(docs, existing, self.source, done)
+            written, conflicts = 0, 0
+            for doc_id, doc in merged.items():
+                if doc and same_content(existing.get(doc_id), doc):
                     continue
-                doc["updatedAt"] = int(now * 1000)
-                self.db.put(doc)
+                if doc_id not in existing:
+                    self.db.revs.pop(doc_id, None)
+                try:
+                    if doc:
+                        doc["updatedAt"] = int(now * 1000)
+                        self.db.put(doc, overwrite=False)
+                    else:
+                        self.db.delete(doc_id)
+                except HttpError as e:
+                    if e.status != 409:
+                        raise
+                    conflicts += 1  # another machine wrote it just now: merge again with what it wrote
+                    continue
                 written += 1
             paths, more = self.import_match_paths(event, done, now)
+            more = more or conflicts > 0
             written += paths
-            info = {"at": int(now * 1000), "event": event, "teams": len(docs), "written": written,
+            info = {"at": int(now * 1000), "event": event, "teams": teams, "written": written,
                     "matches": len(done), "metrics": sorted({m for d in docs.values() for m in d["metrics"]}), "error": None}
-            self.log(f"results: {len(docs)} teams from {len(done)} matches, {written} updated")
+            self.log(f"results: {teams} teams from {len(done)} matches, {written} updated")
         except HttpError as e:
             info = {"at": int(now * 1000), "event": event, "error": str(e)}
             self.log(f"results import failed: {e}")
             self.last_import_info = info
             return info
-        # With robot paths still to fetch, the next loop imports again.
+        # With robot paths still to fetch or a document to merge again, the next loop imports again.
         self.import_sig, self.last_import, self.last_import_info = (None if more else sig), now, info
         return info
 
     def import_match_paths(self, event: str, done: List[Dict[str, Any]], now: float) -> Tuple[int, bool]:
         """Robot paths for each analysed match whose newest run isn't stored yet, or is stored in an
-        older document version: (written, more left for next time)."""
+        older document version: (written, more left for next time). Paths another machine stored
+        since this one's run stay, or the two would replace each other's on every import."""
         newest: Dict[str, str] = {}
+        made = {str(r.get("id")): to_epoch_ms(r.get("created_at")) or 0 for r in done}
         for r in sorted(done, key=lambda r: str(r.get("created_at") or "")):
             newest[str(r["match_key"])] = str(r.get("id"))
         existing = self.db.by_prefix(f"ai-match-{slug(event)}-")
         written = 0
         def stale(mk: str, rid: str) -> bool:
             old = existing.get(match_doc_id(event, mk)) or {}
-            return old.get("replay") != rid or (_num(old.get("schema")) or 1) < MATCH_DOC_SCHEMA
+            if (_num(old.get("schema")) or 1) < MATCH_DOC_SCHEMA:
+                return True
+            return old.get("replay") != rid and (old.get("replay") in made or made[rid] > (_num(old.get("updatedAt")) or 0))
         todo = [(mk, rid) for mk, rid in newest.items() if stale(mk, rid)]
         for mk, rid in todo[:MATCH_PATHS_PER_IMPORT]:
             q = urllib.parse.quote

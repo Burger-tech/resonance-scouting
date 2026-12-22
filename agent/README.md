@@ -22,6 +22,28 @@ files, and it includes none of Parallax's code. It is one file, needs only the
 Python 3.10+ standard library, and you can download it from the dashboard:
 `https://scout.chatfieldrobotics.org/resonance-agent.py`.
 
+### Several machines, one event
+
+Parallax only knows the matches in its own database, so `parallax_runner.py` and
+`cloud_runner.py` also skip the ones any machine has put on the team board:
+
+- Before live mode starts, and every minute while it runs, the runner saves the
+  match keys in the event's `ai-<event>-<team>` documents to
+  `<name>-analysed.json` in its state folder. It starts live mode through itself
+  (`parallax_runner.py swarm live ...`) or `pod_videos.py`, which add that list to
+  Parallax's own check for finished matches. Parallax's code isn't changed.
+- A saved RunPod queue that's resumed drops the matches finished elsewhere since.
+- If the database can't be read, the run waits up to two minutes, then goes ahead
+  with the last list.
+
+Machines share each team's document. With one, `by` names it. With more, `parts`
+holds each machine's own numbers and the top level combines them, so an import
+replaces only that machine's part. A team number corrected in Parallax, or a
+replay deleted there, reaches the board on that machine's next import. If none of
+its earlier replays are left, Parallax was set up again (each part's `install`
+tells which setup it came from), and the earlier results stay as `<name>~before`. Agents from before this replace the whole
+document, so update every machine that analyses the event.
+
 ## Event-day guide
 
 ### Before the event
@@ -243,8 +265,8 @@ A Start:
 
 Each Start uses a new Parallax swarm (`rs-<event>-local-<MMDDHHMM>`), so it runs
 with that Start's settings instead of resuming an earlier run. Matches already
-finished in the local database are skipped. Stop ends the run; there's nothing
-to give back.
+finished in the local database or [on the team board](#several-machines-one-event)
+are skipped. Stop ends the run; there's nothing to give back.
 As a safety net, the runner restarts the `parallax-app` service between matches if GPU
 memory is at least 90% full (`--app-restart-vram PCT`) or the computer's own memory is
 at least 85% full (`--app-restart-ram PCT`, at most every 30 minutes); `0` turns either

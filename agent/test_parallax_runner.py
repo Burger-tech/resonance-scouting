@@ -22,6 +22,7 @@ class FakeDb:
     def __init__(self):
         self.docs = {}
         self.deleted = []
+        self.down = False
 
     def get(self, doc_id):
         return self.docs.get(doc_id)
@@ -35,6 +36,11 @@ class FakeDb:
 
     def by_prefix(self, prefix):
         return {k: v for k, v in self.docs.items() if k.startswith(prefix)}
+
+    def find(self, selector, fields):
+        if self.down:
+            raise ra.HttpError(0, "can't reach the team database")
+        return [d for d in self.docs.values() if (d.get("type"), d.get("event")) == (selector["type"], selector["event"])]
 
 
 class FakeProc:
@@ -225,6 +231,7 @@ class RunPodInsights(unittest.TestCase):
         self.h.swarm(self.members, self.run)
         self.h.finish()
         self.assertEqual(self.h.step(), "live")
+        self.h.db.find.reset_mock()  # live mode's list of analysed matches; the rest is insights reading
 
     def tick(self):
         self.worker.tick({"event": "else", "teams": ["999"]})
@@ -509,7 +516,7 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(h.step(), "live")
         self.assertEqual(h.runner.state["phase"], "running")
         argv = h.proc.argv
-        self.assertEqual(argv[1], "deploy/runpod/runpod_cli.py")  # no pod_videos: the videos download here
+        self.assertEqual(argv[1], str(Path(pr.__file__).resolve()))  # no pod_videos: the videos download here
         self.assertRegex(argv[argv.index("--name") + 1], r"^rs-2026cocc-local-\d{8}$")
         self.assertEqual(argv[argv.index("--local-url") + 1], "http://127.0.0.1:8004")
         self.assertTrue(5.9 < float(argv[argv.index("--hours") + 1]) <= 6)  # less the time calibration took
@@ -1106,6 +1113,110 @@ class StartAndStop(unittest.TestCase):
         self.assertEqual(h.app_event, "2026cocc")
 
 
+class AlreadyAnalysed(unittest.TestCase):
+    """Matches another machine put on the team board aren't analysed again here."""
+
+    def board(self, h, *matches, team="254"):
+        h.db.put({"_id": f"ai-2026cocc-{team}", "type": "ai", "event": "2026cocc", "team": team,
+                  "matches": [{"key": f"2026cocc_{m}"} for m in matches]})
+
+    def test_own_gpu_gets_the_list_and_keeps_it_current(self):
+        h = Harness(self, local=True)
+        self.board(h, "qm1", "qm2")
+        self.board(h, "qm2", "qm3", team="118")
+        h.command("start", event="2026cocc", hours=6)
+        h.calibrate()
+        self.assertEqual(h.step(), "live")
+        path = Path(h.proc.kw["env"][pr.ANALYSED_ENV])
+        self.assertEqual(json.loads(path.read_text()), ["2026cocc_qm1", "2026cocc_qm2", "2026cocc_qm3"])
+        self.board(h, "qm1", "qm2", "qm9")
+        h.runner.tick()
+        self.assertNotIn("2026cocc_qm9", json.loads(path.read_text()))
+        h.now += pr.ANALYSED_EVERY_S
+        h.runner.tick()
+        self.assertIn("2026cocc_qm9", json.loads(path.read_text()))
+        h.db.down = True  # the last list stays, and so does the run
+        h.now += pr.ANALYSED_EVERY_S
+        h.runner.tick()
+        self.assertIn("2026cocc_qm9", json.loads(path.read_text()))
+        self.assertEqual(h.runner.state["phase"], "running")
+
+    def test_waits_for_the_board_instead_of_analysing_everything(self):
+        h = Harness(self, local=True)
+        h.db.down = True
+        h.command("start", event="2026cocc", hours=6)
+        h.calibrate()
+        self.assertEqual(h.procs, [])
+        self.assertEqual(h.runner.state["message"], pr.BOARD_WAIT)
+        h.db.down = False
+        h.now += 10
+        h.runner.tick()
+        self.assertEqual(h.step(), "live")
+        self.assertNotEqual(h.runner.state["message"], pr.BOARD_WAIT)
+
+    def test_a_long_outage_doesnt_hold_up_the_run(self):
+        h = Harness(self, local=True)
+        h.db.down = True
+        h.command("start", event="2026cocc", hours=6)
+        h.calibrate()
+        self.assertEqual(h.procs, [])
+        h.now += pr.BOARD_WAIT_S
+        h.runner.tick()
+        self.assertEqual(h.step(), "live")
+
+    def test_a_stop_during_the_wait_doesnt_shorten_the_next_one(self):
+        h = Harness(self, local=True)
+        h.db.down = True
+        h.command("start", event="2026cocc", hours=6)
+        h.calibrate()
+        h.command("stop", cid="c2")
+        self.assertEqual(h.runner.state["phase"], "idle")
+        h.now += pr.BOARD_WAIT_S
+        h.command("start", cid="c3", event="2026cocc", hours=6)
+        h.calibrate()
+        self.assertEqual((h.procs, h.runner.state["message"]), ([], pr.BOARD_WAIT))
+
+    def test_a_resumed_runpod_queue_drops_them(self):
+        h = Harness(self)
+        self.board(h, "qm1", "qm2", "qm3", "qm4")
+        h.swarm([h.pod("pod-a")], run={
+            "event": "2026cocc", "policy": "live", "queues": {"pod-a": []}, "current": {"pod-a": "2026cocc_qm3"},
+            "unassigned": ["2026cocc_qm4", "2026cocc_qm5"], "retry": ["2026cocc_qm2"],
+            "items": {"2026cocc_qm1": {"status": "done"}, "2026cocc_qm2": {"status": "retry"},
+                      "2026cocc_qm3": {"status": "running"}, "2026cocc_qm4": {"status": "pending"},
+                      "2026cocc_qm5": {"status": "pending"}}})
+        h.command("start", event="2026cocc", count=1, hours=6)
+        h.finish()
+        self.assertEqual(h.step(), "live")
+        run = h.runner.swarm()["run"]
+        self.assertEqual(sorted(run["items"]), ["2026cocc_qm1", "2026cocc_qm3", "2026cocc_qm5"])
+        self.assertEqual((run["unassigned"], run["retry"], run["current"]),
+                         (["2026cocc_qm5"], [], {"pod-a": "2026cocc_qm3"}))
+
+    def test_live_mode_reads_the_list_on_every_look(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "analysed.json"
+            live = unittest.mock.Mock()
+            live.already_processed = lambda sw, keys, main: {"a_qm1": "local DB"}
+            pr.skip_analysed(live, str(path))
+            keys = {"a_qm1", "a_qm2", "a_qm3"}
+            self.assertEqual(live.already_processed(None, keys, None), {"a_qm1": "local DB"})
+            path.write_text(json.dumps(["a_qm1", "a_qm2", "a_qm8"]))
+            self.assertEqual(live.already_processed(None, keys, None), {"a_qm1": "local DB", "a_qm2": "on the team board"})
+
+    def test_runs_parallax_with_the_skip_in_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deploy = Path(tmp) / "deploy" / "runpod"
+            deploy.mkdir(parents=True)
+            (deploy / "live.py").write_text("def already_processed(sw, keys, main):\n    return {}\n")
+            (deploy / "runpod_cli.py").write_text(
+                "def main(argv):\n    import live\n    print(argv, live.already_processed(None, {'a_qm1', 'a_qm2'}, None))\n    return 3\n")
+            (Path(tmp) / "list.json").write_text('["a_qm1"]')
+            res = subprocess.run([pr.sys.executable, str(Path(pr.__file__).resolve()), "swarm", "live"], cwd=tmp, text=True,
+                                 capture_output=True, env={**pr.os.environ, pr.ANALYSED_ENV: str(Path(tmp) / "list.json")})
+        self.assertEqual((res.returncode, res.stdout.strip()), (3, "['swarm', 'live'] {'a_qm1': 'on the team board'}"), res.stderr)
+
+
 class GpuChoices(unittest.TestCase):
     def harness(self, key=True, **opts):
         h = Harness(self, **{"gpus": ["default"], "gpu_memory": (32, 48), **opts})
@@ -1148,7 +1259,7 @@ class GpuChoices(unittest.TestCase):
         self.assertEqual(h.runner._rp("swarm", "pull")[1], "deploy/runpod/runpod_cli.py")
         missing = Path(h.tmp.name) / "nope.py"
         with unittest.mock.patch.object(pr, "POD_VIDEOS", missing):
-            self.assertEqual(h.runner._rp_pod_videos("swarm", "live")[1], "deploy/runpod/runpod_cli.py")
+            self.assertEqual(h.runner._rp_pod_videos("swarm", "live")[1], str(Path(pr.__file__).resolve()))
 
     def test_rents_a_card_from_the_range(self):
         h = self.harness()

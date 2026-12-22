@@ -142,6 +142,12 @@ that they entered your team number, not another one.
   posted on The Blue Alliance.
 - Check the event key matches the event you're at.
 
+### Matches were analysed again on another GPU
+
+Update Resonance Desktop on your computer: older versions only skipped matches
+that same computer had analysed. See
+[Using more than one GPU at an event](ai-scouting.md#using-more-than-one-gpu-at-an-event).
+
 ### A run says "No GPU came up"
 
 The message after it says why. Most of these fail before anything is rented,

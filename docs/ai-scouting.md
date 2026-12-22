@@ -58,6 +58,29 @@ and use it more sparingly in teleop, which together save about 70% of the time.
 Results are saved with the event's key, so one event's numbers never mix with
 the next.
 
+### Using more than one GPU at an event
+
+You can analyse part of an event on RunPod and the rest on your own computer, or
+switch back and forth. Each run checks the team board when it starts and every
+minute after that, and skips matches that already have results there, whichever
+machine did them. The team board adds the machines' results together:
+
+- A match two machines both analysed counts once.
+- Totals and match lists are exact. Averages are weighted by how many matches
+  each machine did, so they can differ slightly from what one machine with every
+  match would show.
+- Event ranks compare every team, not just the ones one machine saw.
+
+Both machines need this version: update Resonance Desktop on your computer (the
+hosted RunPod runner is updated for you). An older version still analyses every match
+again and replaces the other machine's team numbers with its own. If that already
+happened at an event, the next run fills in what's missing.
+
+Don't run both at the same moment on the same event. Matches already waiting in
+one machine's queue aren't taken out when the other finishes them. If the
+database can't be reached for two minutes at the start of a run, the run goes
+ahead with the last list it had.
+
 Replays need each path point's match time, which agents from this release on
 save. Cloud GPUs need nothing from you. If you run the agent yourself, update
 it (`git pull` where it runs, then restart it). On its next import it fetches
