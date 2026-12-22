@@ -6,10 +6,7 @@ on:
     paths:
       - "auth/**"
       - ".github/workflows/auth-ci.yml"
-  pull_request:
-    paths:
-      - "auth/**"
-      - ".github/workflows/auth-ci.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:

@@ -24,22 +24,7 @@ on:
       - "assets/icon.svg"
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
-  pull_request:
-    paths:
-      - "web/**"
-      - "docs/**"
-      - "agent/resonance_agent.py"
-      - "agent/parallax_runner.py"
-      - "agent/connect-gpu.sh"
-      - "agent/connect-gpu.ps1"
-      - "agent/wsl-gpu.ps1"
-      - "agent/upgrade_runner.py"
-      - "agent/insights*.py"
-      - "agent/setup_progress.py"
-      - "desktop/**"
-      - "assets/icon.svg"
-      - "selfhost/**"
-      - ".github/workflows/web-ci.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:

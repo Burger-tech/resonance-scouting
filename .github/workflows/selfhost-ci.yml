@@ -10,11 +10,7 @@ on:
       - "selfhost/**"
       - "web/**"
       - ".github/workflows/selfhost-ci.yml"
-  pull_request:
-    paths:
-      - "selfhost/**"
-      - "web/**"
-      - ".github/workflows/selfhost-ci.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
