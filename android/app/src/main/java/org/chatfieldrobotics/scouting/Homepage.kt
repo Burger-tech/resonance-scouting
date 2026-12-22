@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.sp
 val Context.dataStore by preferencesDataStore(name = "settings")
 val SCOUTER_NAME = stringPreferencesKey("scouter_name")
 val TEAM_NUMBER = stringPreferencesKey("team_number")
+val HIGH_CONTRAST = androidx.datastore.preferences.core.booleanPreferencesKey("high_contrast")
 
 /** The team's match scouting mode, cached from the team settings document. */
 val MATCH_SCOUTING_MODE = stringPreferencesKey("match_scouting_mode")

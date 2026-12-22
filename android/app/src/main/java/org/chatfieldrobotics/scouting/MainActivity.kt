@@ -47,6 +47,7 @@ import org.chatfieldrobotics.scouting.ui.ScoutingRoutes
 import org.chatfieldrobotics.scouting.ui.ScoutingTopBar
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlack
 import org.chatfieldrobotics.scouting.ui.theme.ScoutingTheme
+import org.chatfieldrobotics.scouting.ui.theme.Contrast
 import java.io.File
 import androidx.navigation.NavController
 import androidx.compose.foundation.layout.WindowInsets
@@ -65,6 +66,9 @@ class MainActivity : ComponentActivity() {
         handleAuthReturn(intent)
 
         setContent {
+            LaunchedEffect(Unit) {
+                applicationContext.dataStore.data.collect { Contrast.high = it[HIGH_CONTRAST] == true }
+            }
             ScoutingTheme {
                 Root()
             }
