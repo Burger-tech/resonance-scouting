@@ -48,17 +48,41 @@ def user_services():
     return _linux(['systemctl', '--user', 'show-environment'], timeout=20).returncode == 0
 
 
+def _user_id():
+    user = _linux(['id', '-u', 'resonance'], root=True)
+    uid = user.stdout.decode().strip()
+    if user.returncode or not uid.isdigit():
+        raise SetupError('The Linux side of the runner is incomplete. Run setup again; finished downloads are kept.')
+    return uid
+
+
+def _restart_user_services():
+    """WSL often mounts over /run/user after the services start: they run, but nothing can reach them."""
+    uid = _user_id()
+    for _ in range(3):
+        _linux(['systemctl', 'restart', f'user-runtime-dir@{uid}.service', f'user@{uid}.service'], root=True, timeout=120)
+        time.sleep(2)
+        if user_services():
+            return
+    raise SetupError('Linux services still don’t answer. In PowerShell run “wsl --update”, then “wsl --shutdown”, and try again.')
+
+
+def _await_user_services():
+    """After a cold start. Running but out of reach never gets better by waiting."""
+    lost, uid, end = 0, _user_id(), time.monotonic() + 40
+    while not user_services():
+        up = _linux(['systemctl', 'is-active', '--quiet', f'user@{uid}.service'], root=True, timeout=20).returncode == 0
+        lost = lost + 1 if up else 0
+        if lost >= 3 or time.monotonic() > end:
+            _restart_user_services()
+            return
+        time.sleep(1)
+
+
 def repair():
     """Start the user's service manager over. This also restarts the runner."""
     if WINDOWS:
-        user = _linux(['id', '-u', 'resonance'], root=True)
-        uid = user.stdout.decode().strip()
-        if user.returncode or not uid.isdigit():
-            raise SetupError('The Linux side of the runner is incomplete. Run setup again; finished downloads are kept.')
-        _linux(['systemctl', 'restart', f'user-runtime-dir@{uid}.service', f'user@{uid}.service'], root=True, timeout=120)
-        time.sleep(2)
-        if not user_services():
-            raise SetupError('Linux services still don’t answer. In PowerShell run “wsl --update”, then “wsl --shutdown”, and try again.')
+        _restart_user_services()
     restart_runner()
 
 
@@ -79,11 +103,7 @@ def start_runner():
     if WINDOWS:
         with wsl:
             keep_wsl(environment(), Folders.load().distro)
-        end = time.monotonic() + 40
-        while not user_services():
-            if time.monotonic() > end:
-                raise SetupError('Linux started, but its services don’t answer. Run the checks under Help to repair them.')
-            time.sleep(2)
+        _await_user_services()
     _linux(['systemctl', '--user', 'start', UNITS[0]], timeout=120)
     _expect_active()
 
@@ -103,6 +123,8 @@ def restart_runner():
     if WINDOWS and not distro_running():
         start_runner()
         return
+    if WINDOWS and not user_services():
+        _restart_user_services()
     _linux(['systemctl', '--user', 'reset-failed', *UNITS])
     _linux(['systemctl', '--user', 'try-restart', UNITS[1]], timeout=120)
     _linux(['systemctl', '--user', 'restart', UNITS[0]], timeout=120)
@@ -127,7 +149,7 @@ def start_runner_host():
     with wsl:
         if not distro_running():
             keep_wsl(environment(), Folders.load().distro)
-            time.sleep(3)
+    _await_user_services()
 
 
 # --- Logs --------------------------------------------------------------------
@@ -140,11 +162,14 @@ SECRETS = (
     (re.compile(r'(?i)\b(bearer|basic)\s+[\w.+/=-]{8,}'), r'\1 …'),
     (re.compile(r'(?i)\b([\w-]*(?:password|token|api[_-]?key|secret))(["\']?\s*[:=]\s*["\']?)(?!…)[^\s"\',;]{4,}'), r'\1\2…'),
     (re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+'), '[email]'),
+    (re.compile(r'\b((?:Started|Stopped) by )[^\n]+?(?=\.?$)', re.M), r'\1[name]'),
+    # journalctl puts the computer's name after the time.
+    (re.compile(r'^(\d{4}-\d\d-\d\dT\S+) \S+ (?=[\w.@-]+(?:\[\d+\])?: )', re.M), r'\1 '),
 )
 
 
 def redact(text):
-    """Logs get pasted into chats. Keys, passwords, tokens and email addresses don't belong there."""
+    """Logs get pasted into chats. Keys, passwords, tokens, email addresses and people's names don't belong there."""
     for pattern, replacement in SECRETS:
         text = pattern.sub(replacement, text)
     return text

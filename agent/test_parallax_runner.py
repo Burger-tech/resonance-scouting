@@ -437,17 +437,17 @@ class LocalGpu(unittest.TestCase):
         h = Harness(self, local=True)
         h.command("start", event="2026cocc", hours=4)
         h.calibrate()
-        beat = {"updatedAt": int(h.now * 1000), "log": ["private"], "parallax": {"reachable": True,
+        beat = {"updatedAt": int(h.now * 1000), "name": "Team PC", "log": ["private"], "parallax": {"reachable": True,
                 "job": {"match": "qm9", "progress": 0.45, "message": "Tracking", "debug": "private"}}}
         beat.update(gpus=[dict(name='RX 7800 XT', util=71, memTotalMb=16384, log='private')],
                     cpu=dict(util=25), memory=dict(usedMb=500), disk=dict(path='private', usedGb=33))
-        status = {"state": "running", "message": "Choosing partners", "model": "Qwen"}
+        status = {"state": "running", "message": "Choosing partners", "model": "Qwen", "covering": True}
         h.runner.desktop_activity(beat, status)
         path = h.state_dir / "activity.json"
         doc = json.loads(path.read_text())
         self.assertEqual(doc["step"], "live")
         self.assertEqual(doc["job"]["progress"], 0.45)
-        self.assertEqual(doc["insights"]["message"], "Choosing partners")
+        self.assertEqual((doc["name"], doc["insights"]["message"], doc["insights"]["covering"]), ("Team PC", "Choosing partners", True))
         self.assertEqual(doc['metrics']['gpus'][0]['util'], 71)
         self.assertEqual(doc['metrics']['cpu']['util'], 25)
         self.assertEqual(doc['metrics']['disk']['usedGb'], 33)

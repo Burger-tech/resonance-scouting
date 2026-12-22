@@ -56,7 +56,8 @@ class Wizard:
         self.hosted = tk.BooleanVar(self.root, True)
         self.vendor = tk.StringVar(self.root, 'nvidia')
         self.values = {k: tk.StringVar(self.root) for k in FIELDS}
-        self.values['name'].set((platform.node() or 'Team PC')[:60])
+        self.default_name = (platform.node() or 'Team PC')[:60]
+        self.values['name'].set(self.default_name)
         self.values['db'].set('scouting')
         saved = Folders.load()
         self.location = tk.StringVar(self.root, saved.install)
@@ -270,13 +271,28 @@ class Wizard:
             except (SetupError, OSError) as exc:
                 self.problem(str(exc))
                 return
+            if not self.existing and not self._room(60 if not only else 25):
+                return
             self.pairing()
         self.button('Back', self.start, False)
         self.button('Continue', check)
 
+    def _room(self, wanted):
+        space = free_space(self.location.get().strip())
+        if space is None or space >= wanted * 2**30:
+            return True
+        need = 'Match video needs about 60 GB.' if wanted == 60 else 'The GPU libraries and model take many gigabytes.'
+        return messagebox.askyesno('Not much space', f'Only {size(space)} is free there. {need} Setup stops if the drive fills up.\n\nUse it anyway?',
+                                   default='no', parent=self.root)
+
     # --- 3: the team ---------------------------------------------------------
 
     def pairing(self):
+        # A second name would show up on the website as a second computer.
+        state, account = self.app.state, self.mode.get() == 'account'
+        known = (state.config if account else state.doc or {}).get('name')
+        if known and self.values['name'].get() == self.default_name:
+            self.values['name'].set(known)
         self.page('Connect to your team', 3)
         if self.hosted.get():
             self.text('On the website, open Settings → AI insights and create a connection key for this computer. Then paste it here.')
@@ -290,7 +306,6 @@ class Wizard:
             self.field('team', 'Team number')
             self.field('user', 'Username (if it needs one)')
             self.field('password', 'Password (if it needs one)', True)
-        account = self.mode.get() == 'account'
 
         def check():
             try:
@@ -496,6 +511,19 @@ class Wizard:
         self.app.work(work, stopped, failed)
 
 
+def free_space(path):
+    """Bytes free where this folder is or would be, or None."""
+    folder = Path(path)
+    if not path or not folder.is_absolute():
+        return None
+    try:
+        while not folder.is_dir() and folder != folder.parent:
+            folder = folder.parent
+        return shutil.disk_usage(folder).free
+    except OSError:
+        return None
+
+
 def folder_row(app, parent, label, value, wsl=False):
     """A path, a drive picker on Windows, Browse, and the space that's free there."""
     px = app.theme.px
@@ -510,13 +538,8 @@ def folder_row(app, parent, label, value, wsl=False):
     def space(*_):
         if not free.winfo_exists():
             return
-        folder = Path(value.get().strip() or Path.home())
-        try:
-            while not folder.is_dir() and folder != folder.parent:
-                folder = folder.parent
-            free.configure(text=f'{size(shutil.disk_usage(folder).free)} free' if folder.is_absolute() else '')
-        except OSError:
-            free.configure(text='')
+        available = free_space(value.get().strip())
+        free.configure(text='' if available is None else f'{size(available)} free')
     trace = value.trace_add('write', space)
     entry.bind('<Destroy>', lambda _: value.trace_remove('write', trace))
     space()

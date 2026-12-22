@@ -59,7 +59,7 @@ def form_bytes(values: dict[str, str], hosted: bool, insights_only=False) -> byt
     if not form['name'] or len(form['name']) > 60:
         raise SetupError('Give this computer a name of up to 60 characters.')
     if hosted and not re.fullmatch(r'rsa_[a-f0-9]{16}_[a-zA-Z0-9_-]{16,64}', form['key']):
-        raise SetupError('Paste the full agent key from the dashboard. It starts with rsa_.')
+        raise SetupError('Paste the full connection key from the website. It starts with rsa_.')
     if not hosted:
         try:
             u = urlsplit(form['server'])

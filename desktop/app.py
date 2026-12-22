@@ -323,7 +323,8 @@ class Help(View):
         self.log.configure(yscrollcommand=bar.set)
         bar.pack(side='right', fill='y')
         self.log.pack(fill='both', expand=True)
-        self.note = Label(card, 'Keys, passwords and email addresses are hidden here and in reports.', 9, MUTED, wrap=True)
+        self.privacy = 'Keys, passwords, email addresses and names are hidden here and in reports.'
+        self.note = Label(card, self.privacy, 9, MUTED, wrap=True)
         self.note.pack(fill='x', pady=(px(6), 0))
         self.loaded = False
 
@@ -349,6 +350,7 @@ class Help(View):
         self.app.root.clipboard_clear()
         self.app.root.clipboard_append(self.log.get('1.0', 'end').strip())
         self.note.configure(text='Copied.')
+        self.app.root.after(4000, lambda: self.note.configure(text=self.privacy))
 
     def save(self):
         path = filedialog.asksaveasfilename(parent=self.app.root, title='Save report', defaultextension='.txt',
@@ -394,17 +396,28 @@ class Help(View):
         Label(row, detail, 10, TEXT, wrap=True).grid(row=0, column=1, sticky='ew')
         titles = {'repair': 'Repair', 'start': 'Start', 'account': 'Start', 'stale': 'Remove', 'setup': 'Set up'}
         if fix:
-            ttk.Button(row, text=titles[fix], style='Small.TButton', command=lambda: self.fix(fix)).grid(row=0, column=2, sticky='e', padx=(px(8), 0))
+            control = ttk.Button(row, text=titles[fix], style='Small.TButton', command=lambda: self.fix(fix, control))
+            control.grid(row=0, column=2, sticky='e', padx=(px(8), 0))
 
-    def fix(self, kind):
+    def fix(self, kind, control):
+        def then(problem=''):
+            self.load()
+            self.run()
+            if problem:
+                self.result('That didn’t work', 'bad', problem, '')
+        if kind != 'setup':
+            control.configure(text='Working…')
+            control.state(['disabled'])
+            self.app.root.update_idletasks()
         if kind == 'setup':
             self.app.wizard.open()
         elif kind == 'account':
-            self.app.control_account(True, self.run)
+            self.app.control_account(True, then)
         elif kind == 'stale':
-            self.app.settings.remove_old(self.run)
+            self.app.settings.remove_old(then)
         else:
-            self.app.control_runner(kind, self.run)
+            if not self.app.control_runner(kind, then):
+                then()  # they decided not to, or something else is still going
 
 
 class Settings(View):
@@ -604,7 +617,7 @@ class Settings(View):
             self.shown()
             if then:
                 then()
-        self.app.work(work, done, lambda message: messagebox.showerror('Old entries', message, parent=self.app.root))
+        self.app.work(work, done, then or (lambda message: messagebox.showerror('Old entries', message, parent=self.app.root)))
 
     def move_page(self):
         for widget in self.mover.winfo_children():
@@ -751,7 +764,13 @@ class App:
         root.bind_all('<FocusIn>', self._focus, add='+')
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.report_callback_exception = self._crash
+        if WINDOWS:  # don't show the window until it's drawn; it starts out white
+            root.attributes('-alpha', 0.0)
         root.deiconify()
+        root.update_idletasks()
+        if WINDOWS:
+            root.update()
+            root.attributes('-alpha', 1.0)
 
     # --- Threads and the UI --------------------------------------------------
 
@@ -899,10 +918,10 @@ class App:
         """start, stop, restart, repair or disconnect, one at a time."""
         if self.action or self.wizard.running:
             messagebox.showinfo('GPU runner', 'Wait for the current step to finish first.', parent=self.root)
-            return
+            return False
         if what in ('stop', 'restart', 'repair') and self.state.doc and not is_idle(self.state.doc) and runner_state(self.state.doc, time.time() * 1000)[1] == 'busy':
             if not messagebox.askyesno('It’s working', 'The runner is in the middle of something. Interrupt it?', default='no', parent=self.root):
-                return
+                return False
         action, self.action, message = {
             'start': (services.start_runner, 'Starting…', ''), 'stop': (services.stop_runner, 'Stopping…', ''),
             'restart': (services.restart_runner, 'Restarting…', ''), 'repair': (services.repair, 'Restarting…', 'Repaired. The runner is starting.'),
@@ -915,9 +934,21 @@ class App:
             if not problem and what in ('start', 'restart', 'repair'):
                 self.upgrade()
             if then:
-                then()
+                then(problem)
         self.redraw()
         self.work(action, lambda _: finish(), finish)
+        if WINDOWS:
+            self.keep_focus()
+        return True
+
+    def keep_focus(self):
+        """Starting WSL opens an invisible window that takes the keyboard. Take it back, but only from that one."""
+        if foreground_program() == 'msrdc.exe':
+            self.root.focus_force()
+        if self.action:
+            self.root.after(300, self.keep_focus)
+        else:
+            self.root.after(1500, lambda: self.root.focus_force() if foreground_program() == 'msrdc.exe' else None)
 
     def control_account(self, start, then=None):
         if self.account_action:
@@ -930,7 +961,7 @@ class App:
                 self.say(problem, 'bad')
             self.refresh()
             if then:
-                then()
+                then(problem)
         self.redraw()
         self.work(background.start if start else background.stop, lambda _: finish(), finish)
 
@@ -958,7 +989,7 @@ class App:
         def done(result):
             state, warning = result
             self.pending, self.upgrade_after = state == 'busy', time.monotonic() + 60
-            text, tone = {'updated': (f'The GPU runner was updated to {self.version}.', 'ok'),
+            text, tone = {'updated': ('The GPU runner was updated.', 'ok'),
                           'stopped': ('The GPU runner was updated. Press Start to use it.', 'ok'),
                           'newer': ('This computer has a newer GPU runner than this app. Check for updates in Settings.', 'warn'),
                           'unmanaged': ('This GPU runner was set up by hand, so the app won’t update it.', 'warn')}.get(state, ('', 'ok'))
@@ -1025,6 +1056,31 @@ def app_lock():
     return background.home().parent / 'app.lock'
 
 
+def foreground_program():
+    """The file name of the program whose window has the keyboard. Windows only."""
+    if sys.platform != 'win32':
+        return ''
+    import ctypes
+    from ctypes import wintypes
+    user, kernel = ctypes.windll.user32, ctypes.WinDLL('kernel32', use_last_error=True)
+    user.GetForegroundWindow.restype = wintypes.HWND
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    kernel.OpenProcess.restype, kernel.OpenProcess.argtypes = wintypes.HANDLE, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    pid = wintypes.DWORD()
+    user.GetWindowThreadProcessId(user.GetForegroundWindow(), ctypes.byref(pid))
+    process = kernel.OpenProcess(0x1000, False, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return ''
+    try:
+        name, length = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        found = kernel.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(length))
+        return name.value.rpartition('\\')[2].lower() if found else ''
+    finally:
+        kernel.CloseHandle(process)
+
+
 def mark_open():
     """A name Windows keeps while this process lives, so the installer knows to wait for the window to close."""
     if WINDOWS:
@@ -1036,6 +1092,9 @@ def open_app(version):
     lock = background.Lock(app_lock())
     if not lock.acquire():
         lock.close()
+        if WINDOWS:
+            import ctypes
+            ctypes.windll.user32.AllowSetForegroundWindow(-1)  # Windows only lets the newest program come forward
         app_lock().with_name('show').touch()
         return 0
     mark_open()

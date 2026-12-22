@@ -39,7 +39,10 @@ class ProgressTests(unittest.TestCase):
                                 cpu=dict(util=23), memory=dict(usedMb=7680, totalMb=32768), disk=dict(usedGb=52, totalGb=500)),
                    insights=dict(state='running', message='Ranking teams.', model='Qwen', device='cuda', at=91000))
         self.assertIn('Ranking teams. · 0:09 elapsed', activity.describe(doc, 100000)[3])
-        gpu, readings, sample = activity.performance(doc, 100000)
+        with patch.object(activity, 'WINDOWS', True):  # WSL reports a made-up size
+            self.assertIn('Disk 52.0 GB used', activity.performance(doc, 100000)[2])
+        with patch.object(activity, 'WINDOWS', False):
+            gpu, readings, sample = activity.performance(doc, 100000)
         self.assertEqual(gpu, 'RX 7800 XT')
         self.assertEqual(readings, (('0%', ''), ('2.0 GiB', 'of 16.0 GiB'), ('23%', ''), ('7.5 GiB', 'of 32.0 GiB')))
         self.assertIn('52.0 / 500.0 GB', sample)

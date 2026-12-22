@@ -507,7 +507,7 @@ class Runner:
             if reason in ("no_gpu", "no_vram", "no_model"):
                 summary["reason"] = reason
         event = s.get("event") if s.get("phase") != "idle" else summary["event"]
-        data = {"at": now, "phase": s.get("phase", "idle"), "step": step, "event": event,
+        data = {"at": now, "name": beat.get("name"), "phase": s.get("phase", "idle"), "step": step, "event": event,
                 "sampledAt": beat.get("updatedAt"), "metrics": metrics, "runnerVersion": ra.VERSION,
                 "samples": list(samples), "intervalS": self.interval,
                 "insightsOnly": only or bool(status.get("hybrid")),

@@ -28,6 +28,8 @@ class Redaction(unittest.TestCase):
             self.assertNotIn(secret, clean)
         self.assertIn('rsa_ab12…', clean)  # enough to tell two keys apart
         self.assertIn('10.0.0.2:5984/db', clean)
+        line = '2026-12-21T19:42:01-07:00 SHOP-PC run-runner.sh[412]: 19:42:01 Stopped by Ada Lovelace-King.'
+        self.assertEqual(services.redact(line), '2026-12-21T19:42:01-07:00 run-runner.sh[412]: 19:42:01 Stopped by [name].')
         plain = 'token usage: 812 in, 90 out\n12-21 19:42:01 ranked 42 teams for 2026cocc'
         self.assertEqual(services.redact(plain), plain)
 
@@ -106,6 +108,33 @@ class Windows(unittest.TestCase):
         root = [c for c in commands if 'user@1000.service' in c]
         self.assertEqual(root[0][root[0].index('-u') + 1], 'root')
         self.assertIn('resonance-runner.service', commands[-1])
+
+    def wsl(self, reachable):
+        """A distribution whose user services run, but answer only after they're restarted (unless `reachable`)."""
+        self.commands = []
+
+        def run(cmd, env, **options):
+            self.commands.append(cmd)
+            if 'user@1000.service' in cmd and 'restart' in cmd:
+                self.reachable = True
+            hidden = '--user' in cmd and not self.reachable
+            return result(b'1000\n', 1 if hidden else 0)
+        self.reachable = reachable
+        for p in (patch.object(services, 'run_hidden', side_effect=run), patch.object(services, 'keep_wsl')):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def restarts(self):
+        return sum('user@1000.service' in c and 'restart' in c for c in self.commands)
+
+    def test_start_and_restart_recover_when_wsl_hides_the_services(self):
+        for action in (services.start_runner, services.restart_runner):
+            for reachable, expected in ((True, 0), (False, 1)):
+                with self.subTest(action=action.__name__, reachable=reachable):
+                    self.wsl(reachable)
+                    action()
+                    self.assertEqual(self.restarts(), expected)
+                    self.assertIn('is-active', self.commands[-1])
 
     def test_checks_offer_the_fix_that_fits(self):
         response = io.BytesIO(b'2.0.0')

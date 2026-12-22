@@ -176,7 +176,7 @@ class AppTests(unittest.TestCase):
         upgrade.assert_called_once()  # not again within the minute
         upgrade.return_value, self.app.upgrade_after = 'updated', 0
         self.see(runner=True, doc=self.doc)
-        self.wait_for('The GPU runner was updated to 2.0.0.')
+        self.wait_for('The GPU runner was updated.')
         launcher.assert_called()
 
     def test_update_check_download_and_handoff(self):
@@ -273,8 +273,10 @@ class AppTests(unittest.TestCase):
         self.assertEqual(self.app.root.clipboard_get(), 'runner log line')
         self.click('Run checks')
         self.wait_for('Run again')
+        repair.side_effect = runtime.SetupError('Still no answer.')
         self.click('Repair')
-        self.wait(lambda: repair.called and not self.app.action)
+        self.wait_for('Still no answer.')
+        self.assertTrue(repair.called)
 
     def test_report_file(self):
         self.patch(services, 'checks', side_effect=lambda _: iter([('Internet', 'ok', 'Fine.', '')]))
@@ -301,7 +303,7 @@ class AppTests(unittest.TestCase):
         self.app.wizard.location.set(str(self.tmp / 'install'))
         self.click('Continue')
         self.click('Continue')
-        self.assertIn('Paste the full agent key', self.shown())
+        self.assertIn('Paste the full connection key', self.shown())
         self.fill('key')
         self.click('Continue')
 
@@ -328,6 +330,29 @@ class AppTests(unittest.TestCase):
         finish.set()
         self.wait_for('This computer is connected')
         self.assertEqual(self.app.wizard.values['key'].get(), '')
+
+    def test_little_disk_space_asks_first(self):
+        self.patch(wizard, 'WINDOWS', False)
+        self.patch(wizard, 'free_space', return_value=10 * 2**30)
+        self.app.wizard.open('full')
+        self.click('Continue')
+        self.app.wizard.location.set(str(self.tmp / 'install'))
+        app.messagebox.askyesno.return_value = False
+        self.click('Continue')
+        self.assertIn('60 GB', app.messagebox.askyesno.call_args.args[1])
+        self.assertIn('Where should the files go?', self.shown())
+        app.messagebox.askyesno.return_value = True
+        self.click('Continue')
+        self.assertIn('Connect to your team', self.shown())
+
+    def test_setting_up_again_offers_the_name_it_already_has(self):
+        self.see(runner=True, doc=dict(self.doc, name='Team PC'))
+        self.app.wizard.mode.set('local')
+        self.app.wizard.pairing()
+        self.assertEqual(self.app.wizard.values['name'].get(), 'Team PC')
+        self.app.wizard.values['name'].set('Shop PC')
+        self.app.wizard.pairing()
+        self.assertEqual(self.app.wizard.values['name'].get(), 'Shop PC')
 
     def test_failed_install_explains_and_retries(self):
         self.patch(wizard, 'WINDOWS', False)
@@ -365,6 +390,14 @@ class AppTests(unittest.TestCase):
         self.app.close()
         self.wait_closed()
         self.assertEqual(calls, ['installer finished', 'Resonance-GPU-0123456789ab'])
+
+    def test_focus_ring_is_for_the_keyboard(self):
+        button = self.app.home.actions.winfo_children()[0]
+        self.app.root.update()
+        button.event_generate('<<TraverseIn>>')
+        self.assertTrue(button.instate(['alternate']))
+        button.event_generate('<ButtonPress-1>')
+        self.assertFalse(button.instate(['alternate']))
 
     def test_every_page_builds_and_draws_quickly(self):
         self.see(runner=True, account=True, doc=self.doc, account_state=('Connected', ''))
