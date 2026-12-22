@@ -773,8 +773,8 @@ class App:
         root.deiconify()
         root.update_idletasks()
         if WINDOWS:
-            root.update()
-            root.attributes('-alpha', 1.0)
+            # Not root.update() here: it would also handle a click on X, and close a window that isn't finished.
+            root.after(30, lambda: root.attributes('-alpha', 1.0))
 
     # --- Threads and the UI --------------------------------------------------
 

@@ -22,6 +22,7 @@ function Run($file, $arguments, $seconds = 180) {
 function WaitFor($what, $condition, $seconds = 45) {
     for ($i = 0; $i -lt $seconds * 2; $i++) { if (& $condition) { Write-Host "ok: $what"; return }; Start-Sleep -Milliseconds 500 }
     if (Test-Path $log) { Get-Content $log -Tail 60 }
+    Copies | Format-Table Id, MainWindowTitle, StartTime | Out-String | Write-Host
     Get-ChildItem $data -Recurse -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
     Get-Content "$data\desktop-error.txt", "$data\insights\log.txt" -ErrorAction SilentlyContinue
     throw "Failed: $what"
@@ -57,7 +58,13 @@ WaitFor 'and starts the background program again' { (Copies).Count -eq 2 -and (C
 WaitFor 'old files are gone' { -not (Test-Path "$folder\_internal\left-behind.txt") }
 
 $null = (Windows_)[0].CloseMainWindow()
-WaitFor 'the window closes' { (Windows_).Count -eq 0 }
+WaitFor 'the window closes and its process ends' { (Copies).Count -eq 1 }
+# Closed the moment it appears, while it's still starting.
+for ($round = 1; $round -le 8; $round++) {
+    $process = Start-Process $app -PassThru
+    while (-not $process.HasExited -and -not $process.CloseMainWindow()) { Start-Sleep -Milliseconds 5; $process.Refresh() }
+    WaitFor "closing it while it starts, $round of 8" { $process.HasExited } 15
+}
 Run (Join-Path $folder 'unins000.exe') '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 WaitFor 'everything stops' { (Copies).Count -eq 0 }
 WaitFor 'the app is gone' { -not (Test-Path $app) }

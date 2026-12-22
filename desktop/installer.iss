@@ -88,8 +88,14 @@ begin
 end;
 
 function InitializeUninstall: Boolean;
+var
+  I: Integer;
 begin
   Result := True;
+  { The window may have only just been closed. }
+  for I := 1 to 12 do
+    if CheckForMutexes('ResonanceDesktop') then
+      Sleep(250);
   while Result and CheckForMutexes('ResonanceDesktop') do
     Result := SuppressibleMsgBox('Close Resonance Desktop, then choose Retry.', mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
 end;
