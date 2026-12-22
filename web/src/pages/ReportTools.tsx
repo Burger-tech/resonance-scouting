@@ -219,7 +219,13 @@ function Transfer({ outbox, team, feed, run }: Props) {
           >
             Import {scanned.length === 1 ? "it" : `all ${scanned.length}`}
           </button>
-          <button disabled={busy} onClick={() => setScanned([])}>
+          <button
+            disabled={busy}
+            onClick={() => {
+              live.current.forget(scanned.map((d) => d._id));
+              setScanned([]);
+            }}
+          >
             Discard
           </button>
         </div>

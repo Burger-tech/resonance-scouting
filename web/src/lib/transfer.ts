@@ -113,6 +113,10 @@ export class LiveAssembly {
     this.event = event;
     this.team = team;
   }
+  /** Lets these reports be read again, as after discarding them. */
+  forget(ids: Iterable<string>) {
+    for (const id of ids) this.seen.delete(id);
+  }
   /** A new report, a reason it was rejected, progress, or nothing new. */
   add(input: string): { doc: OutboxDoc } | { rejected: { id: string; reason: string } } | { progress: string } | null {
     const id = input.split(":")[1] ?? "";

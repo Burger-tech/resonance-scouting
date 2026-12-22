@@ -31,6 +31,15 @@ it("reports a rejected report once, with the reason", () => {
   expect(live.add(frames(other)[0]!)).toBeNull();
 });
 
+it("reads a discarded report again", () => {
+  const b = report("bbb");
+  const live = new LiveAssembly(event, "9068");
+  expect(live.add(frames(b)[0]!)).toMatchObject({ doc: { _id: b._id } });
+  expect(live.add(frames(b)[0]!)).toBeNull();
+  live.forget([b._id]);
+  expect(live.add(frames(b)[0]!)).toMatchObject({ doc: { _id: b._id } });
+});
+
 it("writes the tablet setup code the tablet reads", () => {
   expect(tabletSetupCode("team-9068-sync", "a:b")).toBe("RSTAB1:team-9068-sync:a:b");
 });

@@ -189,8 +189,10 @@ fun TransferCard() {
     // Playing is hands-free for minutes, so the screen stays on meanwhile.
     val view = LocalView.current
     DisposableEffect(playing) {
-        if (playing) view.keepScreenOn = true
-        onDispose { if (playing) view.keepScreenOn = false }
+        // Captured: by the time this is disposed, `playing` already holds the new value.
+        val on = playing
+        if (on) view.keepScreenOn = true
+        onDispose { if (on) view.keepScreenOn = false }
     }
     // Playing walks through every code of every report, then starts over.
     LaunchedEffect(playing, docs) {
