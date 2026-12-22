@@ -168,35 +168,49 @@ now" means RunPod ran out of that card in the minutes after the list was
 loaded (the list can be up to 5 minutes old). Pick another card, or **Any free
 48 GB card**, and press **Start** again.
 
-### Resonance Setup says WSL couldn't start Linux user services
+### The desktop app says WSL couldn't start Linux user services
 
 Older versions said "systemd isn't on in this WSL distro" for this too. WSL
-sometimes starts without its background services, or starts them where Setup
+sometimes starts without its background services, or starts them where the app
 can't reach them.
 
-1. Open the latest Resonance Setup. Since 1.6.1 it restarts those services by itself.
-2. If it still stops, open PowerShell and run `wsl --update`, then
+1. Open the latest Resonance Desktop. Under **Help**, press **Run checks**, then
+   **Repair** next to **Linux services**. Setup also does this by itself.
+2. If that doesn't work, open PowerShell and run `wsl --update`, then
    `wsl --shutdown`. The second command closes every WSL app, including Docker.
-3. Press **Retry** in Setup. Finished downloads are kept.
+3. Press **Try again** in setup, or **Start** on **Home**. Finished downloads
+   are kept.
+
+### The GPU runner is gone after a restart
+
+On Windows, open Resonance Desktop and press **Start with Windows** on **Home**,
+then **Start**. If the button isn't there, the runner already starts with
+Windows: it starts when you sign in, not before.
+
+### Windows won't open the installer
+
+The installer isn't code-signed, so Windows may say it protected your PC. Check
+that you downloaded it from the Resonance site, then choose **More info → Run
+anyway**. On a school computer, an administrator may have turned that off.
 
 ### AI insights with a ChatGPT or Claude account stopped
 
-Open Resonance Setup on that computer. Its status page shows the reason.
+Open Resonance Desktop on that computer. **Home** shows the reason.
 
 - **Usage limit was reached**: the plan's allowance ran out. It tries again
   every hour. ChatGPT may also have a lower limit set just for Resonance, under
   [usage settings](https://chatgpt.com/settings/usage). To keep getting rankings
   meanwhile, add [local AI as a backup](ai-scouting.md#insights-with-a-chatgpt-or-claude-account).
-- **Sign in again**: choose **Change account or team** and sign in. ChatGPT
+- **Sign in again**: choose **Change account** and sign in. ChatGPT
   signs Resonance out if the computer is off for about a month.
 - **Stopped** or **offline**: the computer is asleep, off, signed out or has no
   internet. Press **Start** if it says Stopped, and keep the computer awake.
 - **Connected, but turned off**: choose **ChatGPT or Claude on a computer** in
   **Settings → AI insights** and press **Enable AI insights**.
 - **The Claude Code window doesn't open** on Linux: run `claude auth login` in a
-  terminal. Setup notices when you're signed in.
+  terminal. The app notices when you're signed in.
 
-For more detail, open `log.txt` in `~/.config/Resonance/insights` on Linux or
+For more detail, choose **AI account** under **Help → Logs**, or open `log.txt` in `~/.config/Resonance/insights` on Linux or
 `%LOCALAPPDATA%\Resonance\insights` on Windows. Don't share the other files in
 that folder: they hold your sign-in and connection key.
 
@@ -245,7 +259,7 @@ reader isn't set up.
   no Jev token, so check the run's Parallax output for reader errors.
 - **A runner renting RunPod GPUs from your own server:** it relies on Jev, so
   put `JEV_TYPESAFE_API_TOKEN` in Parallax's `.env`.
-- **[Your own GPU](own-gpu.md):** run Resonance Setup again without a Jev
+- **[Your own GPU](own-gpu.md):** run **Set up** in Resonance Desktop again without a Jev
   token. It sets up the reader.
 
 ### GPUs are still billing after the event

@@ -8,7 +8,7 @@ FRC 9068's scouting system. One monorepo:
 | `web/` | Dashboard, browser Scout/Pit pages, docs site build | `cd web && npm ci && npm run typecheck && npm test && npm run build` |
 | `auth/` | Sign-in Worker (Cloudflare) | `cd auth && npm ci && npm run typecheck && npm test` |
 | `agent/` | Python glue beside Parallax on a GPU | `cd agent && python -m unittest -v` |
-| `desktop/` | Resonance Setup desktop app | `cd desktop && python -m unittest -v` |
+| `desktop/` | Resonance Desktop app and its installers | `cd desktop && python -m unittest -v` |
 | `selfhost/` | Docker install for one team | `shellcheck selfhost/install.sh selfhost/init.sh && python3 -m unittest discover -s selfhost/usb -v` |
 | `docs/` | User docs, built by `web/` (a broken link fails the web build) | `cd web && npm run build` |
 

@@ -185,14 +185,14 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
         : local && <LocalApiAgent couchUrl={safeAddress(local.url)} db={local.db} team={local.teamNumber} />)}
       {byAccount && onSave && (
         <>
-          <Card title="2 · Sign in with Resonance Setup">
+          <Card title="2 · Sign in with Resonance Desktop">
             <ul className="wizard-needs">
-              <li>Download Resonance Setup below, on a Windows or Linux computer that will stay on and online at the event. It doesn't need a graphics card.</li>
+              <li>Download and install Resonance Desktop below, on a Windows or Linux computer that will stay on and online at the event. It doesn't need a graphics card.</li>
               <li>
-                Choose <b>ChatGPT or Claude account</b>. ChatGPT opens a sign-in page in your browser. For Claude, Setup installs Anthropic's Claude Code
+                Press <b>Use an AI account</b>. ChatGPT opens a sign-in page in your browser. For Claude, the app installs Anthropic's Claude Code
                 if needed and walks you through signing in to it.
               </li>
-              <li>Paste your connection details when it asks. Setup installs a small background program, so you can close the app.</li>
+              <li>Paste your connection details when it asks. The app runs a small background program, so you can close the app.</li>
             </ul>
             <div className="card-body stack t-body-sm c-muted">
               <span>
@@ -218,7 +218,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
               <div className="card-body stack">
                 <SetupDownloads gpu={false} />
                 <p>
-                  Choose Self-hosted. Enter the full CouchDB address <b>{safeAddress(local?.url)}</b>, database <b>{local?.db}</b>, your team number{" "}
+                  Choose <b>Our own server</b>. Enter the full CouchDB address <b>{safeAddress(local?.url)}</b>, database <b>{local?.db}</b>, your team number{" "}
                   {local?.teamNumber} and any login required. Use the server’s LAN address if you’re on a different computer.
                 </p>
               </div>
@@ -231,8 +231,8 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           <Card title="2 · Prepare the GPU computer">
             {hybrid ? (
               <div className="card-body stack t-body-sm">
-                <span>Open Resonance Setup on your NVIDIA or AMD computer and choose <b>AI insights only</b>. This downloads a local model, not the video tools. No RunPod, TBA or Hugging Face keys go on this PC.</span>
-                <span>Already connected? Open the latest installer to upgrade your runner. Keep your existing connection key.</span>
+                <span>Install Resonance Desktop on your NVIDIA or AMD computer, press <b>Use the graphics card</b> and choose <b>Local AI</b>. This downloads a local model, not the video tools. No RunPod, TBA or Hugging Face keys go on this PC.</span>
+                <span>Already connected? Run the latest installer and open the app to upgrade your runner. Keep your existing connection key.</span>
               </div>
             ) : <ul className="wizard-needs">
               <li>
@@ -255,7 +255,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                 ready. Jev is optional.
               </li>
               <li>
-                Already see your computer below? You can skip installation. Otherwise open Resonance Setup on the GPU computer. Allow 20–40
+                Already see your computer below? You can skip installation. Otherwise install Resonance Desktop on the GPU computer. Allow 20–40
                 minutes and keep it awake.
               </li>
             </ul>}
@@ -273,7 +273,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
               <div className="card-body stack">
                 <SetupDownloads />
                 <p>
-                  Choose Self-hosted. Enter the full CouchDB address <b>{safeAddress(local?.url)}</b>, database <b>{local?.db}</b>, your
+                  Choose <b>Our own server</b>. Enter the full CouchDB address <b>{safeAddress(local?.url)}</b>, database <b>{local?.db}</b>, your
                   team number {local?.teamNumber} and any login required. Use the server’s LAN address if you’re on a different computer.
                 </p>
               </div>

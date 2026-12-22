@@ -126,7 +126,7 @@ to rankings and picks for the active event. You don't need to start a rental
 to refresh those results.
 Choose **ChatGPT or Claude on a computer** to [rank teams with a plan you
 already have](ai-scouting.md#insights-with-a-chatgpt-or-claude-account), using
-Resonance Setup on any computer you can leave on.
+Resonance Desktop on any computer you can leave on.
 Choose **Claude or OpenAI API key** to [rank teams with your own API
 account](ai-scouting.md#insights-with-an-api-key) and no GPU. The GPU source for
 Parallax stays as it was: to change it, select a source and press **Use for

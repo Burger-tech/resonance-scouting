@@ -323,10 +323,28 @@ class Background(unittest.TestCase):
         accounts.write_private(self.home / 'config.json', self.CONFIG)
         for old, was_running, changed in [('1.5.0', True, True), ('1.5.0', False, True), ('1.6.0', True, False), ('2.0.0', True, False)]:
             (self.home / 'VERSION').write_text(old)
-            with patch.object(background.sys, 'frozen', True, create=True), patch.object(background, 'running', return_value=was_running), \
-                    patch.object(background, 'stop') as stop, patch.object(background, 'start') as start, patch.object(background, 'install_program') as install:
+            alive = [was_running]
+            with patch.object(background.sys, 'frozen', True, create=True), patch.object(background, 'running', side_effect=lambda: alive[0]), \
+                    patch.object(background, 'stop', side_effect=lambda: alive.__setitem__(0, False)) as stop, patch.object(background, 'start') as start, patch.object(background, 'install_program') as install:
                 self.assertEqual(background.upgrade('1.6.0'), changed)
             self.assertEqual((stop.called, install.called, start.called), (changed, changed, changed and was_running))
+
+    def test_installer_pauses_the_program_and_resumes_it_even_at_the_same_version(self):
+        accounts.write_private(self.home / 'config.json', self.CONFIG)
+        (self.home / 'VERSION').write_text('2.0.0')
+        with patch.object(background, 'running', return_value=False), patch.object(background, 'stop') as stop:
+            background.pause()  # stopped by its owner: leave it that way
+            stop.assert_not_called()
+        self.assertFalse((self.home / 'resume').exists())
+        with patch.object(background, 'running', return_value=True), patch.object(background, 'stop') as stop:
+            background.pause()
+            stop.assert_called_once()
+        with patch.object(background.sys, 'frozen', True, create=True), patch.object(background, 'running', return_value=False), \
+                patch.object(background, 'start') as start:
+            self.assertFalse(background.upgrade('2.0.0'))
+            start.assert_called_once()
+            background.upgrade('2.0.0')
+            start.assert_called_once()
 
     def test_install_tries_the_connection_before_changing_anything(self):
         with patch.object(ra.Database, 'get', side_effect=ra.HttpError(401, 'no')), patch.object(background, 'stop') as stop:

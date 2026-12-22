@@ -162,3 +162,26 @@ def describe(doc, now):
         ago = 'just now' if minutes == 0 else f'{minutes} min ago' if minutes < 60 else f'{minutes // 60} h ago'
         fresh = f"Last result · {last['ranked']} ranked · {last['picks']} picks · {ago}     |     {fresh}"
     return event, current, percent, info, fresh
+
+
+def runner_state(doc, now):
+    """(word, tone) for the status pill. Times in ms."""
+    if not isinstance(doc, dict) or not isinstance(doc.get('at'), (float, int)):
+        return 'Stopped', 'off'
+    if not 0 <= now - doc['at'] <= 45000:
+        return 'Not reporting', 'bad'
+    ai = doc.get('insights') or {}
+    if 'sampledAt' in doc and doc['sampledAt'] is None:
+        return 'Can’t reach your team', 'warn'
+    if doc.get('phase') == 'error' or ai.get('state') == 'error':
+        return 'Needs attention', 'bad'
+    if doc.get('job') or doc.get('phase') in ('starting', 'running', 'finishing', 'stopping'):
+        return 'Working on video', 'busy'
+    if ai.get('state') == 'running':
+        return 'Ranking teams', 'busy'
+    return ('Covering for your AI account' if ai.get('covering') else 'Ready'), 'ok'
+
+
+def is_idle(doc):
+    return bool(isinstance(doc, dict) and doc.get('phase') in ('idle', 'error') and doc.get('reachable')
+                and not doc.get('job') and (doc.get('insights') or {}).get('state') != 'running')

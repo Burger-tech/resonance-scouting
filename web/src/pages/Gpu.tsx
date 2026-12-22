@@ -233,7 +233,7 @@ export function Gpu({
       title="Connect your computer"
       body={
         <>
-          Your team runs Parallax on a computer of its own. Open Settings → AI insights to download Resonance Setup for that computer. It shows up here with a Start button once it's connected.
+          Your team runs Parallax on a computer of its own. Open Settings → AI insights to download Resonance Desktop for that computer. It shows up here with a Start button once it's connected.
         </>
       }
     >
@@ -357,7 +357,7 @@ function ApiStatus({ feed, now }: { feed: ReportFeed; now: number }) {
             : !event
               ? <>Select an active event under <a className="text-link" href="#/events">Events</a> to start ranking.</>
               : account && !pc
-                ? "No computer connected. Open Resonance Setup on the computer with the account."
+                ? "No computer connected. Open Resonance Desktop on the computer with the account."
               : offline
                 ? `${pc.name} is offline. Rankings resume when it's on and connected.`
               : ai && ai.state !== "off"

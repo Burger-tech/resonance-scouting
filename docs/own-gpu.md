@@ -33,52 +33,56 @@ For **Parallax + AI insights** on this computer:
 
 Open **AI insights** in your team's setup guide or **Settings → AI insights**. On the hosted site, use a team admin account. Choose
 **RunPod video + local AI insights** or **Our own computer** for both jobs locally.
-Leave the dashboard open. If you already have an installation, open the latest
-installer to upgrade the runner, then skip straight to verification. No new
+Leave the dashboard open. If you already have an installation, run the latest
+installer and open the app to upgrade the runner, then skip straight to verification. No new
 connection key is needed. You can switch a full installation to the split
 setup on the website without removing its local video tools.
 
-1. On the computer with the GPU, download **Resonance Setup** for your system.
-   No terminal commands are needed. Only use downloads from the Resonance site.
-   - **Windows x64:** open the `.exe` as your normal user. Choose NVIDIA or
-     AMD. If prompted, click **Install WSL**, accept Windows' permission prompt,
-     restart, then reopen Setup. It uses a separate Ubuntu 24.04 distribution
-     called `Resonance-GPU` and requires a current Microsoft Store version of
-     WSL 2. The app isn't code-signed; Windows may warn about the publisher.
+1. On the computer with the GPU, download the installer for your system. It
+   installs an app called **Resonance Desktop**. No terminal commands are
+   needed. Only use downloads from the Resonance site.
+   - **Windows x64:** open the `.exe` as your normal user and follow the
+     installer, then open **Resonance Desktop** from the Start menu. The
+     installer isn't code-signed, so Windows may say it protected your PC:
+     choose **More info → Run anyway**.
    - **Debian / Ubuntu amd64 or Arch x86-64:** open the `.deb` or `.pkg.tar.zst`
-     in your graphical package manager, then launch **Resonance Setup** from
+     in your graphical package manager, then open **Resonance Desktop** from
      the applications menu. If your desktop doesn't handle local packages,
      use the portable Linux download and enable execution under **Properties →
      Permissions** before double-clicking it. Linux needs a graphical desktop,
      systemd, sudo access and the NVIDIA driver or AMD ROCm installed.
-2. Choose **AI insights only** for the recommended split, or **Parallax + AI
-   insights** to process videos locally. Pick **Hosted** or **Self-hosted**,
-   then choose your folders:
-   - **WSL disk folder** (Windows): open **WSL drive** to see free space and
-     choose a local drive. Selecting `D:` fills in `D:\Resonance\WSL`. Use
-     **Browse…** for a different empty folder. Setup installs Ubuntu directly
-     there, even if Windows still lists an old missing disk. Keeping an existing
-     disk's folder reuses it. Choosing a new folder starts fresh without moving
-     or deleting the old disk. Only use [Move WSL disk](#moving-the-wsl-disk)
-     if you want to transfer a working installation.
-   - **Installation folder** (Linux): choose an empty folder for local AI or
-     an empty folder or existing Parallax checkout for the full install. Tracking weights from Git LFS stay with Parallax.
-   - **Model downloads**: a separate folder for Hugging Face (including
-     Qwen, Gemma and Whisper), Torch and EasyOCR caches. Leave blank to use
-     the default cache in your Linux home or inside WSL. Changing folders
-     does not move old files. The services and installer share this location.
-   - On Windows, **Start Resonance when I sign in** is optional and starts off.
-     To start it manually, use **Performance dashboard → Start Resonance**.
-3. For **Hosted**, in the dashboard choose **Create connection key**, then
-   copy the computer name and agent key to the app. The key is shown once;
-   keep it private. Don't send the key to teammates or paste it in a command.
-   On a [self-hosted server](self-hosting.md), choose **Self-hosted** instead.
-   Use the full CouchDB address reachable from that computer, database name,
-   team number (for picks) and login, if required.
-4. For **AI insights only**, skip the video keys. For the full installation,
-   enter the service keys below. Click **Install and connect**. This
-   installs packages, downloads models and starts background services. Accept
-   the Linux permission dialogs. On Windows, Ubuntu setup runs automatically.
+2. Press **Use the graphics card**. Choose **Local AI** for the recommended
+   split, or **Local AI and match video** to process videos here too. The app
+   looks for your graphics card; on Windows, check that it picked the right
+   brand. Say whether your team uses the **Resonance website** or your own
+   server. Then choose your folders:
+   - **Linux disk** (Windows): press **Drive** to see free space and choose a
+     local drive. Selecting `D:` fills in `D:\Resonance\WSL`. Use **Browse…**
+     for a different empty folder. Setup creates a separate Ubuntu 24.04
+     environment there, called `Resonance-GPU`, even if Windows still lists an
+     old missing disk. Keeping an existing disk's folder reuses it. Choosing a
+     new folder starts fresh without moving or deleting the old disk. To
+     transfer a working installation, see
+     [Moving the WSL disk](#moving-the-wsl-disk).
+   - **Program files** (Linux): an empty folder for local AI, or an empty
+     folder or existing Parallax checkout for match video.
+   - **AI models**: a separate folder for Hugging Face (including Qwen, Gemma
+     and Whisper), Torch and EasyOCR caches. Leave it blank to use the default
+     cache in your Linux home or inside WSL. Changing folders does not move old
+     files.
+   - **Start with Windows** is on, so the runner comes back after a restart.
+     If you turn it off, press **Start** on **Home** after each restart.
+3. For the Resonance website, choose **Create connection key** in the
+   dashboard, then copy the computer name and key to the app. The key is shown
+   once; keep it private. Don't send it to teammates or paste it in a command.
+   For a [self-hosted server](self-hosting.md), enter the full CouchDB address
+   reachable from that computer, database name, team number (for picks) and
+   login, if required.
+4. For match video, enter the service keys below. Press **Install and
+   connect**. This installs packages, downloads models and starts background
+   services. Accept the Linux permission dialogs. On Windows, Ubuntu setup runs
+   by itself. If WSL is missing, press **Install WSL**, accept Windows'
+   permission prompt, restart, then open the app again.
 5. Wait for your computer to appear under **Verify and enable**. Click
    **Enable AI insights** back on the dashboard. Select the active event under
    **Events**. No video run is needed for local AI rankings. To analyse match
@@ -106,73 +110,93 @@ with its GPU readings. Only a video runner gets an **Event run** card. On Window
 the readings come from Windows: GPU load and memory, but no temperature or
 power.
 
+## The app
+
+- **Home** shows whether the runner is working, what it's doing, and GPU and
+  memory use. **Start**, **Stop** and **Restart** are here too. If you also
+  use a [ChatGPT or Claude account](ai-scouting.md#insights-with-a-chatgpt-or-claude-account),
+  it has its own card.
+- **Performance** graphs the last ten minutes.
+- **Set up** connects this computer, or changes what it does.
+- **Help** checks for common problems and can fix some of them. It also shows
+  the logs. **Save report…** puts both in one file for asking for help. Keys,
+  passwords and email addresses are hidden, but read it before you share it.
+- **Settings** has updates, starting automatically, moving the disk and
+  **Disconnect**.
+
+You can close the app. The runner keeps working in the background.
+
 ## Moving the WSL disk
 
-On Windows, wait for any running job to finish. Open Resonance Setup and
-choose **Move WSL disk** on the first screen. Choose a **WSL drive** or
-browse to an empty folder, then select **Move disk**. Check the old and new
-locations before confirming. Setup stops only `Resonance-GPU`. Leave the
-computer on until the move finishes; the transfer cannot be cancelled.
+On Windows, wait for any running job to finish. Under **Settings → Storage**,
+press **Move to another drive…**. Choose a drive or browse to an empty folder,
+then press **Move**. Check the old and new locations before confirming. The app
+stops only `Resonance-GPU`. Leave the computer on until the move finishes; the
+transfer cannot be cancelled.
 
 The Ubuntu disk includes Parallax, your connection settings and any models
 stored inside WSL. You don't need to enter keys again. Windows' WSL software,
 other distributions and separate Windows model folders stay where they are.
-Use **Performance dashboard → Start Resonance** to start it again. If your WSL
-version doesn't support moving disks, update WSL in the Microsoft Store.
+Press **Start** on **Home** to start the runner again. If your WSL version
+doesn't support moving disks, update WSL in the Microsoft Store.
+
+If an old `Resonance-GPU` entry has lost its disk, **Remove old entries** clears
+it from Windows. It never removes an entry that still has a disk.
 
 ## Watching progress
 
-During setup, the window shows the current step and elapsed time. The progress
-bar shows bytes or files for the **current download**, not the entire install.
-When a tool doesn't report a total, the bar moves without claiming a percentage.
+During setup, the window shows finished steps, the current one and the time so
+far. The bar shows bytes or files for the **current download**, not the entire
+install. When a tool doesn't report a total, the bar moves without claiming a
+percentage. You can use the app's other pages meanwhile.
 
-On a connected computer the app opens the **Performance dashboard**. You can
-also choose it from Setup. It shows GPU load, VRAM, CPU, RAM and disk usage,
-plus GPU temperature and power when available. CPU, RAM and disk on Windows
-refer to WSL, not the whole PC. Readings come from the runner's heartbeat
-(normally every 15 seconds). Select a tile to graph the last ten minutes.
-Hover over a point or focus the chart and use the left and right arrow keys
-for exact readings. **Table** lists all four counters, newest first. Missing
-readings leave gaps, not zeroes. History starts over when the runner restarts.
+Once connected, **Home** shows the current event, match and processing stage,
+and match progress when Parallax provides it. It also shows when the model is
+loading, ranking teams, choosing partners, or waiting for Parallax. Text
+generation has no known finish percentage, so the app shows the task and
+elapsed time instead.
 
-The display shows the current event,
-camera calibration, match and processing stage, and match progress when
-Parallax provides it. It also shows when the model is loading, ranking teams,
-choosing partners, or waiting for Parallax. Text generation has no known
-finish percentage, so the app shows the task and elapsed time instead.
+**Performance** shows GPU load, GPU memory, CPU, memory and disk usage, plus GPU
+temperature and power when available. CPU, memory and disk on Windows refer to
+WSL, not the whole PC. Readings come from the runner's heartbeat (normally
+every 15 seconds). Select a tile to graph it. Hover over a point or focus the
+chart and use the left and right arrow keys for exact readings. **Table** lists
+all four counters, newest first. Missing readings leave gaps, not zeroes.
+History starts over when the runner restarts.
 
-Closing the activity view doesn't stop a run. Use the dashboard's **AI**
-page to start or stop it, and to check RunPod activity. Older installations
-need an update before they can report local activity.
+Closing the app doesn't stop a run. Use the dashboard's **AI** page to start or
+stop one, and to check RunPod activity.
 
 ## Cancelling and stopping WSL
 
-During installation, choose **Cancel & exit** on Linux or **Cancel & stop WSL**
-on Windows. Closing the window during setup asks for the same confirmation.
-Partial downloads remain. Interrupting a system package installation can
-require repairs; let that step finish if possible.
+During installation, press **Cancel**. Closing the window during setup asks for
+the same confirmation. Finished downloads remain. Interrupting a system package
+installation can require repairs; let that step finish if possible.
 
-On Windows, **Done** leaves the services running. Use **Stop WSL & exit**
-from the welcome, activity or completion screen to stop `Resonance-GPU` and
-exit. This interrupts any match in progress. It doesn't uninstall anything,
-stop Docker or shut down other distributions. WSL memory is shared, so Windows
-may still show `vmmemWSL` if other workloads are using it. Checking activity
-doesn't start a stopped distribution.
+**Stop** on **Home** stops the runner. On Windows it also stops
+`Resonance-GPU`, which frees its memory. The app asks first if a match is in
+progress. Stopping doesn't uninstall anything, stop Docker or shut down other
+distributions. WSL memory is shared, so Windows may still show `vmmemWSL` if
+other workloads are using it. Looking at the app doesn't start a stopped
+distribution.
 
-## Updating Resonance Setup
+## Updating the app
 
-Choose **Check for updates** on the first screen. Confirm to download the
-newer build. Setup checks the download against the site's SHA-256 manifest.
-Windows and portable Linux copies replace and relaunch the app. Arch and
-Debian packages open in your desktop software manager for approval.
+The app checks for a new version when it opens and shows a button when there is
+one. You can also use **Settings → Check for updates**. It checks the download
+against the site's SHA-256 manifest. On Windows it runs the new installer and
+opens again by itself. Portable Linux copies replace themselves. Arch and Debian
+packages open in your desktop software manager for approval.
 
-Opening the new installer also upgrades the connected runner. It keeps your
+Opening the new version also upgrades the connected runner. It keeps your
 connection keys, service settings, Parallax checkout and model cache. Leave the
-app open if it says an upgrade is pending: it waits for video and AI work to
-finish before restarting the runner. If WSL is stopped, choose **Start Resonance**.
-You can also download the latest build under **Settings → AI insights → Our own
-computer**. The Windows and portable Linux builds keep an application-menu
-shortcut to a stable copy so you don't need to keep launching from Downloads.
+app open while the runner is busy: the upgrade waits for video and AI work to
+finish. If the runner is stopped, it's upgraded when you press **Start**.
+
+**From Resonance Setup 1.x on Windows:** press **Check for updates** there, or
+download the installer from the website and run it. The installer opens, and
+everything you set up stays. The old copy and its **Resonance Scouting** shortcut
+are removed the first time you open Resonance Desktop.
 
 ## Running an event
 
@@ -213,7 +237,7 @@ data and the results stay on this computer and in your team's database.
 [RunPod insights](cloud-gpus.md#ai-insights-on-runpod) are a separate choice
 when starting a rented run.
 
-Resonance Setup downloads one Qwen2.5 Instruct model from Hugging Face,
+Setup downloads one Qwen2.5 Instruct model from Hugging Face,
 using about **1–6 GB** of extra disk space. It chooses by total GPU memory;
 each request checks what's free: **3B** needs 7.5 GB, **1.5B** needs 4 GB and
 **0.5B** needs 2 GB. If the selected model isn't cached or there's too little
@@ -246,15 +270,17 @@ under **Advanced** when creating a key. The installer:
    with a small script that reads the GPU from Windows, since AMD's own tool
    can't reach the card inside WSL.
 
-On Windows the installer keeps WSL running for the current session. Only if
-you opt into automatic startup does it also add a launcher to the Startup
-folder. Completing setup with the box unchecked removes the original Setup
-launcher if present. It leaves customized launchers alone.
+On Windows the app keeps WSL running for the current session. With **Start with
+Windows** on, it also adds a launcher to the Startup folder. Turning that off
+removes it. It leaves customized launchers alone.
 
-Run Setup again between events to update the runner. It reuses completed
+Run **Set up** again between events to update the runner. It reuses completed
 steps, replaces the saved connection and keys and restarts the services.
 
 ## Logs, stopping and disconnecting
+
+**Help** in the app shows the logs, and **Home** stops the runner. To do it in a
+terminal:
 
 ```sh
 journalctl --user -u resonance-runner -f      # the runner
@@ -266,9 +292,29 @@ On Windows, prefix these diagnostics with `wsl -d Resonance-GPU -u resonance --`
 If Windows already reserved that name, use the full name including the suffix
 shown in the `distro` field of `%LOCALAPPDATA%\Resonance\folders.json`.
 
-To disconnect the computer, revoke its key under **Settings → AI insights →
-Our own computer**, then run
+To disconnect the computer, press **Disconnect** under **Settings →
+Connections** in the app. It stops the runner and deletes its keys. Then revoke
+the key on the website under **Settings → AI insights → Our own computer**.
+
+Without the app, run
 `systemctl --user disable --now resonance-runner parallax-app`. The runner's
 files are in `~/.local/share/resonance-runner` and its settings in
 `~/.config/resonance-runner`. On Windows, also delete `resonance-setup-wsl.vbs` (or `resonance-gpu-wsl.vbs` for the older script)
 from your Startup folder.
+
+## Remove everything
+
+On Windows, uninstall **Resonance Desktop** in Windows' **Settings → Apps**. That
+stops the runner, turns off automatic startup, and disconnects a ChatGPT or
+Claude account. It leaves the Linux environment and models, so installing again
+is quick. To delete those too:
+
+1. Find the `distro` name in `%LOCALAPPDATA%\Resonance\folders.json`. If there
+   isn't one, it's `Resonance-GPU`.
+2. In PowerShell, run `wsl --unregister` followed by that name. This erases its
+   disk, including Parallax and its saved keys.
+3. Delete `%LOCALAPPDATA%\Resonance`, and the models folder if you chose one.
+
+On Linux, press **Disconnect** for each connection in the app, then remove the
+`resonance-setup` package. Delete `~/.local/share/resonance-runner`,
+`~/.config/Resonance` and the folders you chose during setup.

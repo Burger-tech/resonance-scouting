@@ -311,8 +311,8 @@ export function SetupDownloads({ gpu = true }: { gpu?: boolean }) {
       </div>
       <span>
         {gpu &&
-          "Windows: choose a WSL drive and model folder. Setup installs Ubuntu directly in the empty folder you select. Approve WSL if prompted, then restart and reopen if needed. "}
-        Linux: open the package in your software manager, then launch Resonance Setup.
+          "On Windows it asks where to put its Linux environment, and may need a restart to turn on WSL. "}
+        Run the installer, or open the package in your software manager. Then open Resonance Desktop.
       </span>
       <span className="c-muted">
         No package manager? Download the{" "}
@@ -399,7 +399,7 @@ export function OwnGpuConnect({
   return (
     <Card
       title="Connect your computer"
-      subtitle={account ? "Setup asks for a connection key. Create one here and paste it there." : "Open Resonance Setup on the GPU computer. Choose Hosted and paste the key you create below."}
+      subtitle={account ? "The app asks for a connection key. Create one here and paste it there." : "Open Resonance Desktop on the GPU computer and paste the key you create below when it asks."}
       action={<TextAction href="#/ai">AI page →</TextAction>}
     >
       <div className="card-body stack" style={{ gap: 12 }}>

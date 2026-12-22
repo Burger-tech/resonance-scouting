@@ -1,18 +1,34 @@
-# Resonance Setup
+# Resonance Desktop
 
-Team admins: follow [Your own GPU](../docs/own-gpu.md#connect-it). No terminal or separate Python installation is needed. Use a supported desktop, install the vendor GPU driver first, and have administrator rights for system packages. The app bundles the local installer and Python runner files, not GPU drivers, Parallax, models or logins. It needs the internet for installation.
+Team admins: follow [Your own GPU](../docs/own-gpu.md#connect-it). No terminal or separate Python installation is needed. The downloads are named **Resonance Setup**: they install the app. Use a supported desktop, install the vendor GPU driver first, and have administrator rights for system packages. The app bundles the local installer and Python runner files, not GPU drivers, Parallax, models or logins. It needs the internet for installation.
 
-Connected computers open the **Performance dashboard**. The default **AI insights only** install uses a separate GPU Python environment and the public Qwen model; video keys, SAM 3 and the Parallax service are only needed for the full installation. The dashboard reads a private, periodically replaced snapshot (`activity.json` in the local runner state directory) on Linux or in the dedicated Windows WSL distribution. Machine readings reuse the heartbeat sample and expire independently after 45 seconds. [Watching progress](../docs/own-gpu.md#watching-progress) explains the download and runtime displays.
+The **Local AI** install uses a separate GPU Python environment and the public Qwen model; video keys, SAM 3 and the Parallax service are only needed for the full installation. The app reads a private, periodically replaced snapshot (`activity.json` in the local runner state directory) on Linux or in the dedicated Windows WSL distribution. Machine readings reuse the heartbeat sample and expire independently after 45 seconds. [Watching progress](../docs/own-gpu.md#watching-progress) explains the download and runtime displays.
 
 Opening a newer packaged app runs `upgrade_runner.py` inside Linux or the selected WSL distribution as the normal desktop user. It stages and syntax-checks the runner modules, updates the Windows GPU sampler if present, and restarts only an idle runner. The previous files are restored if restart fails. The launcher, systemd configuration, keys and model caches are separate from those files. A stopped WSL distribution is not started until requested.
+
+## Where things are
+
+| File | What |
+| --- | --- |
+| `main.py` | Entry point and command-line switches |
+| `app.py` | The window: Home, Performance, Help, Settings. One thread polls; the pages only draw what it saw |
+| `wizard.py`, `account_ui.py` | Set up |
+| `theme.py` | Colors, type and rounded ttk styles, drawn at startup without image files |
+| `services.py` | Start, stop, repair, checks, logs, hiding secrets |
+| `connect.py`, `runtime.py` | Installing and upgrading the runner; WSL, folders, startup |
+| `background.py`, `accounts.py` | The account's background program |
+| `updates.py` | Checking for, downloading and handing over to a new version |
+| `installer.iss`, `package-linux.sh`, `build.py` | Packages |
+
+Never call `services.py`, `connect.py` or WSL from the UI thread: use `App.work`. Images for ttk styles need a long middle (`stretch` in `theme.py`), because ttk tiles it.
 
 ## Insights with an account
 
 The **ChatGPT or Claude account** choice skips the GPU installer, WSL and `connect-gpu.sh`. [User guide](../docs/ai-scouting.md#insights-with-a-chatgpt-or-claude-account).
 
-- `account_ui.py`: the pages. `connect.py` passes them its page helpers.
+- `account_ui.py`: the pages, built with the helpers in `wizard.py`.
 - `accounts.py`: ChatGPT sign-in and requests, and starting Claude Code.
-- `background.py`: installs and runs the background program. It's a copy of the packaged app started with `--background`, using `agent/insights_api.py` and `agent/resonance_agent.py` for everything except the model call. `team-settings.aiInsightsSetup` must be `account`. It reports as `gpu-<name>-account` with `insights.via`.
+- `background.py`: installs and runs the background program. It's the installed app started with `--background` (the portable Linux app makes a copy of itself, because people move it), using `agent/insights_api.py` and `agent/resonance_agent.py` for everything except the model call. `team-settings.aiInsightsSetup` must be `account`. It reports as `gpu-<name>-account` with `insights.via`.
 
 **Files:** `~/.config/Resonance/insights` or `%LOCALAPPDATA%\Resonance\insights` holds the program, `config.json` (connection key and any API key), `chatgpt.json`, `status.json`, `log.txt` and a lock. Setup asks it to stop by creating `stop`, and knows it has stopped when the lock is free. It starts from the systemd user unit `resonance-insights.service` on Linux and the user's `Run` registry key on Windows. No administrator rights are used.
 
@@ -22,9 +38,9 @@ The **ChatGPT or Claude account** choice skips the GPU installer, WSL and `conne
 
 ## Storage, shutdown and updates
 
-The Folders step saves the two paths and, if necessary, a generated WSL distribution name in `Resonance/folders.json` under the user's configuration directory. On Windows, **WSL drive** sets the folder passed to `wsl --install --location`. Choosing a new empty folder installs directly there. If `Resonance-GPU` is already reserved, Setup gives the new distribution a unique suffix and remembers it for retries, startup, activity and shutdown. [Move WSL disk](../docs/own-gpu.md#moving-the-wsl-disk) is a separate, confirmed action only for a disk that exists. Setup never unregisters a distribution. The Linux setup script exports the selected cache roots for both the download and service environments.
+Setup's folder step saves the two paths and, if necessary, a generated WSL distribution name in `Resonance/folders.json` under the user's configuration directory. On Windows, **Drive** sets the folder passed to `wsl --install --location`. Choosing a new empty folder installs directly there. If `Resonance-GPU` is already reserved, Setup gives the new distribution a unique suffix and remembers it for retries, startup, activity and shutdown. [Moving the disk](../docs/own-gpu.md#moving-the-wsl-disk) is a separate, confirmed action only for a disk that exists. The app only unregisters a distribution of its own whose disk is gone, from a drive that's connected (`remove_stale_distro`), and only when asked. The Linux setup script exports the selected cache roots for both the download and service environments.
 
-[Cancel or stop WSL](../docs/own-gpu.md#cancelling-and-stopping-wsl) never invokes a global shutdown. The desktop updater checks `/downloads/VERSION`, then verifies the checksum of that metadata and the platform package against `/downloads/SHA256SUMS` over HTTPS. It doesn't use Android's GitHub releases. The checksums protect against partial or mismatched downloads, not a compromised download site. [Update instructions](../docs/own-gpu.md#updating-resonance-setup).
+[Cancel or stop WSL](../docs/own-gpu.md#cancelling-and-stopping-wsl) never invokes a global shutdown. The desktop updater checks `/downloads/VERSION`, then verifies the checksum of that metadata and the platform package against `/downloads/SHA256SUMS` over HTTPS. It doesn't use Android's GitHub releases. The checksums protect against partial or mismatched downloads, not a compromised download site. [Update instructions](../docs/own-gpu.md#updating-the-app).
 
 ## Desktop release tags
 
@@ -32,7 +48,7 @@ Set `desktop/VERSION` to the desktop version before building. Once the matching 
 
 ## Building and testing
 
-Build with Python 3.12 and Tcl/Tk on each target OS, x86-64. Linux packaging also needs GNU tar, binutils, bsdtar and zstd. The Web CI workflow builds Linux on Ubuntu 22.04 and Windows on a native Windows runner, tests the executables, and publishes the downloads and SHA256SUMS under `/downloads/` on the dashboard. These are unsigned builds, not GitHub Releases: those are reserved for the Android updater.
+Build with Python 3.12 and Tcl/Tk on each target OS, x86-64. Windows also needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). Linux packaging also needs GNU tar, binutils, bsdtar and zstd. The Web CI workflow builds Linux on Ubuntu 22.04 and Windows on a native Windows runner, tests the executables and the Windows installer, and publishes the downloads and SHA256SUMS under `/downloads/` on the dashboard. These are unsigned builds, not GitHub Releases: those are reserved for the Android updater.
 
 From this directory in an isolated Python environment:
 
@@ -42,9 +58,13 @@ python -m unittest -v
 python build.py
 ```
 
-`dist/` contains a Windows `.exe` or the portable Linux app and `.deb` and `.pkg.tar.zst` wrappers. The packages only add the launcher, icon and application-menu entry. Removing the launcher does not stop the installed runner or erase its configuration. See [disconnecting](../docs/own-gpu.md#logs-stopping-and-disconnecting).
+`dist/` then has the app folder and `Resonance-Setup-Windows-x64.exe`, or the portable Linux app and `.deb` and `.pkg.tar.zst` packages that put the app in `/opt/resonance-desktop`. The Linux package is still called `resonance-setup`, so it replaces 1.x. Its removal doesn't stop the installed runner or erase its configuration. See [disconnecting](../docs/own-gpu.md#logs-stopping-and-disconnecting).
 
-The packaged launcher accepts `--smoke-test` (resources and Tk import) and `--smoke-gui` (open the wizard and activity view, then close without installing). Neither runs GPU workloads. The tests use local stand-ins for system services and package tools. An actual install should be tested between events on a dedicated GPU machine.
+The Windows installer is per user (`%LOCALAPPDATA%\Programs\Resonance Desktop`) and never asks for an administrator. It keeps the old file name because 1.x updates itself by replacing its own file with that download and starting it. Before replacing files it runs the installed app with `--pause`, afterwards with `--resume`, and when uninstalling with `--uninstall`. The app updates itself by running it with `/SILENT /NORESTART /OPENAPP`. Never change `AppId`.
+
+`icon.ico` is made from `assets/icon.svg`; make it again if the icon changes.
+
+The app accepts `--smoke-test` (resources and imports) and `--smoke-gui` (draw every page, then close without changing anything). The tests use local stand-ins for system services and package tools. An actual install should be tested between events on a dedicated GPU machine.
 
 ## Installer contract
 

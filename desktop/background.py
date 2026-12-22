@@ -20,6 +20,7 @@ from runtime import HIDDEN, WINDOWS, SetupError, environment, preferences_file, 
 from insights import Busy
 import insights_api as api
 import resonance_agent as ra
+import updates
 
 UNIT = 'resonance-insights.service'
 RUN_KEY, RUN_NAME = r'Software\Microsoft\Windows\CurrentVersion\Run', 'Resonance AI insights'
@@ -54,14 +55,19 @@ def host_id() -> str:
     return value
 
 
-def program() -> Path:
+def copied_program() -> Path:
     return home() / ('Resonance-Insights.exe' if WINDOWS else 'resonance-insights')
+
+
+def program() -> Path:
+    """The installed app itself. The portable app copies itself instead, because people move or delete it."""
+    return Path(sys.executable) if updates.installed_app() else copied_program()
 
 
 def command() -> list[str]:
     if getattr(sys, 'frozen', False):
         return [str(program()), '--background']
-    return [sys.executable, str(Path(__file__).with_name('connect.py')), '--background']
+    return [sys.executable, str(Path(__file__).with_name('main.py')), '--background']
 
 
 # --- Running ---------------------------------------------------------------
@@ -139,7 +145,7 @@ class AccountInsights(api.ApiInsights):
             raise
         except RuntimeError as e:
             if 'rejected the API key' in str(e):  # the website's advice is to save it there
-                raise SetupError('The API key was rejected. Open Resonance Setup on this computer to replace it.') from None
+                raise SetupError('The API key was rejected. Open Resonance Desktop on this computer to replace it.') from None
             raise
 
     def _run(self, block: dict) -> None:
@@ -182,6 +188,17 @@ class Log:
             pass
 
 
+def program_stamp():
+    """Changes when a Linux package manager replaces this program while it runs. Windows won't allow that."""
+    if WINDOWS or not updates.installed_app():
+        return None
+    try:
+        found = os.stat(sys.executable)
+        return found.st_ino, found.st_mtime_ns
+    except OSError:
+        return None
+
+
 def run() -> int:
     """--background. Returns only when asked to stop, or if it's already running."""
     lock = Lock(home() / 'lock')
@@ -210,7 +227,7 @@ def run() -> int:
                 time.sleep(30)
 
     threading.Thread(target=work, daemon=True).start()
-    written, renewed = None, 0.0
+    written, renewed, started_from = None, 0.0, program_stamp()
     while not stop_file.exists():
         now = {'insights': agent.insights.snapshot(), 'lastWrite': agent.last_write, 'intervalS': agent.last_interval, 'log': log.last}
         if now != written:
@@ -226,6 +243,9 @@ def run() -> int:
                 chatgpt.token(max_age=KEEP_SIGNED_IN_S)
             except SetupError as e:
                 log(str(e))
+        if program_stamp() != started_from:
+            log('updated; restarting')
+            os._exit(1)  # systemd starts the new version
         time.sleep(1)
     agent.insights.shutdown()
     log('stopped')
@@ -279,6 +299,15 @@ def set_startup(enabled: bool) -> None:
         _systemctl('enable' if enabled else 'disable', UNIT)
 
 
+def startup_command() -> str:
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            return winreg.QueryValueEx(key, RUN_NAME)[0]
+    except OSError:
+        return ''
+
+
 def start() -> None:
     (home() / 'stop').unlink(missing_ok=True)
     if WINDOWS:
@@ -303,6 +332,10 @@ def install_program(version: str) -> None:
     """Call only while it's stopped. Windows also keeps the file locked for a moment after it exits."""
     if not getattr(sys, 'frozen', False):
         return
+    if updates.installed_app():
+        _remove(copied_program())  # from before the app had an installer
+        (home() / 'VERSION').write_text(version, encoding='ascii')
+        return
     target, copy = program(), program().with_suffix('.new')
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -321,22 +354,54 @@ def install_program(version: str) -> None:
     (home() / 'VERSION').write_text(version, encoding='ascii')
 
 
+def write_unit() -> None:
+    unit = _unit_file()
+    unit.parent.mkdir(parents=True, exist_ok=True)
+    unit.write_text(unit_text(command()), encoding='utf-8')
+    _systemctl('daemon-reload')
+
+
+def _remove(path: Path) -> None:
+    for attempt in range(40):  # Windows keeps a program's file locked for a moment after it exits
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt == 39:
+                raise SetupError(f'Could not remove {path}. Try again in a few seconds.') from None
+            time.sleep(0.25)
+
+
+def pause() -> None:
+    """The installer is about to replace this app's files. upgrade() starts it again afterwards."""
+    if installed() and running():
+        (home() / 'resume').touch()
+        stop()
+
+
 def upgrade(version: str) -> bool:
     """Bring an installed background program up to this app's version. True if it changed."""
-    from updates import version_number
+    version_number = updates.version_number
     if not installed() or not getattr(sys, 'frozen', False):
         return False
+    resume = home() / 'resume'
+    was_running = running() or resume.exists()
     try:
-        if version_number((home() / 'VERSION').read_text(encoding='ascii').strip()) >= version_number(version):
-            return False
+        current = version_number((home() / 'VERSION').read_text(encoding='ascii').strip()) >= version_number(version)
     except (OSError, SetupError):
-        pass
-    was_running = running()
-    stop()
-    install_program(version)
-    if was_running:
+        current = False
+    if not current:
+        stop()
+        install_program(version)
+        # Its path changes when a portable copy becomes an installed app.
+        if not WINDOWS:
+            write_unit()
+        elif startup_command():
+            set_startup(True)
+    if was_running and not running():
         start()
-    return True
+    resume.unlink(missing_ok=True)
+    return not current
 
 
 def check_connection(config: dict) -> None:
@@ -362,10 +427,7 @@ def install(config: dict, account: dict | None, version: str, startup: bool, pro
             sign_out(previous)
     write_private(config_file(), config)
     if not WINDOWS:
-        unit = _unit_file()
-        unit.parent.mkdir(parents=True, exist_ok=True)
-        unit.write_text(unit_text(command()), encoding='utf-8')
-        _systemctl('daemon-reload')
+        write_unit()
     set_startup(startup)
     progress('Starting it')
     (home() / 'status.json').unlink(missing_ok=True)
@@ -387,15 +449,8 @@ def disconnect() -> str:
         _unit_file().unlink(missing_ok=True)
         _systemctl('daemon-reload', check=False)
     confirmed = sign_out(read_json(chatgpt_file()))
-    for path in (config_file(), chatgpt_file(), program(), home() / 'VERSION', home() / 'status.json'):
-        for attempt in range(40):
-            try:
-                path.unlink(missing_ok=True)
-                break
-            except PermissionError:
-                if attempt == 39:
-                    raise SetupError(f'Could not remove {path}. Try again in a few seconds.') from None
-                time.sleep(0.25)
+    for path in (config_file(), chatgpt_file(), copied_program(), home() / 'VERSION', home() / 'status.json', home() / 'resume'):
+        _remove(path)
     return '' if confirmed else 'OpenAI didn’t confirm the sign-out. Remove Resonance Scouting in ChatGPT’s settings to be sure.'
 
 

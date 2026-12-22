@@ -45,7 +45,7 @@ export type GpuSource = "cloud" | "own";
 /**
  * Hybrid keeps video on RunPod and runs the model on the local computer. "api" uses the
  * team's own Claude or OpenAI key, wherever Parallax runs. "account" uses the ChatGPT or Claude
- * account someone signed in to in Resonance Setup, on that computer.
+ * account someone signed in to in Resonance Desktop, on that computer.
  */
 export type InsightsMode = GpuSource | "hybrid" | "api" | "account";
 
@@ -312,7 +312,7 @@ export interface GpuStatus {
     installed?: boolean;
     /** Set when a hosted model does the ranking, not a GPU. */
     provider?: "anthropic" | "openai" | null;
-    /** Set by Resonance Setup's background program: whose account does the ranking. */
+    /** Set by Resonance Desktop's background program: whose account does the ranking. */
     via?: "chatgpt" | "claude" | "key" | null;
     /** Local AI that is ranking because the team's ChatGPT or Claude account can't. */
     covering?: boolean;

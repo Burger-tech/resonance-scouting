@@ -6,6 +6,8 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
+from theme import ACCENT, FIELD, LINE, MUTED, WHITE, Label, Row
+
 WINDOW_MS = 600_000
 
 
@@ -44,40 +46,41 @@ def clock(ms):
 
 class UsageHistory:
     """The four current-value tiles also select the line shown below them."""
-    def __init__(self, panel, names, family, surface, border, white, muted):
-        self.names, self.font = names, (family, 9)
+    def __init__(self, panel, theme, names, height=220):
+        family, surface, border, white, muted = theme.font(9)[0], FIELD, LINE, WHITE, MUTED
+        self.names, self.font, self.px = names, theme.font(9), theme.px
         self.surface, self.border, self.ink, self.muted = surface, border, white, muted
-        self.accent = '#f85e69'
+        self.accent, self.height = ACCENT, theme.px(height)
         self.selected, self.cursor, self.tabular = 0, None, False
         self.rows, self.now, self.gap = [], 0, 45000
         self.tiles = []
-        self.frame = tk.Frame(panel, bg=panel.winfo_toplevel()['bg'])
-        self.frame.pack(fill='x', pady=(0, 6))
+        self.frame = Row(panel)
+        self.frame.pack(fill='x', pady=(0, theme.px(14)))
         for index, name in enumerate(names):
             self.frame.columnconfigure(index, weight=1, uniform='metric')
-            tile = tk.Frame(self.frame, bg=surface, padx=8, pady=5, highlightthickness=1,
+            tile = tk.Frame(self.frame, bg=surface, padx=theme.px(12), pady=theme.px(9), highlightthickness=1,
                             highlightbackground=border, highlightcolor=white, takefocus=True, cursor='hand2')
-            tile.grid(row=0, column=index, sticky='nsew', padx=(0 if index == 0 else 3, 0 if index == 3 else 3))
+            tile.grid(row=0, column=index, sticky='nsew', padx=(0 if index == 0 else theme.px(4), 0 if index == 3 else theme.px(4)))
             def label(text, font, color):
                 widget = tk.Label(tile, text=text, anchor='w', font=font, bg=surface, fg=color)
                 widget.pack(fill='x')
                 return widget
             label(name, self.font, muted)
-            metric = label('—', (family, 13, 'bold'), white)
+            metric = label('—', (family, 15, 'bold'), white)
             detail = label('', self.font, muted)
             self.tiles.append((tile, metric, detail))
             for widget in [tile, *tile.winfo_children()]:
                 widget.bind('<Button-1>', lambda _, i=index: self.select(i))
             for key in ('<Return>', '<space>'):
                 tile.bind(key, lambda _, i=index: self.select(i))
-        heading = ttk.Frame(panel)
+        heading = Row(panel)
         heading.pack(fill='x')
-        self.caption = ttk.Label(heading, font=self.font)
+        self.caption = Label(heading, '', 9)
         self.caption.pack(side='left')
-        self.toggle = ttk.Button(heading, text='Table', command=self.switch, padding=(8, 3))
+        self.toggle = ttk.Button(heading, text='Table', command=self.switch, style='Small.TButton')
         self.toggle.pack(side='right', pady=(0, 4))
-        box = tk.Frame(panel, bg=surface, height=118)
-        box.pack(fill='x')
+        box = tk.Frame(panel, bg=surface, height=self.height)
+        box.pack(fill='x', pady=(theme.px(4), 0))
         box.pack_propagate(False)
         self.plot = tk.Canvas(box, bg=surface, takefocus=True, highlightthickness=1,
                               highlightbackground=surface, highlightcolor=white, cursor='crosshair')
@@ -90,9 +93,6 @@ class UsageHistory:
             self.plot.bind(key, lambda _, d=direction: self.step(d))
         self.plot.bind('<FocusIn>', lambda _: self.step(0))
         self.table = ttk.Frame(box)
-        style = ttk.Style(panel)
-        style.configure('Samples.Treeview', fieldbackground=surface, background=surface, foreground=white)
-        style.map('Samples.Treeview', background=[('selected', border)], foreground=[('selected', white)])
         self.grid = ttk.Treeview(self.table, columns=('Time', *names), show='headings', style='Samples.Treeview')
         for name in ('Time', *names):
             self.grid.heading(name, text=name, anchor='center')
@@ -140,10 +140,12 @@ class UsageHistory:
             self.inspect(min(self.rows, key=lambda row: abs(self.x(row[0]) - event.x))[0])
 
     def x(self, at):
-        return 50 + max(1, self.plot.winfo_width() - 64) * (1 - (self.now - at) / WINDOW_MS)
+        left = self.px(50)
+        return left + max(1, self.plot.winfo_width() - left - self.px(14)) * (1 - (self.now - at) / WINDOW_MS)
 
     def y(self, value):
-        return 94 - 80 * value / self.ceiling
+        top, bottom = self.px(14), self.height - self.px(26)
+        return bottom - (bottom - top) * value / self.ceiling
 
     def inspect(self, at):
         self.plot.delete('cursor')
@@ -159,7 +161,7 @@ class UsageHistory:
         value = row[self.selected + 1]
         self.caption.configure(text=f'{label}  ·  {clock(at)}  ·  {amount(self.selected, value)}')
         x = self.x(at)
-        self.plot.create_line(x, 8, x, 95, fill=self.muted, tags='cursor')
+        self.plot.create_line(x, self.px(8), x, self.height - self.px(25), fill=self.muted, tags='cursor')
         if value is not None:
             self.dot(x, self.y(value), 'cursor')
 
@@ -188,10 +190,10 @@ class UsageHistory:
             canvas.create_text(x, y, text=text, anchor=anchor, fill=self.muted, font=self.font)
         for value in (0, self.ceiling / 2, self.ceiling):
             y = self.y(value)
-            canvas.create_line(50, y, right, y, fill=self.border)
-            tick(44, y, f'{value:g}' + ('' if memory else '%'), 'e')
+            canvas.create_line(self.px(50), y, right, y, fill=self.border)
+            tick(self.px(44), y, f'{value:g}' + ('' if memory else '%'), 'e')
         for minutes, anchor in [(10, 'w'), (5, 'center'), (0, 'e')]:
-            tick(self.x(self.now - minutes * 60000), 106, f'−{minutes} min' if minutes else 'Now', anchor)
+            tick(self.x(self.now - minutes * 60000), self.height - self.px(12), f'−{minutes} min' if minutes else 'Now', anchor)
         previous = None
         for at, value in series:
             if value is None or (previous and at - previous[0] > self.gap):
@@ -207,5 +209,5 @@ class UsageHistory:
         if previous:
             self.dot(*previous[1:], 'endpoint')
         if not present:
-            tick((50 + right) / 2, 32, 'No readings in the last 10 minutes', 'center')
+            tick((self.px(50) + right) / 2, self.height / 2 - self.px(20), 'No readings in the last 10 minutes', 'center')
         self.inspect(self.cursor)

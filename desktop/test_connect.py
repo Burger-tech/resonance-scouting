@@ -23,7 +23,7 @@ class Setup(unittest.TestCase):
             upgrade.assert_called_once_with('9.9.9')
             for error in (connect.SetupError('busy'), PermissionError()):
                 upgrade.side_effect = error
-                self.assertIn('Account status', connect.upgrade_account_program('9.9.9'))
+                self.assertIn('reopen this app', connect.upgrade_account_program('9.9.9'))
 
     def test_backend_protocol_and_no_cross_mode_credentials(self):
         script = (connect.ROOT / 'connect-gpu.sh').read_text(encoding='utf-8')

@@ -151,7 +151,7 @@ it("connects a computer signed in to ChatGPT or Claude, with no GPU steps", asyn
   const render = (gpus: (typeof gpu)[], more = {}) => act(async () => root.render(<InsightsSetup hosted={hosted} feed={{ ...feed, gpus, ...more }} onSave={save} />));
   await render([gpu]);
   await choose(0);
-  expect(document.body.textContent).toContain("ChatGPT or Claude account");
+  expect(document.body.textContent).toContain("Use an AI account");
   expect(document.body.textContent).not.toMatch(/VRAM|WSL drive|SAM 3/);
   expect(button("Enable AI insights").disabled).toBe(true);
   await render([gpu, pc]);
@@ -210,7 +210,7 @@ it("enrolls a local AI-only computer for hybrid use without RunPod keys or a ren
   await choose(2);
   expect(button("Enable AI insights").disabled).toBe(true);
   await choose(1);
-  expect(document.body.textContent).toContain("AI insights only");
+  expect(document.body.textContent).toContain("choose Local AI");
   expect(document.body.textContent).not.toContain("SAM 3 access");
   await act(async () => button("Enable AI insights").click());
   expect(save).toHaveBeenCalledWith(true, "hybrid", "gpu-team-pc");
