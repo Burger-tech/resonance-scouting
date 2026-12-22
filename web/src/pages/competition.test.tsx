@@ -38,6 +38,19 @@ const docs = [
     timestamp: 1000,
     answers: { Fuel: "12" },
   },
+  {
+    _id: "m-11-5-900-cd",
+    _rev: "2-b",
+    type: "removed-match",
+    removed: { by: "Kim", at: 2000 },
+    event: "2026test",
+    matchNumber: "11",
+    robotNumber: "5",
+    autoPerformance: "1",
+    pointScoring: "1",
+    scouterName: "Joke",
+    timestamp: 900,
+  },
   { _id: "event-2025old", type: "event", event: "2025old" },
   { _id: "pick-2026test-1", type: "pick", team: "1", event: "2026test", favorite: true, note: "Reliable" },
   {
@@ -341,6 +354,22 @@ it("stores the old report and revision when an admin corrects it", async () => {
     event: "2026test",
     history: [{ before: expect.stringContaining('"robotNumber":"7"') }],
   });
+});
+it("removes a report without deleting it, and restores one", async () => {
+  await click("Reports");
+  const summary = Array.from(document.querySelectorAll("summary")).find((s) => s.textContent?.includes("M10"));
+  await act(async () => {
+    summary!.click();
+    await new Promise((r) => setTimeout(r, 5));
+  });
+  await click("Remove report");
+  expect(writes[0]).toMatchObject({ _id: "m-10-7-1000-ab", _rev: "1-a", type: "removed-match", removed: { at: expect.any(Number) }, robotNumber: "7", autoPerformance: "2" });
+  // The one already removed isn't in the history above, only in the list to restore from.
+  expect(Array.from(document.querySelectorAll("summary")).some((s) => s.textContent?.includes("M11"))).toBe(false);
+  expect(document.body.textContent).toContain("M11 · 5 · JokeRemoved by Kim");
+  await click("Restore");
+  expect(writes[1]).toMatchObject({ _id: "m-11-5-900-cd", _rev: "2-b", type: "match", scouterName: "Joke" });
+  expect(writes[1]).not.toHaveProperty("removed");
 });
 it("writes shifts without overwriting the schedule, and reports missing coverage", async () => {
   await click("Forms & shifts");

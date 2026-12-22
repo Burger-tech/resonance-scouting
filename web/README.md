@@ -34,7 +34,7 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   same retrying outbox as match reports.
 - **Events**: the active event, with its schedule and roster from The Blue
   Alliance; scout shifts and custom questions; coverage and tablet readiness;
-  scouting accuracy; report corrections, CSV export and QR or file transfer;
+  scouting accuracy; report corrections and removal, CSV export and QR or file transfer;
   a practice mode and offline copies.
 - **Strategy**: the pick list with adjustable weights, a match briefing with
   robot paths, team comparison and the AI's suggested partners.
@@ -233,7 +233,11 @@ the Scout page both write them with ids like
 `type` and `source` (`"android"` or `"web"`) are optional. Reports from an
 active event add `event` (its key) and `answers` (custom questions, label →
 text); a corrected report adds `history` (`[{ by, at, before }]`, where
-`before` is the earlier fields as JSON). Design docs and
+`before` is the earlier fields as JSON). A report an admin removed keeps its
+`_id` and fields, but its `type` becomes `removed-match` (or `removed-pit`) and
+it gains `removed` (`{ by, at }`), so everything that looks for `match` or `pit`
+skips it; restoring reverses both. It isn't deleted, because a tablet would
+upload its copy again. Design docs and
 documents without `matchNumber`/`robotNumber` aren't match reports. The composite is
 `(avg auto × 0.75 + avg teleop) ÷ 2`. Tablets and the dashboard's Overview rank
 by it. The Teams page ranks by Overall (composite, EPA and OPR,

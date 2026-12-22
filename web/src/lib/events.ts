@@ -144,6 +144,7 @@ export function scopeFeed(raw: ReportFeed, event: string): ReportFeed {
     picks: raw.picks?.filter((p) => p.event === event),
     reports: reports.filter((r) => (r.event ?? "") === event),
     pits: raw.pits.filter((r) => (r.event ?? "") === event),
+    removed: raw.removed?.filter((r) => (r.event ?? "") === event && (raw.settings?.matchScouting !== "ai" || "team" in r)),
     ai: raw.ai.filter(keepAi),
     aiMatches: raw.aiMatches.filter(keepAi),
     aiInsights: raw.aiInsights.filter(keepAi),

@@ -114,6 +114,15 @@ class SyncLogicTest {
         assertEquals("tablet", merged[1].text)
     }
 
+    @Test fun removedReportsLeaveOutTheTabletCopyToo() {
+        val removed = Reports.toDocument(report("a")).put("type", "removed-match")
+        assertTrue(Reports.isRemoved(removed))
+        assertNull(Reports.fromDocument(removed))
+        assertFalse(Reports.isRemoved(Reports.toDocument(report("a"))))
+        val merged = Reports.merge(listOf(report("a"), report("b")), listOf(report("c")), setOf("a"))
+        assertEquals(setOf("b", "c"), merged.map { it.id }.toSet())
+    }
+
     @Test fun selfHostedAddresses() {
         assertEquals("http://10.0.0.5:8080", SelfHosted.normalize(" 10.0.0.5:8080/ "))
         assertEquals("https://scout.example.org", SelfHosted.normalize("https://scout.example.org"))

@@ -88,6 +88,8 @@ object SyncEngine {
         val plans: Map<String,String> = emptyMap(),
         val matches: Map<String, MatchData> = emptyMap(),
         val pits: Map<String, PitReport> = emptyMap(),
+        /** Reports taken out on the dashboard: this tablet's own copies of them don't count either. */
+        val removed: Set<String> = emptySet(),
         val ai: Map<String, AiStats> = emptyMap(),
         val rosters: Map<String, EventRoster> = emptyMap(),
     )
@@ -183,6 +185,9 @@ object SyncEngine {
 
     /** Teammates' pit reports. */
     fun remotePits(): Collection<PitReport> = remote.pits.values
+
+    /** Ids of match and pit reports an admin removed on the dashboard. */
+    fun removedReports(): Set<String> = remote.removed
 
     /** Parallax results for every team, all events. */
     fun aiStats(): Collection<AiStats> = remote.ai.values.filter { plan.value.event.isBlank() || it.event == plan.value.event }
@@ -360,13 +365,14 @@ object SyncEngine {
         val plans = start.plans.toMutableMap()
         val matches = start.matches.toMutableMap()
         val pits = start.pits.toMutableMap()
+        val removed = start.removed.toMutableSet()
         val ai = start.ai.toMutableMap()
         val rosters = start.rosters.toMutableMap()
         var mode: MatchScoutingMode? = null
         for (i in 0 until rows.length()) {
             val row = rows.getJSONObject(i)
             val id = row.optString("id")
-            matches.remove(id); pits.remove(id); ai.remove(id); rosters.remove(id)
+            matches.remove(id); pits.remove(id); removed.remove(id); ai.remove(id); rosters.remove(id)
             if (id.startsWith("event-")) plans.remove(id.removePrefix("event-"))
             if (id == SETTINGS_ID) active = ""
             if (row.optBoolean("deleted")) {
@@ -376,6 +382,10 @@ object SyncEngine {
             val doc = row.optJSONObject("doc") ?: continue
             if (doc.optString("type") == "event" && id == "event-" + doc.optString("event")) {
                 plans[doc.getString("event")] = doc.toString()
+                continue
+            }
+            if (Reports.isRemoved(doc)) {
+                removed += id
                 continue
             }
             val settings = settingsModeOf(doc)
@@ -393,7 +403,7 @@ object SyncEngine {
             stats?.let { ai[id] = it }
             roster?.let { rosters[id] = it }
         }
-        return Pulled(Remote(active, plans, matches, pits, ai, rosters), mode)
+        return Pulled(Remote(active, plans, matches, pits, removed, ai, rosters), mode)
     }
 
     private suspend fun setMode(context: Context, mode: MatchScoutingMode) {

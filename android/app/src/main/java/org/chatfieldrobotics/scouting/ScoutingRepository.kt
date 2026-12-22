@@ -53,7 +53,7 @@ object ScoutingRepository {
         return matchesLock.withLock {
             if (!forceRefresh) matches?.let { return@withLock it }
             withContext(Dispatchers.IO) {
-                Reports.merge(loadAllMatchesLocally(context), SyncEngine.remoteReports()).filter { it.event == SyncEngine.plan.value.event }.also { matches = it }
+                Reports.merge(loadAllMatchesLocally(context), SyncEngine.remoteReports(), SyncEngine.removedReports()).filter { it.event == SyncEngine.plan.value.event }.also { matches = it }
             }
         }
     }
@@ -66,7 +66,8 @@ object ScoutingRepository {
         return withContext(Dispatchers.IO) {
             val byId = LinkedHashMap<String, PitReport>()
             SyncEngine.remotePits().forEach { byId[it.id] = it }
-            PitStore.loadAll(context).forEach { if (byId[it.id]?.corrected != true) byId[it.id] = it }
+            val removed = SyncEngine.removedReports()
+            PitStore.loadAll(context).forEach { if (it.id !in removed && byId[it.id]?.corrected != true) byId[it.id] = it }
             byId.values.filter { it.event == SyncEngine.plan.value.event }.sortedByDescending { it.timestamp }.also { pits = it }
         }
     }

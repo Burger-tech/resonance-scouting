@@ -19,8 +19,8 @@ The tablet app and the dashboard's **Scout** page ask for the same things.
 | **Scout** | Your name. The app remembers it. |
 
 Check the match and team numbers before saving. Drafts are saved on the
-device. If you spot an error after sync, ask the coordinator to correct the
-report under [Events → Reports](events.md#reports-and-transfers).
+device. If you spot an error after sync, ask the coordinator to correct or remove
+the report under [Events → Reports](events.md#reports-and-transfers).
 
 ## Ratings
 

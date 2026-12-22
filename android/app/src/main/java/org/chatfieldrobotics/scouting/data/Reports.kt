@@ -63,11 +63,17 @@ object Reports {
         )
     }
 
-    /** Tablet reports first (they're the freshest copy), then everything else from the server. */
-    fun merge(local: List<MatchData>, remote: Collection<MatchData>): List<MatchData> {
+    /**
+     * Whether an admin took this report out of the event on the dashboard (`type` "removed-match" or
+     * "removed-pit"). It stays in the database, so it can be restored and no tablet uploads it again.
+     */
+    fun isRemoved(doc: JSONObject): Boolean = doc.optString("type").let { it == "removed-match" || it == "removed-pit" }
+
+    /** Tablet reports first (they're the freshest copy), then everything else from the server. [removed] ones are left out. */
+    fun merge(local: List<MatchData>, remote: Collection<MatchData>, removed: Set<String> = emptySet()): List<MatchData> {
         val byId = LinkedHashMap<String, MatchData>()
         remote.forEach { byId[it.id] = it }
-        local.forEach { if (byId[it.id]?.corrected != true) byId[it.id] = it }
+        local.forEach { if (it.id !in removed && byId[it.id]?.corrected != true) byId[it.id] = it }
         return byId.values.sortedWith(compareBy({ it.matchNumber.toIntOrNull() ?: Int.MAX_VALUE }, { it.timestamp }))
     }
 }

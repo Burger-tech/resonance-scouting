@@ -3,7 +3,7 @@ import { readPlan, readPick, readTablet, type Plan, type PickEntry, type Tablet 
 import { useEffect, useRef, useState } from "react";
 import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
 import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoReports } from "./demo";
-import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toGpuStatus, toPitReport, toTeamSettings, toUsbSync } from "./teamdocs";
+import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toGpuStatus, toPitReport, toRemovedReport, toTeamSettings, toUsbSync, type RemovedReport } from "./teamdocs";
 import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
 
 export type FeedStatus = "unconfigured" | "connecting" | "live" | "reconnecting" | "error" | "demo";
@@ -19,6 +19,8 @@ export interface ReportFeed {
   status: FeedStatus;
   reports: MatchReport[];
   pits: PitReport[];
+  /** Reports an admin removed, kept so they can be restored. Nothing else counts them. */
+  removed?: RemovedReport[];
   /** Parallax results, one per (event, team). */
   ai: AiStats[];
   /** Parallax's robot paths, one per analysed match. */
@@ -212,7 +214,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
   return feed.scope === scope ? feed : { ...blank("connecting", false), scope };
 }
 
-type Kind = "reports" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets";
+type Kind = "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets";
 
 const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] = [
   ["settings", toTeamSettings],
@@ -225,6 +227,7 @@ const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] =
   ["aiMatches", toAiMatch],
   ["aiInsights", toAiInsights],
   ["gpus", toGpuStatus],
+  ["removed", toRemovedReport],
   ["reports", toMatchReport],
 ];
 
@@ -239,6 +242,7 @@ export class TeamDocs {
     picks: new Map(),
     tablets: new Map(),
     reports: new Map(),
+    removed: new Map(),
     pits: new Map(),
     ai: new Map(),
     aiMatches: new Map(),
@@ -275,12 +279,13 @@ export class TeamDocs {
     return (this.cache[kind] ??= [...this.maps[kind].values()]) as T[];
   }
 
-  snapshot(): Pick<ReportFeed, "reports" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
+  snapshot(): Pick<ReportFeed, "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
     return {
       plans: this.list<Plan>("plans"),
       picks: this.list<PickEntry>("picks"),
       tablets: this.list<Tablet>("tablets"),
       reports: this.list<MatchReport>("reports"),
+      removed: this.list<RemovedReport>("removed"),
       pits: this.list<PitReport>("pits"),
       ai: this.list<AiStats>("ai"),
       aiMatches: this.list<AiMatchPaths>("aiMatches"),

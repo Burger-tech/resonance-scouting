@@ -5,6 +5,7 @@ import type { Outbox } from "../lib/useOutbox";
 import { STATUS_OPTIONS, type OutboxDoc } from "../lib/scout";
 import { Assembly, decodeReport, frames } from "../lib/transfer";
 import type { MatchReport, PitReport } from "../lib/types";
+import { removal, restoration } from "../lib/teamdocs";
 import type { Write } from "../lib/events";
 
 type Props = {
@@ -179,6 +180,8 @@ function Transfer({ outbox, team, feed, run }: Props) {
     </Card>
   );
 }
+const reportTitle = (r: MatchReport | PitReport) =>
+  ("robotNumber" in r ? "M" + r.matchNumber + " · " + r.robotNumber : "Pit · " + r.team) + " · " + r.scouterName;
 function Editor({ report, correct, by, run }: { report: MatchReport | PitReport } & Pick<Props, "correct" | "by" | "run">) {
   const [open, setOpen] = useState(false);
   const match = "robotNumber" in report;
@@ -189,8 +192,7 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
   return (
     <details onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {match ? "M" + report.matchNumber + " · " + report.robotNumber : "Pit · " + report.team} · {report.scouterName} ·{" "}
-        {report.history?.length ?? 0} corrections
+        {reportTitle(report)} · {report.history?.length ?? 0} corrections
       </summary>
       {open && (
         <>
@@ -249,7 +251,17 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                 </label>
               ))}
             </fieldset>
-            {correct && <button>Save correction</button>}
+            {correct && (
+              <div className="work-row">
+                <button>Save correction</button>
+                <button
+                  type="button"
+                  onClick={() => run(() => correct(report.id, removal(report, by)), "Report removed. You can restore it under Removed reports.")}
+                >
+                  Remove report
+                </button>
+              </div>
+            )}
           </form>
           {report.history?.map((h) => (
             <p key={h.at}>
@@ -259,6 +271,24 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
         </>
       )}
     </details>
+  );
+}
+function Removed({ feed, correct, run }: Props) {
+  if (!feed.removed?.length) return null;
+  return (
+    <Card>
+      <h2>Removed reports</h2>
+      <p>These don't count anywhere. Restoring one puts it back as it was.</p>
+      {[...feed.removed]
+        .sort((a, b) => b.removed.at - a.removed.at)
+        .map((r) => (
+          <div className="work-row" key={r.id}>
+            <strong>{reportTitle(r)}</strong>
+            Removed by {r.removed.by} · {new Date(r.removed.at).toLocaleString()}
+            {correct && <button onClick={() => run(() => correct(r.id, restoration(r)), "Report restored.")}>Restore</button>}
+          </div>
+        ))}
+    </Card>
   );
 }
 export function ReportTools(props: Props) {
@@ -288,6 +318,7 @@ export function ReportTools(props: Props) {
           <Editor key={r.id + r.rev} report={r} {...props} />
         ))}
       </Card>
+      <Removed {...props} />
     </>
   );
 }
