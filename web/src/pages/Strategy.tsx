@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { AutoMap } from "../components/ai";
 import { Icon } from "../components/icons";
 import { InsightsCredit, insightsHint } from "../components/insights";
@@ -54,8 +54,8 @@ function RankingSettings({ rating, onChange, outside }: { rating: Rating; onChan
   const slider = (key: "auto" | "teleop" | "epa" | "opr", label: string) => (
     <label className="strategy-slider">
       <span>{label}</span>
-      <input type="range" min={0} max={100} value={rating[key]} onChange={(e) => onChange({ ...rating, [key]: +e.target.value })} />
-      <span className="tabular">{rating[key]}</span>
+      <input type="range" min={0} max={100} step={5} value={rating[key]} style={{ "--pos": `${rating[key]}%` } as CSSProperties} onChange={(e) => onChange({ ...rating, [key]: +e.target.value })} />
+      <output className={rating[key] ? "" : "off"}>{rating[key] || "Off"}</output>
     </label>
   );
   const notes = outsideStatus(outside);
@@ -74,23 +74,25 @@ function RankingSettings({ rating, onChange, outside }: { rating: Rating; onChan
           OPR numbers. Changes here only affect this page, on this device.
         </p>
         <div className="toolbar">
-          <span className="t-label">Count</span>
+          <span className="t-label">Matches to count</span>
           <div className="seg" role="group" aria-label="Matches to count">
             {[0, 5, 3].map((n) => (
               <button key={n} type="button" aria-pressed={rating.recent === n} onClick={() => onChange({ ...rating, recent: n })}>
-                {n ? `Last ${n} matches` : "All matches"}
+                {n ? `Last ${n}` : "All"}
               </button>
             ))}
           </div>
         </div>
         <div className="grid-2-even strategy-sliders">
-          <div className="stack">
-            <div className="t-label">Your scouts' ratings: what matters more?</div>
+          <div className="strategy-weights">
+            <div className="t-label">Your scouts' ratings</div>
+            <div className="t-body-sm c-muted">Which matters more to you?</div>
             {slider("auto", "Auto")}
             {slider("teleop", "Teleop")}
           </div>
-          <div className="stack">
-            <div className="t-label">Public numbers: how much against your scouting (100)?</div>
+          <div className="strategy-weights">
+            <div className="t-label">Public numbers</div>
+            <div className="t-body-sm c-muted">How much they count next to your scouting, which is 100.</div>
             {slider("epa", "Statbotics EPA")}
             {slider("opr", "TBA OPR")}
           </div>

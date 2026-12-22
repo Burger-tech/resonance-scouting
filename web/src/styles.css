@@ -951,8 +951,20 @@ details.readings .table-wrap { max-height: 360px; overflow-y: auto; }
 .strategy-settings[open] > summary::after { content: "Hide"; }
 .strategy-settings[open] > summary { border-bottom: 1px solid var(--line); }
 .strategy-settings > summary:hover { background: var(--card-hover); }
-.strategy-slider { display: grid; grid-template-columns: 110px minmax(0, 1fr) 30px; align-items: center; gap: 10px; }
-.strategy-slider input { width: 100%; accent-color: var(--brand); }
+.strategy-weights { padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--black-soft); }
+.strategy-slider { display: grid; grid-template-columns: 104px minmax(0, 1fr) 42px; align-items: center; gap: 14px; min-height: 40px; font-weight: 600; color: var(--silver); }
+.strategy-weights .t-body-sm + .strategy-slider { margin-top: 8px; }
+.strategy-slider output { padding: 3px 0; border-radius: 6px; background: var(--card-hover); color: var(--text); font-size: 13px; text-align: center; font-variant-numeric: tabular-nums; }
+.strategy-slider output.off { color: var(--muted); }
+.strategy-slider input { appearance: none; -webkit-appearance: none; width: 100%; height: 24px; margin: 0; background: none; cursor: pointer; --track: linear-gradient(to right, var(--brand) var(--pos, 0%), var(--line) var(--pos, 0%)); }
+.strategy-slider input::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--track); }
+.strategy-slider input::-moz-range-track { height: 6px; border-radius: 3px; background: var(--track); }
+.strategy-slider input::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -7px; border-radius: 50%; border: 3px solid var(--black-soft); background: var(--text); box-shadow: 0 0 0 1px var(--line); }
+.strategy-slider input::-moz-range-thumb { box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--black-soft); background: var(--text); box-shadow: 0 0 0 1px var(--line); }
+.strategy-slider input:hover::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--accent); }
+.strategy-slider input:hover::-moz-range-thumb { box-shadow: 0 0 0 2px var(--accent); }
+.strategy-slider input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+@media (max-width: 760px) { .strategy-sliders { grid-template-columns: minmax(0, 1fr); } }
 .drafted td { opacity: 0.6; }
 .drafted a { text-decoration: line-through; }
 
