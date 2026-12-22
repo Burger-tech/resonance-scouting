@@ -6,7 +6,7 @@ import { Card, CopyBox, PageHeading, PrimaryButton, SecondaryButton, TextAction 
 import { docsUrl, href, navigate } from "../lib/router";
 import type { Me, Session } from "../lib/session";
 import { pluralize } from "../lib/stats";
-import { MODES, scoutingMode } from "../lib/teamdocs";
+import { MODES, ownVideoWithAccount, scoutingMode } from "../lib/teamdocs";
 import type { MatchScoutingMode, TeamSettings } from "../lib/types";
 import type { Cloud } from "../lib/useCloud";
 import type { ReportFeed } from "../lib/useReports";
@@ -358,7 +358,7 @@ function DoneStep({
           step="people"
         />
         <CheckRow ok={!!settings?.aiInsights} label="AI insights" step="insights"
-          value={settings?.aiInsights ? (settings.aiInsightsSetup === "api" ? "Claude or OpenAI API key" : settings.aiInsightsSetup === "account" ? "ChatGPT or Claude on a computer" : settings.aiInsightsSetup === "hybrid" ? "RunPod video · Local AI insights" : settings.gpuSource === "own" ? "Your own computer" : "RunPod · opt in at Start") : "Off. Finish setup in Settings to enable later."} />
+          value={settings?.aiInsights ? (settings.aiInsightsSetup === "api" ? "Claude or OpenAI API key" : ownVideoWithAccount(settings) ? "Your own GPU for video · ChatGPT or Claude account" : settings.aiInsightsSetup === "account" ? "ChatGPT or Claude on a computer" : settings.aiInsightsSetup === "hybrid" ? "RunPod video · Local AI insights" : settings.gpuSource === "own" ? "Your own computer" : "RunPod · opt in at Start") : "Off. Finish setup in Settings to enable later."} />
       </Card>
       <div className="t-body-sm c-muted">Reports show up on the dashboard as the tablets sync. You can also scout a match from the dashboard's Scout page.</div>
       <div className="t-body-sm c-muted">

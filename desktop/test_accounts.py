@@ -289,6 +289,16 @@ class Background(unittest.TestCase):
         self.assertFalse(agent.insights.covers_account)  # it can't stand in for itself
         self.assertEqual(self.insights('openai').insights.snapshot()['via'], 'key')
 
+    def test_when_off_it_names_the_option_that_keeps_video_on_this_gpu(self):
+        insights = self.insights().insights
+        with patch.object(insights, 'db') as db:
+            db.get.return_value = {'aiInsights': False, 'gpuSource': 'own'}
+            insights._generate({'reachable': True, 'idle': True})
+        self.assertEqual(insights.status['state'], 'off')
+        self.assertIn(f'on your own GPU, choose “{background.SPLIT}”', insights.status['message'])
+        website = Path(__file__).resolve().parents[1] / 'web/src/components/InsightsSetup.tsx'
+        self.assertIn(f'label: "{background.SPLIT}"', website.read_text(encoding='utf-8'))
+
     def test_pauses_for_an_hour_when_retrying_cannot_help(self):
         for error, wait in [(accounts.LimitReached('limit'), 3600), (accounts.SignInNeeded('sign in'), 3600), (SetupError('offline'), 600)]:
             insights = self.insights().insights

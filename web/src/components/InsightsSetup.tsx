@@ -4,13 +4,43 @@ import type { Session } from "../lib/session";
 import type { ReportFeed } from "../lib/useReports";
 import type { Cloud } from "../lib/useCloud";
 import { serverUrl } from "../lib/couch";
-import { gpuOnline, gpuSource, noGpu } from "../lib/teamdocs";
+import { gpuOnline, gpuSource, noGpu, ownVideoWithAccount } from "../lib/teamdocs";
 import { useNow } from "../lib/useNow";
 import { AiKeyCard, LocalApiAgent } from "./ApiInsights";
 import { CloudGpuKeys, OwnGpuConnect, SelfHostAgent, SetupDownloads, TbaKeyCard } from "./parallax";
 import { Card, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
 
-export type SaveInsights = (enabled: boolean, setup?: InsightsMode, runner?: string) => Promise<void>;
+export type SaveInsights = (enabled: boolean, setup?: InsightsMode, runner?: string, video?: GpuSource) => Promise<void>;
+/** "split" is Parallax on the team's own GPU with an account for rankings. It's saved as setup "account", source "own". */
+type Choice = InsightsMode | "split";
+const OPTIONS: Record<Choice, { label: string; detail: string }> = {
+  account: {
+    label: "ChatGPT or Claude on a computer · No GPU",
+    detail: "Sign in to ChatGPT or Claude in our desktop app, on any computer you can leave on. Rankings use that person's plan and its limits.",
+  },
+  api: {
+    label: "Claude or OpenAI API key · No GPU",
+    detail: "Use your team's own API account for rankings and picks. Nothing to install on the hosted site, and Parallax can still run wherever you like.",
+  },
+  split: {
+    label: "Parallax on our own GPU + ChatGPT or Claude account",
+    detail: "Your PC analyses match videos with no rental. A ChatGPT or Claude account ranks teams, and local AI takes over if it hits its limit.",
+  },
+  hybrid: {
+    label: "RunPod video + local AI insights · Recommended",
+    detail: "Run Parallax on RunPod. Your PC ranks teams and suggests picks independently, even when no GPU is rented.",
+  },
+  own: { label: "Our own computer", detail: "One PC with an NVIDIA or AMD GPU runs Parallax and a local ranking model. No rental fees and no AI account." },
+  cloud: { label: "RunPod", detail: "Use an idle GPU in an existing rental. No extra pod, but download and setup time are billed." },
+};
+const IN_USE: Record<Choice, string> = {
+  account: "a ChatGPT or Claude account for insights",
+  api: "your API key for insights",
+  split: "your own computer for video and a ChatGPT or Claude account for insights",
+  hybrid: "RunPod video and local insights",
+  own: "your own computer",
+  cloud: "RunPod",
+};
 export interface InsightsProps {
   feed: ReportFeed;
   hosted?: { session: Session; team: number; cloud?: Cloud };
@@ -43,9 +73,10 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
   const settings = feed.settings;
   const enabled = !!settings?.aiInsights;
   const video = gpuSource(settings);
-  const current: InsightsMode = noGpu(settings?.aiInsightsSetup) ? settings!.aiInsightsSetup! : video === "cloud" && settings?.aiInsightsSetup === "hybrid" ? "hybrid" : video;
-  const configured = settings?.aiInsightsSetup === current;
-  const [choice, setChoice] = useState<InsightsMode>();
+  const ranker = settings?.aiInsightsSetup;
+  const current: Choice = ownVideoWithAccount(settings) ? "split" : noGpu(ranker) ? ranker : video === "cloud" && ranker === "hybrid" ? "hybrid" : video;
+  const configured = current === "split" || ranker === current;
+  const [choice, setChoice] = useState<Choice>();
   // A fresh team has no saved preference. Don't assume a rental or show
   // cloud key fields until someone chooses RunPod or already uses it.
   const hasSource = enabled || configured || settings?.gpuSourceAt || current === "own" || hosted?.cloud?.keys?.keys.runpod.set;
@@ -53,6 +84,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
   const hybrid = source === "hybrid";
   const byKey = source === "api";
   const byAccount = source === "account";
+  const split = source === "split";
   const gpuless = byKey || byAccount;
   const changingSource = !!source && source !== current;
   const canToggle = !onNext && (enabled || configured) && !changingSource;
@@ -72,10 +104,12 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
   const canUseKey = hosted ? !!cloud?.info?.apiInsights || current === "api" : true;
   const keyAgent = local && feed.gpus.find((g) => g.insights?.provider && !g.insights.via && g.insights.state !== "error" && gpuOnline(g, now));
   const accountPc = feed.gpus.find(
-    (g) => g.insights?.via && g.insights.state !== "error" && gpuOnline(g, now) && g.updatedAt <= now + 60_000 && (!pairing || (g.name === pairing.name && g.updatedAt >= pairing.since)),
+    (g) => g.insights?.via && g.insights.state !== "error" && gpuOnline(g, now) && g.updatedAt <= now + 60_000 && (split || !pairing || (g.name === pairing.name && g.updatedAt >= pairing.since)),
   );
-  const runner = byKey ? keyAgent || undefined : byAccount ? accountPc : hybrid || source === "own" ? localRunner : source === "cloud" && !cloud?.keys?.ready ? privateRunner : undefined;
-  const ready = feed.status === "live" && (!!runner || (byKey && !!hosted && keySaved) || (source === "cloud" && hostedCloud && cloud.keys?.ready));
+  // Its two halves can be two computers with two keys, so the newest key's name doesn't narrow these down.
+  const videoPc = feed.gpus.find((g) => g.runner?.mode === "local" && !g.runner.insightsOnly && gpuOnline(g, now) && g.updatedAt <= now + 60_000);
+  const runner = byKey ? keyAgent || undefined : byAccount || split ? accountPc : hybrid || source === "own" ? localRunner : source === "cloud" && !cloud?.keys?.ready ? privateRunner : undefined;
+  const ready = feed.status === "live" && (!split || !!videoPc) && (!!runner || (byKey && !!hosted && keySaved) || (source === "cloud" && hostedCloud && cloud.keys?.ready));
   const locked = !onSave || busy;
 
   async function save(action: "toggle" | "enable" | "source") {
@@ -91,11 +125,14 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
         await onSave(!enabled);
       } else {
         if (!source || !ready) return;
-        await onSave(true, source, byKey ? undefined : runner?.id);
+        // Picking the account alone while Parallax is set to this team's own GPU moves video back to RunPod.
+        if (split) await onSave(true, "account", runner?.id, "own");
+        else if (byAccount && video === "own") await onSave(true, "account", runner?.id, "cloud");
+        else await onSave(true, source, byKey ? undefined : runner?.id);
       }
       if (onNext) onNext();
-      else if (action === "source") setNotice(noGpu(current) ? `GPU source saved. AI insights still use your ${current === "api" ? "API key" : "account"}.` : "GPU source saved. AI insights are off.");
-      else if (action === "enable") setNotice(gpuless ? "AI insights enabled for the active event under Events. No GPU is needed." : hybrid || source === "own"
+      else if (action === "source") setNotice(noGpu(ranker) ? `GPU source saved. AI insights still use your ${ranker === "api" ? "API key" : "account"}.` : "GPU source saved. AI insights are off.");
+      else if (action === "enable") setNotice(split ? "AI insights enabled with your account. Start video analysis for an event on the AI page." : gpuless ? "AI insights enabled for the active event under Events. No GPU is needed." : hybrid || source === "own"
         ? "AI insights enabled. Your idle computer will check the active event under Events. No video run is needed."
         : "AI insights enabled. Start an event separately on the AI page.");
     } catch (e) {
@@ -107,6 +144,18 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
   const issue = error && (
     <div role="alert" className="t-body-sm c-warning">
       {error}
+    </div>
+  );
+  const accountNote = (
+    <div className="card-body stack t-body-sm c-muted">
+      <span>
+        Only that computer has the login. Resonance's servers and your teammates never get it. Rankings count toward the plan's limits, so use your own
+        account and check that your provider's terms and your school allow it.
+      </span>
+      <span>
+        The AI service gets team numbers, scouting averages, Statbotics EPA, Parallax cycle counts and fixed-choice pit answers. Not notes, photos or
+        scouts' names.
+      </span>
     </div>
   );
   return (
@@ -140,7 +189,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           )}
           {canToggle && issue}
           <div className="t-label c-silver">1 · What should run your insights?</div>
-          {(["account", ...(canUseKey ? ["api"] as const : []), "hybrid", "own", "cloud"] as const).map((option) => (
+          {(["account", ...(canUseKey ? ["api"] as const : []), "split", "hybrid", "own", "cloud"] as const).map((option) => (
             <label className="mode-option" key={option}>
               <input
                 type="radio"
@@ -156,25 +205,20 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                 }}
               />
               <span className="mode-text">
-                <span className="t-label-lg">{option === "account" ? "ChatGPT or Claude on a computer · No GPU" : option === "api" ? "Claude or OpenAI API key · No GPU" : option === "hybrid" ? "RunPod video + local AI insights · Recommended" : option === "own" ? "Our own computer" : "RunPod"}</span>
-                <span className="t-body-sm c-muted">
-                  {option === "account"
-                    ? "Sign in to ChatGPT or Claude in our desktop app, on any computer you can leave on. Rankings use that person's plan and its limits."
-                    : option === "api"
-                    ? "Use your team's own API account for rankings and picks. Nothing to install on the hosted site, and Parallax can still run wherever you like."
-                    : option === "hybrid"
-                    ? "Run Parallax on RunPod. Your PC ranks teams and suggests picks independently, even when no GPU is rented."
-                    : option === "own"
-                    ? "Install the desktop app on a PC with an NVIDIA or AMD GPU. No rental fees."
-                    : "Use an idle GPU in an existing rental. No extra pod, but download and setup time are billed."}
-                </span>
+                <span className="t-label-lg">{OPTIONS[option].label}</span>
+                <span className="t-body-sm c-muted">{OPTIONS[option].detail}</span>
               </span>
             </label>
           ))}
-          {changingSource && !hybrid && !gpuless && !onNext && (
+          {changingSource && !hybrid && !gpuless && !split && !onNext && (
             <span className="t-body-sm c-muted">
-              Currently using {current === "account" ? "a ChatGPT or Claude account for insights" : current === "api" ? "your API key for insights" : current === "hybrid" ? "RunPod video and local insights" : current === "own" ? "your own computer" : "RunPod"}. Use for Parallax only saves the new source and{" "}
-              {current === "account" ? "keeps insights on that account" : current === "api" ? "keeps insights on your API key" : "leaves insights off"}.
+              Currently using {IN_USE[current]}. Use for Parallax only saves the new source and{" "}
+              {ranker === "account" ? "keeps insights on that account" : ranker === "api" ? "keeps insights on your API key" : "leaves insights off"}.
+            </span>
+          )}
+          {byAccount && video === "own" && (
+            <span className="t-body-sm c-muted">
+              Parallax is set to run on your own computer. To keep it there, choose <b>{OPTIONS.split.label}</b>. Enabling this one switches match video to RunPod.
             </span>
           )}
           {!onSave && <div role="status">Connect to the live team database to configure insights.</div>}
@@ -194,16 +238,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
               </li>
               <li>Paste your connection details when it asks. It then works in the background, so you can close the app.</li>
             </ul>
-            <div className="card-body stack t-body-sm c-muted">
-              <span>
-                Only that computer has the login. Resonance's servers and your teammates never get it. Rankings count toward the plan's limits, so use your own
-                account and check that your provider's terms and your school allow it.
-              </span>
-              <span>
-                The AI service gets team numbers, scouting averages, Statbotics EPA, Parallax cycle counts and fixed-choice pit answers. Not notes, photos or
-                scouts' names.
-              </span>
-            </div>
+            {accountNote}
           </Card>
           {hosted ? (
             <OwnGpuConnect
@@ -226,7 +261,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           )}
         </>
       )}
-      {(source === "own" || hybrid) && onSave && (
+      {(source === "own" || hybrid || split) && onSave && (
         <>
           <Card title="2 · Prepare the GPU computer">
             {hybrid ? (
@@ -254,11 +289,25 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                 </a>{" "}
                 ready. Jev is optional.
               </li>
-              <li>
-                Already see your computer below? You can skip installation. Otherwise install Resonance Desktop on the GPU computer. Allow 20–40
-                minutes and keep it awake.
-              </li>
+              {split ? (
+                <>
+                  <li>
+                    Install Resonance Desktop there and press <b>Use the graphics card</b>, then choose <b>Match video and an AI account</b>. It signs you in
+                    first, then sets up Parallax. Allow 20–40 minutes and keep the computer awake.
+                  </li>
+                  <li>
+                    Parallax already installed? Open the latest Resonance Desktop on that computer and press <b>Add an account</b>. The account can also be on another
+                    computer: choose <b>ChatGPT or Claude account</b> there, with its own connection key.
+                  </li>
+                </>
+              ) : (
+                <li>
+                  Already see your computer below? You can skip installation. Otherwise install Resonance Desktop on the GPU computer. Allow 20–40
+                  minutes and keep it awake.
+                </li>
+              )}
             </ul>}
+            {split && accountNote}
           </Card>
           {hosted ? (
             <OwnGpuConnect
@@ -266,6 +315,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
               team={hosted.team}
               now={now}
               insightsOnly={hybrid}
+              split={split}
               onCreated={(name) => setPairing(name ? { name, since: Date.now() } : undefined)}
             />
           ) : (
@@ -318,17 +368,21 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           <div className="card-body stack t-body-sm" role="status">
             {byKey && hosted
               ? !keySaved ? "Waiting for an API key." : cloud?.info?.online === false ? "Key saved. The shared runner is offline right now; insights start when it's back." : "Your API key is saved."
+              : split && !(runner && videoPc)
+              ? `${videoPc ? `${videoPc.name} is ready for match video` : "Waiting for a computer with Parallax"}. ${runner ? `${runner.name} has the AI account` : "Waiting for an AI account"}. This updates automatically.`
               : runner
-              ? `${runner.name} is online${runner.insights?.via === "chatgpt" ? ", signed in to ChatGPT" : runner.insights?.via === "claude" ? ", using Claude Code" : " with insights installed"}.`
+              ? `${split && videoPc ? `${videoPc.name} is ready for match video. ` : ""}${runner.name} is online${runner.insights?.via === "chatgpt" ? ", signed in to ChatGPT" : runner.insights?.via === "claude" ? ", using Claude Code" : " with insights installed"}.`
               : source === "cloud" && hostedCloud
                 ? ready
                   ? "All required keys are saved."
                   : "Waiting for the required keys."
                 : `Waiting for ${pairing ? pairing.name : "a runner with insights installed"} to connect. This updates automatically. Check the computer’s connection if it doesn’t appear.`}
-            {(hybrid || gpuless) && <span>{settings?.activeEvent ? `AI insights event: ${settings.activeEvent}.` : "Select an active event under Events so ranking can start."}</span>}
+            {(hybrid || gpuless || split) && <span>{settings?.activeEvent ? `AI insights event: ${settings.activeEvent}.` : "Select an active event under Events so ranking can start."}</span>}
             {!canToggle && (
               <span>
-                {gpuless
+                {split
+                  ? "Rankings follow the active event. Start video analysis on the AI page."
+                  : gpuless
                   ? "Insights follow the active event, with or without Parallax running."
                   : source === "own" || hybrid
                   ? "Your computer checks the active event while idle. Select it under Events. You don't need to start video analysis."
@@ -356,7 +410,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           </TextAction>
         )}
         <span className="spacer" />
-        {changingSource && !hybrid && !gpuless && onSaveSource && (
+        {changingSource && !hybrid && !gpuless && !split && onSaveSource && (
           <SecondaryButton disabled={locked} onClick={() => void save("source")}>
             Use for Parallax only
           </SecondaryButton>
@@ -367,7 +421,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           </PrimaryButton>
         )}
       </div>
-      {!onNext && !hybrid && !gpuless && local && onSave && (
+      {!onNext && !hybrid && !gpuless && !split && local && onSave && (
         <details>
           <summary className="text-action">Advanced: standalone Parallax agent</summary>
           <SelfHostAgent couchUrl={safeAddress(local.url)} db={local.db} />

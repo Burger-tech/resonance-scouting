@@ -14,8 +14,9 @@ import webbrowser
 
 import connect
 import services
-from account_ui import AccountPages
+from account_ui import SENT, AccountPages
 from activity import Transfer, elapsed, size
+from background import SPLIT
 from connect import FIELDS, SITE, MissingWSL, form_bytes
 from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, environment, installed_distro_dir, set_startup,
                      stop_wsl, windows_dir, windows_drives)
@@ -26,7 +27,10 @@ MODES = (('account', 'ChatGPT or Claude account', 'No graphics card needed',
          ('local', 'Local AI', 'Uses this computer’s GPU',
           'A small model on this computer ranks teams. Free to run, and it takes over if an AI account hits its limit. 2 GB of free GPU memory or more.'),
          ('full', 'Local AI and match video', 'Uses this computer’s GPU',
-          'Also tracks robots in match videos with Parallax. Needs 16 GB of GPU memory, 32 GB of RAM, 60 GB of disk space, and 20–40 minutes.'))
+          'Also tracks robots in match videos with Parallax. Needs 16 GB of GPU memory, 32 GB of RAM, 60 GB of disk space, and 20–40 minutes.'),
+         ('split', 'Match video and an AI account', 'Uses this computer’s GPU',
+          'Parallax tracks robots in match videos here, and your ChatGPT or Claude plan or API key ranks teams. Local AI takes over if the account '
+          'hits its limit. Needs the same hardware and time as match video.'))
 
 
 class Wizard:
@@ -97,8 +101,8 @@ class Wizard:
             self.rail.pack(fill='x', before=self.scroll, padx=px(28), pady=(0, px(16)))
         else:
             self.rail.pack_forget()
-        captions = ('This computer', 'AI account' if self.mode.get() == 'account' else 'Folders', 'Your team',
-                    'Keys and install' if self.mode.get() == 'full' else 'Install')
+        captions = ('This computer', {'account': 'AI account', 'split': 'Account and folders'}.get(self.mode.get(), 'Folders'), 'Your team',
+                    'Keys and install' if self.mode.get() in ('full', 'split') else 'Install')
         for index, ((line, label), caption) in enumerate(zip(self.bars, captions), 1):
             line.configure(bg=ACCENT if index == number else '#7c2f36' if index < number else LINE)
             label.configure(text=caption, fg=WHITE if index == number else MUTED)
@@ -220,7 +224,7 @@ class Wizard:
             self._describe_graphics()
         self.caption('WHERE YOUR TEAM’S DATA IS')
         self.options(self.hosted, [(True, 'Resonance website'), (False, 'Our own server')])
-        self.button('Continue', self.accounts.choose if self.mode.get() == 'account' else self.storage)
+        self.button('Continue', self.accounts.choose if self.mode.get() in ('account', 'split') else self.storage)
 
     def _found_graphics(self, cards):
         self.cards = cards
@@ -241,6 +245,9 @@ class Wizard:
         else:
             note.configure(text='No supported graphics card found. Local AI needs an NVIDIA or AMD Radeon RX card. ' +
                            'An account works without one.', fg=ACCENT)
+
+    def after_account(self):
+        (self.storage if self.mode.get() == 'split' else self.pairing)()
 
     # --- 2: folders ----------------------------------------------------------
 
@@ -282,7 +289,7 @@ class Wizard:
             if not kept and not self._room(60 if not only else 25):
                 return
             self.pairing()
-        self.button('Back', self.start, False)
+        self.button('Back', self.accounts.choose if self.mode.get() == 'split' else self.start, False)
         self.button('Continue', check)
 
     def _room(self, wanted):
@@ -298,7 +305,7 @@ class Wizard:
     def pairing(self):
         # A second name would show up on the website as a second computer.
         state, account = self.app.state, self.mode.get() == 'account'
-        known = (state.config if account else state.doc or {}).get('name')
+        known = (state.config if account else state.doc or {}).get('name') or self.mode.get() == 'split' and state.config.get('name')
         if known and self.values['name'].get() == self.default_name:
             self.values['name'].set(known)
         self.page('Connect to your team', 3)
@@ -349,6 +356,8 @@ class Wizard:
             self.link('Ask for SAM 3 access', 'https://huggingface.co/facebook/sam3')
             self.field('hf', 'Hugging Face token', True, 'Its account needs access to SAM 3.')
             self.field('jev', 'Jev token (optional)', True, 'Reads bumper numbers. Leave blank to install a free reader instead (about 10 GB).')
+            if self.mode.get() == 'split':
+                self.text('For rankings: ' + SENT[0].lower() + SENT[1:])
         self.button('Back', self.pairing, False)
         self.button('Install and connect', self.launch)
 
@@ -358,6 +367,10 @@ class Wizard:
         only = self.mode.get() == 'local'
         try:
             payload = form_bytes({k: v.get() for k, v in self.values.items()}, self.hosted.get(), only)
+            account = None
+            if self.mode.get() == 'split':
+                config = self.accounts.config(*self.form())
+                account = config, self.accounts.account if config['source'] == 'chatgpt' else None
         except SetupError as exc:
             self.problem(str(exc))
             return
@@ -392,6 +405,8 @@ class Wizard:
 
         def work():
             try:
+                if account:  # first: it takes a minute, and finds a wrong key before the long downloads
+                    self.accounts.connect(*account, sign_in, lambda msg: events.put(('progress', f'AI account: {msg[0].lower()}{msg[1:]}')))
                 notice = connect.install(payload, lambda msg: events.put(('progress', msg)), vendor, session=session, folders=folders,
                                          startup=sign_in, insights_only=only)
                 events.put(('done', notice))
@@ -450,11 +465,13 @@ class Wizard:
 
     def _finished(self, notice):
         self.clear_secrets()
+        self.accounts.key.set('')
         self.page('This computer is connected')
         if notice:
             self.text(notice)
         self.text('Two things left on the website:')
-        self.text('1.  Settings → AI insights: press Enable AI insights.\n2.  Events: choose your active event.')
+        choose = f'choose “{SPLIT}” and ' if self.mode.get() == 'split' else ''
+        self.text(f'1.  Settings → AI insights: {choose}press Enable AI insights.\n2.  Events: choose your active event.')
         self.text('You can close this app. The runner keeps working in the background.')
         if self.hosted.get():
             self.button('Open the website', lambda: webbrowser.open(SITE + '#/settings/ai-insights'), False)

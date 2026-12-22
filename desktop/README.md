@@ -26,6 +26,8 @@ Never call `services.py`, `connect.py` or WSL from the UI thread: use `App.work`
 
 The **ChatGPT or Claude account** choice skips the GPU installer, WSL and `connect-gpu.sh`. [User guide](../docs/ai-scouting.md#insights-with-a-chatgpt-or-claude-account).
 
+**Match video and an AI account** (`split` in `wizard.py`) does both: the account's pages, then the full installer's. It installs the background program first, with the same connection key, because that takes a minute and finds a wrong key before the long downloads.
+
 - `account_ui.py`: the pages, built with the helpers in `wizard.py`.
 - `accounts.py`: ChatGPT sign-in and requests, and starting Claude Code.
 - `background.py`: installs and runs the background program. It's the installed app started with `--background` (the portable Linux app makes a copy of itself, because people move it), using `agent/insights_api.py` and `agent/resonance_agent.py` for everything except the model call. `team-settings.aiInsightsSetup` must be `account`. It reports as `gpu-<name>-account` with `insights.via`.

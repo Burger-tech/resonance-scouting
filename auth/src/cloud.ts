@@ -257,15 +257,16 @@ async function checkRunner(ctx: Ctx, n: number, source: Source | "hybrid" | "acc
   }
 }
 
-/** Change source alone, complete setup, or toggle a previously configured source. Never starts a run. */
+/** Change source alone, complete setup (an account can also say where Parallax runs), or toggle a previously configured source. Never starts a run. */
 export const setInsights: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   const n = parseTeam(ctx.params.team);
   requireAdmin(user, n);
   const { enabled, setup, gpuSource, runner } = await body<{ enabled?: unknown; setup?: unknown; gpuSource?: unknown; runner?: unknown }>(ctx.req);
-  const changeSource = gpuSource !== undefined;
-  // An API key or account does the ranking only: the team's choice of where Parallax runs stays as it is.
-  const source = changeSource ? gpuSource : setup === "hybrid" ? "cloud" : setup === "api" || setup === "account" ? undefined : setup;
+  const withAccount = setup === "account" && gpuSource !== undefined;
+  const changeSource = gpuSource !== undefined && !withAccount;
+  // An API key or account does the ranking only: where Parallax runs stays as it is unless the request says.
+  const source = changeSource || withAccount ? gpuSource : setup === "hybrid" ? "cloud" : setup === "api" || setup === "account" ? undefined : setup;
   if ((source !== undefined && source !== "own" && source !== "cloud") ||
       (changeSource ? enabled !== undefined || setup !== undefined : typeof enabled !== "boolean") ||
       (setup !== undefined && enabled !== true)) throw new HttpError(400, "Invalid insights settings.", "bad_request");

@@ -233,7 +233,8 @@ run card. They come from `nvidia-smi`, `rocm-smi` for AMD, or `--gpu-cmd`.
 
 A Start:
 
-1. loads the event into the local Parallax app,
+1. loads the event into the local Parallax app, waiting up to 5 minutes for the app
+   to start listening (after a reboot it starts alongside the runner),
 2. has the app calibrate the event's cameras and confirms the result, since
    nobody is at the app. Until the main camera is calibrated, no match starts,
    and the runner tries again every 10 minutes (an event with no videos yet),
@@ -395,6 +396,9 @@ ranks the active event from the same summaries the account gets and reports
 apart from the model, so it skips data the account already ranked.
 `scoutingHash` leaves EPA out, for when the backup can't reach Statbotics. RunPod and API key
 runners never do this.
+
+**Parallax on our own GPU + ChatGPT or Claude account** in the dashboard is this same setup with
+`gpuSource: "own"`. The local runner takes video commands as usual.
 
 ### RunPod
 

@@ -171,16 +171,17 @@ export function App({ config }: { config: AppConfig }) {
     if (hosted) {
       if (!liveSession || me?.team?.role !== "admin") return undefined;
       const n = me.team.number;
-      return async (enabled: boolean, setup?: InsightsMode, runner?: string) => {
-        await liveSession.api("POST", `/teams/${n}/insights`, { enabled, setup, runner });
+      return async (enabled: boolean, setup?: InsightsMode, runner?: string, video?: GpuSource) => {
+        await liveSession.api("POST", `/teams/${n}/insights`, { enabled, setup, runner, gpuSource: video });
       };
     }
-    return (aiInsights: boolean, setup?: InsightsMode) => writeTarget.upsert(SETTINGS_ID, (current) => {
+    return (aiInsights: boolean, setup?: InsightsMode, _runner?: string, video?: GpuSource) => writeTarget.upsert(SETTINGS_ID, (current) => {
       const configured = current?.aiInsightsSetup === "hybrid" ? "cloud" : current?.aiInsightsSetup;
       if (aiInsights && !setup && !noGpu(configured) && (!configured || configured !== current?.gpuSource)) {
         throw Error("Complete AI insights setup first.");
       }
-      return { aiInsights, ...(noGpu(setup) ? { aiInsightsSetup: setup } : setup && { aiInsightsSetup: setup, gpuSource: setup === "hybrid" ? "cloud" : setup, gpuSourceAt: Date.now(), gpuSourceBy: "Dashboard" }) };
+      const source = video ?? (noGpu(setup) ? undefined : setup === "hybrid" ? "cloud" : setup);
+      return { aiInsights, ...(setup && { aiInsightsSetup: setup }), ...(source && { gpuSource: source, gpuSourceAt: Date.now(), gpuSourceBy: "Dashboard" }) };
     });
   }, [demo, writeTarget, raw.status, hosted, liveSession, me]);
   // The setup guide: finished (or dismissed) once for the whole team.

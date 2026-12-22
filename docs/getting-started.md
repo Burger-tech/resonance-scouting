@@ -31,7 +31,8 @@ can skip any of them.
 3. **Team:** invite teammates by email, or share the sign-up link, and approve
    people as they ask to join.
 4. **AI insights:** use [your ChatGPT or Claude account](ai-scouting.md#insights-with-a-chatgpt-or-claude-account)
-   on a computer you can leave on, use [a Claude or OpenAI API key](ai-scouting.md#insights-with-an-api-key)
+   on a computer you can leave on, alone or
+   [with Parallax on your own GPU](ai-scouting.md#parallax-on-your-gpu-rankings-from-an-account), use [a Claude or OpenAI API key](ai-scouting.md#insights-with-an-api-key)
    with no GPU, or choose [your own computer](own-gpu.md) for the
    desktop app, or [RunPod](cloud-gpus.md) for a rental. Verify the connection
    or keys and choose **Enable AI insights**. **Skip for now** leaves insights
