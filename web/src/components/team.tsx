@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { api, providerLabel, type InviteList, type InviteResult, type JoinRequest, type Member, type Session, type SyncLogin } from "../lib/session";
 import { formatReportTime, pluralize } from "../lib/stats";
 import { useNow } from "../lib/useNow";
+import { tabletSetupCode } from "../lib/transfer";
 import { Card, CopyBox, Field, PrimaryButton, SecondaryButton, TextAction } from "./ui";
 import { confirmAction } from "./confirm";
 
@@ -185,7 +186,7 @@ function TabletSetupCode({ username, password }: { username: string; password: s
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     void import("qrcode").then((q) => {
-      if (canvas.current) void q.toCanvas(canvas.current, `RSTAB1:${username}:${password}`, { width: 220, margin: 2 }).catch(() => undefined);
+      if (canvas.current) void q.toCanvas(canvas.current, tabletSetupCode(username, password), { width: 220, margin: 2 }).catch(() => undefined);
     });
   }, [username, password]);
   return (

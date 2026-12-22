@@ -41,6 +41,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import androidx.compose.ui.platform.LocalView
 import org.chatfieldrobotics.scouting.data.SyncState
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import androidx.compose.foundation.selection.toggleable
@@ -185,6 +186,12 @@ fun TransferCard() {
         loading = false
     }
     fun codesOf(i: Int) = docs.getOrNull(i)?.let { (it.third.toByteArray().size + 719) / 720 } ?: 0
+    // Playing is hands-free for minutes, so the screen stays on meanwhile.
+    val view = LocalView.current
+    DisposableEffect(playing) {
+        if (playing) view.keepScreenOn = true
+        onDispose { if (playing) view.keepScreenOn = false }
+    }
     // Playing walks through every code of every report, then starts over.
     LaunchedEffect(playing, docs) {
         while (playing && docs.isNotEmpty()) {
@@ -205,7 +212,7 @@ fun TransferCard() {
             }
             val current = docs.getOrNull(doc)
             if (loading) Text("Loading reports…", color = ResonanceText)
-            else if (current == null) Text(if (waitingOnly) "Every report on this tablet has uploaded." else "No local reports for this event.", color = ResonanceText)
+            else if (current == null) Text(if (waitingOnly) "No reports for this event are waiting to upload." else "No local reports for this event.", color = ResonanceText)
             else {
                 val bytes = remember(current) { current.third.toByteArray() }
                 val count = (bytes.size + 719) / 720

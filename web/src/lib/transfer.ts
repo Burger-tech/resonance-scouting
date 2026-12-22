@@ -98,3 +98,44 @@ export class Assembly {
     return { value };
   }
 }
+
+/**
+ * A camera that keeps reading: codes from several reports, in any order and repeated.
+ * Each report gets its own Assembly; finished, imported and rejected reports are remembered so a
+ * sender that loops doesn't list them again.
+ */
+export class LiveAssembly {
+  private parts = new Map<string, Assembly>();
+  private seen = new Set<string>();
+  private event: string;
+  private team: string;
+  constructor(event: string, team: string) {
+    this.event = event;
+    this.team = team;
+  }
+  /** A new report, a reason it was rejected, progress, or nothing new. */
+  add(input: string): { doc: OutboxDoc } | { rejected: { id: string; reason: string } } | { progress: string } | null {
+    const id = input.split(":")[1] ?? "";
+    if (this.seen.has(id)) return null;
+    const assembly = this.parts.get(id) ?? new Assembly();
+    this.parts.set(id, assembly);
+    let result: ReturnType<Assembly["add"]>;
+    try {
+      result = assembly.add(input);
+    } catch (e) {
+      this.parts.delete(id);
+      return id ? { rejected: { id, reason: (e as Error).message } } : null;
+    }
+    if (!result.value) return { progress: result.progress ?? "" };
+    this.parts.delete(id);
+    this.seen.add(id);
+    try {
+      return { doc: decodeReport(result.value, this.event, this.team) };
+    } catch (e) {
+      return { rejected: { id, reason: (e as Error).message } };
+    }
+  }
+}
+
+/** The tablet login as the text of a setup code; the tablet's Scan setup code reads the same format. */
+export const tabletSetupCode = (username: string, password: string) => `RSTAB1:${username}:${password}`;

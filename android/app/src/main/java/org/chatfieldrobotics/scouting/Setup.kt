@@ -653,15 +653,21 @@ private fun TabletLoginStep(onConnected: (Connection) -> Unit) {
     // The dashboard shows the login as a QR code right after a tablet password is made.
     val photo = remember { setupCodePhoto(context) }
     val scanner = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (!ok) return@rememberLauncherForActivityResult
+        if (!ok) {
+            forgetSetupCodePhoto(context)
+            return@rememberLauncherForActivityResult
+        }
         scope.launch {
-            val parts = withContext(Dispatchers.Default) { readQrCode(context, photo) }?.split(":", limit = 3)
-            if (parts == null || parts.size != 3 || parts[0] != "RSTAB1") {
+            val login = withContext(Dispatchers.Default) {
+                // The photo holds the team's sync password, so it's gone as soon as it's read.
+                readQrCode(context, photo).also { forgetSetupCodePhoto(context) }
+            }?.let(::parseSetupCode)
+            if (login == null) {
                 error = "No tablet setup code found. Fill the frame with the code and try again, or type the login."
                 return@launch
             }
-            username = parts[1]
-            password = parts[2]
+            username = login.first
+            password = login.second
             connect()
         }
     }
@@ -883,6 +889,17 @@ fun openInBrowser(context: Context, url: String, ownTask: Boolean = false) {
 private fun setupCodePhoto(context: Context): Uri {
     val dir = File(context.cacheDir, "scan").apply { mkdirs() }
     return FileProvider.getUriForFile(context, "${context.packageName}.updates", File(dir, "setup-code.jpg"))
+}
+
+private fun forgetSetupCodePhoto(context: Context) {
+    File(File(context.cacheDir, "scan"), "setup-code.jpg").delete()
+}
+
+/** "RSTAB1:<username>:<password>", as the dashboard's Settings → Tablets shows it, or null. */
+internal fun parseSetupCode(text: String): Pair<String, String>? {
+    val parts = text.split(":", limit = 3)
+    if (parts.size != 3 || parts[0] != "RSTAB1" || !Regex("^team-\\d+-sync$").matches(parts[1]) || parts[2].isEmpty()) return null
+    return parts[1] to parts[2]
 }
 
 /** The text of the QR code in a photo, or null if there isn't one it can read. */

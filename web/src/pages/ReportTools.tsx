@@ -3,7 +3,7 @@ import { Card } from "../components/ui";
 import type { ReportFeed } from "../lib/useReports";
 import type { Outbox } from "../lib/useOutbox";
 import { joinProblems, problemsOf, STATUS_OPTIONS, type OutboxDoc } from "../lib/scout";
-import { Assembly, decodeReport, frames } from "../lib/transfer";
+import { Assembly, LiveAssembly, decodeReport, frames } from "../lib/transfer";
 import type { MatchReport, PitReport } from "../lib/types";
 import { removal, restoration } from "../lib/teamdocs";
 import type { Write } from "../lib/events";
@@ -127,30 +127,23 @@ function QueuedReport({ doc }: { doc: OutboxDoc }) {
 function Transfer({ outbox, team, feed, run }: Props) {
   const assembly = useRef(new Assembly());
   // The live scanner reads several reports in a row, so it keeps a set of parts per report.
-  const live = useRef(new Map<string, Assembly>());
+  const live = useRef(new LiveAssembly(feed.event ?? "", team));
+  useEffect(() => {
+    live.current = new LiveAssembly(feed.event ?? "", team);
+  }, [feed.event, team]);
   const [camera, setCamera] = useState(false);
   const [scanned, setScanned] = useState<OutboxDoc[]>([]);
+  const [rejected, setRejected] = useState<{ id: string; reason: string }[]>([]);
   const [liveNote, setLiveNote] = useState("");
-  const onLiveCode = useCallback(
-    (data: string) => {
-      const id = data.split(":")[1] ?? "";
-      const parts = live.current.get(id) ?? new Assembly();
-      live.current.set(id, parts);
-      try {
-        const result = parts.add(data);
-        if (result.progress) setLiveNote(`Reading a report · ${result.progress} codes`);
-        if (result.value) {
-          live.current.delete(id);
-          const doc = decodeReport(result.value, feed.event ?? "", team);
-          setScanned((list) => (list.some((d) => d._id === doc._id) ? list : [...list, doc]));
-          setLiveNote("Report read.");
-        }
-      } catch (e) {
-        setLiveNote((e as Error).message);
-      }
-    },
-    [feed.event, team],
-  );
+  const onLiveCode = useCallback((data: string) => {
+    const result = live.current.add(data);
+    if (!result) return;
+    if ("progress" in result) setLiveNote(`Reading a report · ${result.progress} codes`);
+    else if ("doc" in result) {
+      setScanned((list) => [...list, result.doc]);
+      setLiveNote("Report read.");
+    } else setRejected((list) => [...list, result.rejected]);
+  }, []);
   const [value, setValue] = useState(""),
     [pending, setPending] = useState<OutboxDoc>();
   const [busy, setBusy] = useState(false);
@@ -199,6 +192,14 @@ function Transfer({ outbox, team, feed, run }: Props) {
         {liveNote && <span role="status">{liveNote}</span>}
       </div>
       {camera && <LiveScanner onCode={onLiveCode} onClose={() => setCamera(false)} />}
+      {rejected.length > 0 && (
+        <div className="work-row" role="alert">
+          <span>
+            Not imported: {rejected.map((r) => `${r.id} (${r.reason})`).join("; ")}
+          </span>
+          <button onClick={() => setRejected([])}>Dismiss</button>
+        </div>
+      )}
       {scanned.length > 0 && (
         <div className="work-row">
           <span>
@@ -207,12 +208,14 @@ function Transfer({ outbox, team, feed, run }: Props) {
           </span>
           <button
             disabled={busy}
-            onClick={() =>
+            onClick={() => {
+              // Reports read while these upload stay listed for the next import.
+              const batch = scanned;
               transfer(async () => {
-                for (const doc of scanned) await outbox.submit(doc);
-                setScanned([]);
-              }, "Reports accepted. Check the upload queue for sync status.")
-            }
+                for (const doc of batch) await outbox.submit(doc);
+                setScanned((list) => list.filter((d) => !batch.includes(d)));
+              }, "Reports accepted. Check the upload queue for sync status.");
+            }}
           >
             Import {scanned.length === 1 ? "it" : `all ${scanned.length}`}
           </button>
