@@ -51,10 +51,21 @@ internal object Corrections {
             if (entry.optLong("at") == fix.at && entry.optString("by") == fix.by) return null
         }
         val saved = runCatching { JSONObject(fix.before) }.getOrDefault(JSONObject())
-        val changed = FIELDS.filter { !same(local.opt(it), saved.opt(it)) && !same(local.opt(it), current.opt(it)) }
-        if (changed.isEmpty()) return null
+        val changed = FIELDS.filter { it != "answers" && !same(local.opt(it), saved.opt(it)) && !same(local.opt(it), current.opt(it)) }
+        // Answers go one question at a time, so an admin's change to another question stays.
+        val mine = local.optJSONObject("answers") ?: JSONObject()
+        val first = saved.optJSONObject("answers") ?: JSONObject()
+        val theirs = current.optJSONObject("answers") ?: JSONObject()
+        val questions = (mine.keys().asSequence() + first.keys().asSequence()).toSet()
+            .filter { !same(mine.opt(it), first.opt(it)) && !same(mine.opt(it), theirs.opt(it)) }
+        if (changed.isEmpty() && questions.isEmpty()) return null
         val next = JSONObject(current.toString())
         for (key in changed) if (local.has(key)) next.put(key, local.get(key)) else next.remove(key)
+        if (questions.isNotEmpty()) {
+            val answers = JSONObject(theirs.toString())
+            for (q in questions) if (mine.has(q)) answers.put(q, mine.get(q)) else answers.remove(q)
+            next.put("answers", answers)
+        }
         history.put(JSONObject().put("by", fix.by).put("at", fix.at).put("before", fieldsOf(current).toString()))
         return next.put("history", history)
     }

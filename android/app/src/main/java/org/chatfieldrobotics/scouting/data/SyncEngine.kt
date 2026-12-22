@@ -234,6 +234,8 @@ object SyncEngine {
 
     private suspend fun runSync(context: Context): SyncStatus {
         val started = System.currentTimeMillis()
+        // Read before the reports: a fix saved after this goes up on the next sync, never with an older copy.
+        val fixes = Corrections.load(context)
         val localMatches = loadAllMatchesLocally(context)
         val localPits = PitStore.loadAll(context)
         // Everything this tablet scouted, as (id, document) pairs, oldest first.
@@ -320,7 +322,6 @@ object SyncEngine {
         // report: then the rest still go, and that one is tried again next time.
         var pushError: HttpException? = null
         var refused: HttpException? = null
-        val fixes = Corrections.load(context)
         for ((id, document) in local) {
             if (id in target.synced) continue
             try {

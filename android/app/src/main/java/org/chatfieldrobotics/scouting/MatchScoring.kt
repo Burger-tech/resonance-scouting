@@ -511,7 +511,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
 
                 saved?.let { s ->
                     // Once the next report is started, fixing this one would throw it away.
-                    val nextStarted = auto != null || teleop != null || special != specialOptions.first() || notes.isNotBlank() || answers.isNotEmpty()
+                    val nextStarted = auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
                     SavedBanner(
                         s.match,
                         sync,
@@ -524,6 +524,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                             auto = s.match.autoPerformance.toIntOrNull()?.takeIf { it in 1..5 }
                             teleop = s.match.pointScoring.toIntOrNull()?.takeIf { it in 1..5 }
                             special = s.match.special
+                            defense = s.match.defense
                             notes = s.match.text
                             answers = HashMap(s.match.answers)
                             saved = null
@@ -539,6 +540,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                         auto = null
                         teleop = null
                         special = specialOptions.first()
+                        defense = false
                         notes = ""
                         answers = hashMapOf()
                     })

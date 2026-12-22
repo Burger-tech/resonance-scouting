@@ -246,6 +246,16 @@ class SyncLogicTest {
         assertFalse(Corrections.canFix(match, now = 1_000L + 31 * 60_000L))
     }
 
+    @Test fun aFixChangesOnlyTheAnswersTheScoutChanged() {
+        val match = MatchData("12", "Ana", "9068", "254", "4", "3", "None", "", 1_000L, "m-12", answers = mapOf("Fuel" to "3", "Climbed" to "No"))
+        val fix = Corrections.Fix("Ana", 2_000L, Corrections.before(match))
+        val server = JSONObject(Reports.toDocument(match).toString()).put("answers", JSONObject().put("Fuel", "5").put("Climbed", "No"))
+        val local = Reports.toDocument(match.copy(answers = mapOf("Fuel" to "3", "Climbed" to "Yes")))
+        val answers = Corrections.patch(server, local, fix)!!.getJSONObject("answers")
+        assertEquals("5", answers.getString("Fuel"))
+        assertEquals("Yes", answers.getString("Climbed"))
+    }
+
     @Test fun aScoutsPendingFixWinsOverACorrectedServerCopy() {
         val server = MatchData("12", "Ana", "9068", "254", "4", "3", "None", "", 1_000L, "m-12", corrected = true)
         val fixed = server.copy(robotNumber = "118", corrected = false)
