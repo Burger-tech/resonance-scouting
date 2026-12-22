@@ -174,7 +174,8 @@ Open Resonance Setup on that computer. Its status page shows the reason.
 
 - **Usage limit was reached**: the plan's allowance ran out. It tries again
   every hour. ChatGPT may also have a lower limit set just for Resonance, under
-  [usage settings](https://chatgpt.com/settings/usage).
+  [usage settings](https://chatgpt.com/settings/usage). To keep getting rankings
+  meanwhile, add [local AI as a backup](ai-scouting.md#insights-with-a-chatgpt-or-claude-account).
 - **Sign in again**: choose **Change account or team** and sign in. ChatGPT
   signs Resonance out if the computer is off for about a month.
 - **Stopped** or **offline**: the computer is asleep, off, signed out or has no

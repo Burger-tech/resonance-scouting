@@ -286,6 +286,7 @@ class Background(unittest.TestCase):
         for setup, on in [('account', True), ('api', False), ('hybrid', False), (None, False)]:
             self.assertEqual(agent.insights._enabled({'aiInsights': True, 'aiInsightsSetup': setup}), on)
         self.assertTrue(agent.insights.summaries_only)
+        self.assertFalse(agent.insights.covers_account)  # it can't stand in for itself
         self.assertEqual(self.insights('openai').insights.snapshot()['via'], 'key')
 
     def test_pauses_for_an_hour_when_retrying_cannot_help(self):
