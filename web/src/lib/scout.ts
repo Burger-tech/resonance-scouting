@@ -1,7 +1,7 @@
 import type {Extra} from "./events";
 import { canonicalNumber } from "./couch";
 import { NORMAL_STATUS } from "./types";
-import type { PitDoc } from "./teamdocs";
+import type { PitDoc, PitForm } from "./teamdocs";
 
 /**
  * Match reports scouted from the dashboard. The document is the same shape the
@@ -57,6 +57,16 @@ export const blankForm = (scouterName = "", matchNumber = ""): ScoutForm => ({
   scouterName,
 });
 
+const answered = (answers?: Record<string, string>) => Object.values(answers ?? {}).some(Boolean);
+
+/** Whether the scout has recorded anything about the robot (a match, team or name alone isn't worth keeping as a draft). */
+export const formStarted = (f: ScoutForm): boolean =>
+  f.auto != null || f.teleop != null || (!!f.special && f.special !== NORMAL_STATUS) || !!f.text || answered(f.answers);
+
+/** The same for a pit form. */
+export const pitFormStarted = (f: PitForm): boolean =>
+  !!(f.drivetrain || f.weightLb || f.autoStarts?.length || f.autoRoutines || f.scoring || f.endgame || f.notes || f.photo) || answered(f.answers);
+
 export type FormErrors = Partial<Record<keyof ScoutForm, string>>;
 
 const MAX_TEAM = 99999;
@@ -76,6 +86,12 @@ export function validate(form: ScoutForm): FormErrors {
   return errors;
 }
 
+/** A typed match as reports store it: "007" → "7", and playoff ids in lower case ("SF1M1" → "sf1m1") as schedules have them. */
+export const matchId = (typed: string): string => {
+  const t = typed.trim();
+  return /^(ef|qf|sf|f)\d+m\d+$/i.test(t) ? t.toLowerCase() : canonicalNumber(t);
+};
+
 const slug = (s: string) => s.trim().replace(/[^A-Za-z0-9]+/g, "_").slice(0, 24) || "x";
 
 const randomSuffix = () => {
@@ -92,7 +108,7 @@ export const reportId = (matchNumber: string, robotNumber: string, timestamp: nu
   `m-${slug(matchNumber)}-${slug(robotNumber)}-${timestamp}-${suffix}`;
 
 export function buildDoc(form: ScoutForm, scoutingTeam: string, timestamp: number, suffix?: string): MatchDoc {
-  const matchNumber = canonicalNumber(form.matchNumber.trim());
+  const matchNumber = matchId(form.matchNumber);
   const robotNumber = canonicalNumber(form.robotNumber.trim());
   return {
     _id: reportId(matchNumber, robotNumber, timestamp, suffix),

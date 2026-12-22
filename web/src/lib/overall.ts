@@ -77,10 +77,15 @@ export function overallRanks(
   return new Map(ranked.map((s, i) => [s.team, { score: s.score, rank: i + 1, parts: s.parts }]));
 }
 
-/** The event's EPA totals and OPRs as plain numbers per team, or null when there are none. */
+/**
+ * The event's EPA totals and OPRs as plain numbers per team, or null when
+ * there are none. Season EPA covers every team in FRC, so only `teams` (the
+ * ones here) count from it: a percentile is a place among the teams at the event.
+ */
 export function eventMeasures(
-  epa: Map<string, { total: number | null }> | null,
+  epa: Map<string, { total: number | null; scope?: "event" | "season" }> | null,
   standings: Map<string, { opr: { opr: number | null } | null }> | null,
+  teams: Iterable<string>,
 ): { epa: Map<string, number> | null; opr: Map<string, number> | null } {
   const pick = <T,>(m: Map<string, T> | null, get: (v: T) => number | null | undefined) => {
     if (!m) return null;
@@ -91,7 +96,9 @@ export function eventMeasures(
     }
     return out.size ? out : null;
   };
-  return { epa: pick(epa, (e) => e.total), opr: pick(standings, (s) => s.opr?.opr) };
+  const here = new Set(teams);
+  const local = epa && new Map([...epa].filter(([team, e]) => e.scope !== "season" || here.has(team)));
+  return { epa: pick(local, (e) => e.total), opr: pick(standings, (s) => s.opr?.opr) };
 }
 
 export const formatOverall = (o: Overall | undefined) => (o?.score == null ? "—" : Math.round(o.score).toString());

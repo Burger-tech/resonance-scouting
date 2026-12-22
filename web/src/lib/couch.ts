@@ -36,6 +36,13 @@ export class CouchError extends Error {
   }
 }
 
+/** The changes feed stopped answering without closing its connection. */
+export class QuietError extends CouchError {
+  constructor() {
+    super("The database stopped answering. Check this device's connection.");
+  }
+}
+
 /**
  * Absolute server root without a trailing slash. Paths starting with "/"
  * resolve against the page; an address typed without a scheme
@@ -122,11 +129,13 @@ export const getDbInfo = (conn: Connection, signal?: AbortSignal) =>
  * Reads the changes feed. With no `since` this returns every live document
  * (one round trip instead of _all_docs + a separate seq lookup). With
  * `longpoll` the request is held open until something changes or the
- * timeout elapses, which is how the dashboard stays live.
+ * timeout elapses, which is how the dashboard stays live. Wi-Fi can drop
+ * without closing the connection, so a request with no whole answer after
+ * `giveUpMs` fails with a QuietError instead of looking live forever.
  */
-export function getChanges(
+export async function getChanges(
   conn: Connection,
-  opts: { since?: string | number; longpoll?: boolean; timeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { since?: string | number; longpoll?: boolean; timeoutMs?: number; giveUpMs?: number; signal?: AbortSignal } = {},
 ): Promise<ChangesResponse> {
   const params = new URLSearchParams({ include_docs: "true", style: "main_only" });
   if (opts.since !== undefined) params.set("since", String(opts.since));
@@ -134,11 +143,30 @@ export function getChanges(
     params.set("feed", "longpoll");
     params.set("timeout", String(opts.timeoutMs ?? 25_000));
   }
-  return couchFetch<ChangesResponse>(`${dbUrl(conn)}/_changes?${params}`, {
-    creds: conn,
-    signal: opts.signal,
-    notFound: missingDb(conn.db),
-  });
+  const stop = new AbortController();
+  const cancel = () => stop.abort();
+  if (opts.signal?.aborted) cancel();
+  opts.signal?.addEventListener("abort", cancel);
+  let quiet = false;
+  const timer = opts.giveUpMs
+    ? setTimeout(() => {
+        quiet = true;
+        cancel();
+      }, opts.giveUpMs)
+    : undefined;
+  try {
+    return await couchFetch<ChangesResponse>(`${dbUrl(conn)}/_changes?${params}`, {
+      creds: conn,
+      signal: stop.signal,
+      notFound: missingDb(conn.db),
+    });
+  } catch (err) {
+    if (quiet && !opts.signal?.aborted) throw new QuietError();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", cancel);
+  }
 }
 
 /**

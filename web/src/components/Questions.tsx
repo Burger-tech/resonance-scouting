@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useState, type SetStateAction } from "react";
 import type { ReportFeed } from "../lib/useReports";
 
-export function useDraft<T>(feed: ReportFeed, key: string, initial: () => T) {
+/**
+ * A form kept in this browser until it's saved. `started` says whether the
+ * scout has recorded anything yet: a form that isn't started is neither kept
+ * nor restored, so opening one again gets a fresh suggestion or prefill
+ * instead of the blank form left by an earlier visit.
+ */
+export function useDraft<T>(feed: ReportFeed, key: string, initial: () => T, started: (form: T) => boolean) {
   const id = "draft:" + JSON.stringify([feed.scope, feed.event, key]);
   const persist = !!feed.scope && feed.status !== "demo";
   const [form, setForm] = useState<T>(() => {
     try {
-      if (persist) return JSON.parse(localStorage.getItem(id) ?? "null") ?? initial();
+      const kept = persist ? (JSON.parse(localStorage.getItem(id) ?? "null") as T | null) : null;
+      if (kept && started(kept)) return kept;
     } catch {
       /* Storage unavailable */
     }
@@ -16,11 +23,13 @@ export function useDraft<T>(feed: ReportFeed, key: string, initial: () => T) {
   useEffect(() => {
     if (!persist) return;
     try {
-      localStorage.setItem(id, JSON.stringify(form));
+      if (started(form)) localStorage.setItem(id, JSON.stringify(form));
+      else localStorage.removeItem(id);
       setError("");
     } catch {
       setError("Draft could not be saved on this device.");
     }
+    // `started` is a constant function; a new form is what needs saving.
   }, [form, persist, id]);
   // Keep one in-memory undo point only until the next edit or successful save.
   const [previous, setPrevious] = useState<{ form: T }>();

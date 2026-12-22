@@ -23,6 +23,7 @@ import type { AiMatchPaths, AiStats, MatchScoutingMode, PitReport } from "../lib
 import type { ReportFeed } from "../lib/useReports";
 import { formatEpa } from "../lib/statbotics";
 import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
+import { roster } from "../lib/events";
 import { eventMeasures, formatOverall, overallRanks, useRankBy, type Overall, type RankBy } from "../lib/overall";
 
 export function Teams({
@@ -133,7 +134,7 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
   const [rankBy, setRankBy] = useRankBy();
   const epa = outside.epa.status === "ok" ? outside.epa.data : null;
   const standings = outside.standings.status === "ok" ? outside.standings.data : null;
-  const overall = useOverall(teams, outside);
+  const overall = useOverall(feed, teams, outside);
   const place = (t: TeamRow) => (rankBy === "overall" ? (overall.get(t.robotNumber)?.rank ?? t.rank) : t.rank);
   const boardValue = (key: "epa" | "opr" | "overall" | "aiRank", team: string) => {
     if (key === "aiRank") return ranks.get(team)?.rank ?? null;
@@ -265,13 +266,13 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
 }
 
 /** Overall scores for the scouted teams, from the event's EPA and OPR. */
-function useOverall(teams: TeamRow[], outside: OutsideNumbers): Map<string, Overall> {
+function useOverall(feed: ReportFeed, teams: TeamRow[], outside: OutsideNumbers): Map<string, Overall> {
   const epa = outside.epa.status === "ok" ? outside.epa.data : null;
   const standings = outside.standings.status === "ok" ? outside.standings.data : null;
   return useMemo(() => {
-    const { epa: epaTotals, opr } = eventMeasures(epa, standings);
+    const { epa: epaTotals, opr } = eventMeasures(epa, standings, roster(feed));
     return overallRanks(teams.map((t) => ({ team: t.robotNumber, scouting: t.games > 0 ? t.totalPerformance : null })), epaTotals, opr);
-  }, [teams, epa, standings]);
+  }, [feed, teams, epa, standings]);
 }
 
 /** Which outside numbers are in the overall ranking right now. */
@@ -326,9 +327,9 @@ function AiBoard({
   const standings = outside.standings.status === "ok" ? outside.standings.data : null;
   // Overall here weighs Parallax's teleop cycles (in place of people's ratings) with EPA and OPR.
   const overall = useMemo(() => {
-    const m = eventMeasures(epa, standings);
+    const m = eventMeasures(epa, standings, roster(feed));
     return overallRanks(ai.map((a) => ({ team: a.team, scouting: aiValue(a, "cyclesTeleop") })), m.epa, m.opr);
-  }, [ai, epa, standings]);
+  }, [feed, ai, epa, standings]);
   const rows = useMemo(() => {
     const q = query.trim();
     const value = (a: AiStats) => {
@@ -536,7 +537,7 @@ function TeamDetail({
   );
   const pit = useMemo(() => latestPits(feed.pits).get(team), [feed.pits, team]);
   const [rankBy] = useRankBy();
-  const overall = useOverall(teams, outside);
+  const overall = useOverall(feed, teams, outside);
   // Stepping through teams follows the ranking the board shows.
   const ranked = useMemo(
     () => (rankBy === "overall" ? [...teams].sort((a, b) => (overall.get(a.robotNumber)?.rank ?? a.rank) - (overall.get(b.robotNumber)?.rank ?? b.rank)) : teams),
@@ -552,7 +553,9 @@ function TeamDetail({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.closest("svg"))) return;
+      // Alt+← is the browser's Back, and arrows belong to a focused field or chart.
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.closest("svg"))) return;
       if ((e.key === "[" || e.key === "ArrowLeft") && prev) navigate({ name: "teams", team: prev.robotNumber });
       if ((e.key === "]" || e.key === "ArrowRight") && next) navigate({ name: "teams", team: next.robotNumber });
     };

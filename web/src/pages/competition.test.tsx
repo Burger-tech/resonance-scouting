@@ -101,6 +101,33 @@ it("restores a draft, saves the assignment and advances to the next station", as
   expect(writes[0]).toMatchObject({ type: "match", event: "2026test", robotNumber: "1" });
   expect(input("#scout-robotNumber").value).toBe("9068");
 });
+it("suggests afresh on each visit until something is recorded, and keeps a prefilled match and team", async () => {
+  const drafts = () => Object.keys(localStorage).filter((k) => k.startsWith("draft:"));
+  await go("scout?match=2&team=3");
+  expect(input("#scout-matchNumber").value).toBe("2");
+  await go("events");
+  expect(drafts()).toEqual([]);
+  await go("scout?match=2&team=3");
+  await act(async () => {
+    input("#scout-auto").click();
+    input("#scout-teleop").click();
+  });
+  expect(drafts()).toHaveLength(1);
+  await click("Save report");
+  expect(drafts()).toEqual([]);
+  await go("events");
+  await go("scout?match=2&team=3");
+  expect(input("#scout-matchNumber").value).toBe("2");
+  expect(input("#scout-robotNumber").value).toBe("3");
+  // A blank form an older version left behind doesn't replace the prefill either.
+  await go("events");
+  const scope = JSON.stringify(["couch", "/couchdb", "test", "", ""]);
+  const key = "draft:" + JSON.stringify([scope, "2026test", "match-" + JSON.stringify({ match: "1", team: "4" })]);
+  localStorage.setItem(key, JSON.stringify({ matchNumber: "9", robotNumber: "", auto: null, teleop: null, special: "None / Normal Operation", text: "", scouterName: "Ana" }));
+  await go("scout?match=1&team=4");
+  expect(input("#scout-matchNumber").value).toBe("1");
+  expect(input("#scout-robotNumber").value).toBe("4");
+});
 it("shares strategy changes, keeps practice in memory and can present briefings", async () => {
   await go("strategy");
   await act(async () => input('[aria-label="Favorite 1"]').click());

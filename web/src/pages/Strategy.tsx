@@ -808,7 +808,7 @@ export function Strategy({ feed, write, team, tab }: { feed: ReportFeed; write?:
   const standings = outside.standings.status === "ok" ? outside.standings.data : null;
   // Scouting weighed with Statbotics EPA and TBA OPR (each a percentile at the event).
   const overall = useMemo(() => {
-    const m = eventMeasures(epa, standings);
+    const m = eventMeasures(epa, standings, scouted.map((c) => c.team));
     return overallRanks(
       scouted.map((c) => ({ team: c.team, scouting: c.score })),
       m.epa,

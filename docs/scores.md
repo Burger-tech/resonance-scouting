@@ -92,7 +92,9 @@ show — and the rest of the dashboard carries on.
 
 EPA is the team's number at your active event when Statbotics has one. With no
 active event, or before Statbotics has the event, it's each team's **season**
-EPA instead, and a line above the table says so. OPR only exists for an event:
+EPA instead, and a line above the table says so. Overall then compares it
+among the teams here (the roster, the schedule and everyone scouted), not all
+of FRC. OPR only exists for an event:
 it needs an active event (choose one on the Events page), the team's TBA key,
 and the event's first qualification matches. When OPR is empty, the line above
 the table says which of those is missing. Demo data has neither.

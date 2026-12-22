@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyChanges, dbUrl, getChanges, getDbInfo, putDoc, toMatchReport, upsertDoc } from "./couch";
+import { applyChanges, dbUrl, getChanges, getDbInfo, putDoc, QuietError, toMatchReport, upsertDoc } from "./couch";
 
 const tabletDoc = {
   _id: "12_2026-03-01_10-15_Avery",
@@ -87,6 +87,21 @@ describe("HTTP", () => {
     expect(u.searchParams.get("feed")).toBe("longpoll");
     expect(u.searchParams.get("since")).toBe("5-x");
     expect((init.headers as Record<string, string>).Authorization).toBe(`Basic ${btoa("scout:pw")}`);
+  });
+
+  it("gives up on a feed that goes quiet, but not when it's closed on purpose", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))),
+      ),
+    );
+    await expect(getChanges(conn, { since: "5-x", longpoll: true, giveUpMs: 10 })).rejects.toBeInstanceOf(QuietError);
+    const closed = new AbortController();
+    const waiting = getChanges(conn, { since: "5-x", longpoll: true, giveUpMs: 1000, signal: closed.signal });
+    closed.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("turns HTTP failures into readable errors", async () => {

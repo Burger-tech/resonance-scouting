@@ -1,7 +1,7 @@
 import { get, set, del } from "idb-keyval";
 import { readPlan, readPick, readTablet, type Plan, type PickEntry, type Tablet } from "./events";
 import { useEffect, useRef, useState } from "react";
-import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
+import { getChanges, QuietError, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
 import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoReports } from "./demo";
 import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toGpuStatus, toPitReport, toTeamSettings, toUsbSync } from "./teamdocs";
 import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
@@ -46,14 +46,22 @@ export interface ReportFeed {
 export type FeedSource = ({ kind: "couch"; getToken?: (force: boolean) => Promise<string> } & Connection) | { kind: "demo" } | { kind: "none" };
 
 const RETRY_MS = 5_000;
+/** The feed answers at least every 25 s; past this the connection has died. */
+const QUIET_MS = 60_000;
+const MAX_QUIET_MS = 8 * QUIET_MS;
 
+/** Waits, cut short when the feed is closed or the device comes back online. */
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
+    const done = () => {
       clearTimeout(t);
+      signal.removeEventListener("abort", done);
+      window.removeEventListener("online", done);
       resolve();
-    });
+    };
+    const t = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+    window.addEventListener("online", done);
   });
 
 const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
@@ -153,13 +161,15 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
       const docs = new TeamDocs();
       let since: string | number | undefined;
       let rejected = false;
+      let quietMs = QUIET_MS;
       while (!signal.aborted) {
         try {
           const token = usesToken ? await tokenRef.current?.(rejected) : undefined;
           if (signal.aborted) return;
-          const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, signal });
+          const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, giveUpMs: since !== undefined ? quietMs : undefined, signal });
           if (signal.aborted) return;
           rejected = false;
+          quietMs = QUIET_MS;
           docs.apply(res.results);
           since = res.last_seq;
           const data = docs.snapshot();
@@ -176,13 +186,16 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
           if (signal.aborted) return;
           const e = err as CouchError;
           rejected = e.status === 401 || e.status === 403;
+          // It may have been a big update on slow Wi-Fi rather than a dead connection: allow longer each time.
+          if (e instanceof QuietError) quietMs = Math.min(quietMs * 2, MAX_QUIET_MS);
           setFeed((prev) => ({
             ...prev,
             ...(rejected ? { ...blank("error", true), plans: [], picks: [], tablets: [], snapshotAt: undefined } : {}),
             loaded: true,
             status: prev.lastSync ? "reconnecting" : "error",
             error: e.message || "Unknown error",
-            errorStatus: e.status ?? null,
+            // The sign-in service reports "offline" as status 0, which isn't an answer either.
+            errorStatus: e.status || null,
           }));
           await sleep(RETRY_MS, signal);
         }

@@ -12,7 +12,7 @@ reload. The dot next to your team number shows the connection:
 | Dot | Meaning |
 | --- | --- |
 | **Live** | Connected and following new reports. |
-| **Connecting…** / **Reconnecting…** | Getting (back) in touch with the database. |
+| **Connecting…** / **Reconnecting…** | Getting (back) in touch with the database. It tries every 5 seconds, and at once when the device comes back online. |
 | **Offline** | Can't reach the database. What's already loaded stays on screen. |
 
 ## Events and strategy
