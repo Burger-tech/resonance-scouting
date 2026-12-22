@@ -94,6 +94,10 @@ to [use an idle rented GPU](cloud-gpus.md#ai-insights-on-runpod) for rankings
 and picks. On either runner, the **AI insights** line shows progress and
 when it last updated.
 
+A computer that hasn't reported for a day, because it's off or its key was
+revoked, is hidden here and on Overview. It comes back by itself the next time
+it connects. A RunPod run that may still be billing always stays visible.
+
 ### Settings
 
 Pick a page from the sidebar that folds out beside the main menu. The arrow at

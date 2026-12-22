@@ -15,7 +15,7 @@ import {
   summarizeScouts,
   type TeamRow,
 } from "../lib/stats";
-import { currentAi, gpuOnline, latestPits, matchName, pitChecklist } from "../lib/teamdocs";
+import { currentAi, gpuGone, gpuOnline, latestPits, matchName, pitChecklist } from "../lib/teamdocs";
 import type { MatchScoutingMode, MatchSummary } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 import { feedPill } from "./feedPill";
@@ -271,7 +271,7 @@ function EventDay({ feed, now, mode }: { feed: ReportFeed; now: number; mode: Ma
   const pits = useMemo(() => latestPits(feed.pits), [feed.pits]);
   const list = useMemo(() => pitChecklist(feed), [feed]);
   // API key insights report a status too, but there's no machine behind it.
-  const machines = feed.gpus.filter((g) => g.role !== "insights").sort((a, b) => b.updatedAt - a.updatedAt);
+  const machines = feed.gpus.filter((g) => g.role !== "insights" && !gpuGone(g, now)).sort((a, b) => b.updatedAt - a.updatedAt);
   if (mode === "people" && machines.length === 0 && feed.pits.length === 0) return null;
 
   const live = machines.filter((g) => gpuOnline(g, now));

@@ -297,6 +297,7 @@ describe("pages render", () => {
     for (const s of ["Analysing Q15", "Running · 1 GPU"]) expect(html).toContain(s);
     expect(render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />)).toContain("Offline · last seen 10 min ago");
     expect(render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />)).toContain("Nothing running");
+    expect(render(<Gpu feed={live} hosted now={NOW + 3 * 86_400_000} />)).toContain("No GPU machine connected");
     expect(render(<Gpu feed={empty} hosted now={NOW} />)).toContain("No GPU machine connected");
     expect(render(<Gpu feed={loading} hosted now={NOW} />)).not.toContain("No GPU machine connected");
   });

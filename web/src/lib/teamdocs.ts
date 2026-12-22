@@ -458,6 +458,26 @@ export function gpuOnline(g: GpuStatus, now: number): boolean {
   return now - g.updatedAt < Math.max(45_000, g.intervalS * 3_000);
 }
 
+export const BILLING = new Set(["created", "ssh_wait", "pushing", "secrets", "bootstrapping", "ready", "setup_failed", "lost"]);
+
+/** Pods RunPod is (or may be) charging for. */
+export const billingPods = (r: RunnerStatus) => r.pods.filter((p) => BILLING.has(p.status ?? ""));
+
+const GONE_MS = 24 * 3_600_000;
+
+/**
+ * Silent for a day: disconnected, its key revoked, or switched off between
+ * events. Its last status stays in the database, so pages leave it out until
+ * it reports again. A rental that may still be billing never counts as gone.
+ */
+export function gpuGone(g: GpuStatus, now: number): boolean {
+  if (now - g.updatedAt < GONE_MS || g.role === "rented") return false;
+  const r = g.runner;
+  if (r?.mode !== "runpod") return true;
+  const active = r.state !== "idle" && r.state !== "error" && r.endedAt === null;
+  return !active && billingPods(r).length === 0;
+}
+
 /** Agent uptime, or the rental duration for a pod (SSH outages don't stop billing). */
 export function sessionDuration(g: GpuStatus, now: number): number | null {
   if (g.startedAt === null) return null;
