@@ -438,6 +438,8 @@ export function App({ config }: { config: AppConfig }) {
       <Shell
         route={route}
         status={feed.status}
+        // Every event's waiting reports: a scout switching events still has these to upload.
+        pending={practice.data ? outbox.pending.length : queue.pending.length}
         lastSync={feed.lastSync}
         now={now}
         team={team}
@@ -459,11 +461,12 @@ export function App({ config }: { config: AppConfig }) {
           </div>
         )}
         <main>
-          <div className="event-bar work">
+          <div className={`event-bar work ${(route.name === "scout" || route.name === "pit") && !archive && !practice.data ? "while-scouting" : ""}`}>
             <a href="#/events">
               {raw.settings?.brand || "Events"} · {feed.plan?.title || feed.event || "Unassigned"}
             </a>
             <a className="mobile-strategy" href="#/strategy">Strategy</a>
+            {mode !== "ai" && <a className="mobile-strategy" href="#/ai">AI</a>}
             {archive && <button onClick={() => setView({})}>History · Return to active</button>}
             {practice.data && <button onClick={practice.toggle}>End practice · Local only</button>}
             {feed.snapshotAt && <small>Offline copy · {new Date(feed.snapshotAt).toLocaleString()}</small>}
@@ -502,6 +505,7 @@ export function App({ config }: { config: AppConfig }) {
             <Scout
               key={scope + JSON.stringify(route)}
               feed={feed}
+              fix={!archive && !practice.data && !demo ? writeTarget?.upsert : undefined}
               outbox={outbox}
               canSave={canSave}
               blocked={

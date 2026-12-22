@@ -232,7 +232,7 @@ export async function upsertDoc(
     const cur = await getDoc(conn, id);
     // A function is worked out again from each fresh read, so a list someone else just added to keeps their entry.
     const patch = typeof change === "function" ? change(cur) : change;
-    if ("_rev" in patch && (!cur || patch._rev !== cur._rev)) throw new Error("Report changed. Review the latest values and try again.");
+    if ("_rev" in patch && (!cur || patch._rev !== cur._rev)) throw new CouchError("Report changed. Review the latest values and try again.", 409);
     try {
       return await putDoc(conn, { ...(cur ?? {}), ...patch, _id: id, ...(cur ? { _rev: cur._rev } : {}) });
     } catch (err) {

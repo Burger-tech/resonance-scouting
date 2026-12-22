@@ -113,6 +113,11 @@ scouted it. That tablet keeps its own copy, so if the app restarts where it can'
 sync, its board counts the report again until it can. Tablets on an app version
 from before this feature keep counting their own copy.
 
+Scouts can fix their own match reports for 30 minutes after saving: on the
+**Scout** page, tap **Fix** next to the report under **Your reports**, change the
+team, ratings, status or notes, and save. It's recorded in the report's history
+the same way as an admin's correction.
+
 Use **Export match CSV** and **Export pit CSV** for spreadsheets. These
 include custom answers. Photos and correction history stay in the dashboard.
 
