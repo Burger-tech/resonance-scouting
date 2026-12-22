@@ -200,25 +200,32 @@ object SyncEngine {
         else remote.rosters.values.filter { active.event.isBlank() || it.event == active.event }
     }
 
+    /** Guards the tablet's report files, fixes and upload record, without waiting for a sync. */
+    private val fixLock = Mutex()
+
     /**
-     * Rewrites this tablet's copy of [match] (same id) after its scout fixed it. If it was
-     * already uploaded, the next sync sends it again with [before] kept in its history.
+     * Rewrites this tablet's copy of [match] (same id) after [by] fixed it, and records the fix,
+     * so the next sync sends what changed from [before] over the server's copy.
      */
-    suspend fun fix(context: Context, match: MatchData, before: MatchData): Boolean {
-        val done = lock.withLock {
+    suspend fun fix(context: Context, match: MatchData, before: MatchData, by: String): Boolean {
+        val done = fixLock.withLock {
             withContext(Dispatchers.IO) {
                 if (!rewriteMatchLocally(context, match)) return@withContext false
+                Corrections.add(context, match.id, Corrections.Fix(by, System.currentTimeMillis(), Corrections.before(before)))
                 val state = SyncState.load(context)
-                if (state.uploaded(match.id)) {
-                    Corrections.add(context, match.id, Corrections.Fix(match.scouterName, System.currentTimeMillis(), Corrections.before(before)))
-                    state.forget(match.id)
-                    state.save(context)
-                }
+                state.forget(match.id)
+                state.save(context)
                 true
             }
         }
-        if (done) ScoutingRepository.onReportSaved(match)
+        if (done) ScoutingRepository.onReportSaved(match, fixed = true)
         return done
+    }
+
+    /** Saves [state], first undoing uploads of reports fixed since [since], so a fix made mid-sync still goes up. */
+    private suspend fun saveState(context: Context, state: SyncState, since: Long) = fixLock.withLock {
+        Corrections.load(context).forEach { (id, fix) -> if (fix.at >= since) state.forget(id) }
+        state.save(context)
     }
 
     suspend fun syncNow(context: Context): SyncStatus = lock.withLock {
@@ -226,6 +233,7 @@ object SyncEngine {
     }
 
     private suspend fun runSync(context: Context): SyncStatus {
+        val started = System.currentTimeMillis()
         val localMatches = loadAllMatchesLocally(context)
         val localPits = PitStore.loadAll(context)
         // Everything this tablet scouted, as (id, document) pairs, oldest first.
@@ -318,10 +326,21 @@ object SyncEngine {
             try {
                 val url = "$dbUrl/${Http.encode(id)}"
                 val res = Http.request("PUT", url, headers, document().toString())
-                // Only CouchDB's {"ok": true} counts: a Wi-Fi sign-in page also answers 200.
+                val fix = fixes[id]
                 // A fixed report is already there: send the fix over it, unless someone changed it meanwhile.
-                if (res.status == 409 && fixes[id]?.let { sendFix(url, headers, document(), it) } == false) continue
+                if (res.status == 409 && fix != null) {
+                    val sent = try {
+                        sendFix(url, headers, document(), fix)
+                    } catch (e: HttpException) {
+                        if (!refusedOnlyThisReport(e.status)) throw e
+                        refused = refused ?: e
+                        continue
+                    }
+                    if (!sent) continue
+                }
+                // Only CouchDB's {"ok": true} counts: a Wi-Fi sign-in page also answers 200.
                 if (res.savedDocument || res.status == 409) {
+                    if (fix != null) Corrections.done(context, id, fix.at)
                     target.synced += id
                 } else {
                     val err = if (res.ok) HttpException(HttpResponse.NOT_JSON, null)
@@ -339,7 +358,7 @@ object SyncEngine {
                 break
             }
         }
-        state.save(context)
+        saveState(context, state, started)
         if (pushError != null) return failure(pushError)
 
         // Pull everything new since last time (from the start on each launch).
@@ -371,7 +390,7 @@ object SyncEngine {
                 }
             }
             target.lastSync = System.currentTimeMillis()
-            state.save(context)
+            saveState(context, state, started)
             // A failed status update must never cause reports to be retried.
             runCatching { EventCache.heartbeat(context, dbUrl, headers, plan.value, waiting()) }
                 .onFailure { Log.w(TAG, "Tablet status unavailable", it) }

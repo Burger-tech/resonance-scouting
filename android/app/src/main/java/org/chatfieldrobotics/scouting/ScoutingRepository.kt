@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.PitReport
 import org.chatfieldrobotics.scouting.data.PitStore
+import org.chatfieldrobotics.scouting.data.Corrections
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import java.io.File
@@ -53,7 +54,7 @@ object ScoutingRepository {
         return matchesLock.withLock {
             if (!forceRefresh) matches?.let { return@withLock it }
             withContext(Dispatchers.IO) {
-                Reports.merge(loadAllMatchesLocally(context), SyncEngine.remoteReports(), SyncEngine.removedReports()).filter { it.event == SyncEngine.plan.value.event }.also { matches = it }
+                Reports.merge(loadAllMatchesLocally(context), SyncEngine.remoteReports(), SyncEngine.removedReports(), Corrections.load(context).keys).filter { it.event == SyncEngine.plan.value.event }.also { matches = it }
             }
         }
     }
@@ -79,8 +80,8 @@ object ScoutingRepository {
     }
 
     @Synchronized
-    fun onReportSaved(match: MatchData) {
-        matches?.let { current -> matches = Reports.merge(listOf(match), current) }
+    fun onReportSaved(match: MatchData, fixed: Boolean = false) {
+        matches?.let { current -> matches = Reports.merge(listOf(match), current, fixing = if (fixed) setOf(match.id) else emptySet()) }
         SyncEngine.requestSync()
     }
 

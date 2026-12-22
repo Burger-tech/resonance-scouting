@@ -457,8 +457,9 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                     id = Reports.newId(matchKey, robotKey, now),
                 )
                 // A fix keeps the report's id, time and event, so it replaces the report everywhere.
-                val match = original?.let { fresh.copy(id = it.id, timestamp = it.timestamp, event = it.event) } ?: fresh
-                val stored = if (original != null) SyncEngine.fix(context, match, original)
+                // It stays the report of the scout who saved it; whoever fixes it goes in its history.
+                val match = original?.let { fresh.copy(id = it.id, timestamp = it.timestamp, event = it.event, scouterName = it.scouterName, scoutingTeam = it.scoutingTeam) } ?: fresh
+                val stored = if (original != null) SyncEngine.fix(context, match, original, scoutName.trim())
                 else withContext(Dispatchers.IO) { saveMatchLocally(context, match) } != null
                 if (stored) {
                     draft.write(null)
@@ -509,9 +510,12 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                 }
 
                 saved?.let { s ->
+                    // Once the next report is started, fixing this one would throw it away.
+                    val nextStarted = auto != null || teleop != null || special != specialOptions.first() || notes.isNotBlank() || answers.isNotEmpty()
                     SavedBanner(
                         s.match,
                         sync,
+                        canFix = !nextStarted && Corrections.canFix(s.match),
                         onUndoAdvance = { matchNumber = s.match.matchNumber; robotNumber = s.match.robotNumber; saved = null },
                         onFix = {
                             fixing = s.match.id
@@ -682,7 +686,7 @@ private fun SaveBar(
 }
 
 @Composable
-private fun SavedBanner(match: MatchData, sync: SyncStatus, onUndoAdvance: () -> Unit, onFix: () -> Unit) {
+private fun SavedBanner(match: MatchData, sync: SyncStatus, canFix: Boolean, onUndoAdvance: () -> Unit, onFix: () -> Unit) {
     val uploaded = sync.state == SyncStatus.State.SYNCED && sync.pending == 0
     val color = if (uploaded || sync.state == SyncStatus.State.OFFLINE) ResonanceSuccess else ResonanceWarning
     Row(
@@ -709,7 +713,7 @@ private fun SavedBanner(match: MatchData, sync: SyncStatus, onUndoAdvance: () ->
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (Corrections.canFix(match)) BannerAction("Fix", onFix)
+        if (canFix) BannerAction("Fix", onFix)
         BannerAction("Back to M${match.matchNumber}", onUndoAdvance)
     }
 }
