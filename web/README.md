@@ -252,7 +252,7 @@ The same database holds a few other kinds of document:
 | `ai-<event>-<team>` | `ai` | [agent](../agent/README.md) | Parallax's per-team summary, ranks, auto routine paths and per-match numbers |
 | `ai-match-<event>-<match>` | `ai-match` | agent | Every robot's path in one match, for the briefing and replays |
 | `ai-insights-<event>` | `ai-insights` | agent, cloud runner | Ranked teams and suggested partners, with the model and time |
-| `event-<key>` | `event` | dashboard (admins set it up; any member orders the pick list) | An event: `event` (its key), `title`, `roster`, `schedule [{ match, teams[6], time? }]`, `shifts [{ from, to, names[6] }]`, `fields` (custom questions), `order` (pick list), `archived` |
+| `event-<key>` | `event` | dashboard (admins set it up; any member orders the pick list) | An event: `event` (its key), `title`, `roster`, `schedule [{ match, teams[6], time? }]`, `shifts [{ from, to, names[6] }]`, `fields [{ label, form, kind, options? }]` (custom questions; kind is counter, choice, rating, number, text or check, and options lists a choice question's choices), `order` (pick list), `archived` |
 | `pick-<event>-<team>` | `pick` | dashboard | A team's place on the pick list: `favorite`, `selected`, `preference`, `note` |
 | `tablet-<uuid>` | `tablet` | tablets | A check-in: `scout`, `event`, `at`, `battery`, `pending`, `ready`, `seat` |
 | `usb-sync` | `usb` | self-hosted [USB sync](../selfhost/README.md) | The tablets plugged into the server computer |

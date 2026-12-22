@@ -68,6 +68,7 @@ import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.PitReport
 import org.chatfieldrobotics.scouting.data.Question
 import org.chatfieldrobotics.scouting.data.answers
+import org.chatfieldrobotics.scouting.data.Answers
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.TeamData
@@ -551,6 +552,9 @@ private fun RobotDetail(
             }
         }
         item { PitFactsCard(pit) }
+        if (stats != null) {
+            item { QuestionsCard(stats.matches) }
+        }
         if (ai != null && !(aiFirst || stats == null)) {
             item { AiStatsCard(ai) }
         }
@@ -892,3 +896,16 @@ internal fun pluralize(count: Int, singular: String): String = when {
 internal fun formatScore(value: Float): String = String.format(Locale.US, "%.2f", value)
 
 internal fun formatAverage(value: Float): String = String.format(Locale.US, "%.1f", value)
+
+/** The event's own questions, summed up over this robot's matches. */
+@Composable
+private fun QuestionsCard(matches: List<MatchData>) {
+    val plan by SyncEngine.plan.collectAsState()
+    val rows = remember(matches, plan) { Answers.summarize(matches, plan.fields) }
+    if (rows.isEmpty()) return
+    BrandCard {
+        SectionHeading(title = "Event questions", subtitle = "Your form's own questions, over every match scouted.")
+        Spacer(Modifier.height(6.dp))
+        rows.forEach { KeyValue(it.label, it.value, note = it.detail) }
+    }
+}

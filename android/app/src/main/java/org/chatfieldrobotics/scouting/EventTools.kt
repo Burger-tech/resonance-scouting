@@ -1,5 +1,26 @@
 package org.chatfieldrobotics.scouting
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import org.chatfieldrobotics.scouting.ui.theme.DisplayFont
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceBlackSoft
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceLine
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceMuted
+import org.chatfieldrobotics.scouting.ui.theme.ResonanceSilver
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -39,19 +60,61 @@ class Draft(context: Context, private val key: String) {
     fun write(value: JSONObject?) = store.edit().putString(key, value?.toString()).apply()
 }
 
+/** The event's own questions. Counters, choices and ratings are taps, so they're quick during a match. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ExtraFields(plan: EventPlan, form: String, values: Map<String,String>, change: (Map<String,String>) -> Unit) {
     for (q in plan.fields.filter { it.form == form }) {
-        Spacer(Modifier.height(10.dp))
-        if (q.kind == "check") {
-            Row {
-                Checkbox(values[q.label] == "Yes", { change(values + (q.label to if (it) "Yes" else "No")) })
+        val value = values[q.label].orEmpty()
+        fun set(v: String) = change(values + (q.label to v))
+        Spacer(Modifier.height(12.dp))
+        when (q.kind) {
+            "check" -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(value == "Yes", role = Role.Checkbox) { set(if (it) "Yes" else "No") },
+            ) {
+                Checkbox(value == "Yes", null)
                 Text(q.label, color = ResonanceText)
             }
-        } else {
-            BrandTextField(values[q.label].orEmpty(), { change(values + (q.label to it)) }, q.label,
+            "counter" -> {
+                val n = value.toIntOrNull() ?: 0
+                Text(q.label, color = ResonanceText, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CounterButton("−", "${q.label}: one less", enabled = n > 0) { set((n - 1).coerceAtLeast(0).toString()) }
+                    Text(n.toString(), color = ResonanceText, fontFamily = DisplayFont, fontWeight = FontWeight.Bold, fontSize = 30.sp,
+                        textAlign = TextAlign.Center, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+                    CounterButton("+", "${q.label}: one more") { set((n + 1).toString()) }
+                }
+            }
+            "choice", "rating" -> {
+                Text(q.label, color = ResonanceText, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    (if (q.kind == "rating") listOf("1", "2", "3", "4", "5") else q.options).forEach { o ->
+                        ChoiceChip(o, selected = value == o, color = ResonanceSilver, onClick = { set(if (value == o) "" else o) })
+                    }
+                }
+            }
+            else -> BrandTextField(value, ::set, q.label,
                 keyboardType = if (q.kind == "number") KeyboardType.Decimal else KeyboardType.Text)
         }
+    }
+}
+
+@Composable
+private fun CounterButton(label: String, description: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(ResonanceBlackSoft)
+            .border(1.dp, ResonanceLine, RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = if (enabled) ResonanceText else ResonanceMuted, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

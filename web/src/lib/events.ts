@@ -18,11 +18,16 @@ export type Lineup = z.infer<typeof lineup>;
 export const shiftSchema = z
   .object({ from: z.number().int().positive(), to: z.number().int().positive(), names: z.array(z.string().trim()).length(6) })
   .refine((s) => s.from <= s.to && new Set(s.names.filter(Boolean).map((n) => n.toLowerCase())).size === s.names.filter(Boolean).length);
-export const fieldSchema = z.object({
-  label: z.string().trim().min(1).max(50),
-  kind: z.enum(["text", "number", "check"]),
-  form: z.enum(["match", "pit"]),
-});
+export const QUESTION_KINDS = ["counter", "choice", "rating", "number", "text", "check"] as const;
+export const fieldSchema = z
+  .object({
+    label: z.string().trim().min(1).max(50),
+    kind: z.enum(QUESTION_KINDS),
+    form: z.enum(["match", "pit"]),
+    /** The choices for a "choice" question. */
+    options: z.array(z.string().trim().min(1).max(30)).max(8).optional(),
+  })
+  .refine((q) => q.kind !== "choice" || (q.options?.length ?? 0) >= 2, { message: "Give a choice question at least two options, separated by commas." });
 export type Question = z.infer<typeof fieldSchema>;
 export const planSchema = z.object({
   type: z.literal("event"),

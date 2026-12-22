@@ -13,7 +13,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-data class Question(val form: String, val label: String, val kind: String)
+/** An event's own question. [options] are the choices of a "choice" question. */
+data class Question(val form: String, val label: String, val kind: String, val options: List<String> = emptyList())
 data class Shift(val from: Int, val to: Int, val names: List<String>)
 data class EventPlan(
     val event: String = "",
@@ -54,7 +55,7 @@ data class EventPlan(
                 else match to MatchSchedule(match, teams.take(3), teams.drop(3))
             }.toMap()
             val shifts = doc.objects("shifts").map { Shift(it.optInt("from"), it.optInt("to"), it.strings("names")) }
-            val fields = doc.objects("fields").map { Question(it.optString("form"), it.optString("label"), it.optString("kind")) }
+            val fields = doc.objects("fields").map { Question(it.optString("form"), it.optString("label"), it.optString("kind"), it.strings("options")) }
             return EventPlan(key, schedule, doc.strings("roster"), shifts, fields)
         }
 

@@ -645,6 +645,18 @@ body:has(.palette-backdrop[open]) { overflow: hidden; }
 .scout-names button { min-height: 44px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--control-line, var(--line)); background: transparent; color: var(--silver); font: inherit; font-weight: 600; cursor: pointer; }
 .scout-names button[aria-checked="true"] { background: var(--text); border-color: var(--text); color: var(--black); }
 .scout-names button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.questions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 16px; }
+.question { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.counter { display: grid; grid-template-columns: 56px minmax(48px, 1fr) 56px; align-items: center; gap: 8px; }
+.counter button { height: 56px; border-radius: 8px; border: 1px solid var(--control-line, var(--line)); background: var(--black-soft); color: var(--text); font-size: 26px; font-weight: 600; cursor: pointer; }
+.counter button:disabled { color: var(--muted); cursor: default; }
+.counter output { text-align: center; font-family: var(--display); font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.question-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.question-options.rating { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.question-options button { min-height: 48px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--control-line, var(--line)); background: transparent; color: var(--silver); font: inherit; font-weight: 600; cursor: pointer; }
+.question-options.rating button { font-family: var(--display); font-size: 22px; }
+.question-options button[aria-checked="true"] { background: var(--text); border-color: var(--text); color: var(--black); }
+:is(.counter, .question-options) button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .scout-block { display: block; min-width: 0; margin: 0; padding: 0; border: 0; }
 .big-input input {
   width: 100%;

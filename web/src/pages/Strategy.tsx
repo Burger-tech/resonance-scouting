@@ -6,6 +6,7 @@ import { outsideLine } from "../components/official";
 import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, PrimaryButton, SecondaryButton, SelectField, StatusPill, TextAction } from "../components/ui";
 import { download, type Patch, type PickEntry, type Write } from "../lib/events";
 import { ColumnHelp } from "../components/columnHelp";
+import { summarizeAnswers } from "../lib/answers";
 import { DEFAULT_WEIGHTS, eventMeasures, formatOverall, overallRanks, type Overall } from "../lib/overall";
 import { href, type StrategyTab } from "../lib/router";
 import { formatEpa } from "../lib/statbotics";
@@ -697,6 +698,7 @@ function Compare({
   standings,
   teams,
   onChange,
+  feed,
 }: {
   all: Candidate[];
   team: string;
@@ -704,6 +706,7 @@ function Compare({
   epa: Map<string, { total: number | null }> | null;
   standings: Map<string, { opr: { opr: number | null } | null }> | null;
   teams: string[];
+  feed: ReportFeed;
   onChange: (teams: string[]) => void;
 }) {
   const chosen = teams.flatMap((t) => all.find((c) => c.team === t) ?? []);
@@ -723,6 +726,8 @@ function Compare({
     // Problems and defense come from scouts; the AI tracking a robot says nothing about either.
     { label: "Matches with problems", of: (c) => (c.games.length ? c.issues : null), show: String, low: true },
   ];
+  const answers = new Map(chosen.map((c) => [c.team, summarizeAnswers(feed.reports.filter((r) => r.robotNumber === c.team), feed.plan?.fields ?? [])]));
+  const answerLabels = [...new Set([...answers.values()].flatMap((rows) => rows.map((r) => r.label)))];
   const facts: { label: string; of: (c: Candidate) => ReactNode }[] = [
     {
       label: "Last 5 matches",
@@ -738,6 +743,8 @@ function Compare({
     { label: "Plays defense", of: (c) => (c.defense ? "Yes" : c.games.length ? "Not seen" : null) },
     { label: "Latest scout note", of: (c) => c.notes.find((r) => r.text)?.text },
     { label: "Our note", of: (c) => c.pick?.note },
+    // The event's own questions, one row each, from every match scouted.
+    ...answerLabels.map((label) => ({ label, of: (c: Candidate) => answers.get(c.team)?.find((a) => a.label === label)?.value })),
     { label: "Photo", of: (c) => c.pit?.photo && <img className="robot-photo" src={c.pit.photo} alt={"Robot " + c.team} /> },
   ];
 
@@ -881,7 +888,7 @@ export function Strategy({ feed, write, team, tab }: { feed: ReportFeed; write?:
       {tab === "match" ? (
         <MatchPlan feed={feed} all={all} team={team} outside={outside} overall={overall} />
       ) : tab === "compare" ? (
-        <Compare all={ranked} team={team} overall={overall} epa={epa} standings={standings} teams={compare} onChange={setCompare} />
+        <Compare all={ranked} team={team} overall={overall} epa={epa} standings={standings} teams={compare} onChange={setCompare} feed={feed} />
       ) : (
         <>
           {feed.loaded && <AiPickList feed={feed} team={team} save={write && save} />}
