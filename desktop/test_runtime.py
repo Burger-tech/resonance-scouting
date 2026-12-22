@@ -185,18 +185,27 @@ class RuntimeTests(unittest.TestCase):
             runtime.set_startup(False, distro)
             with patch.object(runtime, 'actions_file', return_value=self.folder / 'actions.log'):
                 launch.return_value.poll.return_value = None
+                run.return_value = result(b'2\n')
                 runtime.keep_wsl({}, distro)
+                cleanup = run.call_args.args[0]  # first, end what closed windows left waiting
+                self.assertEqual(cleanup[1:3], ['-d', distro])
+                self.assertEqual(cleanup[-1], '^flock /home/resonance/\\.keep-alive sleep infinity$')
+                self.assertIn('ended 2 keep-alive', (self.folder / 'actions.log').read_text())
                 runtime.keep_wsl({}, distro)  # one keep-alive while it runs
                 self.assertEqual(launch.call_count, 1)
+                self.assertEqual(run.call_count, 1)
                 self.assertNotIn('-n', launch.call_args.args[0])  # waits for the lock instead of exiting
                 self.assertTrue(runtime.kept(distro))
                 launch.return_value.poll.return_value = 1
                 launch.return_value.returncode = 1
                 self.assertFalse(runtime.kept(distro))
-                runtime.keep_wsl({}, distro)
+                run.side_effect = subprocess.TimeoutExpired('wsl.exe', 15)
+                runtime.keep_wsl({}, distro)  # tidying up failed: start the keep-alive anyway
+                run.side_effect = None
                 self.assertEqual(launch.call_count, 2)
                 self.assertIn('exited with code 1', (self.folder / 'actions.log').read_text())
                 runtime._keepers.clear()
+                run.reset_mock(return_value=True)
             self.assertEqual(launch.call_args.args[0][1:3], ['-d', distro])
             self.assertEqual(connect.read_activity(), {})
             self.assertEqual(read.call_args.args[0][1:3], ['-d', distro])
