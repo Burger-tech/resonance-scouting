@@ -30,6 +30,16 @@ class Redaction(unittest.TestCase):
         self.assertIn('10.0.0.2:5984/db', clean)
         line = '2026-12-21T19:42:01-07:00 SHOP-PC run-runner.sh[412]: 19:42:01 Stopped by Ada Lovelace-King.'
         self.assertEqual(services.redact(line), '2026-12-21T19:42:01-07:00 run-runner.sh[412]: 19:42:01 Stopped by [name].')
+        for line, clean in (('start 2026cocc: 3 x A40 GPU for up to 4 h (Ada (Pit) King)', 'start 2026cocc: 3 x A40 GPU for up to 4 h ([name])'),
+                            ('Ignored a Start from Ada King that was sent while the runner was off. Start again.',
+                             'Ignored a Start from [name] that was sent while the runner was off. Start again.'),
+                            ("parallax-runner 1.4.0: 'Ada King's PC' → hosted team database; video", "parallax-runner 1.4.0: '[name]' → hosted team database; video"),
+                            ("couldn't read runner-ada-king-s-pc: reading runner-ada-king-s-pc failed (HTTP 401): no",
+                             "couldn't read runner-[name]: reading runner-[name] failed (HTTP 401): no"),
+                            ("couldn't remove gpu-ada-pc-x1: deleting gpu-ada-pc-x1 failed (HTTP 0): no", "couldn't remove gpu-[name]: deleting gpu-[name] failed (HTTP 0): no"),
+                            ('listing gpu-ada-pc-* failed (HTTP 500): no', 'listing gpu-[name]* failed (HTTP 500): no'),
+                            ('12-21 19:42:01 started as SHOP-PC', '12-21 19:42:01 started as [name]')):
+            self.assertEqual(services.redact(line), clean)
         plain = 'token usage: 812 in, 90 out\n12-21 19:42:01 ranked 42 teams for 2026cocc'
         self.assertEqual(services.redact(plain), plain)
 
@@ -101,7 +111,8 @@ class Windows(unittest.TestCase):
         self.assertFalse(services.runner_installed())
 
     def test_repair_restarts_the_hidden_service_manager_as_root_in_our_distro_only(self):
-        with patch.object(services, 'run_hidden', side_effect=lambda cmd, env, **_: result(b'1000\n')) as run:
+        with patch.object(services, 'run_hidden', side_effect=lambda cmd, env, **_: result(b'1000\n')) as run, \
+                patch.object(services, 'keep_wsl'):
             services.repair()
         commands = [c.args[0] for c in run.call_args_list]
         self.assertTrue(all(c[1:3] == ['-d', self.DISTRO] and '--shutdown' not in c for c in commands))
@@ -135,6 +146,7 @@ class Windows(unittest.TestCase):
                     action()
                     self.assertEqual(self.restarts(), expected)
                     self.assertIn('is-active', self.commands[-1])
+                    services.keep_wsl.assert_called_once()  # or Windows stops it when whatever started it ends
 
     def test_checks_offer_the_fix_that_fits(self):
         response = io.BytesIO(b'2.0.0')
@@ -150,6 +162,9 @@ class Windows(unittest.TestCase):
         self.assertEqual((healthy['GPU runner'], healthy['Graphics card']), (('ok', ''), ('ok', '')))
         self.assertEqual(found(services=False)['Linux services'], ('bad', 'repair'))
         self.assertEqual(found(doc=dict(doc, at=1))['GPU runner'], ('bad', 'repair'))
+        lost = found(doc=dict(doc, sampledAt=None, metrics=dict(gpus=[])))
+        self.assertEqual(lost['GPU runner'], ('warn', ''))
+        self.assertNotIn('Graphics card', lost)  # the driver isn't the problem
         self.running = {'ubuntu'}
         self.assertEqual(found()['GPU runner'], ('warn', 'start'))
 

@@ -123,8 +123,12 @@ def restart_runner():
     if WINDOWS and not distro_running():
         start_runner()
         return
-    if WINDOWS and not user_services():
-        _restart_user_services()
+    if WINDOWS:
+        # Something else may have started WSL. Windows stops it, and the runner, soon after that ends.
+        with wsl:
+            keep_wsl(environment(), Folders.load().distro)
+        if not user_services():
+            _restart_user_services()
     _linux(['systemctl', '--user', 'reset-failed', *UNITS])
     _linux(['systemctl', '--user', 'try-restart', UNITS[1]], timeout=120)
     _linux(['systemctl', '--user', 'restart', UNITS[0]], timeout=120)
@@ -162,7 +166,14 @@ SECRETS = (
     (re.compile(r'(?i)\b(bearer|basic)\s+[\w.+/=-]{8,}'), r'\1 …'),
     (re.compile(r'(?i)\b([\w-]*(?:password|token|api[_-]?key|secret))(["\']?\s*[:=]\s*["\']?)(?!…)[^\s"\',;]{4,}'), r'\1\2…'),
     (re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+'), '[email]'),
+    # Every way parallax_runner.py and background.py log who pressed something, or this computer's name.
     (re.compile(r'\b((?:Started|Stopped) by )[^\n]+?(?=\.?$)', re.M), r'\1[name]'),
+    (re.compile(r'(Ignored a Start from )[^\n]+?(?= that was sent)'), r'\1[name]'),
+    (re.compile(r'( for up to \S+ h \()[^\n]+(?=\)$)', re.M), r'\1[name]'),
+    (re.compile(r'(\bstarted as )[^\n]+'), r'\1[name]'),
+    (re.compile(r"(\b(?:parallax-runner|resonance-agent) \S+: ')[^\n]+(?=' → )"), r'\1[name]'),
+    # Database errors name the document, and its ID is made from the computer's name.
+    (re.compile(r"\b((?:couldn't read|couldn't remove|reading|writing|deleting|listing) (?:runner|gpu)-)[\w-]+"), r'\1[name]'),
     # journalctl puts the computer's name after the time.
     (re.compile(r'^(\d{4}-\d\d-\d\dT\S+) \S+ (?=[\w.@-]+(?:\[\d+\])?: )', re.M), r'\1 '),
 )
@@ -264,6 +275,10 @@ def _runner_checks(read_activity):
     if word in ('Stopped', 'Not reporting'):
         yield 'GPU runner', 'bad', f'{word}. Repairing restarts it.', 'repair'
         return
+    if 'sampledAt' in doc and doc['sampledAt'] is None:
+        yield ('GPU runner', tone, word + '. Check the internet connection. If that’s fine, its connection key may have been revoked: '
+               'create a new one on the website under Settings → AI insights, then enter it in Set up.', '')
+        return  # no readings to judge the graphics card by
     yield 'GPU runner', tone, word + '.', '' if tone != 'bad' or not is_idle(doc) else 'repair'
     cards = (doc.get('metrics') or {}).get('gpus') or []
     if cards:

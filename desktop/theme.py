@@ -106,10 +106,11 @@ class Theme:
         self._button('Choice.TButton', FIELD, '#1e2026', LINE, WHITE)
         self._button('On.Choice.TButton', RED_DARK, RED_DARK, RED, WHITE)
         # The focus ring is for the keyboard. After a click it would only look stuck.
-        for kind in ('TButton', 'TMenubutton'):
-            root.bind_class(kind, '<<TraverseIn>>', lambda e: e.widget.state(['alternate']), add='+')
+        # Radio buttons and switches use 'alternate' themselves, so theirs is 'invalid'.
+        for kind, state in (('TButton', 'alternate'), ('TMenubutton', 'alternate'), ('TRadiobutton', 'invalid'), ('TCheckbutton', 'invalid')):
+            root.bind_class(kind, '<<TraverseIn>>', lambda e, state=state: e.widget.state([state]), add='+')
             for event in ('<FocusOut>', '<ButtonPress-1>'):
-                root.bind_class(kind, event, lambda e: e.widget.state(['!alternate']), add='+')
+                root.bind_class(kind, event, lambda e, state=state: e.widget.state(['!' + state]), add='+')
         for name in ('Nav.TButton', 'On.Nav.TButton'):
             s.configure(name, anchor='w', padding=(p(14), p(9)))
         s.configure('Small.TButton', padding=(p(10), p(4)), font=self.font(9))
@@ -179,8 +180,8 @@ class Theme:
             s.layout(kind, [('Checkbutton.padding', {'sticky': 'nsew', 'children': [
                 (element, {'side': 'left', 'sticky': 'w'}),
                 ('Checkbutton.focus', {'side': 'left', 'sticky': 'w', 'children': [('Checkbutton.label', {'sticky': 'nsew'})]})]})])
-            s.configure(kind, background=CARD, foreground=TEXT, padding=(0, p(5)), focuscolor=LINE, indicatormargin=p(4))
-            s.map(kind, background=[], foreground=[('active', WHITE), ('selected', WHITE), ('disabled', MUTED)])
+            s.configure(kind, background=CARD, foreground=TEXT, padding=(0, p(5)), focuscolor=CARD, indicatormargin=p(4))
+            s.map(kind, background=[], focuscolor=[('invalid', WHITE)], foreground=[('active', WHITE), ('selected', WHITE), ('disabled', MUTED)])
 
 
 def surface(widget):

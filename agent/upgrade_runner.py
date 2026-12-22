@@ -29,8 +29,11 @@ def service(action):
 def idle(snapshot):
     try:
         doc = json.loads(snapshot.read_text())
-        return (0 <= time.time() - doc['at'] / 1000 <= 45 and doc['phase'] in ('idle', 'error')
-                and doc.get('reachable') is True and not doc.get('job')
+        # With no team to talk to (a revoked key, no internet) there is no news of Parallax either,
+        # but an idle runner has started nothing. Otherwise a runner with a bad key never updates.
+        offline = doc['phase'] == 'idle' and 'sampledAt' in doc and doc['sampledAt'] is None
+        return (-5 <= time.time() - doc['at'] / 1000 <= 45 and doc['phase'] in ('idle', 'error')
+                and (doc.get('reachable') is True or offline) and not doc.get('job')
                 and doc['insights']['state'] not in (None, 'running'))
     except (OSError, ValueError, KeyError, TypeError):
         return False

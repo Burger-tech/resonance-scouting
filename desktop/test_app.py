@@ -112,6 +112,19 @@ class AppTests(unittest.TestCase):
         self.wait(lambda: not self.app.action)
         start.assert_called_once()
 
+    def test_an_old_status_right_after_starting_is_not_an_alarm(self):
+        self.patch(services, 'restart_runner')
+        old = dict(self.doc, at=1)
+        self.see(runner=True, doc=old)
+        self.assertIn('Not reporting', self.shown())
+        self.click('Restart')
+        self.wait(lambda: not self.app.action)
+        self.see(runner=True, doc=old)
+        self.assertIn('Starting…', self.shown())
+        self.app.settling = 0
+        self.see(runner=True, doc=old)
+        self.assertIn('Not reporting', self.shown())
+
     def test_a_failed_start_says_why_and_can_be_tried_again(self):
         self.patch(services, 'start_runner', side_effect=runtime.SetupError('Linux started, but its services don’t answer.'))
         self.see(runner=True)
@@ -355,6 +368,21 @@ class AppTests(unittest.TestCase):
         self.assertIn('Where should the files go?', self.shown())
         app.messagebox.askyesno.return_value = True
         self.click('Continue')
+        self.assertIn('Connect to your team', self.shown())
+
+    def test_only_the_disk_it_already_has_skips_the_space_question(self):
+        self.patch(wizard, 'WINDOWS', False)
+        self.patch(wizard, 'free_space', return_value=10 * 2**30)
+        app.messagebox.askyesno.return_value = False
+        self.app.wizard.open('full')
+        self.click('Continue')
+        self.app.wizard.existing = self.tmp / 'disk'
+        self.app.wizard.location.set(str(self.tmp / 'new'))
+        self.click('Continue')
+        app.messagebox.askyesno.assert_called_once()
+        self.app.wizard.location.set(str(self.tmp / 'disk'))
+        self.click('Continue')
+        app.messagebox.askyesno.assert_called_once()
         self.assertIn('Connect to your team', self.shown())
 
     def test_setting_up_again_offers_the_name_it_already_has(self):

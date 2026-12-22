@@ -278,7 +278,8 @@ class Wizard:
             except (SetupError, OSError) as exc:
                 self.problem(str(exc))
                 return
-            if not self.existing and not self._room(60 if not only else 25):
+            kept = self.existing and Path(self.location.get().strip()) == self.existing
+            if not kept and not self._room(60 if not only else 25):
                 return
             self.pairing()
         self.button('Back', self.start, False)
