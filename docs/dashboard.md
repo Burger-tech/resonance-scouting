@@ -3,7 +3,8 @@
 The dashboard at [scout.chatfieldrobotics.org](https://scout.chatfieldrobotics.org/)
 shows everything your scouts have reported, live. It's built for a laptop or a
 projector in the stands; on a phone the menu becomes a tab bar along the
-bottom, with **Scout** in the middle.
+bottom, with **Scout** in the middle. If your team is set to **AI does
+matches**, [the menu hides Scout](scouting-modes.md#what-changes-with-ai).
 
 New reports appear within a second or two of a tablet syncing, with no need to
 reload. The dot next to your team number shows the connection:

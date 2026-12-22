@@ -67,7 +67,8 @@ feed with long-polling, so a tablet sync shows up within a second or two.
 - **Search**: `Ctrl K` / `⌘K` or `/` jumps to any team, match or page.
 
 The layout is built for a laptop or projector in the stands; on phones it
-switches to a bottom tab bar with Scout in the middle.
+switches to a bottom tab bar with Scout in the middle (Pit when the team is set
+to *AI does matches*, which hides Scout from both menus).
 
 ## Docs library
 
