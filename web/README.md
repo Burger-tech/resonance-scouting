@@ -235,9 +235,10 @@ active event add `event` (its key) and `answers` (custom questions, label →
 text); a corrected report adds `history` (`[{ by, at, before }]`, where
 `before` is the earlier fields as JSON). Design docs and
 documents without `matchNumber`/`robotNumber` aren't match reports. The composite is
-`(avg auto × 0.75 + avg teleop) ÷ 2`. Tablets rank by it; the dashboard ranks by
-Overall (composite, EPA and OPR, `src/lib/overall.ts`) unless **Rank by** is set
-to *Scouting only*.
+`(avg auto × 0.75 + avg teleop) ÷ 2`. Tablets and the dashboard's Overview rank
+by it. The Teams page ranks by Overall (composite, EPA and OPR,
+`src/lib/overall.ts`) unless **Rank by** is set to *Scouting only*; Strategy
+uses Overall with its own weights.
 
 The same database holds a few other kinds of document:
 
