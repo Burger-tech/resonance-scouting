@@ -441,6 +441,17 @@ class AppTests(unittest.TestCase):
         self.wait_closed()
         self.assertEqual(calls, ['installer finished', 'Resonance-GPU-0123456789ab'])
 
+    def test_starting_handles_no_clicks_yet(self):
+        """Closing the window during App() used to crash it and leave the process behind."""
+        self.app.quit()
+        with patch.object(app, 'WINDOWS', True), patch.object(tk.Tk, 'update', side_effect=AssertionError('handled events too early')):
+            self.app = app.App('2.0.0')
+        self.app.pump()
+        self.app.root.update()
+        time.sleep(0.2)
+        self.app.root.update()
+        self.assertEqual(float(self.app.root.attributes('-alpha')), 1.0)
+
     def test_focus_ring_is_for_the_keyboard(self):
         button = self.app.home.actions.winfo_children()[0]
         self.app.root.update()
