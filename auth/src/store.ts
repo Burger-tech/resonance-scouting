@@ -238,6 +238,7 @@ export class Store {
       ...agents.map((a) => a._id),
       ...invites.map((d) => d._id),
       `gpukeys:${n}`,
+      `aikey:${n}`,
       `cloudrun:${n}`,
       `invitequota:${n}`,
     ]);

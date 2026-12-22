@@ -24,7 +24,7 @@ export const needsSetup = (feed: ReportFeed) => feed.loaded && feed.status !== "
  * The setup guide for a new team's admin, opened right after the team is
  * registered (and from Settings or the Overview banner later): how the team
  * scouts matches, getting the tablets connected, bringing teammates in, and
- * optional local or RunPod insights. Every step can be skipped.
+ * optional insights (an AI account or API key, a local GPU or RunPod). Every step can be skipped.
  */
 export function Setup({
   session,
@@ -358,7 +358,7 @@ function DoneStep({
           step="people"
         />
         <CheckRow ok={!!settings?.aiInsights} label="AI insights" step="insights"
-          value={settings?.aiInsights ? (settings.aiInsightsSetup === "hybrid" ? "RunPod video · Local AI insights" : settings.gpuSource === "own" ? "Your own computer" : "RunPod · opt in at Start") : "Off. Finish setup in Settings to enable later."} />
+          value={settings?.aiInsights ? (settings.aiInsightsSetup === "api" ? "Claude or OpenAI API key" : settings.aiInsightsSetup === "account" ? "ChatGPT or Claude on a computer" : settings.aiInsightsSetup === "hybrid" ? "RunPod video · Local AI insights" : settings.gpuSource === "own" ? "Your own computer" : "RunPod · opt in at Start") : "Off. Finish setup in Settings to enable later."} />
       </Card>
       <div className="t-body-sm c-muted">Reports show up on the dashboard as the tablets sync. You can also scout a match from the dashboard's Scout page.</div>
       <div className="t-body-sm c-muted">

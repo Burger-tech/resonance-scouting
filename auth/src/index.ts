@@ -1,5 +1,6 @@
 import * as api from "./api";
 import * as cloud from "./cloud";
+import * as aikey from "./aikey";
 import * as invites from "./invites";
 import * as tba from "./tba";
 import * as alerts from "./alerts";
@@ -51,6 +52,9 @@ const routes: Route[] = [
   ["POST", "/teams/:team/insights", cloud.setInsights],
   ["GET", "/teams/:team/gpu-keys", cloud.getGpuKeys],
   ["PATCH", "/teams/:team/gpu-keys", cloud.putGpuKeys],
+  ["GET", "/teams/:team/ai-key", aikey.getAiKey],
+  ["PUT", "/teams/:team/ai-key", aikey.putAiKey],
+  ["DELETE", "/teams/:team/ai-key", aikey.deleteAiKey],
   ["GET", "/teams/:team/gpu-options", cloud.getGpuOptions],
   ["GET", "/teams/:team/tba", tba.tbaProxy],
   ["GET", "/teams/:team/alerts", alerts.getAlertSettings],
@@ -68,6 +72,7 @@ const routes: Route[] = [
   ["POST", "/agent/token", api.agentToken],
   ["POST", "/service/heartbeat", cloud.serviceHeartbeat],
   ["GET", "/service/teams/:team/keys", cloud.serviceKeys],
+  ["GET", "/service/teams/:team/ai-key", aikey.serviceAiKey],
   ["POST", "/service/teams/:team/token", cloud.serviceToken],
   ["POST", "/service/teams/:team/run", cloud.serviceRun],
 ];

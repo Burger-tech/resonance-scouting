@@ -56,6 +56,14 @@ teams, join requests and sessions all live in CouchDB.
   quiet for 30 minutes during a run, or a run is 3 hours past its limit, the
   Worker terminates the team's pods itself with the team's RunPod key. Stop
   while the runner is offline does the same.
+- **AI key:** for insights without a GPU, a team admin saves a Claude or OpenAI
+  API key and picks a model (`PUT /teams/:n/ai-key`, `src/aikey.ts`, which also
+  lists the models). Subscription tokens and admin keys are refused before
+  anything is sent. The key is checked by looking the model up, then sealed
+  like the GPU keys. `/service/heartbeat` tells the runner which teams have one;
+  `/service/teams/:n/ai-key` gives it out only while the team's insights are on
+  and set to `api`. A team with a key can get a database token without a run.
+  The dashboard offers this once a runner reports `apiInsights: true`.
 - **Invites:** a team admin invites someone by email address. The invite is a
   one-time link (`#/invite/rsi_<id>_<secret>`; only a hash of the secret is
   kept) that expires after 7 days; whoever opens it and signs in joins as a
@@ -120,8 +128,9 @@ teams, join requests and sessions all live in CouchDB.
 | `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
 | `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
 | `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours, runpodInsights?}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin). Only `runpodInsights: true` opts this rental into AI insights. |
-| `POST /teams/:n/insights` | Admin: `{enabled, setup?: "own" or "cloud", runner?: GPU document id}` verifies setup or toggles a configured source. `{gpuSource}` changes the source without enabling insights. |
+| `POST /teams/:n/insights` | Admin: `{enabled, setup?: "own", "cloud", "hybrid", "api" or "account", runner?: GPU document id}` verifies setup or toggles a configured source. `{gpuSource}` changes the source and turns insights off, unless they use an API key or account. `account` needs a live computer running [Resonance Setup's background program](../desktop/README.md#insights-with-an-account); its login never comes here. |
 | `GET /teams/:n/gpu-keys`, `PATCH /teams/:n/gpu-keys` `{runpod?, hf?, tba?, jev?}` | Which cloud GPU keys are set / check and save them (a string sets, `null` removes) (admin) |
+| `GET /teams/:n/ai-key`, `PUT /teams/:n/ai-key` `{provider: "anthropic" or "openai", model, key?}`, `DELETE /teams/:n/ai-key` | The saved Claude or OpenAI key's service, model and last 4 characters, and the models on offer / check and save (without `key`, changes the model) / remove, turning those insights off (admin) |
 | `POST /teams/:n/runners/cloud/command` | Start or stop the team's cloud GPUs, same body as the runner command (admin). The team-wide AI insights switch must also be on. |
 | `GET /teams/:n/tba?path=event/<key>/<matches\|matches/simple\|teams/simple\|oprs\|coprs\|rankings>` | The Blue Alliance with the team's saved key (any member). 409 `tba_key_missing` when there's no key, or TBA stopped taking it |
 | `GET`/`PATCH /teams/:n/alerts` `{routes?: {<joins\|gpu\|usage\|picks\|underrated>: {discord?, slack?, email?}}, emailRecipients?: [user ids]}` | Which alerts go where, and which teammates get alert emails (at most 5 a day per team) (admin) |
@@ -129,7 +138,7 @@ teams, join requests and sessions all live in CouchDB.
 | `POST /teams/:n/alerts/discord` `{returnTo}`, `DELETE /teams/:n/alerts/discord` | Discord's page for adding the bot and picking a channel / unlink (the bot leaves) (admin) |
 | `POST /teams/:n/alerts/test` | Sends a test alert everywhere set up, email included (it counts toward the day's 5) (admin) |
 | `GET /discord/callback`, `POST /discord/interactions` | Discord only: the bot's install return and its `/scout` commands (signed by Discord) |
-| `POST /service/heartbeat`, `GET /service/teams/:n/keys`, `POST /service/teams/:n/token`, `POST /service/teams/:n/run` | The cloud runner only (`Authorization: Bearer <RUNNER_SERVICE_TOKEN>`) |
+| `POST /service/heartbeat`, `GET /service/teams/:n/keys`, `GET /service/teams/:n/ai-key`, `POST /service/teams/:n/token`, `POST /service/teams/:n/run` | The cloud runner only (`Authorization: Bearer <RUNNER_SERVICE_TOKEN>`) |
 
 Authenticated calls use `Authorization: Bearer <access token>`. Errors are
 `{ "error": "<code>", "message": "<for people>" }`.

@@ -42,8 +42,12 @@ export type MatchScoutingMode = "people" | "ai" | "both";
 
 /** Where Parallax runs: GPUs rented on RunPod, or a computer of the team's own (a team-wide setting). */
 export type GpuSource = "cloud" | "own";
-/** Hybrid keeps video on RunPod and runs the model on the local computer. */
-export type InsightsMode = GpuSource | "hybrid";
+/**
+ * Hybrid keeps video on RunPod and runs the model on the local computer. "api" uses the
+ * team's own Claude or OpenAI key, wherever Parallax runs. "account" uses the ChatGPT or Claude
+ * account someone signed in to in Resonance Setup, on that computer.
+ */
+export type InsightsMode = GpuSource | "hybrid" | "api" | "account";
 
 export interface TeamSettings {
   activeEvent?: string;
@@ -306,6 +310,10 @@ export interface GpuStatus {
   parallax: ParallaxStatus | null;
   insights?: {
     installed?: boolean;
+    /** Set when a hosted model does the ranking, not a GPU. */
+    provider?: "anthropic" | "openai" | null;
+    /** Set by Resonance Setup's background program: whose account does the ranking. */
+    via?: "chatgpt" | "claude" | "key" | null;
     event?: string | null;
     nextAt?: number | null;
     state: "off" | "waiting" | "running" | "ok" | "skipped" | "error";
@@ -316,7 +324,7 @@ export interface GpuStatus {
   };
   /** [t (epoch s), gpuUtil %, memUsedMb, tempC, powerW, cpuUtil %], oldest first. */
   history: (number | null)[][];
-  /** "coordinator" for a runner (no GPU of its own), "rented" for a GPU a runner rented. */
+  /** "coordinator" for a runner (no GPU of its own), "rented" for a GPU a runner rented, "insights" for the hosted site's API key insights. */
   role: string | null;
   /** A coordinator's run: state, controls, rented GPUs. */
   runner: RunnerStatus | null;

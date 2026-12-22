@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -890,12 +891,15 @@ class Machine:
 # ---------------------------------------------------------------------------
 
 def add_insights_args(parser: argparse.ArgumentParser) -> None:
-    group = parser.add_argument_group("AI insights (own GPU only)")
+    group = parser.add_argument_group("AI insights (a local GPU, or --insights-provider)")
     group.add_argument("--insights-python", default=os.environ.get("RESONANCE_INSIGHTS_PYTHON"),
                        help="GPU Python for insights_llm.py (or RESONANCE_INSIGHTS_PYTHON; off if unset)")
+    group.add_argument("--insights-provider", choices=("anthropic", "openai"),
+                       help="use a hosted model instead of a GPU, with the key in ANTHROPIC_API_KEY or OPENAI_API_KEY")
+    group.add_argument("--insights-model", help="model for --insights-provider (default: claude-opus-5-5 or gpt-6.2-sol)")
     group.add_argument("--insights-every", type=float, default=15, metavar="MINUTES",
                        help="minimum minutes between insights updates (default 15)")
-    group.add_argument("--no-insights", action="store_true", help="disable local AI rankings and picks")
+    group.add_argument("--no-insights", action="store_true", help="disable AI rankings and picks")
     group.add_argument("--team", default=os.environ.get("RESONANCE_TEAM"), help="self-hosted team number for picks (or RESONANCE_TEAM)")
 
 
@@ -927,6 +931,14 @@ class Agent:
         self.insights = None
 
     def configure_insights(self, args: argparse.Namespace) -> None:
+        if getattr(args, "insights_provider", None) and not args.no_insights:
+            from insights_api import DEFAULT_MODELS, ApiInsights
+            provider = args.insights_provider
+            account = {"provider": provider, "model": args.insights_model or DEFAULT_MODELS[provider], "key": args.insights_key}
+            self.insights = ApiInsights(self.db, lambda: account, args.insights_every, args.team, self.log, self.clock,
+                                        provider=provider)
+            self.extras["insights"] = self.insights.snapshot
+            return
         # Standalone downloads and cloud installations don't need either optional script.
         if args.no_insights or args.no_results or (not self.parallax and not getattr(args, "insights_only", False)) or detect_provider():
             message = "Disabled; insights need a local Parallax GPU and results enabled."
@@ -1122,7 +1134,8 @@ class Agent:
                 if results and self.import_results(raw, force=once):
                     doc, _ = self.heartbeat()  # show the import result right away
                 if self.insights and not once:
-                    self.insights.tick(doc["parallax"])
+                    # A hosted model doesn't share the GPU, so it needn't wait for Parallax.
+                    self.insights.tick({"reachable": True, "idle": True} if getattr(self.insights, "provider", None) else doc["parallax"])
             except HttpError as e:
                 failures += 1
                 if once or failures == 1 or failures % 20 == 0:
@@ -1160,6 +1173,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if bool(args.key) == bool(args.couch):
         p.error("give either --key (hosted) or --couch (self-hosted)")
+    if args.insights_provider:
+        name = "ANTHROPIC_API_KEY" if args.insights_provider == "anthropic" else "OPENAI_API_KEY"
+        args.insights_key = os.environ.pop(name, "").strip()
+        if not args.insights_key:
+            p.error(f"set {name} for --insights-provider {args.insights_provider}")
+        if importlib.util.find_spec("insights") is None or importlib.util.find_spec("insights_api") is None:
+            p.error("put insights.py and insights_api.py beside resonance_agent.py for --insights-provider")
     db = Database(key=args.key, auth_url=args.auth_url, couch=args.couch, db=args.db, user=args.user, password=args.password)
     parallax = None if args.no_parallax else Parallax(args.parallax)
     agent = Agent(db, parallax, Machine(args.gpu_cmd), args.name, args.cost_per_hour, max(5.0, args.interval),

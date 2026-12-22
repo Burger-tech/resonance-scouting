@@ -97,6 +97,13 @@ beforeEach(() => {
     if (url === "https://www.thebluealliance.com/api/v3/status") {
       return header("X-TBA-Auth-Key") === "tba_goodkey" ? ok({ current_season: 2026 }) : new Response("{}", { status: 401 });
     }
+    if (url.startsWith("https://api.anthropic.com/v1/models/")) {
+      return header("x-api-key").startsWith("sk-ant-api03-good") ? ok({}) : new Response("{}", { status: 401 });
+    }
+    if (url.startsWith("https://api.openai.com/v1/models/")) {
+      if (url.endsWith("/gpt-6.3-astra")) return new Response("{}", { status: 404 });
+      return header("Authorization").startsWith("Bearer sk-proj-good") ? ok({}) : new Response("{}", { status: 401 });
+    }
     if (url === "https://oauth2.googleapis.com/token") {
       const form = new URLSearchParams(String(init?.body));
       return form.get("code") === "good-code" ? ok({ access_token: "g-token" }) : new Response("{}", { status: 400 });
@@ -698,7 +705,7 @@ describe("cloud GPUs", () => {
 
   it("checks, seals and reports a team's keys without giving them back", async () => {
     const t = await adminOf(3001);
-    expect((await call("GET", "/config")).data.cloud).toEqual({ online: false, gpus: [], memory: null, cloud: "SECURE", maxPods: 1, maxHours: 10 });
+    expect((await call("GET", "/config")).data.cloud).toEqual({ online: false, gpus: [], memory: null, cloud: "SECURE", maxPods: 1, maxHours: 10, apiInsights: false });
     const empty = await call("GET", "/teams/3001/gpu-keys", { token: t });
     expect(empty.data).toMatchObject({ configured: true, ready: false, keys: { runpod: { set: false } } });
 
@@ -752,6 +759,7 @@ describe("cloud GPUs", () => {
       cloud: "SECURE",
       maxPods: 2,
       maxHours: 10,
+      apiInsights: false,
     });
     expect((await cmd({ ...start, count: 3 })).status).toBe(400);
     expect((await cmd({ ...start, hours: 12 })).status).toBe(400);
@@ -964,6 +972,98 @@ describe("cloud GPUs", () => {
     expect(runpodDeleted).toEqual(["pod-z"]);
     // Given back, so the team can go.
     expect((await call("DELETE", "/teams/3005", { token: t })).status).toBe(200);
+  });
+
+  it("enrolls a computer with someone's ChatGPT or Claude account, whatever runs Parallax", async () => {
+    const token = await adminOf(3021);
+    const change = (body: unknown) => call("POST", "/teams/3021/insights", { token, body });
+    const db = "team-3021";
+    const setup = { enabled: true, setup: "account", runner: "gpu-laptop-account" };
+    const pc = { _id: setup.runner, type: "gpu", role: "insights", updatedAt: Date.now(), intervalS: 60, insights: { state: "off", installed: true, provider: "openai", via: "chatgpt" } };
+    await change({ gpuSource: "own" });
+    for (const patch of [{ updatedAt: 1 }, { insights: { state: "error", via: "chatgpt" } }, { insights: { state: "ok", provider: "openai" } }]) {
+      couch.write(db, { ...pc, ...patch });
+      expect((await change(setup)).data.error).toBe("runner_not_ready");
+    }
+    couch.write(db, pc);
+    expect((await change({ ...setup, setup: "own" })).data.error).toBe("runner_not_ready");
+    expect((await change(setup)).status).toBe(200);
+    expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: true, aiInsightsSetup: "account", gpuSource: "own" });
+    // The shared runner has no part in this, and moving Parallax leaves it on.
+    expect((await service("GET", "/service/teams/3021/ai-key")).status).not.toBe(200);
+    await change({ gpuSource: "cloud" });
+    expect(couch.doc(db, "team-settings")).toMatchObject({ aiInsights: true, gpuSource: "cloud" });
+    await change({ enabled: false });
+    expect((await change({ enabled: true })).status).toBe(200);
+  });
+
+  it("runs insights with the team's own Claude or OpenAI key, given out only while they're on", async () => {
+    const t = await adminOf(3020);
+    const CLAUDE = "sk-ant-api03-good-abcdefgh1234";
+    const OPENAI = "sk-proj-good-abcdefgh5678";
+    const put = (body: unknown, token = t) => call("PUT", "/teams/3020/ai-key", { token, body });
+    const insights = (body: unknown) => call("POST", "/teams/3020/insights", { token: t, body });
+    const beat = () => service("POST", "/service/heartbeat", { limits: {}, active: 0, version: "1.5.0", apiInsights: true });
+    const claude = { provider: "anthropic", model: "claude-opus-5-5" };
+
+    expect((await insights({ enabled: true, setup: "api" })).data.error).toBe("keys_missing");
+    // The wrong kind of key is turned down without being sent to anyone.
+    providerCalls = [];
+    for (const [body, words] of [
+      [{ ...claude, key: "sk-ant-oat01-abcdefghijklmnop" }, "subscription"],
+      [{ ...claude, key: "sk-ant-admin01-abcdefghijklmnop" }, "admin key"],
+      [{ ...claude, key: OPENAI }, "another service"],
+      [{ provider: "openai", model: "gpt-6.2-sol", key: CLAUDE }, "for Claude"],
+      [{ ...claude, model: "../files", key: CLAUDE }, "listed models"],
+      [claude, "Paste"],
+    ] as const) {
+      const res = await put(body);
+      expect(res.status).toBe(400);
+      expect(res.data.message).toContain(words);
+    }
+    expect(providerCalls).toEqual([]);
+    expect((await put({ ...claude, key: "sk-ant-api03-wrong-abcdefgh" })).data.error).toBe("bad_key");
+    expect((await put({ provider: "openai", model: "gpt-6.3-astra", key: OPENAI })).data.message).toContain("can't use this model");
+
+    const saved = await put({ ...claude, key: CLAUDE });
+    expect(saved.data.saved).toMatchObject({ ...claude, last4: "1234", updatedBy: "Ada" });
+    expect(JSON.stringify([saved.data, couch.doc("resonance_auth", "aikey:3020")])).not.toContain("good-abcdefgh");
+    const bob = await signUp("Bob", "bob-aikey@example.com");
+    expect((await put({ ...claude, key: CLAUDE }, bob.accessToken)).status).toBe(403);
+    expect((await call("GET", "/teams/3020/ai-key", { token: bob.accessToken })).status).toBe(403);
+
+    // Saved but off: the runner knows about the team, but doesn't get the key.
+    expect((await beat()).data.insights).toMatchObject([{ team: 3020 }]);
+    expect((await call("GET", "/config")).data.cloud.apiInsights).toBe(true);
+    expect((await service("GET", "/service/teams/3020/ai-key")).data.error).toBe("off");
+    expect((await insights({ enabled: true, setup: "api" })).status).toBe(200);
+    expect((await service("GET", "/service/teams/3020/ai-key")).data).toEqual({ ...claude, key: CLAUDE });
+    expect((await service("GET", "/service/teams/3020/ai-key", undefined, "wrong")).status).toBe(401);
+    expect((await service("POST", "/service/teams/3020/token")).status).toBe(200);
+    // No run, so no GPU keys; and these insights aren't the RunPod ones.
+    expect((await service("GET", "/service/teams/3020/keys")).status).toBe(404);
+
+    // Moving Parallax leaves them on; pausing and resuming needs no new setup.
+    expect((await insights({ gpuSource: "own" })).status).toBe(200);
+    expect(couch.doc("team-3020", "team-settings")).toMatchObject({ gpuSource: "own", aiInsights: true, aiInsightsSetup: "api" });
+    await insights({ enabled: false });
+    expect((await insights({ enabled: true })).status).toBe(200);
+
+    // A new model keeps the key; another service needs its own.
+    expect((await put({ ...claude, model: "claude-haiku-5-5" })).data.saved).toMatchObject({ model: "claude-haiku-5-5", last4: "1234" });
+    expect((await service("GET", "/service/teams/3020/ai-key")).data.key).toBe(CLAUDE);
+    expect((await put({ provider: "openai", model: "gpt-6.2-sol" })).data.error).toBe("keys_missing");
+    expect((await put({ provider: "openai", model: "gpt-6.2-sol", key: OPENAI })).data.saved.provider).toBe("openai");
+
+    expect((await call("DELETE", "/teams/3020/ai-key", { token: t })).data.saved).toBeNull();
+    expect(couch.doc("team-3020", "team-settings")).toMatchObject({ aiInsights: false });
+    expect((await beat()).data.insights).toEqual([]);
+    expect((await service("POST", "/service/teams/3020/token")).status).toBe(404);
+    expect((await insights({ enabled: true })).data.error).toBe("setup_required");
+
+    await put({ ...claude, key: CLAUDE });
+    expect((await call("DELETE", "/teams/3020", { token: t })).status).toBe(200);
+    expect(couch.doc("resonance_auth", "aikey:3020")).toBeUndefined();
   });
 
   it("is off without its secrets", async () => {

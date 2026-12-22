@@ -88,6 +88,15 @@ def run_hidden(cmd, env, *, script=None, timeout=60, session=None):
         return subprocess.CompletedProcess(cmd, proc.returncode, output, error)
 
 
+def environment() -> dict[str, str]:
+    # Do not let a PyInstaller library path or inherited CLI overrides change setup.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('RESONANCE_', '_PYI_', 'LD_LIBRARY_PATH', 'SUDO_ASKPASS', 'BASH_ENV', 'WSLENV'))}
+    if os.environ.get('LD_LIBRARY_PATH_ORIG'):
+        env['LD_LIBRARY_PATH'] = os.environ['LD_LIBRARY_PATH_ORIG']
+    env.update(PYINSTALLER_RESET_ENVIRONMENT='1', GIT_TERMINAL_PROMPT='0', WSL_UTF8='1')
+    return env
+
+
 def windows_dir():
     return Path(os.environ['SystemRoot']) / 'System32'
 

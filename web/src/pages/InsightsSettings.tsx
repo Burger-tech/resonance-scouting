@@ -6,6 +6,8 @@ import { gpuSource } from "../lib/teamdocs";
 import type { TeamSettings } from "../lib/types";
 
 function sourceLabel(settings: TeamSettings | null) {
+  if (settings?.aiInsightsSetup === "api") return "Claude or OpenAI API key";
+  if (settings?.aiInsightsSetup === "account") return "ChatGPT or Claude on a computer";
   if (settings?.aiInsightsSetup === "hybrid" && gpuSource(settings) === "cloud") return "RunPod video · Local AI insights";
   return gpuSource(settings) === "own" ? "Your own computer" : "RunPod";
 }
@@ -21,7 +23,7 @@ export function InsightsLink({ settings, admin }: { settings: TeamSettings | nul
         subtitle={
           hasSetup
             ? `${sourceLabel(settings)} · Rankings and pick suggestions ${enabled ? "on" : "off"}`
-            : "Connect a GPU, manage keys and set up rankings and pick suggestions."
+            : "Connect a ChatGPT or Claude account, an API key or a GPU, and set up rankings and pick suggestions."
         }
         action={
           <SecondaryButton small href={href({ name: "settings", page: "ai-insights" })}>

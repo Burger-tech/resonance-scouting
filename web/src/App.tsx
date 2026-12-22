@@ -20,7 +20,7 @@ import { useNow } from "./lib/useNow";
 import { useOffline } from "./lib/offline";
 import { useOutbox, type WriteTarget } from "./lib/useOutbox";
 import { useReports, type FeedSource } from "./lib/useReports";
-import { scoutingMode, SETTINGS_ID } from "./lib/teamdocs";
+import { noGpu, scoutingMode, SETTINGS_ID } from "./lib/teamdocs";
 import type { GpuSource, InsightsMode, MatchScoutingMode, RunnerCommand } from "./lib/types";
 import { Account } from "./pages/Account";
 import { HostedTbaSession } from "./lib/useOfficial";
@@ -160,8 +160,9 @@ export function App({ config }: { config: AppConfig }) {
       const n = me.team.number;
       return async (gpuSource: GpuSource) => { await liveSession.api("POST", `/teams/${n}/insights`, { gpuSource }); };
     }
-    return (source: GpuSource) => writeTarget.upsert(SETTINGS_ID, { gpuSource: source, gpuSourceAt: Date.now(), gpuSourceBy: by, aiInsights: false });
-  }, [demo, writeTarget, hosted, signedIn, me, liveSession]);
+    return (source: GpuSource) => writeTarget.upsert(SETTINGS_ID, { gpuSource: source, gpuSourceAt: Date.now(), gpuSourceBy: by,
+      ...(!noGpu(raw.settings?.aiInsightsSetup) && { aiInsights: false }) });
+  }, [demo, writeTarget, hosted, signedIn, me, liveSession, raw.settings?.aiInsightsSetup]);
   const admin = hosted && signedIn && me.team?.role === "admin";
   const saveAiInsights = useMemo(() => {
     if (demo || !writeTarget || raw.status !== "live") return undefined;
@@ -174,10 +175,10 @@ export function App({ config }: { config: AppConfig }) {
     }
     return (aiInsights: boolean, setup?: InsightsMode) => writeTarget.upsert(SETTINGS_ID, (current) => {
       const configured = current?.aiInsightsSetup === "hybrid" ? "cloud" : current?.aiInsightsSetup;
-      if (aiInsights && !setup && (!configured || configured !== current?.gpuSource)) {
+      if (aiInsights && !setup && !noGpu(configured) && (!configured || configured !== current?.gpuSource)) {
         throw Error("Complete AI insights setup first.");
       }
-      return { aiInsights, ...(setup && { aiInsightsSetup: setup, gpuSource: setup === "hybrid" ? "cloud" : setup, gpuSourceAt: Date.now(), gpuSourceBy: "Dashboard" }) };
+      return { aiInsights, ...(noGpu(setup) ? { aiInsightsSetup: setup } : setup && { aiInsightsSetup: setup, gpuSource: setup === "hybrid" ? "cloud" : setup, gpuSourceAt: Date.now(), gpuSourceBy: "Dashboard" }) };
     });
   }, [demo, writeTarget, raw.status, hosted, liveSession, me]);
   // The setup guide: finished (or dismissed) once for the whole team.

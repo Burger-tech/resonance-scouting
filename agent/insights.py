@@ -342,6 +342,9 @@ class Insights:
     """One background worker per agent. tick() never waits for I/O or inference."""
 
     remote = False
+    #: Leave free-text pit answers out of the prompt, for a model that isn't on this machine.
+    summaries_only = False
+    off_message = "Enable local AI insights in Settings → AI insights."
 
     def __init__(self, db: ra.Database, parallax: ra.Parallax | None, python: str, every: float = 15,
                  team: str | None = None, log=print, clock=time.time):
@@ -397,7 +400,11 @@ class Insights:
         if self.cancel.is_set() or (active or {}).get("job_id"):
             raise Busy
 
-    def _infer(self, messages: list[dict], tokens: int) -> dict:
+    def _model_id(self) -> str | None:
+        """For a model someone picks: changing it asks again even if the scouting data is the same."""
+        return None
+
+    def _infer(self, messages: list[dict], tokens: int, picks: bool = False) -> dict:
         task = self.status["message"]
         def report(phase):
             # Keep the task start time, so both clients can show elapsed time.
@@ -450,8 +457,7 @@ class Insights:
             self.last_result = None
         self.event = None
         if not enabled:
-            self._status("off", "Disabled in team settings." if self.remote else
-                         "Enable local AI insights in Settings → AI insights.")
+            self._status("off", "Disabled in team settings." if self.remote else self.off_message)
             return
         if self.remote and event != block["event"]:
             self._status("skipped", "The active event doesn't match this run.")
@@ -474,14 +480,15 @@ class Insights:
         own = team_number(self.db.team) or self.team
         roster = (block.get("teams") or []) if block.get("event") == event else []
         self._status("running", f"Reading scouting and EPA for {event}.")
-        facts, drafted, scope = gather(self.db, event, roster, own, remote=self.remote)
+        facts, drafted, scope = gather(self.db, event, roster, own, remote=self.summaries_only)
         if not any(r["score"] is not None or r["pit"] or any(r[k] is not None for k in AI_FIELDS) for r in facts):
             self._status("waiting", "Waiting for scouting data.")
             return
         rows = facts[:MAX_TEAMS]
         robot = next((r for r in facts if r["team"] == own), {"team": own}) if own else None
         candidates = [r for r in facts if r["team"] != own and r["team"] not in drafted][:MAX_TEAMS] if own else []
-        inputs = json.dumps([event, scope, rows, robot, candidates], sort_keys=True, allow_nan=False)
+        model_id = self._model_id()
+        inputs = json.dumps([event, scope, rows, robot, candidates, *([model_id] if model_id else [])], sort_keys=True, allow_nan=False)
         digest = hashlib.sha256(inputs.encode()).hexdigest()
         self.next_at = self.clock() + self.every_s
         if last.get("inputsHash") == digest:
@@ -501,7 +508,7 @@ class Insights:
             reply = ""
             if source == "llm":
                 self._status("running", f"Choosing partners for {own}.", result)
-                choice = self._infer(prompt(candidates, scope, robot), 1536)
+                choice = self._infer(prompt(candidates, scope, robot), 1536, picks=True)
                 seconds += choice["seconds"]
                 reply = choice["text"]
             picks, pick_source, _ = validate(reply, candidates, picks=True)
@@ -533,7 +540,7 @@ class Insights:
 class PodInsights(Insights):
     """A runner's live swarm supplies the GPU; its local Parallax app supplies at most a roster."""
 
-    remote = True
+    remote = summaries_only = True
 
     def __init__(self, runner, every: float, team: str | None):
         super().__init__(runner.db, None, "", every, team, runner.log, runner.clock)
@@ -568,7 +575,7 @@ class PodInsights(Insights):
                 or self.pod not in self.runner.idle_pods()):
             raise Busy("The run changed or Parallax needs the GPU.")
 
-    def _infer(self, messages: list[dict], tokens: int) -> dict:
+    def _infer(self, messages: list[dict], tokens: int, picks: bool = False) -> dict:
         try:
             from pod_insights import run_pod_llm
         except ImportError as e:

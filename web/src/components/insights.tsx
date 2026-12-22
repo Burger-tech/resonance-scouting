@@ -1,10 +1,12 @@
-import type { AiInsights } from "../lib/teamdocs";
+import { noGpu, type AiInsights } from "../lib/teamdocs";
 import type { ReportFeed } from "../lib/useReports";
 
 export function insightsHint(feed: ReportFeed) {
   return !feed.settings?.aiInsights
     ? "AI insights are off in Settings."
-    : "AI insights appear after the first analysis on your own GPU or RunPod. For RunPod, enable insights on the GPU page before pressing Start.";
+    : noGpu(feed.settings.aiInsightsSetup)
+      ? "AI insights appear after the first check of the active event. Choose it under Events."
+      : "AI insights appear after the first analysis on your own GPU or RunPod. For RunPod, enable insights on the GPU page before pressing Start.";
 }
 
 export function InsightsCredit({ data }: { data: AiInsights }) {

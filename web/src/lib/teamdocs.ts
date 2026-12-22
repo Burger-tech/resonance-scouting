@@ -79,7 +79,7 @@ const insightsSchema = z.object({
   ownTeam: teamNumber.nullable(),
   generatedAt: timestamp,
   model: z.string(),
-  device: z.enum(["cuda", "cpu"]),
+  device: z.enum(["cuda", "cpu", "api"]),
   seconds: z.number().nonnegative(),
   inputsHash: z.string(),
   source: z.enum(["llm", "baseline"]),
@@ -100,6 +100,8 @@ export function toAiInsights(doc: Record<string, unknown> | undefined): AiInsigh
 
 const insightsStatus = z.object({
   installed: z.boolean().optional(),
+  provider: z.enum(["anthropic", "openai"]).nullish().catch(undefined),
+  via: z.enum(["chatgpt", "claude", "key"]).nullish().catch(undefined),
   event: eventKey.nullish().catch(undefined),
   nextAt: timestamp.nullish().catch(undefined),
   state: z.enum(["off", "waiting", "running", "ok", "skipped", "error"]),
@@ -420,6 +422,9 @@ export function usbTabletState(t: UsbTablet): { text: string; tone: Tone } {
 
 const isMode = (v: unknown): v is MatchScoutingMode => v === "people" || v === "ai" || v === "both";
 
+/** Insights from an API key or account: independent of where Parallax runs. */
+export const noGpu = (setup: unknown): setup is "api" | "account" => setup === "api" || setup === "account";
+
 export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSettings | null {
   if (!doc || docId(doc) !== SETTINGS_ID) return null;
   return {
@@ -427,8 +432,8 @@ export function toTeamSettings(doc: Record<string, unknown> | undefined): TeamSe
     ...(typeof doc.brand==="string"?{brand:doc.brand.slice(0,32)}:{}),
     ...(typeof doc.color==="string"&&/^#[0-9a-f]{6}$/i.test(doc.color)?{color:doc.color}:{}),
     matchScouting: isMode(doc.matchScouting) ? doc.matchScouting : "both",
-    aiInsights: doc.aiInsights === true && (!doc.aiInsightsSetup || (doc.aiInsightsSetup === "hybrid" ? "cloud" : doc.aiInsightsSetup) === doc.gpuSource),
-    aiInsightsSetup: doc.aiInsightsSetup === "own" || doc.aiInsightsSetup === "cloud" || doc.aiInsightsSetup === "hybrid" ? doc.aiInsightsSetup : undefined,
+    aiInsights: doc.aiInsights === true && (!doc.aiInsightsSetup || noGpu(doc.aiInsightsSetup) || (doc.aiInsightsSetup === "hybrid" ? "cloud" : doc.aiInsightsSetup) === doc.gpuSource),
+    aiInsightsSetup: doc.aiInsightsSetup === "own" || doc.aiInsightsSetup === "cloud" || doc.aiInsightsSetup === "hybrid" || noGpu(doc.aiInsightsSetup) ? doc.aiInsightsSetup : undefined,
     gpuSource: doc.gpuSource === "own" ? "own" : "cloud",
     gpuSourceAt: num(doc.gpuSourceAt),
     gpuSourceBy: text(doc.gpuSourceBy),

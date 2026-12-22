@@ -5,6 +5,10 @@ model to rank teams and suggest alliance partners, even when no pod is rented.
 Parallax video analysis runs separately on [RunPod](cloud-gpus.md). You can
 also run both jobs locally. Keep the PC awake while you want it to work.
 
+No GPU? The same app can use
+[your ChatGPT or Claude account](ai-scouting.md#insights-with-a-chatgpt-or-claude-account)
+instead. That option needs none of the requirements below.
+
 ## What the computer needs
 
 For **AI insights only**, use a compatible NVIDIA or AMD GPU with at least

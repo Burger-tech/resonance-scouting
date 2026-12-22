@@ -68,14 +68,20 @@ of auto), and says so under the field.
 
 ## AI insights
 
-Between Parallax jobs, a small language model can rank teams and suggest
-partners for your robot. Insights start off for new teams. A team admin can
+An AI model can rank teams and suggest partners for your robot. It runs on
+your own ChatGPT or Claude account, an API key, your own GPU or a rented one. Insights start off for new teams. A team admin can
 complete the guide when registering or open **Settings → AI insights** later.
 Skipping does not enable insights. Once setup is complete you can turn them
 off or resume them on that source. Turning them off stops new insights,
 not Parallax match scouting. The last results stay visible.
 
-- **RunPod video + local AI insights (recommended):** install **AI insights only**
+- **[ChatGPT or Claude on a computer](#insights-with-a-chatgpt-or-claude-account):**
+  sign in to a ChatGPT or Claude plan in Resonance Setup. No GPU and no API
+  bill, but that computer has to stay on.
+- **[Claude or OpenAI API key](#insights-with-an-api-key):** use your team's
+  own API account. No GPU, no rental and, on the hosted site, nothing to
+  install. Parallax can still run on RunPod, your own computer or not at all.
+- **RunPod video + local AI insights (recommended for a team with a GPU):** install **AI insights only**
   on a local PC, or upgrade an existing runner. Choose an active event. Rankings
   work with or without a rental. Start video processing separately on RunPod;
   it does not send ranking prompts to the pod.
@@ -106,6 +112,102 @@ The agent computes the numbers. The model suggests an order and writes the
 reasons. Check those reasons against the numbers, pit notes and match video
 before you pick. If the model can't give a usable order, the dashboard can
 show the computed baseline instead.
+
+### Insights with a ChatGPT or Claude account
+
+Resonance Setup, the desktop app, can rank teams with a ChatGPT or Claude plan
+you already have. It works on any 64-bit Windows or Linux computer that stays
+on and online. It doesn't need a graphics card, WSL or a model download. Linux
+needs a graphical desktop with systemd.
+
+1. In the dashboard, open **Settings → AI insights** and choose **ChatGPT or
+   Claude on a computer**. On the hosted site, a team admin then presses
+   **Create connection key**. Download Resonance Setup from the same page.
+2. Open Resonance Setup on that computer and choose **ChatGPT or Claude account**.
+3. Pick the account:
+   - **ChatGPT:** press **Continue with ChatGPT**. OpenAI's page opens in your
+     browser. Allow Resonance Scouting to use your plan, then go back to Setup.
+   - **Claude:** Resonance uses Claude Code, Anthropic's own app. If it's
+     missing, press **Install Claude Code**. Then press **Sign in to Claude
+     Code**: it opens in its own window and sends you to Anthropic's page. If
+     that page shows a code, paste it in the Claude Code window. Setup
+     continues by itself once you're signed in.
+   - **API key:** paste a Claude or OpenAI key. This one is billed per use.
+4. Pick a model, then enter the connection key, or your server's address if you
+   host it yourself. Press **Install and connect**.
+5. Back in the dashboard, press **Enable AI insights** and choose the active
+   event under **Events**.
+
+Setup installs a small background program, so you can close the app. It starts
+when you sign in to the computer, unless you turn that off, and runs while
+you're signed in. Open Resonance Setup again to see its status, stop it, switch
+accounts or **Disconnect**. Updating Resonance Setup and opening it also
+updates the background program.
+
+**Limits:** rankings count toward the same limits as everything else you do on
+that plan. Insights check for new data at most every 15 minutes and only ask if
+something changed. When the limit runs out they pause, say so on the **GPU**
+page and try again every hour. In
+[ChatGPT's usage settings](https://chatgpt.com/settings/usage) you can cap how
+much Resonance may use.
+
+**Whose account:** use your own, with its owner's agreement. Both companies
+design these plans for one person's use, and neither says clearly whether
+rankings shared with a whole team fit. Read your provider's terms, and use an
+API key if you want an option made for this.
+
+**Where the login stays:** on that computer only. Resonance's servers, your
+database and your teammates never get it. ChatGPT's sign-in is a private file
+in your user folder. Claude's belongs to Claude Code, and Resonance never reads
+it. **Disconnect** signs Resonance out of ChatGPT. It leaves Claude Code
+installed and signed in.
+
+The model gets the [same summaries](#insights-with-an-api-key) as with an API
+key. Claude Code runs with its tools, plugins and settings off, in an empty
+folder, so nothing a scout types can make it touch your files.
+
+### Insights with an API key
+
+On the hosted site, as a team admin:
+
+1. Make an API key at [platform.claude.com](https://platform.claude.com/settings/keys)
+   or [platform.openai.com](https://platform.openai.com/api-keys). Add credit
+   there, and set a monthly spending limit.
+2. Open **Settings → AI insights** and choose **Claude or OpenAI API key**.
+3. Pick the service and a model, paste the key and press **Check and save**.
+4. Press **Enable AI insights**, and choose the active event under **Events**.
+
+The **GPU** page shows how the last check went. To change the model later,
+pick another one and press **Check and save**; the saved key stays. **Remove**
+deletes the key and turns these insights off.
+
+**It has to be an API key.** A ChatGPT or Claude subscription is a separate
+product and doesn't pay for API use. The website can't sign in to one: that
+only works [on your own computer](#insights-with-a-chatgpt-or-claude-account).
+
+**What it costs:** the service bills your API account. Insights check for new
+data at most every 15 minutes, and ask the model only if something changed.
+Each update is two requests: rankings, then picks. As a rough estimate for a
+60-team event, expect 10 to 25 cents an update with Claude Opus 5.5, about half
+that with Claude Sonnet 5.5 or GPT-6.2 Sol, and under a cent with Claude Haiku
+5.5 or GPT-6 Luna. A 10-hour day has up to 40 updates. Your provider's usage
+page has the real number. If a request fails, it tries again after 10 minutes.
+
+**What gets sent:** team numbers, scouting averages and issue
+counts, Statbotics EPA, Parallax cycle counts, and pit answers picked from a
+list, such as the drivetrain. Notes, free-text answers, photos and scouts'
+names stay in your database.
+
+**Who can see the key:** nobody. It's stored encrypted, and only the shared
+runner can fetch it, while these insights are on. The dashboard shows its last
+four characters.
+
+**Self-hosted servers** have no logins, so the key doesn't go in the database.
+Choose the same option in **Settings → AI insights** to get a command for any
+computer with Python 3.10 or newer (in Bash; on Windows use WSL). It asks for
+the key and keeps it in memory, so you enter it again after a restart. Leave
+it running. That computer needs internet at the event; without it, the last
+results stay up.
 
 ## Ways to run it
 
