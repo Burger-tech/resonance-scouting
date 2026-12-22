@@ -2,8 +2,8 @@ name: PR automation
 
 # PRs merge on their own once CI passes; "How PRs merge" in AGENTS.md has the rules.
 #
-# pull_request runs use the PR's own copy of this file, so they never review a PR that
-# touches .github/. workflow_run reviews those after CI, using main's copy.
+# pull_request runs use the PR's own copy of this file, so they don't review the owner's
+# PRs that touch .github/. workflow_run reviews those after CI, using main's copy.
 on:
   workflow_run:
     workflows: [CI]
@@ -138,10 +138,11 @@ jobs:
           fetch-depth: 0
       - name: Use main's instructions, not the PR's
         run: |
-          for f in AGENTS.md CLAUDE.md .claude .mcp.json; do
-            rm -rf "$f"
-            git checkout -q origin/main -- "$f" 2>/dev/null || true
-          done
+          find . -path ./.git -prune -o \( -name AGENTS.md -o -name CLAUDE.md -o -name CLAUDE.local.md \
+            -o -name .claude -o -name .mcp.json \) -prune -exec rm -rf {} +
+          git ls-tree -r --name-only origin/main \
+            | { grep -E '(^|/)((AGENTS|CLAUDE|CLAUDE\.local)\.md$|\.mcp\.json$|\.claude/)' || true; } \
+            | xargs -r -d '\n' git checkout -q origin/main --
       - if: needs.review-gate.outputs.mode == 'followup'
         env:
           GH_TOKEN: ${{ github.token }}
