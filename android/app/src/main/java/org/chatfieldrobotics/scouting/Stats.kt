@@ -173,7 +173,7 @@ private fun filterRobotStats(stats: List<RobotStats>, query: String): List<Robot
             robot.matches.any { match ->
                 match.matchNumber.contains(needle, ignoreCase = true) ||
                     match.scouterName.contains(needle, ignoreCase = true) ||
-                    match.special.contains(needle, ignoreCase = true) ||
+                    statusMatches(match, needle) ||
                     match.text.contains(needle, ignoreCase = true)
             }
     }

@@ -122,7 +122,7 @@ fun Homepage(navController: NavController) {
                 match.matchNumber.contains(needle, ignoreCase = true) ||
                     match.robotNumber.contains(needle, ignoreCase = true) ||
                     match.scouterName.contains(needle, ignoreCase = true) ||
-                    match.special.contains(needle, ignoreCase = true) ||
+                    statusMatches(match, needle) ||
                     match.text.contains(needle, ignoreCase = true)
             }
         }
@@ -778,6 +778,10 @@ internal fun shortStatus(special: String): String = when (special) {
     LEGACY_DEFENSE -> "Defense"
     else -> special
 }
+
+/** Search on a report's status, including the defense switch that older reports kept in `special`. */
+internal fun statusMatches(match: MatchData, needle: String): Boolean =
+    match.special.contains(needle, ignoreCase = true) || (match.defense && LEGACY_DEFENSE.contains(needle, ignoreCase = true))
 
 /** A report's problems and defense for a history row, or "" for a normal match. */
 internal fun statusLabel(match: MatchData): String =

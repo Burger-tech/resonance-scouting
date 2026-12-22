@@ -129,5 +129,8 @@ class TeamDataTest {
         assertEquals(specialOptions.first(), old.special)
         assertTrue(old.defense)
         assertEquals("Tipped over, Lost connection, Defense", statusLabel(match))
+        assertTrue(statusMatches(old, "defense"))
+        assertTrue(statusMatches(match, "tipped"))
+        assertFalse(statusMatches(old, "tipped"))
     }
 }
