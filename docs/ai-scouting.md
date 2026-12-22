@@ -151,6 +151,17 @@ page and try again every hour. In
 [ChatGPT's usage settings](https://chatgpt.com/settings/usage) you can cap how
 much Resonance may use.
 
+**Local AI as a backup:** if a computer on your team also runs
+[local AI](own-gpu.md#ai-insights), it takes over within a few minutes when the
+account hits its limit, needs a new sign-in, shows another error or goes
+offline. There's nothing to turn on, and it can be the same computer or
+another one. The **GPU** page says when local AI has taken over, and the pick
+list and team pages show which model ranked. The account takes back over when
+it works again. Local models are smaller, so local AI only ranks when
+there's new data and never replaces the account's ranking of the same data. It
+also waits while Parallax is using the GPU. Open Resonance Setup 1.6.0 or
+newer once on each computer to get this.
+
 **Whose account:** use your own, with its owner's agreement. Both companies
 design these plans for one person's use, and neither says clearly whether
 rankings shared with a whole team fit. Read your provider's terms, and use an

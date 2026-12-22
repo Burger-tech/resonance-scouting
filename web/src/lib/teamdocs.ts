@@ -102,6 +102,7 @@ const insightsStatus = z.object({
   installed: z.boolean().optional(),
   provider: z.enum(["anthropic", "openai"]).nullish().catch(undefined),
   via: z.enum(["chatgpt", "claude", "key"]).nullish().catch(undefined),
+  covering: z.boolean().optional().catch(undefined),
   event: eventKey.nullish().catch(undefined),
   nextAt: timestamp.nullish().catch(undefined),
   state: z.enum(["off", "waiting", "running", "ok", "skipped", "error"]),

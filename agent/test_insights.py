@@ -255,7 +255,7 @@ class Schedule(unittest.TestCase):
         self.tick()
         doc = self.docs[DOC_ID]
         self.assertEqual(set(doc), {"_id", "type", "version", "event", "ownTeam", "generatedAt", "model", "device",
-                                    "seconds", "inputsHash", "source", "rankings", "picks", "summary", "notes"})
+                                    "seconds", "inputsHash", "dataHash", "scoutingHash", "source", "rankings", "picks", "summary", "notes"})
         self.assertEqual([doc[k] for k in ("type", "version", "event", "ownTeam", "generatedAt", "model", "device", "seconds", "source")],
                          ["ai-insights", 1, EVENT, "1", int(self.now * 1000), "fake", "cuda", 3, "llm"])
         self.assertEqual(doc["rankings"][0], {"team": "1", "rank": 1, "baselineRank": 4, "reason": "4 auto"})
@@ -359,6 +359,116 @@ class Schedule(unittest.TestCase):
             self.assertEqual(self.worker.status["state"], "off")
             self.now += 60
         self.llm.assert_not_called()
+
+    def account(self, state="error", **row):
+        """The team ranks with an account. Its program's status doc, or none with state=None."""
+        self.docs["team-settings"] = {"activeEvent": EVENT, "aiInsights": True, "aiInsightsSetup": "account", "gpuSource": "own"}
+        self.rows = [] if state is None else [dict({"_id": "gpu-pc-account", "updatedAt": 1, "intervalS": 60,
+                                                    "insights": {"via": "claude", "state": state}}, **row)]
+        self.db.find.side_effect = lambda selector, fields: self.rows if "role" in selector else self.inputs
+
+    def test_takes_over_when_the_account_cannot_rank_and_hands_back(self):
+        self.account("ok")
+        self.tick()
+        self.llm.assert_not_called()
+        self.assertEqual((self.worker.status["state"], self.worker.snapshot()["covering"]), ("waiting", False))
+        self.rows[0].update(updatedAt=2, insights={"via": "claude", "state": "error"})
+        self.now += 60
+        self.tick(dict(BLOCK, event="2025old"))
+        doc = self.docs[DOC_ID]
+        self.assertTrue(self.worker.snapshot()["covering"])
+        self.assertTrue(any("local AI" in n for n in doc["notes"]))
+        self.assertNotIn("Our shooter", self.llm.call_args.args[1][1]["content"])  # the same facts the account gets
+        self.rows[0].update(updatedAt=3, insights={"via": "claude", "state": "running"})
+        self.inputs.append(report(1, 2, 5, 4))
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.llm.call_count, 2)
+        self.assertFalse(self.worker.snapshot()["covering"])
+
+    def test_covers_an_offline_or_missing_account_whatever_its_clock_says(self):
+        self.account("ok", updatedAt=99e12)  # a clock far in the future
+        self.tick()
+        self.now += 60
+        self.rows[0]["updatedAt"] += 1
+        self.tick()
+        self.now += 120
+        self.tick()
+        self.llm.assert_not_called()
+        self.now += 60  # three missed heartbeats
+        self.tick()
+        self.assertEqual(self.llm.call_count, 2)
+        self.docs.pop(DOC_ID)
+        self.account(None)
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.llm.call_count, 4)
+
+    def test_hosted_runner_status_is_not_an_account(self):
+        self.account("ok", insights={"provider": "openai", "state": "ok"})
+        self.tick()
+        self.assertTrue(self.worker.covering)
+
+    def test_never_replaces_the_accounts_ranking_of_the_same_data(self):
+        self.account()
+        self.tick()
+        self.docs[DOC_ID].update(inputsHash="claude's", model="claude")
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.worker.status["message"], "Inputs unchanged.")
+        self.assertEqual(self.docs[DOC_ID]["model"], "claude")
+
+    def test_backup_without_a_team_number_keeps_the_accounts_picks(self):
+        self.account()
+        self.tick()  # as the account: team 1
+        self.db.team = self.worker.team = None
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.worker.status["message"], "Inputs unchanged.")
+        self.inputs.append(report(1, 2, 5, 4))
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.db.put.call_count, 2)
+        self.assertEqual(self.docs[DOC_ID]["ownTeam"], "1")
+        self.assertTrue(self.docs[DOC_ID]["picks"])
+
+    def test_backup_without_epa_waits_for_new_scouting(self):
+        self.account()
+        with patch.object(ins, "fetch_epa", return_value=({"2": 50, "4": 9, "77": 30}, "event")):
+            self.tick()
+        self.now += 900
+        self.tick()  # Statbotics is unreachable
+        self.assertEqual(self.worker.status["message"], "Inputs unchanged.")
+        self.db.put.assert_called_once()
+        self.inputs.append(report(1, 2, 5, 4))
+        self.now += 900
+        self.tick()
+        self.assertEqual(self.db.put.call_count, 2)
+
+    def test_drops_its_result_if_the_account_ranked_first_or_setup_changed(self):
+        self.account()
+
+        def recovered(*args, **kwargs):
+            self.docs[DOC_ID] = {"_id": DOC_ID, "generatedAt": self.now * 1000, "model": "claude"}
+            return self.reply(*args)
+        self.llm.side_effect = recovered
+        self.tick()
+        self.assertEqual(self.docs[DOC_ID]["model"], "claude")
+        self.docs.pop(DOC_ID)
+
+        def switched(*args, **kwargs):
+            self.docs["team-settings"]["aiInsightsSetup"] = "own"
+            return self.reply(*args)
+        self.llm.side_effect = switched
+        self.now += 900
+        self.tick()
+        self.db.put.assert_not_called()
+
+    def test_only_local_ai_covers(self):
+        settings = {"aiInsights": True, "aiInsightsSetup": "account"}
+        self.assertTrue(self.worker._backs_up(settings))
+        self.assertFalse(self.worker._backs_up(dict(settings, aiInsights=False)))
+        self.assertFalse(ins.PodInsights.covers_account)
 
     def test_busy_off_or_unreachable(self):
         self.tick(dict(BLOCK, job={"id": "j1"}))
