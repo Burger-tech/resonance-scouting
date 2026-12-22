@@ -56,6 +56,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     uses: ./.github/workflows/android-ci.yml
+    with:
+      skip-release: true
 
   auth:
     needs: changes
