@@ -25,6 +25,11 @@ on:
       - "selfhost/**"
       - ".github/workflows/web-ci.yml"
   workflow_call:
+    inputs:
+      skip-desktop:
+        description: Don't package Resonance Desktop (for changes that can't affect it)
+        type: boolean
+        default: false
   workflow_dispatch:
 
 concurrency:
@@ -41,6 +46,7 @@ defaults:
 jobs:
   setup-app:
     name: Package Resonance Desktop (${{ matrix.os }})
+    if: ${{ !inputs.skip-desktop }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -84,6 +90,7 @@ jobs:
 
   build:
     needs: setup-app
+    if: ${{ !cancelled() && (needs.setup-app.result == 'success' || inputs.skip-desktop) }}
     name: Typecheck, test, build
     runs-on: ubuntu-latest
     env:
@@ -118,11 +125,13 @@ jobs:
 
       # Only Pages serves the downloads; don't put them in the offline cache or LAN bundle.
       - uses: actions/download-artifact@v4
+        if: ${{ !inputs.skip-desktop }}
         with:
           pattern: setup-*
           merge-multiple: true
           path: web/dist/downloads
       - name: Verify desktop downloads
+        if: ${{ !inputs.skip-desktop }}
         run: |
           cd dist/downloads
           for file in Windows-x64.exe Linux-x86_64 Debian-amd64.deb Arch-x86_64.pkg.tar.zst; do

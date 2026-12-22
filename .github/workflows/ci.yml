@@ -21,6 +21,7 @@ jobs:
       agent: ${{ steps.filter.outputs.agent }}
       android: ${{ steps.filter.outputs.android }}
       auth: ${{ steps.filter.outputs.auth }}
+      desktop: ${{ steps.filter.outputs.desktop }}
       selfhost: ${{ steps.filter.outputs.selfhost }}
       web: ${{ steps.filter.outputs.web }}
     steps:
@@ -43,6 +44,7 @@ jobs:
             match '^auth/|^\.github/workflows/auth-ci\.yml$' auth
             match '^(selfhost|web)/|^\.github/workflows/selfhost-ci\.yml$' selfhost
             match '^(web|docs|desktop|selfhost)/|^agent/(resonance_agent\.py|parallax_runner\.py|connect-gpu\.sh|connect-gpu\.ps1|wsl-gpu\.ps1|upgrade_runner\.py|insights[^/]*\.py|setup_progress\.py)$|^assets/icon\.svg$|^\.github/workflows/web-ci\.yml$' web
+            match '^desktop/|^agent/(resonance_agent\.py|parallax_runner\.py|connect-gpu\.sh|connect-gpu\.ps1|wsl-gpu\.ps1|upgrade_runner\.py|insights[^/]*\.py|setup_progress\.py)$|^assets/icon\.svg$|^web/public/apple-touch-icon\.png$|^web/src/components/InsightsSetup\.tsx$|^\.github/workflows/web-ci\.yml$' desktop
           } >> "$GITHUB_OUTPUT"
 
   agent:
@@ -69,6 +71,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     uses: ./.github/workflows/web-ci.yml
+    with:
+      # A push to main always packages it, before the site deploys.
+      skip-desktop: ${{ needs.changes.outputs.desktop != 'true' }}
     permissions:
       contents: read
       pages: write
