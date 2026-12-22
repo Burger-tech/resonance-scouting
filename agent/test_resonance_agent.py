@@ -526,6 +526,36 @@ class AgentLoop(unittest.TestCase):
         self.assertEqual(self.servers.docs["ai-match-2026test-qm1"]["replay"], "r1")
         self.assertEqual(self.servers.tokens, 1)
 
+    def test_match_visible_even_if_event_metrics_fail(self):
+        _, raw = self.agent.heartbeat()
+        get = self.agent.parallax.get
+
+        def slow_metrics(path, **kw):
+            if path.endswith("/metrics"):
+                self.assertIn("ai-match-2026test-qm1", self.servers.docs)
+                raise ra.HttpError(503, "metrics unavailable")
+            return get(path, **kw)
+
+        with patch.object(self.agent.parallax, "get", slow_metrics):
+            self.assertEqual(self.agent.import_results(raw)["error"], "metrics unavailable")
+        self.assertIsNone(self.agent.import_results(raw)["error"])
+        self.assertEqual(self.servers.docs["ai-match-2026test-qm1"]["_rev"], "1-x")
+
+    def test_path_upload_failure_does_not_block_team_summaries(self):
+        _, raw = self.agent.heartbeat()
+        with patch.object(self.agent, "import_match_paths", side_effect=ra.HttpError(503, "upload failed")):
+            self.assertEqual(self.agent.import_results(raw)["error"], "upload failed")
+        self.assertIn("ai-2026test-9068", self.servers.docs)
+        self.assertEqual(self.agent.import_results(raw)["written"], 1)
+
+    def test_newest_paths_first_when_catching_up(self):
+        self.servers.replays.append(dict(self.servers.replays[0], id="old", match_key="2026test_qm3",
+                                         created_at="2026-03-07T09:00:00"))
+        _, raw = self.agent.heartbeat()
+        with patch.object(ra, "MATCH_PATHS_PER_IMPORT", 1):
+            self.agent.import_results(raw)
+        self.assertIn("ai-match-2026test-qm1", self.servers.docs)
+
     def test_insights_only_after_import_and_status_in_heartbeat(self):
         parser = argparse.ArgumentParser()
         ra.add_insights_args(parser)
