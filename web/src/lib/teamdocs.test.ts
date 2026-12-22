@@ -12,6 +12,8 @@ import {
   pitChecklist,
   pitFormFrom,
   pitSummary,
+  removal,
+  restoration,
   scoutingMode,
   sessionCost,
   sessionDuration,
@@ -385,6 +387,21 @@ describe("TeamDocs", () => {
     expect(second.usb).toBe(first.usb);
     expect(second.gpus).not.toBe(first.gpus);
     expect((second.gpus[0] as GpuStatus).updatedAt).toBe(NOW);
+
+    // Removed reports leave every count but stay listed, and come back as they were.
+    const match = { ...first.reports[0]!, _id: "m1", _rev: "2-b" };
+    const pit = { ...first.pits[0]!, _id: "p-254-1-aa", _rev: "2-c" };
+    docs.apply([
+      { id: "m1", seq: 8, doc: { ...match, ...removal(first.reports[0]!, "Kim") } },
+      { id: "p-254-1-aa", seq: 8, doc: { ...pit, ...removal(first.pits[0]!, "Kim") } },
+    ]);
+    const gone = docs.snapshot();
+    expect([gone.reports, gone.pits]).toEqual([[], []]);
+    expect(gone.removed?.map((r) => [r.id, r.removed.by])).toEqual([["m1", "Kim"], ["p-254-1-aa", "Kim"]]);
+    docs.apply(gone.removed!.map((r) => ({ id: r.id, seq: 8, doc: { ...(r.id === "m1" ? match : pit), ...restoration(r) } })));
+    expect(docs.snapshot().removed).toEqual([]);
+    expect(docs.snapshot().reports[0]).toMatchObject({ id: "m1", robotNumber: first.reports[0]!.robotNumber });
+    expect(docs.snapshot().pits).toHaveLength(1);
 
     docs.apply([
       { id: "p-254-1-aa", seq: 8, deleted: true },

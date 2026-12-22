@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { eventKey, teamNumber, metadata, type Extra, type Plan } from "./events";
-import { canonicalNumber } from "./couch";
+import { canonicalNumber, toMatchReport } from "./couch";
 import type {
   AiHeatmap,
   AiMatchPaths,
@@ -10,6 +10,7 @@ import type {
   GpuStatus,
   MatchScoutingMode,
   ParallaxStatus,
+  MatchReport,
   PitReport,
   RunnerState,
   RunnerStatus,
@@ -44,6 +45,34 @@ const text = (v: unknown, fallback = ""): string => (v === undefined || v === nu
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
 const docId = (doc: Record<string, unknown>) => String(doc._id ?? "");
+
+/** A removed report's `type`. Everything that reads reports looks for "match" or "pit", so it skips these. */
+const REMOVED = { "removed-match": "match", "removed-pit": "pit" } as const;
+
+/** A report an admin took out of the event. It stays in the database, so it can be restored and a tablet can't upload it again. */
+export type RemovedReport = (MatchReport | PitReport) & { removed: { by: string; at: number } };
+
+export function toRemovedReport(doc: Record<string, unknown> | undefined): RemovedReport | null {
+  const type = REMOVED[doc?.type as keyof typeof REMOVED];
+  if (!doc || !type) return null;
+  const report = type === "match" ? toMatchReport({ ...doc, type }) : toPitReport({ ...doc, type });
+  const by = (doc.removed ?? {}) as Record<string, unknown>;
+  return report && { ...report, removed: { by: text(by.by, "Unknown"), at: num(by.at) ?? 0 } };
+}
+
+/** What to write over a report to remove it. `_rev`: only the version on screen, not one someone just corrected. */
+export const removal = (report: MatchReport | PitReport, by: string) => ({
+  type: "robotNumber" in report ? "removed-match" : "removed-pit",
+  removed: { by, at: Date.now() },
+  _rev: report.rev,
+});
+
+/** What to write over a removed report to put it back; `undefined` drops the field. */
+export const restoration = (report: RemovedReport) => ({
+  type: "robotNumber" in report ? "match" : "pit",
+  removed: undefined,
+  _rev: report.rev,
+});
 
 export function toPitReport(doc: Record<string, unknown> | undefined): PitReport | null {
   if (!doc || doc.type !== "pit") return null;

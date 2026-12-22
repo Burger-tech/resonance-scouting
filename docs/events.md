@@ -101,6 +101,18 @@ correct a synced report. The previous fields, editor and time are recorded.
 If someone edited it first, review the new version and try again. A fresh
 pit visit can also be saved as a separate report.
 
+To take out a report that should never have counted (a joke, a test, the wrong
+event), expand it and choose **Remove report**. It leaves the rankings, coverage,
+exports, AI insights and Discord's answers, and its robot can be suggested to
+scouts again. Nothing is erased: it moves to **Removed reports** at the bottom of
+the page, with who removed it and when, and **Restore** puts it back. Sending the
+same report again from a tablet or QR code doesn't bring it back; use **Restore**.
+
+Tablets drop a removed report on their next sync, including the tablet that
+scouted it. That tablet keeps its own copy, so if the app restarts where it can't
+sync, its board counts the report again until it can. Tablets on an app version
+from before this feature keep counting their own copy.
+
 Use **Export match CSV** and **Export pit CSV** for spreadsheets. These
 include custom answers. Photos and correction history stay in the dashboard.
 

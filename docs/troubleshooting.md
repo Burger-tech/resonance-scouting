@@ -82,7 +82,8 @@ Open **Settings → Works offline** on that device while it's online:
 
 Once it has synced, an admin can correct it: open **Events → Reports** on the
 dashboard, find the report and change it. Its event has to be the active one.
-The old values stay in its history.
+The old values stay in its history. If the report shouldn't exist at all, use
+**Remove report** there instead; it can be restored later.
 On a self-hosted server anyone on the dashboard can do this. See
 [Reports and transfers](events.md#reports-and-transfers).
 
