@@ -625,6 +625,11 @@ video_deps=$'After=parallax-app.service\nWants=parallax-app.service'
 {
   echo '#!/usr/bin/env bash'
   printf 'cd -- %q || exit 1\n' "$PARALLAX_DIR"
+  # Transformers 5 copies weights to the GPU from several threads. On AMD WSL this can
+  # crash the local bumper reader in librocdxg's CreateContext during loading.
+  if [ "$WSL" = 1 ] && [ "$VENDOR" = amd ] && [ -n "$READER_ENV" ]; then
+    echo 'export HF_DEACTIVATE_ASYNC_LOAD="${HF_DEACTIVATE_ASYNC_LOAD:-1}"'
+  fi
   echo 'exec .venv/bin/python -m uvicorn --app-dir web app:app --host 127.0.0.1 --port 8004'
 } > "$RUNNER_DIR/run-parallax.sh"
 chmod 755 "$RUNNER_DIR/run-parallax.sh"
