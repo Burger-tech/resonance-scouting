@@ -5,7 +5,8 @@ name: PR automation
 # and at most MAX_FILES files). Larger ones get a Claude review (Sonnet, capped
 # turns) when opened or marked ready. After a review that found problems, each push
 # gets a follow-up review, and the PR merges once a follow-up finds everything
-# fixed. "@claude review again" asks for one by hand. Merged branches are deleted.
+# fixed. That verdict holds through updates that only bring in main. "@claude
+# review again" asks for one by hand. Merged branches are deleted.
 on:
   workflow_run:
     workflows: [CI]
@@ -38,6 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
           sparse-checkout: .github
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -54,6 +56,7 @@ jobs:
        contains(github.event.comment.body, '@claude review again'))
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
       issues: read
     outputs:
@@ -62,6 +65,11 @@ jobs:
       head: ${{ steps.gate.outputs.head }}
       reviewed: ${{ steps.gate.outputs.reviewed }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          sparse-checkout: .github
       - id: gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -99,6 +107,8 @@ jobs:
           elif [ "$large" = true ] && [ "$(q .draft)" = false ]; then
             if [ "$ACTION" != synchronize ]; then
               mode=full
+            elif [ "$verdict" = fixed ] && .github/scripts/only-main-changed.sh "$reviewed" "$(q .head.sha)"; then
+              echo "Only main's changes came in since that review, so it still holds"
             elif [ "$verdict" = issues ] || [ "$verdict" = fixed ]; then
               mode=followup
             fi
@@ -210,6 +220,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
           sparse-checkout: .github
       - env:
           GH_TOKEN: ${{ github.token }}
