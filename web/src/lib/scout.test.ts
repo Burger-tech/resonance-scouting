@@ -4,7 +4,9 @@ import {
   blankForm,
   buildDoc,
   flushOutbox,
+  formStarted,
   loadOutbox,
+  matchId,
   nextMatch,
   reportId,
   saveOutbox,
@@ -112,5 +114,19 @@ describe("outbox", () => {
     });
     expect(r.sent).toEqual([a.doc]);
     expect(r.left).toEqual([]);
+  });
+});
+
+describe("typed matches and drafts", () => {
+  it("stores matches as schedules have them", () => {
+    expect(["007", " 12 ", "SF1M1", "f1m2", "Practice"].map(matchId)).toEqual(["7", "12", "sf1m1", "f1m2", "Practice"]);
+    expect(buildDoc({ ...blankForm("Ana", "SF2M1"), robotNumber: "254" }, "9068", 1).matchNumber).toBe("sf2m1");
+  });
+  it("keeps a draft once something about the robot is recorded", () => {
+    const blank = { ...blankForm("Ana", "3"), robotNumber: "254" };
+    expect(formStarted(blank)).toBe(false);
+    expect(formStarted({ ...blank, answers: { Fuel: "" } })).toBe(false);
+    for (const change of [{ auto: 1 }, { text: "Fast" }, { special: "Tipped Over" }, { answers: { Fuel: "3" } }])
+      expect(formStarted({ ...blank, ...change })).toBe(true);
   });
 });

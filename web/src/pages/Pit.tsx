@@ -34,6 +34,7 @@ import {
   type PitErrors,
   type PitForm,
 } from "../lib/teamdocs";
+import { pitFormStarted } from "../lib/scout";
 import type { PitReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
 import type { ReportFeed } from "../lib/useReports";
@@ -215,8 +216,11 @@ function PitReportForm({
   checklist,
 }: Props & { pits: Map<string, PitReport>; checklist: string[] }) {
   const startTeam = routeTeam && routeTeam !== "new" ? routeTeam : "";
-  const [form, setForm, draftError, replaceDraft, undo] = useDraft<PitForm>(feed, "pit-" + startTeam, () =>
-    blankPitForm(startTeam, loadName() || accountName || ""),
+  const [form, setForm, draftError, replaceDraft, undo] = useDraft<PitForm>(
+    feed,
+    "pit-" + startTeam,
+    () => blankPitForm(startTeam, loadName() || accountName || ""),
+    pitFormStarted,
   );
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);

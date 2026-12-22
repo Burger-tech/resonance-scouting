@@ -115,6 +115,9 @@ describe("competition workflow", () => {
     expect(c?.score).toBe(1);
     expect(c?.issues).toBe(0);
     expect(c?.defense).toBe(true);
+    // A final counts as later than a semifinal, with or without a schedule.
+    const playoffs = [{ ...weak, matchNumber: "f1m1", autoPerformance: "5" }, { ...weak, id: "s", matchNumber: "sf1m1" }];
+    expect(candidates({ ...sample, plan: undefined, reports: playoffs, pits: [], ai: [] }, 1, 100, 0)[0]?.score).toBe(5);
     const f = forecast([c!, c!, c!])!;
     expect(f).toMatchObject({ unit: "rating", seen: c!.games.length });
     expect(forecast([c!, c!])).toBeNull();

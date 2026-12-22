@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import { Icon } from "../components/icons";
 import { Card, PrimaryButton, PageHeading, SecondaryButton, StatusPill, TextAction } from "../components/ui";
 import { href } from "../lib/router";
-import { blankForm, buildDoc, nextMatch, RATING_HINTS, STATUS_OPTIONS, validate, type FormErrors, type MatchDoc, type ScoutForm } from "../lib/scout";
+import { blankForm, buildDoc, formStarted, matchId, nextMatch, RATING_HINTS, STATUS_OPTIONS, validate, type FormErrors, type MatchDoc, type ScoutForm } from "../lib/scout";
 import { formatReportTime, isFlagged, pluralize } from "../lib/stats";
 import type { MatchReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
@@ -74,11 +74,18 @@ export function Scout({
       (a, b) => b.timestamp - a.timestamp,
     );
   }, [feed.reports, outbox.pending]);
-  const [form, setForm, draftError, replaceDraft, undo] = useDraft<ScoutForm>(feed, "match-" + JSON.stringify(prefill), () => {
-    const name = feed.scope === "practice" ? "Practice scout" : loadName() || accountName || "";
-    const match = prefill.match ?? suggestedMatch(feed.plan, reports, name, prefill.team);
-    return { ...blankForm(name, match), robotNumber: prefill.team ?? "" };
-  });
+  const [form, setForm, draftError, replaceDraft, undo] = useDraft<ScoutForm>(
+    feed,
+    "match-" + JSON.stringify(prefill),
+    () => {
+      const name = feed.scope === "practice" ? "Practice scout" : loadName() || accountName || "";
+      // Without a schedule, carry on with the match this scout reported last.
+      const last = prefill.team || feed.plan?.schedule.length ? undefined : reports.find((r) => r.scouterName === name)?.matchNumber;
+      const match = prefill.match ?? (suggestedMatch(feed.plan, reports, name, prefill.team) || last || "");
+      return { ...blankForm(name, match), robotNumber: prefill.team ?? assigned(feed.plan, match, name).team ?? "" };
+    },
+    formStarted,
+  );
   const [showErrors, setShowErrors] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<MatchDoc | null>(null);
@@ -90,7 +97,7 @@ export function Scout({
   const set = <K extends keyof ScoutForm>(key: K, value: ScoutForm[K]) => setForm((f) => ({ ...f, [key]: value }));
 
   const knownTeams = useMemo(() => roster(feed), [feed]);
-  const match = canonicalNumber(form.matchNumber.trim());
+  const match = matchId(form.matchNumber);
   const robot = canonicalNumber(form.robotNumber.trim());
   const inMatch = match ? reports.filter((r) => r.matchNumber === match) : [];
   const uploaded = !outbox.pending.some((d) => d._id === saved?._id);
@@ -222,7 +229,7 @@ export function Scout({
               label="Match"
               value={form.matchNumber}
               onChange={(v) => {
-                const id = canonicalNumber(v.trim().toLowerCase());
+                const id = matchId(v);
                 const scheduled = feed.plan?.schedule.some((row) => row.match === id);
                 const nextTeam = assigned(feed.plan, id, name).team;
                 setForm((f) => ({

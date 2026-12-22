@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overallRanks, percentiles } from "./overall";
+import { eventMeasures, overallRanks, percentiles } from "./overall";
 
 describe("overall ranking", () => {
   it("turns values into event percentiles, ties shared", () => {
@@ -43,5 +43,13 @@ describe("overall ranking", () => {
     // Weights: scouting off means outside numbers decide.
     const outsideOnly = overallRanks(teams, new Map([["1", 90], ["2", 10]]), null, { scouting: 0, epa: 1, opr: 1 });
     expect(outsideOnly.get("1")!.rank).toBe(1);
+  });
+
+  it("ranks season EPA among the teams here, not all of FRC", () => {
+    const season = new Map([["1", { total: 10, scope: "season" as const }], ["2", { total: 20, scope: "season" as const }], ["99", { total: 90, scope: "season" as const }]]);
+    expect(percentiles(eventMeasures(season, null, ["1", "2"]).epa!).get("2")).toBe(1);
+    // Everyone Statbotics lists for the event counts, scouted or not.
+    const event = new Map([...season].map(([t, e]) => [t, { ...e, scope: "event" as const }]));
+    expect(eventMeasures(event, null, ["1"]).epa!.size).toBe(3);
   });
 });

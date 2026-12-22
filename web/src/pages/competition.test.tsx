@@ -101,6 +101,33 @@ it("restores a draft, saves the assignment and advances to the next station", as
   expect(writes[0]).toMatchObject({ type: "match", event: "2026test", robotNumber: "1" });
   expect(input("#scout-robotNumber").value).toBe("9068");
 });
+it("suggests afresh on each visit until something is recorded, and keeps a prefilled match and team", async () => {
+  const drafts = () => Object.keys(localStorage).filter((k) => k.startsWith("draft:"));
+  await go("scout?match=2&team=3");
+  expect(input("#scout-matchNumber").value).toBe("2");
+  await go("events");
+  expect(drafts()).toEqual([]);
+  await go("scout?match=2&team=3");
+  await act(async () => {
+    input("#scout-auto").click();
+    input("#scout-teleop").click();
+  });
+  expect(drafts()).toHaveLength(1);
+  await click("Save report");
+  expect(drafts()).toEqual([]);
+  await go("events");
+  await go("scout?match=2&team=3");
+  expect(input("#scout-matchNumber").value).toBe("2");
+  expect(input("#scout-robotNumber").value).toBe("3");
+  // A blank form an older version left behind doesn't replace the prefill either.
+  await go("events");
+  const scope = JSON.stringify(["couch", "/couchdb", "test", "", ""]);
+  const key = "draft:" + JSON.stringify([scope, "2026test", "match-" + JSON.stringify({ match: "1", team: "4" })]);
+  localStorage.setItem(key, JSON.stringify({ matchNumber: "9", robotNumber: "", auto: null, teleop: null, special: "None / Normal Operation", text: "", scouterName: "Ana" }));
+  await go("scout?match=1&team=4");
+  expect(input("#scout-matchNumber").value).toBe("1");
+  expect(input("#scout-robotNumber").value).toBe("4");
+});
 it("shares strategy changes, keeps practice in memory and can present briefings", async () => {
   await go("strategy");
   await act(async () => input('[aria-label="Favorite 1"]').click());
@@ -500,4 +527,26 @@ it("can undo loading a previous pit visit and clearing the draft", async () => {
   await click("Clear");
   await click("Undo");
   expect(input("#pit-drivetrain").checked).toBe(true);
+});
+
+it("asks again at once when the device comes back online, without reporting a problem", async () => {
+  const polls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("feed=longpoll"));
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    String(url).includes("feed=longpoll")
+      ? new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))))
+      : real(url, init),
+  );
+  // Start over, so the hanging request is one the feed can drop.
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  const hanging = polls().length;
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(polls()).toHaveLength(hanging + 1);
+  expect(polls()[hanging - 1]![1]!.signal!.aborted).toBe(true);
+  expect(document.body.textContent).toContain("Live");
+  expect(document.body.textContent).not.toContain("Reconnecting");
 });

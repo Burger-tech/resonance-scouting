@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyChanges, dbUrl, getChanges, getDbInfo, putDoc, toMatchReport, upsertDoc } from "./couch";
+import { applyChanges, dbUrl, getChanges, getDbInfo, putDoc, QuietError, toMatchReport, upsertDoc } from "./couch";
 
 const tabletDoc = {
   _id: "12_2026-03-01_10-15_Avery",
@@ -87,6 +87,37 @@ describe("HTTP", () => {
     expect(u.searchParams.get("feed")).toBe("longpoll");
     expect(u.searchParams.get("since")).toBe("5-x");
     expect((init.headers as Record<string, string>).Authorization).toBe(`Basic ${btoa("scout:pw")}`);
+  });
+
+  it("gives up on a feed that goes quiet, but not when it's closed on purpose", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((_, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))),
+      ),
+    );
+    await expect(getChanges(conn, { since: "5-x", longpoll: true, giveUpMs: 10 })).rejects.toBeInstanceOf(QuietError);
+    const closed = new AbortController();
+    const waiting = getChanges(conn, { since: "5-x", longpoll: true, giveUpMs: 1000, signal: closed.signal });
+    closed.abort();
+    await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("waits out a slow answer as long as some of it keeps arriving", async () => {
+    const parts = ['{"results":[', '{"id":"a","seq":1}', "],", '"last_seq":', '"9-é"}'].map((s) => new TextEncoder().encode(s));
+    vi.stubGlobal("fetch", async () => {
+      const body = new ReadableStream({
+        async pull(c) {
+          await new Promise((r) => setTimeout(r, 30));
+          const next = parts.shift();
+          if (next) c.enqueue(next);
+          else c.close();
+        },
+      });
+      return new Response(body);
+    });
+    await expect(getChanges(conn, { since: "5-x", longpoll: true, giveUpMs: 100 })).resolves.toMatchObject({ last_seq: "9-é" });
   });
 
   it("turns HTTP failures into readable errors", async () => {

@@ -46,14 +46,21 @@ export interface ReportFeed {
 export type FeedSource = ({ kind: "couch"; getToken?: (force: boolean) => Promise<string> } & Connection) | { kind: "demo" } | { kind: "none" };
 
 const RETRY_MS = 5_000;
+/** The feed answers at least every 25 s; with nothing for this long, the connection has died. */
+const QUIET_MS = 60_000;
 
+/** Waits, cut short when the feed is closed or the device comes back online. */
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => {
+    const done = () => {
       clearTimeout(t);
+      signal.removeEventListener("abort", done);
+      window.removeEventListener("online", done);
       resolve();
-    });
+    };
+    const t = setTimeout(done, ms);
+    signal.addEventListener("abort", done);
+    window.addEventListener("online", done);
   });
 
 const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
@@ -154,10 +161,15 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
       let since: string | number | undefined;
       let rejected = false;
       while (!signal.aborted) {
+        // Back online, a request from before may never be answered: drop it and ask again.
+        const attempt = new AbortController();
+        const drop = () => attempt.abort();
+        signal.addEventListener("abort", drop);
+        window.addEventListener("online", drop);
         try {
           const token = usesToken ? await tokenRef.current?.(rejected) : undefined;
           if (signal.aborted) return;
-          const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, signal });
+          const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, giveUpMs: QUIET_MS, signal: attempt.signal });
           if (signal.aborted) return;
           rejected = false;
           docs.apply(res.results);
@@ -174,6 +186,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
           setFeed({ ...blank("live", true), ...data, scope, lastSync: Date.now() });
         } catch (err) {
           if (signal.aborted) return;
+          if (attempt.signal.aborted) continue;
           const e = err as CouchError;
           rejected = e.status === 401 || e.status === 403;
           setFeed((prev) => ({
@@ -182,9 +195,13 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
             loaded: true,
             status: prev.lastSync ? "reconnecting" : "error",
             error: e.message || "Unknown error",
-            errorStatus: e.status ?? null,
+            // The sign-in service reports "offline" as status 0, which isn't an answer either.
+            errorStatus: e.status || null,
           }));
           await sleep(RETRY_MS, signal);
+        } finally {
+          signal.removeEventListener("abort", drop);
+          window.removeEventListener("online", drop);
         }
       }
     })();

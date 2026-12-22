@@ -1,7 +1,7 @@
 import { FIELD_2026, poseAt, timeline, type Pt } from "../components/field";
 import { CouchError } from "./couch";
 import { readPlan, roster, type Plan } from "./events";
-import { perMatch, isFlagged, processRobotStats } from "./stats";
+import { matchRank, perMatch, isFlagged, processRobotStats } from "./stats";
 import { latestPits, type AiInsights } from "./teamdocs";
 import type { AiMatchPaths, PitReport } from "./types";
 import type { ReportFeed } from "./useReports";
@@ -30,7 +30,7 @@ export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWe
   const ordered = (a: string, b: string) => {
     const left = sequence.get(a),
       right = sequence.get(b);
-    return left !== undefined && right !== undefined ? left - right : a.localeCompare(b, undefined, { numeric: true });
+    return left !== undefined && right !== undefined ? left - right : matchRank(a) - matchRank(b) || a.localeCompare(b, undefined, { numeric: true });
   };
   return roster(feed)
     .map((team) => {
