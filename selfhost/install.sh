@@ -26,10 +26,21 @@ command -v tar >/dev/null 2>&1 || die "tar is required"
 command -v docker >/dev/null 2>&1 || die "Docker is required: https://docs.docker.com/get-docker/"
 if docker compose version >/dev/null 2>&1; then
   compose() { docker compose "$@"; }
-elif command -v docker-compose >/dev/null 2>&1; then
+elif docker-compose version --short 2>/dev/null | grep -Eq '^v?([2-9]|[1-9][0-9]+)\.'; then
+  # The standalone Compose binary, v2 or newer. The old Python Compose v1 isn't used:
+  # it's unmaintained and crashes on Python 3.12+ (No module named 'distutils').
   compose() { docker-compose "$@"; }
 else
-  die "Docker Compose is required: https://docs.docker.com/compose/install/"
+  msg="Docker Compose v2 or newer is required (the 'docker compose' command)."
+  if command -v docker-compose >/dev/null 2>&1; then
+    msg="$msg The installed docker-compose is the old v1, which doesn't work on newer systems."
+  fi
+  if command -v apt-get >/dev/null 2>&1; then
+    msg="$msg Install it with: sudo apt install docker-compose-v2 (or docker-compose-plugin if Docker came from docker.com), then run this installer again."
+  else
+    msg="$msg See https://docs.docker.com/compose/install/linux/, then run this installer again."
+  fi
+  die "$msg"
 fi
 docker info >/dev/null 2>&1 || die "Docker is installed but not running (or needs sudo / the docker group)."
 

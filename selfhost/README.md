@@ -6,7 +6,9 @@ network. Good for a single team that wants full control of its data.
 
 ## Install
 
-Needs [Docker](https://docs.docker.com/get-docker/) with Compose.
+Needs [Docker](https://docs.docker.com/get-docker/) with Compose v2 or newer (`docker compose`).
+The installer refuses the old Python `docker-compose` v1, which crashes on
+Python 3.12 and newer.
 
 ```sh
 curl -fsSL https://scout.chatfieldrobotics.org/install.sh | sh
@@ -72,7 +74,7 @@ yourself (standard library only). Only one adb server can own the USB devices: s
 | `docker-compose.yml` | CouchDB 3, an nginx container serving the dashboard, a one-shot `init` container, and (Linux) the `usb` service. |
 | `init.sh` | Runs on each start: creates the `scouting` database, opens it (no login) for devices on your network, and applies CouchDB settings (CORS) through the config API. |
 | `usb/` | The USB sync: `resonance_usb.py` (with its tests, `test_resonance_usb.py`) and the `Dockerfile` the installer builds (Alpine with adb and Python). |
-| `nginx.conf` | Serves the dashboard and a same-origin proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. The proxy is read-only except for saving documents from the dashboard (`PUT /couchdb/<db>/<id>`): match and pit reports, and the match scouting setting. |
+| `nginx.conf` | Serves the dashboard and a same-origin proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. The proxy is read-only except for saving documents from the dashboard (`PUT /couchdb/<db>/<id>`): match and pit reports, event plans, picks and team settings. |
 
 The dashboard is the same build as the public site. `install.sh` writes a
 `config.json` next to it that switches it to local mode (no sign-in, reads
