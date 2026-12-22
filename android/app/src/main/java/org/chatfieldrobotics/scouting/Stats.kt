@@ -66,6 +66,7 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceWarning
 import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.PitReport
+import org.chatfieldrobotics.scouting.data.Question
 import org.chatfieldrobotics.scouting.data.answers
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
@@ -143,6 +144,24 @@ fun processRobotStats(matches: List<MatchData>): List<RobotStats> {
         )
     }.sortedByDescending { it.totalPerformance }
 }
+
+data class AnswerAverage(val label: String, val average: Double, val min: Double, val max: Double, val games: Int)
+
+private val DECIMAL = Regex("""-?(\d+(\.\d*)?|\.\d+)""")
+
+/**
+ * One robot's average for each custom number question on the match form, worked
+ * out as the dashboard does (web/src/lib/stats.ts): scouts who watched the same
+ * match are averaged first, and blank or non-number answers don't count.
+ */
+fun answerAverages(matches: List<MatchData>, questions: List<Question>): List<AnswerAverage> =
+    questions.filter { it.form == "match" && it.kind == "number" }.mapNotNull { q ->
+        val games = matches.groupBy { it.event to it.matchNumber }.values.mapNotNull { game ->
+            game.mapNotNull { m -> m.answers[q.label]?.trim()?.takeIf(DECIMAL::matches)?.toDouble() }
+                .takeIf { it.isNotEmpty() }?.average()
+        }
+        if (games.isEmpty()) null else AnswerAverage(q.label, games.average(), games.min(), games.max(), games.size)
+    }
 
 private fun filterRobotStats(stats: List<RobotStats>, query: String): List<RobotStats> {
     val needle = query.trim()
@@ -495,6 +514,8 @@ private fun RobotDetail(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val plan by SyncEngine.plan.collectAsState()
+    val averages = remember(stats, plan) { stats?.let { answerAverages(it.matches, plan.fields) }.orEmpty() }
     LazyColumn(
         modifier = modifier.padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -524,6 +545,9 @@ private fun RobotDetail(
             }
             item {
                 PerformanceChart(stats.matches)
+            }
+            if (averages.isNotEmpty()) {
+                item { AnswerAveragesCard(averages) }
             }
         }
         item { PitFactsCard(pit) }

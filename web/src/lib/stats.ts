@@ -39,6 +39,40 @@ export function perMatch(reports: MatchReport[]) {
   }));
 }
 
+export interface AnswerAverage {
+  label: string;
+  average: number;
+  min: number;
+  max: number;
+  /** Matches with at least one usable answer. */
+  games: number;
+}
+
+const DECIMAL = /^-?(\d+(\.\d*)?|\.\d+)$/;
+
+/**
+ * One robot's average for each custom number question on the match form, in the
+ * form's order. Scouts who watched the same match are averaged first, like the
+ * ratings. Blank and non-number answers don't count. The tablet does the same
+ * (Stats.kt).
+ */
+export function answerAverages(reports: MatchReport[], questions: readonly { label: string; kind: string; form: string }[]): AnswerAverage[] {
+  const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+  return questions
+    .filter((q) => q.form === "match" && q.kind === "number")
+    .flatMap(({ label }) => {
+      const byMatch = new Map<string, number[]>();
+      for (const r of reports) {
+        const answer = r.answers?.[label]?.trim() ?? "";
+        if (!DECIMAL.test(answer)) continue;
+        const key = JSON.stringify([r.event, r.matchNumber]);
+        byMatch.set(key, [...(byMatch.get(key) ?? []), Number(answer)]);
+      }
+      const games = [...byMatch.values()].map(mean);
+      return games.length ? [{ label, average: mean(games), min: Math.min(...games), max: Math.max(...games), games: games.length }] : [];
+    });
+}
+
 export function processRobotStats(reports: MatchReport[]): RobotStats[] {
   const byRobot = new Map<string, MatchReport[]>();
   for (const r of reports) {

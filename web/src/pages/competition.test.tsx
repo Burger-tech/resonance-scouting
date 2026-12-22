@@ -36,6 +36,7 @@ const docs = [
     pointScoring: "4",
     scouterName: "Ana",
     timestamp: 1000,
+    answers: { Fuel: "12" },
   },
   { _id: "event-2025old", type: "event", event: "2025old" },
   { _id: "pick-2026test-1", type: "pick", team: "1", event: "2026test", favorite: true, note: "Reliable" },
@@ -168,6 +169,13 @@ it("updates the active event from The Blue Alliance with the key saved in this b
   // Shifts and questions already in the plan stay.
   expect(writes[0]).toMatchObject({ _id: "event-2026test", schedule: [{ match: "3" }], shifts: docs[1]!.shifts });
   await act(async () => saveTbaKey(""));
+});
+it("averages the event's number questions on a team's page", async () => {
+  // The ratings chart measures itself, which jsdom can't do.
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  await go("teams/7");
+  const card = Array.from(document.querySelectorAll(".list-row")).find((r) => r.textContent?.startsWith("Fuel"));
+  expect(card?.textContent).toBe("Fuel1 match12.0");
 });
 it("compares the pick list's top teams", async () => {
   await click("Start practice");

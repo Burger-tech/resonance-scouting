@@ -53,7 +53,8 @@ Alliance) show what the official scores say. See
 
 A team's page has its ratings match by match as a chart (hover, or use the
 arrow keys), its match history, scout notes, issues, and its latest pit
-report, plus its EPA by period, OPR and official event rank. With AI scouting it adds Parallax's stats, a map of every auto it ran
+report, plus its EPA by period, OPR and official event rank. If your event has
+number questions, it also shows the team's average for each. With AI scouting it adds Parallax's stats, a map of every auto it ran
 (where each started and ended) with the auto routines it saw,
 where the robot spends its time (a heatmap), its paths from every analysed
 match on one field, and AI numbers for each match. Press **[** and **]** to step through the
