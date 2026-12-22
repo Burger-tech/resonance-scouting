@@ -168,6 +168,17 @@ now" means RunPod ran out of that card in the minutes after the list was
 loaded (the list can be up to 5 minutes old). Pick another card, or **Any free
 48 GB card**, and press **Start** again.
 
+### Resonance Setup says WSL couldn't start Linux user services
+
+Older versions said "systemd isn't on in this WSL distro" for this too. WSL
+sometimes fails to start background services, most often when another Linux
+distribution such as Ubuntu or Docker is also running.
+
+1. Open the latest Resonance Setup. Since 1.6.1 it restarts those services by itself.
+2. If it still stops, open PowerShell and run `wsl --update`, then
+   `wsl --shutdown`. The second command closes every WSL app, including Docker.
+3. Press **Retry** in Setup. Finished downloads are kept.
+
 ### AI insights with a ChatGPT or Claude account stopped
 
 Open Resonance Setup on that computer. Its status page shows the reason.
