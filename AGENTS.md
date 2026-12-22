@@ -29,7 +29,7 @@ Several agents work in this repo at the same time. To keep them from colliding:
 `.github/workflows/pr-automation.yml` handles merging, so don't merge PRs yourself.
 
 - **Small PRs** (under 200 changed lines and 10 files or fewer) from the owner or a collaborator squash-merge on their own once `All checks passed` is green and the branch is up to date with `main`. If the branch is behind, the workflow comments; rebase and push, and it merges after CI passes again.
-- **Large PRs**, PRs that touch `.github/`, and PRs from anyone else wait for a person. Large ones get one Claude review when they're opened or marked ready (not on drafts or later pushes); fix what it finds. Comment `@claude review this again` for another pass.
+- **Large PRs**, PRs that touch `.github/`, and PRs from anyone else wait for a person. Large ones get a Claude review when they're opened or marked ready (not while they're drafts). If it finds problems, fix them and push: each push then gets a follow-up review that says which problems are fixed, until a review comes back clean. Comment `@claude review again` to ask for one by hand.
 - Keep PRs small when you can, and split big work into several PRs. Open a draft to keep a small PR from merging.
 - Merged branches are deleted, so start each new task from a fresh branch off `main`.
 
