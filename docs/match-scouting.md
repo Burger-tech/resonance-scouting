@@ -66,8 +66,17 @@ Short and specific beats long. Useful things to note:
 Open the **Scout** tab, or tap **Scout match** on Home. After you save, the
 banner says **Saved** and whether the report has uploaded yet. The form then
 moves to the next match and clears the ratings, ready for the next robot. If
-you're staying on the same match, tap **Edit match #** in the banner to go
-back to it.
+you're staying on the same match, tap **Back to M12** (with the match you
+saved) in the banner to go back to it.
+
+- When the event has a roster, tap your name in **Who's scouting?** so your
+  seat matches the shift list. A typed name that isn't on any shift gets no
+  seat.
+- A ✓ on an alliance button means that robot already has a report in this
+  match. Saving another adds a second opinion.
+- Tap a chosen rating again to clear it.
+- The screen stays on while the form is open.
+- **Settings → High contrast** brightens text and edges for bright venues.
 
 With the event's schedule on the tablet, "next" follows the schedule into the
 playoffs (Q80, then SF1-1, SF2-1, …, then the finals). Past the last scheduled
