@@ -519,7 +519,7 @@ class CloudService(unittest.TestCase):
             t.db.request = couch_down
         before = len(w.api.reports)
         for _ in range(3):
-            w.now += 20
+            w.now += cr.pr.BOARD_WAIT_S / 2
             w.service.tick()
         # The run carries on, and every beat still tells the sign-in service it's alive.
         self.assertEqual(w.steps(), ["up", "live"])

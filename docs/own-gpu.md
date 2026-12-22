@@ -216,8 +216,10 @@ downloads each match video as it's posted, analyses it on the computer's GPU, an
 sends the results to the team board. **Stop** ends the run; a match that's still
 being analysed is lost.
 
-Each **Start** begins a fresh run with the current settings. Matches that a
-previous run already finished aren't analysed again.
+Each **Start** begins a fresh run with the current settings. Matches that are
+already on the team board aren't analysed again, whether this computer or a
+[RunPod GPU](cloud-gpus.md) did them. See
+[Using more than one GPU at an event](ai-scouting.md#using-more-than-one-gpu-at-an-event).
 
 One computer analyses one match at a time. If matches pile up faster than it
 clears them, it catches up during breaks, or you can switch to RunPod for the

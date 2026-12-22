@@ -47,7 +47,7 @@ import traceback
 from collections import deque
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resonance_agent as ra  # noqa: E402
@@ -124,6 +124,15 @@ CALIB_RETRY_S = 600.0
 #: Job settings for AMD GPUs (--no-sam3-compile): compiling SAM3 with torch.compile is very slow on ROCm.
 NO_COMPILE = {"sam3_compile": False}
 LEFTOVER = "Some GPUs may still be running. Check RunPod's console."
+
+
+#: Tells live mode where the list of matches already on the team board is (skip_analysed).
+ANALYSED_ENV = "RESONANCE_ANALYSED"
+#: How often that list is read again during a run, for matches another machine finishes meanwhile.
+ANALYSED_EVERY_S = 60
+#: How long a run waits for the team's database to read it at the start, before going on without.
+BOARD_WAIT_S = 120
+BOARD_WAIT = "Waiting for the team's database, to see which matches are already analysed."
 
 
 def calibration_step(statuses: Dict[str, str], tries: Dict[str, int]) -> Tuple[str, Optional[str]]:
@@ -208,6 +217,55 @@ def release_gone_pods(sw: Dict[str, Any]) -> bool:
                     retry.insert(0, mk)
             changed = True
     return changed
+
+
+def drop_analysed(sw: Dict[str, Any], analysed: Iterable[str]) -> List[str]:
+    """A saved live run's queue was made when it was: takes out the matches analysed since on another
+    machine. A match a GPU is on stays. Returns the ones taken out."""
+    run = sw.get("run")
+    if not isinstance(run, dict) or not isinstance(run.get("items"), dict):
+        return []
+    known = set(analysed)
+    # "2026cocc_qm4@r2" is a replayed match with a new video, which only a person asks for.
+    drop = [k for k, it in run["items"].items() if k in known and isinstance(it, dict) and it.get("status") in ("pending", "retry")]
+    queues = run.get("queues") if isinstance(run.get("queues"), dict) else {}
+    for waiting in [run.get("unassigned"), run.get("retry"), *queues.values()]:
+        if isinstance(waiting, list):
+            waiting[:] = [k for k in waiting if k not in drop]
+    for k in drop:
+        del run["items"][k]
+    return drop
+
+
+def skip_analysed(live: Any, path: Optional[str]) -> None:
+    """Parallax's live mode leaves out matches it finished itself. This adds the ones in `path`, the
+    list the runner keeps of what every machine has put on the team board (Runner._save_analysed)."""
+    if not path:
+        return
+    own = live.already_processed
+
+    def already_processed(sw: Any, keys: set, main: Path) -> Dict[str, str]:
+        found = own(sw, keys, main)
+        try:
+            board = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            board = []
+        for mk in board if isinstance(board, list) else []:
+            if mk in keys:
+                found.setdefault(mk, "on the team board")
+        return found
+
+    live.already_processed = already_processed
+
+
+def parallax_cli(argv: List[str]) -> int:
+    """`parallax_runner.py swarm live ...`: Parallax's runpod_cli.py from the checkout in the current
+    directory, with skip_analysed. How the runner starts live mode on this machine's own GPU."""
+    sys.path.insert(0, str(Path.cwd() / "deploy" / "runpod"))
+    import runpod_cli as cli  # type: ignore[import-not-found]
+    import live  # type: ignore[import-not-found]
+    skip_analysed(live, os.environ.get(ANALYSED_ENV))
+    return cli.main(argv)
 
 
 def apply_job_knobs(sw: Dict[str, Any], knobs: Dict[str, Any] = JOB_KNOBS) -> bool:
@@ -476,6 +534,9 @@ class Runner:
         self.ssh_key = ssh_key
         self.state_dir = Path(state_dir)
         self.state_path = self.state_dir / f"{self.slug}.json"
+        self.analysed_path = self.state_dir / f"{self.slug}-analysed.json"
+        self.analysed_at = 0.0
+        self.board_wait_since: Optional[float] = None
         self.interval = interval
         self.log, self.clock, self.popen, self.killpg, self.request = log, clock, popen, killpg, request
         self.ssh_run = ssh_run or self._ssh_run
@@ -841,16 +902,22 @@ class Runner:
         py = self.dir / ".venv" / "bin" / "python"
         return [str(py if py.exists() else sys.executable), "deploy/runpod/runpod_cli.py", *args]
 
-    def _rp_pod_videos(self, *args: str) -> List[str]:
-        """Like _rp, but the GPUs download their own match videos through this machine (pod_videos.py,
-        next to this file): nothing is kept on this disk. Without it, Parallax downloads them here."""
+    def _rp_live(self, *args: str) -> List[str]:
+        """Like _rp, through parallax_cli in this file."""
         argv = self._rp(*args)
+        argv[1] = str(Path(__file__).resolve())
+        return argv
+
+    def _rp_pod_videos(self, *args: str) -> List[str]:
+        """Like _rp_live, but the GPUs download their own match videos through this machine (pod_videos.py,
+        next to this file): nothing is kept on this disk. Without it, Parallax downloads them here."""
+        argv = self._rp_live(*args)
         if POD_VIDEOS.exists():
             argv[1] = str(POD_VIDEOS)
         return argv
 
     def _env(self) -> Dict[str, str]:
-        env = dict(os.environ, PYTHONUNBUFFERED="1")
+        env = dict(os.environ, PYTHONUNBUFFERED="1", **{ANALYSED_ENV: os.path.abspath(self.analysed_path)})
         if self.ssh_key:
             env["RUNPOD_SSH_KEY"] = str(self.ssh_key)
         return env
@@ -873,6 +940,8 @@ class Runner:
                 self._watchdog()
                 if self.state.get("phase") == "running":
                     self._ensure_event()
+                    if self.step.name == "live" and self.clock() - self.analysed_at >= ANALYSED_EVERY_S:
+                        self._save_analysed()
                 return
             name = self.step.name
             self.step = None
@@ -889,6 +958,30 @@ class Runner:
             if self.state.get("next") == nxt and not self.step:
                 break  # waiting on something; try again next tick
         self._save()
+
+    def _save_analysed(self) -> Optional[List[str]]:
+        """Writes the event's matches on the team board, whoever analysed them, where live mode reads
+        them. None if the team's database can't be read now."""
+        self.analysed_at = self.clock()
+        event = self.state.get("event") or ""
+        try:
+            keys = ra.analysed_matches(self.db, event)
+        except ra.HttpError as e:
+            self.log(f"couldn't check which matches are already analysed: {e}")
+            return None
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.analysed_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(keys))
+        tmp.replace(self.analysed_path)
+        return keys
+
+    def _read_analysed(self) -> List[str]:
+        """The last list saved (another event's matches in it match nothing)."""
+        try:
+            keys = json.loads(self.analysed_path.read_text())
+        except (OSError, ValueError):
+            return []
+        return [k for k in keys if str(k).startswith(f"{self.state.get('event')}_")] if isinstance(keys, list) else []
 
     def _watchdog(self) -> None:
         now = self.clock()
@@ -918,18 +1011,34 @@ class Runner:
             s["phase"] = "running"
             self._calibrate()
             return
-        if name == "live" and self.local:
+        if name == "live":
             s["phase"] = "running"
+            analysed = self._save_analysed()
+            if analysed is None:
+                # Without the list, matches another machine finished would be analysed again. Give the
+                # team's database a moment, but don't hold up a run (and GPUs that bill) for long.
+                self.board_wait_since = self.board_wait_since or self.clock()
+                if self.clock() - self.board_wait_since < BOARD_WAIT_S:
+                    s["message"] = BOARD_WAIT
+                    return
+                analysed = self._read_analysed()
+            self.board_wait_since = None
+            if s.get("message") == BOARD_WAIT:
+                s["message"] = f"Following {s.get('event')} for match videos."
+            if analysed:
+                self.log(f"{len(analysed)} matches of {s.get('event')} are already analysed; skipping them")
+        if name == "live" and self.local:
             # Parallax ignores --config-json when it resumes a saved run (after a restart), so update it first.
             sw = self.swarm()
-            if apply_job_knobs(sw, self.job_knobs):
+            dropped, tuned = drop_analysed(sw, analysed), apply_job_knobs(sw, self.job_knobs)
+            if dropped or tuned:
                 self._write_swarm(sw)
             # --local: each match goes to the Parallax app here and its results land in its database.
             # The app is the parallax-app service's, so live mode mustn't restart it.
-            self._spawn("live", self._rp("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
-                                         "--local", "--local-url", self.app_url, "--no-restart-each",
-                                         "--config-json", json.dumps(self.job_knobs, sort_keys=True),
-                                         "--hours", f"{self.hours_left():g}"))
+            self._spawn("live", self._rp_live("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
+                                              "--local", "--local-url", self.app_url, "--no-restart-each",
+                                              "--config-json", json.dumps(self.job_knobs, sort_keys=True),
+                                              "--hours", f"{self.hours_left():g}"))
             return
         if name == "up":
             args = ["swarm", "up", "--name", swarm, "--count", str(s.get("count") or 1),
@@ -940,10 +1049,10 @@ class Runner:
                 args += ["--cloud", self.cloud]
             self._spawn("up", self._rp(*args))
         elif name == "live":
-            s["phase"] = "running"
             sw = self.swarm()
             released, tuned = release_gone_pods(sw), apply_job_knobs(sw)
-            if released or tuned:
+            dropped = drop_analysed(sw, analysed)  # after the release, which puts a lost GPU's match back
+            if released or tuned or dropped:
                 self._write_swarm(sw)
             self._spawn("live", self._rp_pod_videos("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
                                                     "--config-json", json.dumps(JOB_KNOBS, sort_keys=True),
@@ -1616,4 +1725,4 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(parallax_cli(sys.argv[1:]) if sys.argv[1:2] == ["swarm"] else main())

@@ -41,7 +41,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The same calibration decisions as the runner's own-GPU runs.
-from parallax_runner import CALIB_TRIES, SETTLED, calibration_step  # noqa: E402,F401
+from parallax_runner import ANALYSED_ENV, CALIB_TRIES, SETTLED, calibration_step, skip_analysed  # noqa: E402,F401
 
 #: Local note standing in for a video the GPU downloads itself.
 STUB_SUFFIX = ".remote"
@@ -406,6 +406,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sys.path.insert(0, str(here))
     import runpod_cli as cli  # noqa: E402
     import swarm  # noqa: E402
+    import live  # noqa: E402
+    skip_analysed(live, os.environ.get(ANALYSED_ENV))
     pods = install(swarm, cli, proxy=proxy)
     if proxy:
         print(f"the GPUs download match videos through the proxy at {proxy_label(proxy)} ({PROXY_ENV})", flush=True)

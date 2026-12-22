@@ -52,6 +52,10 @@ After you confirm, the GPUs start, Parallax sets itself up on them, and the
 card shows the run's progress, each GPU, what it has cost so far, and when it
 will give the GPUs back. Results reach the team board as matches finish.
 
+Matches already on the team board are skipped, including ones
+[your own GPU](own-gpu.md) analysed, so you don't pay for them twice. See
+[Using more than one GPU at an event](ai-scouting.md#using-more-than-one-gpu-at-an-event).
+
 Only admins can press **Start** and **Stop**.
 
 Cloud runs use [our fork of Parallax](https://github.com/Burger-tech/frc-vision-scorer/blob/main/RESONANCE.md)
