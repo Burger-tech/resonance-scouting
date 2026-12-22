@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 import re
 
+from runtime import WINDOWS
+
 
 MODELS = {'bumper': 'Gemma bumper reader', 'speech': 'Whisper speech model', 'ranking': 'Qwen ranking model'}
 
@@ -89,7 +91,8 @@ def performance(doc, now):
              (percent(cpu.get('util')), ''), capacity(ram.get('usedMb'), ram.get('totalMb')))
     details = [f'Sampled {int((now - sampled) / 1000)}s ago']
     if valid(disk.get('usedGb')) and valid(disk.get('totalGb')):
-        details.append(f"Disk {disk['usedGb']:.1f} / {disk['totalGb']:.1f} GB")
+        # A WSL disk claims it can grow to 1 TB, whatever the real drive has left.
+        details.append(f"Disk {disk['usedGb']:.1f}" + (' GB used' if WINDOWS else f" / {disk['totalGb']:.1f} GB"))
     return name, tiles, '   ·   '.join(details)
 
 

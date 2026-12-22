@@ -120,7 +120,7 @@ power.
 - **Set up** connects this computer, or changes what it does.
 - **Help** checks for common problems and can fix some of them. It also shows
   the logs. **Save report…** puts both in one file for asking for help. Keys,
-  passwords and email addresses are hidden, but read it before you share it.
+  passwords, email addresses and names are hidden, but read it before you share it.
 - **Settings** has updates, starting automatically, moving the disk and
   **Disconnect**.
 

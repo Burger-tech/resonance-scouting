@@ -32,6 +32,9 @@ SolidCompression=yes
 CloseApplications=yes
 RestartApplications=no
 
+[Messages]
+ConfirmUninstall=Remove %1? This stops the GPU runner, and disconnects the AI account on this computer.
+
 [Tasks]
 Name: desktopicon; Description: "Add a desktop shortcut"; Flags: unchecked
 

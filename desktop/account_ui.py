@@ -127,7 +127,7 @@ class AccountPages:
         ui.text('Rank teams with your ChatGPT plan. Nothing else to install, no graphics card needed and no API bill.')
         ui.text('You sign in on OpenAI’s page in your browser. Rankings use the same limits as the rest of your ChatGPT plan, '
                 'and you can set a limit for Resonance in ChatGPT’s settings.')
-        self._panel_button('Continue with ChatGPT', self._chatgpt_sign_in, 'Next.TButton')
+        self._panel_button('Continue with ChatGPT', self._chatgpt_sign_in, 'Primary.TButton')
 
     def _chatgpt_other(self):
         self.account, self.models = None, {}
@@ -187,7 +187,7 @@ class AccountPages:
         ui.text('Rank teams through Claude Code, Anthropic’s own app, signed in with your Claude plan. No graphics card needed.')
         if not self.claude:
             ui.text('Step 1 of 2: install Claude Code. This runs Anthropic’s official installer for your user only.')
-            self._panel_button('Install Claude Code', self._claude_install, 'Next.TButton')
+            self._panel_button('Install Claude Code', self._claude_install, 'Primary.TButton')
             return
         status = ui.text('Checking Claude Code…')
 
@@ -197,7 +197,7 @@ class AccountPages:
                 self.choose()
                 return
             status.configure(text='Claude Code is installed. Step 2 of 2: sign in to it with your Claude account.')
-            self._panel_button('Sign in to Claude Code', self._claude_sign_in, 'Next.TButton')
+            self._panel_button('Sign in to Claude Code', self._claude_sign_in, 'Primary.TButton')
         self._work(lambda: accounts.claude_account(self.claude, environment()), checked, lambda msg: checked(None), status)
 
     def _claude_install(self):

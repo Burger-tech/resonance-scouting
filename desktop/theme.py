@@ -105,6 +105,11 @@ class Theme:
         self._button('On.Nav.TButton', RAISED, RAISED, RAISED, WHITE, background=SIDE)
         self._button('Choice.TButton', FIELD, '#1e2026', LINE, WHITE)
         self._button('On.Choice.TButton', RED_DARK, RED_DARK, RED, WHITE)
+        # The focus ring is for the keyboard. After a click it would only look stuck.
+        for kind in ('TButton', 'TMenubutton'):
+            root.bind_class(kind, '<<TraverseIn>>', lambda e: e.widget.state(['alternate']), add='+')
+            for event in ('<FocusOut>', '<ButtonPress-1>'):
+                root.bind_class(kind, event, lambda e: e.widget.state(['!alternate']), add='+')
         for name in ('Nav.TButton', 'On.Nav.TButton'):
             s.configure(name, anchor='w', padding=(p(14), p(9)))
         s.configure('Small.TButton', padding=(p(10), p(4)), font=self.font(9))
@@ -153,7 +158,7 @@ class Theme:
         normal, over, focus, off = (self._image(f'{name}-{state}', shape(size, size, radius, f, b, w, stretch=(100, 20))) for state, f, b, w in (
             ('normal', fill, border, line), ('hover', hover, border, line), ('focus', hover, WHITE, p(1.5)), ('off', fill, border, line)))
         element = name + '.box'
-        s.element_create(element, 'image', normal, ('disabled', off), ('pressed', normal), ('focus', focus), ('active', over),
+        s.element_create(element, 'image', normal, ('disabled', off), ('pressed', normal), ('alternate', focus), ('active', over),
                          border=p(9), padding=0, width=size, height=size, sticky='nsew')
         s.layout(name, [(element, {'sticky': 'nsew', 'children': [('Button.padding', {'sticky': 'nsew', 'children': [
             ('Button.label', {'sticky': 'nsew'})]})]})])
