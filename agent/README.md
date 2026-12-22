@@ -397,6 +397,9 @@ apart from the model, so it skips data the account already ranked.
 `scoutingHash` leaves EPA out, for when the backup can't reach Statbotics. RunPod and API key
 runners never do this.
 
+**Parallax on our own GPU + ChatGPT or Claude account** in the dashboard is this same setup with
+`gpuSource: "own"`. The local runner takes video commands as usual.
+
 ### RunPod
 
 Check **AI insights on this run** before **Start** (hosted: team admins only).

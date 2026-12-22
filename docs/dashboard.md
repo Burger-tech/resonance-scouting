@@ -132,9 +132,13 @@ to refresh those results.
 Choose **ChatGPT or Claude on a computer** to [rank teams with a plan you
 already have](ai-scouting.md#insights-with-a-chatgpt-or-claude-account), using
 Resonance Desktop on any computer you can leave on.
+Choose **Parallax on our own GPU + ChatGPT or Claude account** to [analyse match
+videos on your own computer and rank teams with an
+account](ai-scouting.md#parallax-on-your-gpu-rankings-from-an-account). It can be
+enabled once a computer with Parallax and one with the account are both online.
 Choose **Claude or OpenAI API key** to [rank teams with your own API
-account](ai-scouting.md#insights-with-an-api-key) and no GPU. The GPU source for
-Parallax stays as it was: to change it, select a source and press **Use for
+account](ai-scouting.md#insights-with-an-api-key) and no GPU. With an API key, the GPU source for
+Parallax stays as it was. To change only that, select a source and press **Use for
 Parallax only**, which keeps insights on your account or key.
 Choose **Our own computer** to [connect a computer](own-gpu.md#connect-it)
 or **RunPod** to [prepare cloud GPUs](cloud-gpus.md#save-the-keys).

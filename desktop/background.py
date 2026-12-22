@@ -25,6 +25,8 @@ import updates
 UNIT = 'resonance-insights.service'
 RUN_KEY, RUN_NAME = r'Software\Microsoft\Windows\CurrentVersion\Run', 'Resonance AI insights'
 SOURCES = {'chatgpt': 'openai', 'claude': 'anthropic', 'openai': 'openai', 'anthropic': 'anthropic'}
+#: What the website calls Parallax on the team's own GPU with an account for rankings.
+SPLIT = 'Parallax on our own GPU + ChatGPT or Claude account'
 LIMIT_S = 3600
 LOG_LIMIT = 256 * 1024
 
@@ -115,7 +117,9 @@ def running() -> bool:
 class AccountInsights(api.ApiInsights):
     """Rankings and picks from whoever is signed in on this computer."""
 
-    off_message = 'Choose “ChatGPT or Claude on a computer” in Settings → AI insights.'
+    # Choosing the account alone moves match video to RunPod, so say which one keeps it here.
+    off_message = (f'Enable AI insights on the website, in Settings → AI insights. If Parallax runs on your own GPU, choose “{SPLIT}”. '
+                   'Otherwise choose “ChatGPT or Claude on a computer”.')
 
     def __init__(self, db: ra.Database, config: dict, chatgpt: ChatGPT, env: dict[str, str], log=print, clock=time.time):
         self.config, self.chatgpt, self.env = config, chatgpt, env
