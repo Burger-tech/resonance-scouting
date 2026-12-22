@@ -168,10 +168,11 @@ class Wizard:
         self.scroll.canvas.yview_moveto(1)
 
     def blocked(self):
-        """Moving the disk and updating the app can't share this computer with an installation."""
-        if self.app.busy:
-            self.problem(f'Wait for {self.app.busy} to finish first.')
-        return bool(self.app.busy)
+        """An installation can't share this computer with a move, an update, or something starting, stopping or disconnecting."""
+        waiting = self.app.busy or (self.app.action or self.app.account_action) and 'the current step'
+        if waiting:
+            self.problem(f'Wait for {waiting} to finish first.')
+        return bool(waiting)
 
     def link(self, title, url):
         ttk.Button(self.panel, text=title + '  ↗', command=lambda: webbrowser.open(url), style='Small.TButton').pack(anchor='w', pady=(0, self.theme.px(10)))

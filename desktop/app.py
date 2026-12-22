@@ -1034,7 +1034,7 @@ class App:
     def close(self):
         if self.busy:
             messagebox.showinfo('Resonance Desktop', f'Wait for {self.busy} to finish before closing.', parent=self.root)
-        elif self.wizard.stopping or self.wizard.accounts.busy or self.action:
+        elif self.wizard.stopping or self.wizard.accounts.busy or self.action or self.account_action:
             messagebox.showinfo('Resonance Desktop', 'Wait for this step to finish.', parent=self.root)
         elif self.wizard.running:
             self.wizard.cancel(close=True)
