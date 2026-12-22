@@ -303,7 +303,7 @@ class Wizard:
         if self.hosted.get():
             self.text('On the website, open Settings → AI insights and create a connection key for this computer. Then paste it here.')
             self.link('Open AI insights settings', SITE + '#/settings/ai-insights')
-        self.field('name', 'Computer name', hint='Shown on your team’s GPU page.' + (' Use the same name you gave the key.' if self.hosted.get() else ''))
+        self.field('name', 'Computer name', hint='Shown on your team’s AI page.' + (' Use the same name you gave the key.' if self.hosted.get() else ''))
         if self.hosted.get():
             self.field('key', 'Connection key', True, 'Starts with rsa_. It’s stored on this computer only.')
         else:

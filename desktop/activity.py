@@ -110,7 +110,7 @@ def describe(doc, now):
     phase, step, job = doc.get('phase'), doc.get('step'), doc.get('job')
     percent = None
     if phase in ('stopping', 'finishing', 'error'):
-        current = {'stopping': 'Stopping the run', 'finishing': 'Finishing the run', 'error': 'Run failed. Check the GPU page.'}[phase]
+        current = {'stopping': 'Stopping the run', 'finishing': 'Finishing the run', 'error': 'Run failed. Check the AI page.'}[phase]
     elif step == 'calibrate':
         current = 'Calibrating cameras or waiting for reference video'
     elif step == 'load' or phase == 'starting':
@@ -137,7 +137,7 @@ def describe(doc, now):
         info = {'no_gpu': 'PyTorch cannot access the GPU. Check your driver.',
                 'no_vram': 'Not enough free VRAM. Close other GPU workloads.',
                 'no_model': 'Model not found in the cache. Check the model folder and rerun setup.'}.get(
-                    ai.get('reason'), 'Insights failed. Check the GPU page for details.')
+                    ai.get('reason'), 'Insights failed. Check the AI page for details.')
     elif ai.get('state') == 'off':
         info = ai.get('message') or 'AI insights are disabled.'
     elif job or phase in ('starting', 'finishing', 'stopping') or (phase == 'running' and step != 'live'):

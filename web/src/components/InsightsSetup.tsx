@@ -192,7 +192,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                 Press <b>Use an AI account</b>. ChatGPT opens a sign-in page in your browser. For Claude, the app installs Anthropic's Claude Code
                 if needed and walks you through signing in to it.
               </li>
-              <li>Paste your connection details when it asks. The app runs a small background program, so you can close the app.</li>
+              <li>Paste your connection details when it asks. It then works in the background, so you can close the app.</li>
             </ul>
             <div className="card-body stack t-body-sm c-muted">
               <span>
