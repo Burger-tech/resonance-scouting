@@ -82,7 +82,10 @@ describe("pages render", () => {
 
   it("overview: loading and empty states", () => {
     expect(render(<Overview feed={loading} teams={[]} fresh={none} now={NOW} hosted={false} />)).toContain("Loading reports");
-    expect(render(<Overview feed={empty} teams={[]} fresh={none} now={NOW} hosted />)).toContain("No reports yet");
+    const newTeam = render(<Overview feed={empty} teams={[]} fresh={none} now={NOW} hosted />);
+    // The tablet login and server address have a page of their own.
+    for (const s of ["No reports yet", 'href="#/settings/tablets"']) expect(newTeam).toContain(s);
+    expect(render(<Overview feed={empty} teams={[]} fresh={none} now={NOW} hosted={false} />)).toContain('href="#/settings"');
   });
 
   it("overview: Parallax and pit progress, and the AI-only event", () => {
@@ -567,9 +570,11 @@ describe("pages render", () => {
     expect(pages({ hosted: false, admin: false, connected: true })).toEqual(["database", "match-scouting", "ai-insights", "blue-alliance", "usb", "offline"]);
     expect(pages({ hosted: false, admin: false, connected: false })).toEqual(["database", "ai-insights", "blue-alliance"]);
     // A page this person can't open falls back to the first.
-    expect(settingsPage(admin, "alerts")).toBe("alerts");
-    expect(settingsPage(admin, "usb")).toBe("team");
-    expect(settingsPage(settingsGroups({ hosted: true, admin: false, connected: true }), "alerts")).toBe("team");
+    expect(settingsPage(admin, { page: "alerts" })).toBe("alerts");
+    expect(settingsPage(admin, { discord: "linked" })).toBe("alerts");
+    expect(settingsPage(admin, {})).toBe("team");
+    expect(settingsPage(admin, { page: "usb" })).toBe("team");
+    expect(settingsPage(settingsGroups({ hosted: true, admin: false, connected: true }), { page: "alerts" })).toBe("team");
     const html = render(
       <SettingsLayout groups={admin} page="tablets" requests={2}>
         body

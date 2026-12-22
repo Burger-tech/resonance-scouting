@@ -420,7 +420,7 @@ export function App({ config }: { config: AppConfig }) {
   const settingsNav =
     hosted && !(signedIn && me.team) ? null : settingsGroups({ hosted, admin: !!admin, connected: !demo && settings.url.trim() !== "" });
   const settingsAt =
-    settingsNav && route.name === "settings" ? settingsPage(settingsNav, route.page ?? (route.discord ? "alerts" : undefined)) : undefined;
+    settingsNav && route.name === "settings" ? settingsPage(settingsNav, route) : undefined;
   const insights = (
     <InsightsSettings
       key={raw.scope}

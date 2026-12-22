@@ -121,6 +121,20 @@ it("shares strategy changes, keeps practice in memory and can present briefings"
   expect(document.body.textContent).toContain("Saved");
   expect(writes.length).toBe(1);
 });
+it("finds Settings pages by name in search", async () => {
+  // jsdom has no modal dialogs or scrolling.
+  HTMLDialogElement.prototype.showModal ??= function () {};
+  HTMLDialogElement.prototype.close ??= function () {};
+  Element.prototype.scrollIntoView ??= function () {};
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })));
+  const search = input(".palette input");
+  expect(document.querySelector('.palette a[href="#/settings/usb"]')).toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "usb");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(document.querySelector('.palette a[href="#/settings/usb"]')?.textContent).toContain("Tablets over USB");
+});
 it("keeps insights on a separate Settings route and preserves the active event", async () => {
   await go("settings");
   expect(document.querySelector('[role="switch"][aria-label="AI insights"]')).toBeNull();

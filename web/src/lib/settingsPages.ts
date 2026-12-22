@@ -54,8 +54,12 @@ export function settingsGroups({ hosted, admin, connected }: SettingsContext): S
   ];
 }
 
-/** The page to show: the one asked for, or the first when there isn't one or this person can't use it. */
-export function settingsPage(groups: SettingsGroup[], asked: SettingsPage | undefined): SettingsPage {
+/**
+ * The page to show: the one asked for (Alerts on the way back from Discord),
+ * or the first when there isn't one or this person can't use it.
+ */
+export function settingsPage(groups: SettingsGroup[], route: { page?: SettingsPage; discord?: string }): SettingsPage {
+  const asked = route.page ?? (route.discord ? "alerts" : undefined);
   const links = groups.flatMap((g) => g.links);
   return (links.find((l) => l.page === asked) ?? links[0]!).page;
 }
