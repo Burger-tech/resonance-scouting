@@ -11,14 +11,17 @@ import threading
 import time
 
 import background
+import runtime
 import updates
 from activity import is_idle, runner_state, size
-from runtime import (WINDOWS, Folders, SetupError, environment, installed_distro_dir, keep_wsl, no_runner_file, run_hidden,
-                     running_distros, set_startup, stale_distros, stop_wsl, windows_dir)
+from runtime import (WINDOWS, Folders, SetupError, action, environment, installed_distro_dir, keep_wsl, kept,
+                     no_runner_file, run_hidden, running_distros, set_startup, stale_distros, stop_wsl, windows_dir)
 
 UNITS = ('resonance-runner.service', 'parallax-app.service')
 #: Held while something talks to WSL. A status check that lands after a stop would start the distribution again.
 wsl = threading.RLock()
+#: Set by Stop and Disconnect here, so the keep-alive watch doesn't undo them.
+stopped = threading.Event()
 _USER = 'export XDG_RUNTIME_DIR="/run/user/$(id -u)"; exec "$@"'
 
 
@@ -81,7 +84,7 @@ def _await_user_services():
 
 def repair():
     """Start the user's service manager over. This also restarts the runner."""
-    if WINDOWS:
+    if WINDOWS and distro_running() and not user_services():
         _restart_user_services()
     restart_runner()
 
@@ -100,6 +103,8 @@ def _expect_active():
 
 
 def start_runner():
+    action('Start')
+    stopped.clear()
     if WINDOWS:
         with wsl:
             keep_wsl(environment(), Folders.load().distro)
@@ -110,6 +115,8 @@ def start_runner():
 
 def stop_runner():
     """On Windows this also frees the memory our own WSL distribution uses. Others keep running."""
+    action('Stop')
+    stopped.set()
     if WINDOWS:
         with wsl:
             stop_wsl(environment(), Folders.load().distro)
@@ -120,6 +127,8 @@ def stop_runner():
 
 
 def restart_runner():
+    action('Restart')
+    stopped.clear()
     if WINDOWS and not distro_running():
         start_runner()
         return
@@ -137,6 +146,7 @@ def restart_runner():
 
 def disconnect_runner():
     """Stop it for good and delete the saved keys. Downloads stay, so setting up again is quick."""
+    action('Disconnect')
     if WINDOWS:
         start_runner_host()
     _linux(['systemctl', '--user', 'disable', '--now', *UNITS], timeout=120)
@@ -151,9 +161,20 @@ def disconnect_runner():
 
 def start_runner_host():
     with wsl:
-        if not distro_running():
-            keep_wsl(environment(), Folders.load().distro)
+        # Even when it's already running: whatever started it may exit, and Windows then stops it.
+        keep_wsl(environment(), Folders.load().distro)
     _await_user_services()
+
+
+def watch_keep_alive():
+    """Called by the status loop. If our keep-alive exited while the distribution still runs and nobody
+    pressed Stop here, start another before Windows stops the distribution. Never boots a stopped one."""
+    if not WINDOWS or stopped.is_set() or not runner_installed():
+        return
+    distro = Folders.load().distro
+    with wsl:
+        if not kept(distro) and not stopped.is_set() and distro_running():
+            keep_wsl(environment(), distro)
 
 
 # --- Logs --------------------------------------------------------------------
@@ -187,7 +208,12 @@ def redact(text):
 
 
 def log(source, lines=400):
-    if source == 'account':
+    if source == 'actions':
+        try:
+            data = runtime.actions_file().read_bytes()[-100_000:]
+        except OSError:
+            return 'Nothing logged yet.'
+    elif source == 'account':
         try:
             data = (background.home() / 'log.txt').read_bytes()[-200_000:]
         except OSError:
@@ -195,13 +221,14 @@ def log(source, lines=400):
     else:
         if not runner_installed():
             return 'The GPU runner isn’t set up on this computer.'
-        if not distro_running():
-            return 'The runner is stopped. Start it to read its log.'
         unit = UNITS[0] if source == 'runner' else UNITS[1]
         tail = ['-n', str(lines), '--no-pager', '-o', 'short-iso']
-        # As root on WSL: it works even when the user's own services can't be reached.
-        result = (_linux(['journalctl', '_SYSTEMD_USER_UNIT=' + unit, *tail], root=True) if WINDOWS
-                  else _linux(['journalctl', '--user', '-u', unit, *tail]))
+        with wsl:  # a Stop can't land between the check and the read, which would boot it again
+            if not distro_running():
+                return 'The runner is stopped. Start it to read its log.'
+            # As root on WSL: it works even when the user's own services can't be reached.
+            result = (_linux(['journalctl', '_SYSTEMD_USER_UNIT=' + unit, *tail], root=True) if WINDOWS
+                      else _linux(['journalctl', '--user', '-u', unit, *tail]))
         data = result.stdout
     text = data.decode('utf-8', errors='replace').strip()
     return redact('\n'.join(text.splitlines()[-lines:])) or 'Nothing logged yet.'
@@ -260,14 +287,17 @@ def _runner_checks(read_activity):
     except OSError:
         yield 'Disk space', 'bad', 'Can’t read the runner’s drive.', ''
     try:
-        if not distro_running():
+        with wsl:  # a Stop can't land between the check and the reads, which would boot it again
+            running = distro_running()
+            answers = running and user_services()
+            doc, now = (read_activity(), time.time() * 1000) if answers else (None, 0)
+        if not running:
             yield 'GPU runner', 'warn', 'Stopped. WSL isn’t running it.', 'start'
             return
-        if not user_services():
+        if not answers:
             yield 'Linux services', 'bad', 'The runner’s services don’t answer. Repairing restarts the runner.', 'repair'
             return
         yield 'Linux services', 'ok', 'Running.', ''
-        doc, now = read_activity(), time.time() * 1000
     except (SetupError, OSError, ValueError, subprocess.SubprocessError):
         yield 'GPU runner', 'bad', 'Its status can’t be read. Repairing restarts the runner.', 'repair'
         return

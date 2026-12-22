@@ -19,7 +19,7 @@ import updates
 from activity import describe, elapsed, is_idle, performance, runner_state, size
 from connect import ROOT, SITE
 from history import UsageHistory, readings
-from runtime import (WINDOWS, Folders, SetupError, environment, installed_distro_dir, move_wsl_disk, old_startup_file, remove_stale_distro,
+from runtime import (WINDOWS, Folders, SetupError, action, environment, installed_distro_dir, move_wsl_disk, old_startup_file, remove_stale_distro,
                      set_startup, stale_distros, startup_enabled)
 from theme import ACCENT, BG, CARD, FIELD, LINE, MUTED, RED_DARK, SIDE, TEXT, TONES, WHITE, Card, Label, Pill, Row, Scroll, Theme
 from wizard import Wizard, folder_row
@@ -315,7 +315,7 @@ class Help(View):
         self.source = tk.StringVar(app.root, 'runner')
         row = Row(card)
         row.pack(fill='x', pady=(0, px(8)))
-        for value, name in (('runner', 'GPU runner'), ('video', 'Match video'), ('account', 'AI account')):
+        for value, name in (('runner', 'GPU runner'), ('video', 'Match video'), ('account', 'AI account'), ('actions', 'Desktop actions')):
             ttk.Radiobutton(row, text='  ' + name, variable=self.source, value=value, command=self.load).pack(side='left', padx=(0, px(20)))
         box = tk.Frame(card, bg=FIELD, height=px(250))
         box.pack(fill='x')
@@ -802,14 +802,19 @@ class App:
         threading.Thread(target=run, daemon=True).start()
 
     def pump(self):
-        while not self.closed:
-            try:
-                callback = self.inbox.get_nowait()
-            except queue.Empty:
-                break
-            callback()
-        if not self.closed:
-            self.root.after(60, self.pump)
+        try:
+            while not self.closed:
+                try:
+                    callback = self.inbox.get_nowait()
+                except queue.Empty:
+                    break
+                try:
+                    callback()
+                except Exception:  # noqa: BLE001  one bad callback mustn't freeze every button
+                    self._crash(*sys.exc_info())
+        finally:
+            if not self.closed:
+                self.root.after(60, self.pump)
 
     def _crash(self, kind, value, trace):
         import traceback
@@ -846,10 +851,22 @@ class App:
                     seen.account_state = background.local_status(time.time())
             except FAILURES:
                 seen.error = 'Can’t read its status right now.'
+            except Exception:  # noqa: BLE001  anything else would end the only status loop for good
+                self._crash(*sys.exc_info())
+                seen.error = 'Can’t read its status right now.'
             seen.known = True
             self.post(lambda seen=seen: self._seen(seen))
             self.wake.wait(self.interval)
             self.wake.clear()
+
+    def guard_wsl(self):
+        """Every few seconds, even minimized: Windows stops the distribution soon after its last client exits."""
+        while not self.closed:
+            try:
+                services.watch_keep_alive()
+            except Exception as e:  # noqa: BLE001  the guard has to outlive any one failure
+                action(f'keep-alive check failed: {type(e).__name__}: {e}')
+            time.sleep(5)
 
     interval = 4.0
 
@@ -926,7 +943,8 @@ class App:
             messagebox.showinfo('GPU runner', 'Wait for the current step to finish first.', parent=self.root)
             return False
         if what in ('stop', 'restart', 'repair'):
-            working = self.state.doc and not is_idle(self.state.doc) and runner_state(self.state.doc, time.time() * 1000)[1] == 'busy'
+            # A stale status ("Not reporting") isn't proof it's idle: it may be in the middle of a match.
+            working = self.state.doc and not is_idle(self.state.doc)
             question = 'The runner is in the middle of something. Interrupt it?' if working else ''
             if self.state.error and what != 'repair':
                 question = 'The app can’t read the runner’s status, so it may be working on a match. Interrupt it?'
@@ -1058,6 +1076,8 @@ class App:
         self.pump()
         self.watch()
         threading.Thread(target=self.monitor, daemon=True).start()
+        if WINDOWS:
+            threading.Thread(target=self.guard_wsl, daemon=True).start()
         self.upgrade()
         if packaged():
             self.root.after(3000, lambda: self.settings.check_updates(quiet=True))

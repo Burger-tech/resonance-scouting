@@ -43,6 +43,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -364,7 +365,7 @@ class Step:
         self.log.flush()
         self.proc = popen(argv, cwd=str(cwd), env=env,
                           stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
                           start_new_session=True)
         if stdin_text is not None and self.proc.stdin:
             try:
@@ -377,15 +378,24 @@ class Step:
         self.thread.start()
 
     def _pump(self) -> None:
+        # Keep reading whatever happens: a full pipe would block the command until the watchdog.
         try:
             for line in self.proc.stdout or []:
                 clean = ANSI.sub("", line).rstrip()
-                self.log.write(clean + "\n")
-                self.log.flush()
+                try:
+                    self.log.write(clean + "\n")
+                    self.log.flush()
+                except (OSError, ValueError):
+                    pass  # a full disk: the tail below still shows what's going on
                 if clean.strip():
                     self.tail.append(clean[:240])
+        except (OSError, ValueError):
+            pass
         finally:
-            self.log.close()
+            try:
+                self.log.close()
+            except OSError:
+                pass
 
     def poll(self) -> Optional[int]:
         code = self.proc.poll()
@@ -418,6 +428,7 @@ class Runner:
         #: Runs on this machine's GPU instead of renting (--local-gpu).
         self.local = local
         self.app_wait_since: Optional[float] = None
+        self.control_failures = 0
         #: The settings each match runs with here (SAM3 isn't compiled on AMD GPUs).
         self.job_knobs = dict(JOB_KNOBS, **({} if compile_sam3 else NO_COMPILE))
         if local:
@@ -455,18 +466,28 @@ class Runner:
 
     # -- state -------------------------------------------------------------
     def _load_state(self) -> Dict[str, Any]:
-        try:
-            data = json.loads(self.state_path.read_text())
-            if isinstance(data, dict):
-                return data
-        except (OSError, ValueError):
-            pass
+        for path in (self.state_path, self.state_path.with_suffix(".bak")):
+            try:
+                data = json.loads(path.read_text())
+                if isinstance(data, dict):
+                    return data
+            except (OSError, ValueError):
+                pass
         return {"phase": "idle"}
 
     def _save(self) -> None:
+        """Atomic and on disk: WSL can be stopped hard at any moment."""
         self.state_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.state, indent=1))
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(self.state, indent=1))
+            f.flush()
+            os.fsync(f.fileno())
+        if self.state_path.exists():
+            try:
+                os.replace(self.state_path, self.state_path.with_suffix(".bak"))
+            except OSError:
+                pass
         tmp.replace(self.state_path)
 
     def desktop_activity(self, heartbeat: Optional[dict], insights: Optional[dict]) -> None:
@@ -554,8 +575,13 @@ class Runner:
         try:
             doc = self.read_control()
         except ra.HttpError as e:
-            self.log(f"couldn't read {self.control_id}: {e}")
+            self.control_failures += 1
+            if self.control_failures == 1 or self.control_failures % 60 == 0:
+                self.log(f"couldn't read {self.control_id}: {e}")
             return
+        if self.control_failures:
+            self.log(f"reading {self.control_id} works again")
+            self.control_failures = 0
         cmd = (doc or {}).get("command")
         if not isinstance(cmd, dict) or not cmd.get("id") or cmd.get("id") == self.state.get("handled"):
             return
@@ -568,7 +594,12 @@ class Runner:
             return
         action = cmd.get("action")
         if action == "start":
-            self._start(cmd, by)
+            try:
+                self._start(cmd, by)
+            except ra.HttpError as e:
+                self.state["handled"] = None  # try this Start again on the next tick
+                self.log(f"couldn't start yet, will retry: {e}")
+                return
         elif action == "stop":
             self.stop(f"Stopped by {by}.")
         else:
@@ -801,6 +832,7 @@ class Runner:
             self._note(f"Couldn't run Parallax's {name} step: {e}")
 
     def _advance(self) -> None:
+        self._time_limits()
         if self.step:
             code = self.step.poll()
             if code is None:
@@ -830,6 +862,10 @@ class Runner:
             self.log(f"{self.step.name} didn't exit after Ctrl-C; killing it")
             self.step.signal(signal.SIGKILL)
             self.step.interrupted_at = now
+
+    def _time_limits(self) -> None:
+        """Also between commands: a local run can wait on calibration for hours with nothing running."""
+        now = self.clock()
         started = (self.state.get("startedAt") or 0) / 1000
         limit = float(self.state.get("hours") or self.max_hours) * 3600 + WATCHDOG_EXTRA_S
         if self.state.get("phase") == "running" and started and now - started > limit:
@@ -850,12 +886,16 @@ class Runner:
             return
         if name == "live" and self.local:
             s["phase"] = "running"
+            # Parallax ignores --config-json when it resumes a saved run (after a restart), so update it first.
+            sw = self.swarm()
+            if apply_job_knobs(sw, self.job_knobs):
+                self._write_swarm(sw)
             # --local: each match goes to the Parallax app here and its results land in its database.
             # The app is the parallax-app service's, so live mode mustn't restart it.
             self._spawn("live", self._rp("swarm", "live", "--name", swarm, "--event", s.get("event") or "",
                                          "--local", "--local-url", self.app_url, "--no-restart-each",
                                          "--config-json", json.dumps(self.job_knobs, sort_keys=True),
-                                         "--hours", f"{float(s.get('hours') or self.max_hours):g}"))
+                                         "--hours", f"{self.hours_left():g}"))
             return
         if name == "up":
             args = ["swarm", "up", "--name", swarm, "--count", str(s.get("count") or 1),
@@ -1083,6 +1123,13 @@ class Runner:
             f" GPU time: about ${cost:.2f}." if isinstance(cost, (int, float)) else "")
         self.log(s["message"])
         self._save()
+
+    def hours_left(self) -> float:
+        """Live mode counts its hours from when it starts, so a restart mustn't hand it the whole budget again."""
+        hours = float(self.state.get("hours") or self.max_hours)
+        started = (self.state.get("startedAt") or 0) / 1000
+        used = (self.clock() - started) / 3600 if started else 0.0
+        return round(max(0.05, hours - max(0.0, used)), 2)
 
     def _load_event(self) -> bool:
         """The local app has to know the event: the live mode imports into it, and the results come from it."""
@@ -1400,6 +1447,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     runner.tick()
             except ra.HttpError as e:
                 stamp(f"control: {e}")
+            except Exception:  # noqa: BLE001  a crash here would cut live mode off without its clean stop
+                stamp("control failed:\n" + traceback.format_exc(limit=8))
             # Own-GPU insights don't require a video run. Yield immediately during
             # setup, calibration and shutdown, even between machine heartbeats.
             phase = runner.state.get("phase")

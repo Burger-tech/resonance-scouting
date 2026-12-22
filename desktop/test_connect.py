@@ -9,6 +9,17 @@ import unittest
 from unittest.mock import patch
 
 import connect
+import runtime
+
+
+def setUpModule():
+    # runtime.action() appends to the real per-user log otherwise.
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    p = patch.object(runtime, 'actions_file', return_value=Path(folder.name) / 'actions.log')
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
 
 
 FORM = dict(name='Team PC', key='rsa_' + 'a' * 16 + '_' + 'b' * 32, tba='blue-alliance-123', hf='hf_example',

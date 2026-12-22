@@ -20,6 +20,16 @@ import wizard
 from test_connect import FORM
 
 
+def setUpModule():
+    # runtime.action() appends to the real per-user log otherwise.
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    p = patch.object(runtime, 'actions_file', return_value=Path(folder.name) / 'actions.log')
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
+
+
 def widgets(parent, kind=tk.Widget):
     for child in parent.winfo_children():
         if isinstance(child, kind):

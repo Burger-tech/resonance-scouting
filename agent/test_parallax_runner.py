@@ -479,7 +479,7 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(argv[1], "deploy/runpod/runpod_cli.py")  # no pod_videos: the videos download here
         self.assertRegex(argv[argv.index("--name") + 1], r"^rs-2026cocc-local-\d{8}$")
         self.assertEqual(argv[argv.index("--local-url") + 1], "http://127.0.0.1:8004")
-        self.assertEqual(argv[argv.index("--hours") + 1], "6")
+        self.assertTrue(5.9 < float(argv[argv.index("--hours") + 1]) <= 6)  # less the time calibration took
         for flag in ("--local", "--no-restart-each", "--config-json"):
             self.assertIn(flag, argv)
         for flag in ("--terminate-when-done", "--auto-import"):
@@ -601,6 +601,49 @@ class LocalGpu(unittest.TestCase):
         nvidia.command("start", event="2026cocc", hours=4)
         nvidia.calibrate()
         self.assertIs(json.loads(nvidia.proc.argv[nvidia.proc.argv.index("--config-json") + 1])["sam3_compile"], True)
+
+    def test_a_restarted_local_run_keeps_its_deadline_and_job_settings(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
+        swarm = h.runner.state["swarm"]
+        path = h.parallax / "deploy" / "runpod" / ".swarm" / f"{swarm}.json"
+        path.write_text(json.dumps({"name": swarm, "run": {"config": {"floor_fuel_track": True}}}))
+        h.runner.shutdown(wait_s=0)  # the distribution stops hard; the runner comes back later
+        h.now += 3 * 3600
+        h.runner = h.make()
+        h.runner.tick()
+        argv = h.proc.argv
+        self.assertEqual(h.step(), "live")
+        self.assertAlmostEqual(float(argv[argv.index("--hours") + 1]), 1, delta=0.05)  # not another 4 h
+        self.assertFalse(json.loads(path.read_text())["run"]["config"]["floor_fuel_track"])  # Parallax ignores --config-json here
+
+    def test_time_limit_holds_while_calibration_keeps_failing(self):
+        h = Harness(self, local=True)
+        h.calib_result = {"main": "failed"}
+        h.command("start", event="2026cocc", hours=1)
+        h.calibrate()
+        self.assertEqual(h.runner.state["phase"], "running")
+        h.now += 3600 + pr.WATCHDOG_EXTRA_S + 1
+        h.runner.tick()
+        self.assertNotEqual(h.runner.state["phase"], "running")  # before, it retried calibration forever
+
+    def test_a_start_during_a_network_blip_is_retried(self):
+        h = Harness(self, local=True)
+        real = h.db.get
+        h.db.get = Mock(side_effect=lambda doc_id: (_ for _ in ()).throw(ra.HttpError(0, "can't reach db")) if doc_id == "team-settings" else real(doc_id))
+        h.command("start", event="2026cocc", hours=4)
+        self.assertEqual(h.runner.state.get("phase", "idle"), "idle")
+        h.db.get = real
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "running")
+
+    def test_state_survives_a_hard_stop_mid_save(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.runner._save()
+        h.runner.state_path.write_text("")  # what a hard stop can leave behind
+        self.assertEqual(h.make().state["event"], "2026cocc")
 
     def test_stop_while_calibrating(self):
         h = Harness(self, local=True)
