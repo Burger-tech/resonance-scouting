@@ -72,7 +72,7 @@ it("won't write over a report someone changed after the form opened, and drops l
   expect(patch(null)).toMatchObject({ _rev: "1-a", robotNumber: "1678" });
   const request = vi.fn(async () => Response.json({ _id: report.id, _rev: "2-b", robotNumber: "118" }));
   vi.stubGlobal("fetch", request);
-  await expect(upsertDoc({ url: "/db", db: "test", username: "", password: "" }, report.id, patch)).rejects.toThrow("changed");
+  await expect(upsertDoc({ url: "/db", db: "test", username: "", password: "" }, report.id, patch)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("changed") });
   expect(request).toHaveBeenCalledTimes(1);
   vi.unstubAllGlobals();
 });
