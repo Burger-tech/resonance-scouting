@@ -1,8 +1,18 @@
 package org.chatfieldrobotics.scouting
 
 import android.content.Context
-import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.FileProvider
+import com.google.zxing.BinaryBitmap
+import com.google.zxing.DecodeHintType
+import com.google.zxing.RGBLuminanceSource
+import com.google.zxing.common.HybridBinarizer
+import com.google.zxing.qrcode.QRCodeReader
+import java.io.File
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.BorderStroke
@@ -53,6 +63,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -600,6 +611,7 @@ private fun ProviderButton(label: String, onClick: () -> Unit, enabled: Boolean)
 @Composable
 private fun TabletLoginStep(onConnected: (Connection) -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -638,7 +650,36 @@ private fun TabletLoginStep(onConnected: (Connection) -> Unit) {
         }
     }
 
+    // The dashboard shows the login as a QR code right after a tablet password is made.
+    val photo = remember { setupCodePhoto(context) }
+    val scanner = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (!ok) {
+            forgetSetupCodePhoto(context)
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            val login = withContext(Dispatchers.Default) {
+                // The photo holds the team's sync password, so it's gone as soon as it's read.
+                readQrCode(context, photo).also { forgetSetupCodePhoto(context) }
+            }?.let(::parseSetupCode)
+            if (login == null) {
+                error = "No tablet setup code found. Fill the frame with the code and try again, or type the login."
+                return@launch
+            }
+            username = login.first
+            password = login.second
+            connect()
+        }
+    }
+
     StepTitle("Tablet login", "For shared team tablets: a team admin finds this on the dashboard under Settings → Tablets. No personal account needed.")
+    SecondaryButton(
+        text = "Scan setup code",
+        onClick = { error = null; runCatching { scanner.launch(photo) }.onFailure { error = "No camera app found. Type the login instead." } },
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(10.dp))
     BrandTextField(value = username, onValueChange = { username = it }, label = "Username", placeholder = "team-9068-sync")
     Spacer(Modifier.height(10.dp))
     BrandTextField(value = password, onValueChange = { password = it }, label = "Password", keyboardType = KeyboardType.Password, password = true)
@@ -843,3 +884,35 @@ fun openInBrowser(context: Context, url: String, ownTask: Boolean = false) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
+
+/** Where the camera saves a photo of a tablet setup code (see res/xml/update_paths.xml). */
+private fun setupCodePhoto(context: Context): Uri {
+    val dir = File(context.cacheDir, "scan").apply { mkdirs() }
+    return FileProvider.getUriForFile(context, "${context.packageName}.updates", File(dir, "setup-code.jpg"))
+}
+
+private fun forgetSetupCodePhoto(context: Context) {
+    File(File(context.cacheDir, "scan"), "setup-code.jpg").delete()
+}
+
+/** "RSTAB1:<username>:<password>", as the dashboard's Settings → Tablets shows it, or null. */
+internal fun parseSetupCode(text: String): Pair<String, String>? {
+    val parts = text.split(":", limit = 3)
+    if (parts.size != 3 || parts[0] != "RSTAB1" || !Regex("^team-\\d+-sync$").matches(parts[1]) || parts[2].isEmpty()) return null
+    return parts[1] to parts[2]
+}
+
+/** The text of the QR code in a photo, or null if there isn't one it can read. */
+internal fun readQrCode(context: Context, uri: Uri): String? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
+    val bitmap = context.contentResolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    } ?: return null
+    val pixels = IntArray(bitmap.width * bitmap.height)
+    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+    val source = RGBLuminanceSource(bitmap.width, bitmap.height, pixels)
+    QRCodeReader().decode(BinaryBitmap(HybridBinarizer(source)), mapOf(DecodeHintType.TRY_HARDER to true)).text
+}.getOrNull()

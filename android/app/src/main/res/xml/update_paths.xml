@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="updates" path="updates/" />
+    <!-- A photo of a tablet setup code, deleted as soon as it's read. -->
+    <cache-path name="scan" path="scan/" />
 </paths>

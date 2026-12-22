@@ -40,6 +40,10 @@ import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import org.chatfieldrobotics.scouting.data.SyncState
+import org.chatfieldrobotics.scouting.ui.KeepScreenOn
+import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.EventPlan
 import org.chatfieldrobotics.scouting.data.PitStore
@@ -149,52 +153,81 @@ fun PhotoPicker(current: String, change: (String) -> Unit) {
     if (current.isNotEmpty()) SecondaryButton("Remove photo", { change("") })
 }
 
+/** How long each code stays up while playing: long enough for a camera to catch it. */
+private const val FRAME_MS = 900L
+
 @Composable
 fun TransferCard() {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
+    var waitingOnly by remember { mutableStateOf(true) }
+    var playing by remember { mutableStateOf(false) }
     val plan by SyncEngine.plan.collectAsState()
-    var docs by remember(open, plan) { mutableStateOf(emptyList<Pair<String, String>>()) }
-    var doc by remember(open, plan) { mutableIntStateOf(0) }
-    var frame by remember(open, plan) { mutableIntStateOf(0) }
-    var loading by remember(open, plan) { mutableStateOf(open) }
-    LaunchedEffect(open, plan) {
+    // id, label, document text
+    var docs by remember(open, plan, waitingOnly) { mutableStateOf(emptyList<Triple<String, String, String>>()) }
+    var doc by remember(open, plan, waitingOnly) { mutableIntStateOf(0) }
+    var frame by remember(open, plan, waitingOnly) { mutableIntStateOf(0) }
+    var loading by remember(open, plan, waitingOnly) { mutableStateOf(open) }
+    LaunchedEffect(open, plan, waitingOnly) {
         if (!open) return@LaunchedEffect
         docs = withContext(Dispatchers.IO) {
+            val uploaded = if (waitingOnly) SyncState.load(context).let { state -> state.keys().flatMap { state.of(it).synced }.toSet() } else emptySet()
             val matches = loadAllMatchesLocally(context).filter { it.event == plan.event }
                 .map { Triple(it.timestamp, "M${it.matchNumber} · ${it.robotNumber}", Reports.toDocument(it)) }
             val pits = PitStore.loadAll(context).filter { it.event == plan.event }
                 .map { Triple(it.timestamp, "Pit · ${it.team}", it.toDocument()) }
-            (matches + pits).sortedByDescending { it.first }.map { it.second to it.third.toString() }
+            (matches + pits).sortedByDescending { it.first }
+                .map { Triple(it.third.getString("_id"), it.second, it.third.toString()) }
+                .filter { it.first !in uploaded }
         }
         loading = false
     }
+    fun codesOf(i: Int) = docs.getOrNull(i)?.let { (it.third.toByteArray().size + 719) / 720 } ?: 0
+    // Playing is hands-free for minutes, so the screen stays on meanwhile.
+    if (playing) KeepScreenOn()
+    // Playing walks through every code of every report, then starts over.
+    LaunchedEffect(playing, docs) {
+        while (playing && docs.isNotEmpty()) {
+            delay(FRAME_MS)
+            if (frame + 1 < codesOf(doc)) frame++ else { frame = 0; doc = (doc + 1) % docs.size }
+        }
+    }
     BrandCard {
-        SectionHeading(title = "QR transfer", subtitle = "Read each code in Events → Reports on the receiving dashboard.")
-        SecondaryButton(if (open) "Hide reports" else "Show this tablet's reports", { open = !open })
+        SectionHeading(title = "QR transfer", subtitle = "Read the codes in Events → Reports on the receiving dashboard. Its camera scanner reads a playing set by itself.")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton(if (open) "Hide reports" else "Show this tablet's reports", { open = !open; playing = false })
+        }
         if (open) {
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(waitingOnly, role = Role.Checkbox) { waitingOnly = it }) {
+                Checkbox(waitingOnly, null)
+                Text("Only reports that haven't uploaded yet", color = ResonanceText)
+            }
             val current = docs.getOrNull(doc)
             if (loading) Text("Loading reports…", color = ResonanceText)
-            else if (current == null) Text("No local reports for this event.", color = ResonanceText)
+            else if (current == null) Text(if (waitingOnly) "No reports for this event are waiting to upload." else "No local reports for this event.", color = ResonanceText)
             else {
-                val bytes = remember(current) { current.second.toByteArray() }
+                val bytes = remember(current) { current.third.toByteArray() }
                 val count = (bytes.size + 719) / 720
-                Text("${current.first} · Code ${frame + 1} of $count", color = ResonanceText)
+                Text("${current.second} · Report ${doc + 1} of ${docs.size} · Code ${frame + 1} of $count", color = ResonanceText)
                 val bitmap = remember(current, frame) {
                     val part = Base64.encodeToString(bytes, frame*720, minOf(720,bytes.size-frame*720), Base64.NO_WRAP)
-                    val id = JSONObject(current.second).getString("_id")
-                    val matrix = QRCodeWriter().encode("RS1:$id:$frame:$count:$part", BarcodeFormat.QR_CODE, 600, 600)
+                    val matrix = QRCodeWriter().encode("RS1:${current.first}:$frame:$count:$part", BarcodeFormat.QR_CODE, 600, 600)
                     Bitmap.createBitmap(IntArray(600*600) { if (matrix[it%600,it/600]) -16777216 else -1 },
                         600,600,Bitmap.Config.ARGB_8888).asImageBitmap()
                 }
                 Image(bitmap, "Report QR", Modifier.fillMaxWidth().heightIn(max = 460.dp))
-                if (count > 1) Row {
-                    SecondaryButton("Back", { frame = (frame - 1).coerceAtLeast(0) }, enabled = frame > 0)
-                    SecondaryButton("Next code", { frame = (frame + 1).coerceAtMost(count - 1) }, enabled = frame+1 < count)
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(if (playing) "Pause" else "Play all codes", { playing = !playing }, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("Back", { frame = (frame - 1).coerceAtLeast(0) }, enabled = !playing && frame > 0)
+                    SecondaryButton("Next code", { frame = (frame + 1).coerceAtMost(count - 1) }, enabled = !playing && frame+1 < count)
                 }
-                Row {
-                    SecondaryButton("Newer", { doc = (doc - 1).coerceAtLeast(0); frame = 0 }, enabled = doc > 0)
-                    SecondaryButton("Older", { doc = (doc + 1).coerceAtMost(docs.lastIndex); frame = 0 }, enabled = doc+1 < docs.size)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondaryButton("Newer", { doc = (doc - 1).coerceAtLeast(0); frame = 0 }, enabled = !playing && doc > 0)
+                    SecondaryButton("Older", { doc = (doc + 1).coerceAtMost(docs.lastIndex); frame = 0 }, enabled = !playing && doc+1 < docs.size)
                 }
             }
         }

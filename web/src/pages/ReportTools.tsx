@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "../components/ui";
 import type { ReportFeed } from "../lib/useReports";
 import type { Outbox } from "../lib/useOutbox";
 import { joinProblems, problemsOf, STATUS_OPTIONS, type OutboxDoc } from "../lib/scout";
-import { Assembly, decodeReport, frames } from "../lib/transfer";
+import { Assembly, LiveAssembly, decodeReport, frames } from "../lib/transfer";
 import type { MatchReport, PitReport } from "../lib/types";
 import { removal, restoration } from "../lib/teamdocs";
 import type { Write } from "../lib/events";
@@ -17,26 +17,87 @@ type Props = {
   transferable: boolean;
   run: (job: () => Promise<unknown>, message?: string) => void;
 };
+/** How long each code stays up while playing: long enough for a camera to catch it. */
+const FRAME_MS = 900;
 function QR({ doc }: { doc: OutboxDoc }) {
   const [index, setIndex] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const list = useMemo(() => frames(doc), [doc]);
+  const [playing, setPlaying] = useState(list.length > 1);
   useEffect(() => {
     void import("qrcode").then((q) => {
       if (canvas.current) void q.toCanvas(canvas.current, list[index]!, { width: 440 });
     });
   }, [doc, index]);
+  useEffect(() => {
+    if (!playing || list.length < 2) return;
+    const timer = setInterval(() => setIndex((i) => (i + 1) % list.length), FRAME_MS);
+    return () => clearInterval(timer);
+  }, [playing, list.length]);
   return (
     <div>
       <canvas ref={canvas} style={{ maxWidth: "100%", height: "auto" }} />
       <div className="work-row">
-        <button disabled={!index} onClick={() => setIndex(index - 1)}>
+        <button disabled={!index || playing} onClick={() => setIndex(index - 1)}>
           Previous
         </button>
         {index + 1} / {list.length}
-        <button disabled={index + 1 >= list.length} onClick={() => setIndex(index + 1)}>
+        <button disabled={index + 1 >= list.length || playing} onClick={() => setIndex(index + 1)}>
           Next
         </button>
+        {list.length > 1 && <button onClick={() => setPlaying(!playing)}>{playing ? "Pause" : "Play all codes"}</button>}
+      </div>
+      {list.length > 1 && <small>Playing shows each code in turn. Point the receiving dashboard's camera scanner at it until every code is read.</small>}
+    </div>
+  );
+}
+
+/** Reads Resonance codes from the camera continuously, so a playing sender only needs pointing at. */
+function LiveScanner({ onCode, onClose }: { onCode: (data: string) => void; onClose: () => void }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [error, setError] = useState("");
+  const last = useRef("");
+  useEffect(() => {
+    let stream: MediaStream | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    let stopped = false;
+    const canvas = document.createElement("canvas");
+    void (async () => {
+      try {
+        const { default: scan } = await import("jsqr");
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+        if (stopped) return stream.getTracks().forEach((t) => t.stop());
+        const v = video.current!;
+        v.srcObject = stream;
+        await v.play();
+        timer = setInterval(() => {
+          if (!v.videoWidth) return;
+          const scale = Math.min(1, 960 / Math.max(v.videoWidth, v.videoHeight));
+          canvas.width = Math.round(v.videoWidth * scale);
+          canvas.height = Math.round(v.videoHeight * scale);
+          const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+          ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+          const hit = scan(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+          if (hit && hit.data !== last.current) {
+            last.current = hit.data;
+            onCode(hit.data);
+          }
+        }, 200);
+      } catch (e) {
+        setError(e instanceof DOMException && e.name === "NotAllowedError" ? "Camera access was blocked. Allow it in the browser, or photograph each code instead." : "No camera available. Photograph each code instead.");
+      }
+    })();
+    return () => {
+      stopped = true;
+      if (timer) clearInterval(timer);
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+  }, [onCode]);
+  return (
+    <div>
+      {error ? <p role="alert">{error}</p> : <video ref={video} muted playsInline style={{ width: "100%", maxWidth: 440, borderRadius: 10 }} />}
+      <div className="work-row">
+        <button onClick={onClose}>Stop camera</button>
       </div>
     </div>
   );
@@ -65,6 +126,24 @@ function QueuedReport({ doc }: { doc: OutboxDoc }) {
 }
 function Transfer({ outbox, team, feed, run }: Props) {
   const assembly = useRef(new Assembly());
+  // The live scanner reads several reports in a row, so it keeps a set of parts per report.
+  const live = useRef(new LiveAssembly(feed.event ?? "", team));
+  useEffect(() => {
+    live.current = new LiveAssembly(feed.event ?? "", team);
+  }, [feed.event, team]);
+  const [camera, setCamera] = useState(false);
+  const [scanned, setScanned] = useState<OutboxDoc[]>([]);
+  const [rejected, setRejected] = useState<{ id: string; reason: string }[]>([]);
+  const [liveNote, setLiveNote] = useState("");
+  const onLiveCode = useCallback((data: string) => {
+    const result = live.current.add(data);
+    if (!result) return;
+    if ("progress" in result) setLiveNote(`Reading a report · ${result.progress} codes`);
+    else if ("doc" in result) {
+      setScanned((list) => [...list, result.doc]);
+      setLiveNote("Report read.");
+    } else setRejected((list) => [...list, result.rejected]);
+  }, []);
   const [value, setValue] = useState(""),
     [pending, setPending] = useState<OutboxDoc>();
   const [busy, setBusy] = useState(false);
@@ -103,9 +182,54 @@ function Transfer({ outbox, team, feed, run }: Props) {
       )}
       <h3>Receive a report</h3>
       <p>
-        Choose a report file or photograph each QR code. Check the scout and robot before importing. The original device can still sync
-        later.
+        Scan a playing code with the camera, choose a report file, or photograph each QR code. Check the scout and robot before importing.
+        The original device can still sync later.
       </p>
+      <div className="work-row">
+        <button disabled={busy} onClick={() => setCamera(!camera)}>
+          {camera ? "Stop camera" : "Scan with camera"}
+        </button>
+        {liveNote && <span role="status">{liveNote}</span>}
+      </div>
+      {camera && <LiveScanner onCode={onLiveCode} onClose={() => setCamera(false)} />}
+      {rejected.length > 0 && (
+        <div className="work-row" role="alert">
+          <span>
+            Not imported: {rejected.map((r) => `${r.id} (${r.reason})`).join("; ")}
+          </span>
+          <button onClick={() => setRejected([])}>Dismiss</button>
+        </div>
+      )}
+      {scanned.length > 0 && (
+        <div className="work-row">
+          <span>
+            Read {scanned.length === 1 ? "1 report" : `${scanned.length} reports`}:{" "}
+            {scanned.map((d) => (d.type === "pit" ? "Pit " + d.team : "M" + d.matchNumber + " · " + d.robotNumber) + " (" + d.scouterName + ")").join(", ")}
+          </span>
+          <button
+            disabled={busy}
+            onClick={() => {
+              // Reports read while these upload stay listed for the next import.
+              const batch = scanned;
+              transfer(async () => {
+                for (const doc of batch) await outbox.submit(doc);
+                setScanned((list) => list.filter((d) => !batch.includes(d)));
+              }, "Reports accepted. Check the upload queue for sync status.");
+            }}
+          >
+            Import {scanned.length === 1 ? "it" : `all ${scanned.length}`}
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => {
+              live.current.forget(scanned.map((d) => d._id));
+              setScanned([]);
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      )}
       <fieldset className="work-grid" disabled={busy || !!pending}>
         <label>
           Choose report file
