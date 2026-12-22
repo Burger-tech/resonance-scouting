@@ -134,15 +134,19 @@ find matches worth a second look on video.
 
 ## Plan a match
 
-Open **Strategy → Match briefing**. The default is the first unreported match
-involving your team when available. Check the match selector against the field.
-Review both alliances' recent ratings, issues, pit capabilities and scout notes.
+Open **Strategy → Match plan**. It starts on your next match: the first one
+without reports that your team plays in. Use the arrows or the list to look at
+another. Your alliance comes first, then your opponents, with each robot's
+ratings, endgame, problems and latest scout note. **Auto paths** shows where it
+has driven in auto.
 
-The forecast averages the three robots' weighted ratings on a five-point
-scale. If those are incomplete and all three have AI data, it sums their
-average teleop cycles instead. A forecast is unavailable when neither set
-is complete. Compare only like units. These estimates don't predict official
-points or win probability. Confidence reflects the least observed robot.
+The line at the top says which alliance looks stronger. It averages the three
+robots' ratings on a five-point scale. If those are incomplete and all three
+have AI data, it adds up their average teleop cycles instead. When neither set
+is complete, or the two alliances would be measured differently, it says **Too
+early to call**. Within a tenth of each other, it says **Looks close**. These
+estimates don't predict official points or who wins, and the page says so when
+a robot has been seen fewer than three times.
 
 Suggested starts assign distinct left, center and right positions to as many
 partners as possible using their pit answers. The autonomous check rotates
@@ -153,16 +157,23 @@ Confirm actual routes and starts with the other drivers.
 
 ## Alliance selection
 
-- In **Strategy**, adjust auto and teleop weights or use the last three or five
-  matches. These controls affect this view. The standard team board keeps
-  its usual formula. **Reliable** requires at least three observed matches
-  and zero reported issues in the selected window.
-- Use **Compare** to put team profiles side by side. On **Pick list**, star
-  favorites, choose first or second pick preferences and add shared notes.
-  Notes save when you leave the field.
-- Drag rows or use the arrow buttons to set a shared manual order. Return
-  to score order to follow rankings again. Check **Drafted** as robots are
-  taken and filter to **Available**. Export the visible list as CSV.
+**Strategy → Pick list** has every team but yours, best **Overall** first, and
+the whole team shares it.
+
+- Star favorites, mark teams as a first or second pick, and add notes. Notes
+  save when you leave the field.
+- Drag teams or use the arrow buttons to put them in your own order. **Back to
+  automatic** ranks by Overall again, for everyone.
+- Press **Taken** as robots are picked. They move to **Already taken** under the
+  list; the × there puts one back.
+- Filter by favorites, first or second picks, strong auto or teleop, or defense.
+  **No problems** needs at least three matches seen and none with an issue.
+  **Export CSV** downloads the teams shown.
+- **How teams are ranked** sets how much auto, teleop, EPA and OPR count, and
+  whether to use every match or only the last three or five. This only changes
+  what you see on this page. The Teams page keeps its usual formula.
+- **Compare** puts teams side by side, with the best number in each row
+  highlighted.
 - **Present** hides navigation and enlarges the dashboard. Use **Exit
   presentation** or Escape to return.
 

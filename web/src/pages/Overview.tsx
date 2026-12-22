@@ -284,7 +284,7 @@ function EventDay({ feed, now, mode }: { feed: ReportFeed; now: number; mode: Ma
       <Card
         title="Parallax"
         subtitle={machines.length === 0 ? "No GPU machine reporting" : live.length ? `${live.length} GPU machine${live.length > 1 ? "s" : ""} online` : "GPU machine offline"}
-        action={<TextAction href={href({ name: "gpu" })}>GPU →</TextAction>}
+        action={<TextAction href={href({ name: "ai" })}>AI →</TextAction>}
       >
         <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
           {machines.length === 0 ? (

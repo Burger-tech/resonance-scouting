@@ -40,7 +40,7 @@ run Parallax yourself, any copy of it works.
   for the next match against it. Matches only Parallax analysed are listed on
   **Matches** too.
 - **The event's team list** for the [pit checklist](pit-scouting.md).
-- **The GPU page:** how hard the GPUs are working, what they cost so far, and
+- **The AI page:** how hard the GPUs are working, what they cost so far, and
   what Parallax is working on. A standalone agent excludes long gaps between
   updates from its session time and estimated cost. For RunPod, time counts
   while at least one GPU is rented, and costs add up across all rented GPUs.
@@ -89,7 +89,7 @@ not Parallax match scouting. The last results stay visible.
   on that computer. Set the active event under **Events**. The runner can
   generate insights while idle, even without starting Parallax video analysis.
 - **[RunPod](cloud-gpus.md#ai-insights-on-runpod):** check **AI insights on
-  this run** before pressing **Start** on the GPU page. It's unchecked for
+  this run** before pressing **Start** on the AI page. It's unchecked for
   every new run. An updated runner sends scouting summaries to a GPU you're
   already renting. Model setup time may be billed. If Parallax keeps the GPU
   busy, you may not get new insights that run.
@@ -101,10 +101,10 @@ Where to find the results:
   before the model reordered the teams. **Overall** stays the default.
 - **Strategy → Pick list:** expand **AI pick list** for suggested first or
   second picks and why they might fit. The agent needs your team number for
-  this. Teams you've marked as drafted are crossed out. **Apply AI order**
+  this. Teams you've marked as taken are crossed out. **Use this order**
   puts the suggestions at the top of your shared list. It asks before
-  replacing a manual order and leaves notes and drafted marks alone.
-- **GPU:** check the **AI insights** line under the runner for progress.
+  replacing a manual order and leaves notes and taken marks alone.
+- **AI:** check the **AI insights** line under the runner for progress.
   Rankings appear after the first completed analysis. Check the model and
   generation time on a team page or pick list to see how recent the advice is.
 
@@ -146,7 +146,7 @@ updates the background program.
 
 **Limits:** rankings count toward the same limits as everything else you do on
 that plan. Insights check for new data at most every 15 minutes and only ask if
-something changed. When the limit runs out they pause, say so on the **GPU**
+something changed. When the limit runs out they pause, say so on the **AI**
 page and try again every hour. In
 [ChatGPT's usage settings](https://chatgpt.com/settings/usage) you can cap how
 much Resonance may use.
@@ -155,7 +155,7 @@ much Resonance may use.
 [local AI](own-gpu.md#ai-insights), it takes over within a few minutes when the
 account hits its limit, needs a new sign-in, shows another error or goes
 offline. There's nothing to turn on, and it can be the same computer or
-another one. The **GPU** page says when local AI has taken over, and the pick
+another one. The **AI** page says when local AI has taken over, and the pick
 list and team pages show which model ranked. The account takes back over when
 it works again. Local models are smaller, so local AI only ranks when
 there's new data and never replaces the account's ranking of the same data. It
@@ -188,7 +188,7 @@ On the hosted site, as a team admin:
 3. Pick the service and a model, paste the key and press **Check and save**.
 4. Press **Enable AI insights**, and choose the active event under **Events**.
 
-The **GPU** page shows how the last check went. To change the model later,
+The **AI** page shows how the last check went. To change the model later,
 pick another one and press **Check and save**; the saved key stays. **Remove**
 deletes the key and turns these insights off.
 
@@ -227,7 +227,7 @@ results stay up.
 | **Cloud GPUs** | Your team's RunPod, Hugging Face and The Blue Alliance keys. Nothing to install. | Teams on scout.chatfieldrobotics.org. See [Cloud GPUs](cloud-gpus.md). |
 | **Your own GPU** | A computer with a 16 GB+ NVIDIA or AMD GPU (Linux, or Windows with WSL). Use the Resonance Setup app. | Teams with a gaming PC or workstation. See [Your own GPU](own-gpu.md). |
 | **Run Parallax yourself** | A laptop to set up Parallax, a rented GPU, and the Resonance agent. | Teams that already use Parallax, or want full control. |
-| **A runner on your own computer** | An always-on Linux computer with Parallax set up. | Self-hosted servers that want Start and Stop on the GPU page. |
+| **A runner on your own computer** | An always-on Linux computer with Parallax set up. | Self-hosted servers that want Start and Stop on the AI page. |
 
 The second and third ways are covered step by step in the
 [event-day guide](../agent/README.md#event-day-guide) and the

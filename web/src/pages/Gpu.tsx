@@ -186,7 +186,7 @@ export function Gpu({
   const heading = (
     <>
     <PageHeading
-      title="GPU"
+      title="AI"
       subtitle={"Parallax video analysis and AI rankings. Readings update every 15 seconds." +
         (feed.loaded && !feed.aiInsights.length && !feed.gpus.some((g) => g.insights) ? " " + insightsHint(feed) : "")}
       trailing={

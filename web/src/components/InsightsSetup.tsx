@@ -97,7 +97,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
       else if (action === "source") setNotice(noGpu(current) ? `GPU source saved. AI insights still use your ${current === "api" ? "API key" : "account"}.` : "GPU source saved. AI insights are off.");
       else if (action === "enable") setNotice(gpuless ? "AI insights enabled for the active event under Events. No GPU is needed." : hybrid || source === "own"
         ? "AI insights enabled. Your idle computer will check the active event under Events. No video run is needed."
-        : "AI insights enabled. Start an event separately on the GPU page.");
+        : "AI insights enabled. Start an event separately on the AI page.");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -133,7 +133,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                   {enabled
                     ? "Turning this off keeps the last results and doesn't stop Parallax."
                     : "Setup complete. Turn this on to resume generating insights."}
-                  {current === "cloud" && " Each rental still needs your approval on the GPU page."}
+                  {current === "cloud" && " Each rental still needs your approval on the AI page."}
                 </span>
               </span>
             </label>
@@ -289,7 +289,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
           >
             <div className="card-body t-body-sm">
               {hybrid
-                ? hostedCloud ? "Save your RunPod keys here when ready for video analysis. Only Start on the GPU page begins a rental." : "Connect your team's standalone RunPod runner to process videos."
+                ? hostedCloud ? "Save your RunPod keys here when ready for video analysis. Only Start on the AI page begins a rental." : "Connect your team's standalone RunPod runner to process videos."
                 : hostedCloud
                 ? "Use a funded RunPod account, request access to facebook/sam3 on Hugging Face, then save all three required keys below. No local installation is needed. Saving keys does not start a rental."
                 : "Connect your standalone RunPod runner with the insights helpers. Wait for it to report in."}
@@ -332,7 +332,7 @@ export function InsightsSetup({ feed, hosted, local, onSave, onNext, initial, on
                   ? "Insights follow the active event, with or without Parallax running."
                   : source === "own" || hybrid
                   ? "Your computer checks the active event while idle. Select it under Events. You don't need to start video analysis."
-                  : "Start an event on the GPU page and check “AI insights on this run” for each rental."}
+                  : "Start an event on the AI page and check “AI insights on this run” for each rental."}
                 {" "}See AI rank under Teams and suggestions under Strategy.
               </span>
             )}

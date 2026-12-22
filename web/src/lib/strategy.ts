@@ -24,7 +24,6 @@ export function aiOrderPatch(plan: Plan, data: AiInsights, team: string) {
   };
 }
 
-export const confidence = (n: number) => (n >= 5 ? "High" : n >= 3 ? "Medium" : n ? "Low" : "No data");
 export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWeight = 100) {
   const pits = latestPits(feed.pits);
   const sequence = new Map(feed.plan?.schedule.map((m, i) => [m.match, i]));
@@ -77,25 +76,44 @@ export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWe
 }
 export type Candidate = ReturnType<typeof candidates>[number];
 
-export function prediction(group: Candidate[]) {
-  if (group.length !== 3) return "Incomplete lineup";
-  if (group.every((c) => c.score !== null)) {
-    const score = group.reduce((n, c) => n + c.score!, 0) / 3;
-    return score.toFixed(2) + " / 5 · " + confidence(Math.min(...group.map((c) => c.games.length))) + " confidence";
-  }
-  if (group.every((c) => c.cycles != null)) {
-    return (
-      group.reduce((n, c) => n + c.cycles!, 0).toFixed(1) +
-      " teleop cycles · " +
-      confidence(Math.min(...group.map((c) => c.trackedCount))) +
-      " confidence"
-    );
-  }
-  return "Insufficient data";
+export interface Forecast {
+  value: number;
+  /** Compare only forecasts in the same unit. */
+  unit: "rating" | "cycles";
+  /** Matches seen of the least-seen robot. */
+  seen: number;
+}
+
+/** The alliance's average rating, or its summed teleop cycles when only the AI has seen all three. */
+export function forecast(group: Candidate[]): Forecast | null {
+  if (group.length !== 3) return null;
+  if (group.every((c) => c.score !== null))
+    return { value: group.reduce((n, c) => n + c.score!, 0) / 3, unit: "rating", seen: Math.min(...group.map((c) => c.games.length)) };
+  if (group.every((c) => c.cycles != null))
+    return { value: group.reduce((n, c) => n + c.cycles!, 0), unit: "cycles", seen: Math.min(...group.map((c) => c.trackedCount)) };
+  return null;
+}
+
+/** What two forecasts say about each other, or null when they can't be compared. */
+export function matchup(red: Forecast | null, blue: Forecast | null): string | null {
+  if (!red || !blue || red.unit !== blue.unit) return null;
+  const gap = red.value - blue.value;
+  // About a tenth of a typical alliance: smaller than the numbers can tell apart.
+  if (Math.abs(gap) < 0.1 * Math.max(red.value, blue.value)) return "Looks close";
+  return `${gap > 0 ? "Red" : "Blue"} looks stronger`;
 }
 
 // Normalize red paths to the same wall, then compare simultaneous samples only.
-export function autoRisks(teams: string[], paths: AiMatchPaths[]) {
+export interface AutoRisk {
+  teams: [string, string];
+  /** Pairs of tracked autos that came within a metre, of the pairs that could be compared (0: none could). */
+  close: number;
+  compared: number;
+  /** The first close one, e.g. "M3 / M7 at 4.2s". */
+  example: string;
+}
+
+export function autoRisks(teams: string[], paths: AiMatchPaths[]): AutoRisk[] {
   const runs = teams.map((team) =>
     paths.flatMap((m) => {
       const robot = m.robots.find((r) => r.team === team);
@@ -113,7 +131,7 @@ export function autoRisks(teams: string[], paths: AiMatchPaths[]) {
       return [{ match: m.match, samples, estimated: path.estimated }];
     }),
   );
-  const risks: string[] = [];
+  const risks: AutoRisk[] = [];
   runs.forEach((left, i) =>
     runs.forEach((right, j) => {
       if (j <= i) return;
@@ -135,8 +153,7 @@ export function autoRisks(teams: string[], paths: AiMatchPaths[]) {
             example ||= "M" + a.match + " / M" + b.match + " at " + hit / 5 + "s" + (a.estimated || b.estimated ? " (estimated)" : "");
           }
         }
-      if (close) risks.push(teams[i] + " + " + teams[j] + " · " + close + "/" + compared + " path pairs within 1 m · " + example);
-      if (!compared) risks.push(teams[i] + " + " + teams[j] + " · no overlapping tracking");
+      if (close || !compared) risks.push({ teams: [teams[i]!, teams[j]!], close, compared, example });
     }),
   );
   return risks;

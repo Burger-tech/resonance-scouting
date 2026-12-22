@@ -137,15 +137,38 @@ describe("pages render", () => {
     data.picks.reverse().push({ rank: 4, team: "9068", role: "first", reason: "Own robot" });
     feed.picks = [{ type: "pick", team: "2240", event: data.event, selected: true }];
     const html = render(<Strategy feed={feed} team="9068" write={async () => {}} />);
-    const panel = html.split("</details>")[0]!;
-    for (const text of ["AI pick list", "For team 9068", data.model, "Generated", "First", "Second", "Either", 'class="drafted"', "Drafted", "Apply AI order"])
+    const panel = html.split("How teams are ranked")[0]!;
+    for (const text of ["AI pick list", "For team 9068", data.model, "Generated", "First", "Second", "Either", 'class="drafted"', "Taken", "Use this order"])
       expect(panel).toContain(text);
     expect(panel).toContain(data.picks[0]!.reason);
     expect(panel.indexOf("#/teams/2240")).toBeLessThan(panel.indexOf("#/teams/6391"));
     expect(panel).not.toContain("Own robot");
-    expect(render(<Strategy feed={feed} team="9068" />)).not.toContain("Apply AI order");
+    expect(render(<Strategy feed={feed} team="9068" />)).not.toContain("Use this order");
+    // The list itself: nobody can pick their own team, and taken teams move below it.
+    const list = html.split("How teams are ranked")[1]!;
+    expect(list).not.toContain('aria-label="Pick 9068"');
+    expect(list).not.toContain('aria-label="Pick 2240"');
+    expect(list).toContain('aria-label="Put 2240 back"');
+    const plan = render(<Strategy feed={feed} team="9068" tab="match" />);
+    for (const s of ["Red alliance", "Blue alliance", "Your alliance", "Could their autos collide?"]) expect(plan).toContain(s);
+    expect(render(<Strategy feed={empty} team="" tab="match" />)).toContain("No schedule yet");
+    expect(render(<Strategy feed={feed} team="9068" tab="compare" />)).toContain("Top 3 available");
     expect(render(<Strategy feed={empty} team="" />)).toContain("AI insights are off");
     expect(render(<Strategy feed={{ ...feed, aiInsights: [{ ...data, ownTeam: null }] }} team="" />)).toContain("doesn’t know your team number yet");
+  });
+
+  it("strategy: a verdict from AI cycles warns by tracked matches, not scouted ones", () => {
+    const feed = simulation(NOW);
+    const teams = feed.ai.slice(0, 6).map((a) => a.team);
+    const report = feed.reports[0]!;
+    feed.plan = { ...feed.plan!, schedule: [{ match: "90", teams }] };
+    // One robot has plenty of reports but a single tracked match; its partners are AI-only.
+    feed.reports = Array.from({ length: 6 }, (_, i) => ({ ...report, id: `r${i}`, matchNumber: String(i + 1), robotNumber: teams[0]! }));
+    const tracked = (first: number) => feed.ai.map((a) => ({ ...a, summary: { ...a.summary, cyclesTeleop: 4, counted: a.team === teams[0] ? first : 6 } }));
+    const plan = (first: number) => render(<Strategy feed={{ ...feed, ai: tracked(first) }} team="" tab="match" />);
+    expect(plan(1)).toContain("teleop cycles together");
+    expect(plan(1)).toContain("A rough guess");
+    expect(plan(6)).toContain("Going by scouting");
   });
 
   it("teams: AI board and AI-only team pages", () => {
@@ -790,7 +813,7 @@ describe("pages render", () => {
     const palette = render(<CommandPalette open onClose={() => {}} teams={teams} matches={summarizeMatches(reports)} />);
     expect(palette).toContain(`Team ${leader}`);
     expect(palette).toContain('href="docs/"');
-    for (const page of ["scout", "pit", "gpu"]) expect(palette).toContain(`href="#/${page}"`);
+    for (const page of ["scout", "pit", "ai"]) expect(palette).toContain(`href="#/${page}"`);
     expect(render(<CommandPalette open={false} onClose={() => {}} teams={teams} matches={[]} />)).toBe("");
   });
 });

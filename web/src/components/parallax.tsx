@@ -185,7 +185,7 @@ export function CloudGpuKeys({
       title="Cloud GPUs"
       subtitle={
         <>
-          Start Parallax for an event from the GPU page. The GPUs are rented on your team's own RunPod account, so RunPod bills you directly, and they're
+          Start Parallax for an event from the AI page. The GPUs are rented on your team's own RunPod account, so RunPod bills you directly, and they're
           given back when the event's done, when someone presses Stop, or if anything goes quiet.
         </>
       }
@@ -225,14 +225,14 @@ export function CloudGpuKeys({
           )}
           {saved && !error && (
             <div className="t-body-sm c-muted" role="status">
-              Saved. {keys?.ready ? "Start a run from the GPU page." : ""}
+              Saved. {keys?.ready ? "Start a run from the AI page." : ""}
             </div>
           )}
           <div className="toolbar">
             <PrimaryButton type="submit" disabled={busy || !entered.length}>
               {busy ? "Checking…" : "Check and save"}
             </PrimaryButton>
-            {keys?.ready && <TextAction href="#/gpu">GPU page →</TextAction>}
+            {keys?.ready && <TextAction href="#/ai">AI page →</TextAction>}
             {keys && GPU_KEY_FIELDS.some((f) => keys.keys[f.name].set) && (
               <DangerButton small onClick={() => void remove("all")}>
                 Remove all
@@ -261,8 +261,8 @@ export function SelfHostAgent({ couchUrl, db }: { couchUrl: string; db: string }
   return (
     <Card
       title="Parallax"
-      subtitle="The Resonance agent runs beside Parallax on your GPU machine. It reports the GPU on the GPU page and copies Parallax's match results into this database."
-      action={<TextAction href="#/gpu">GPU page →</TextAction>}
+      subtitle="The Resonance agent runs beside Parallax on your GPU machine. It reports the GPU on the AI page and copies Parallax's match results into this database."
+      action={<TextAction href="#/ai">AI page →</TextAction>}
     >
       <div className="card-body">
         <AgentCommands env={[]} args={[`--couch ${direct}`, `--db ${db || "scouting"}`]} />
@@ -400,7 +400,7 @@ export function OwnGpuConnect({
     <Card
       title="Connect your computer"
       subtitle={account ? "Setup asks for a connection key. Create one here and paste it there." : "Open Resonance Setup on the GPU computer. Choose Hosted and paste the key you create below."}
-      action={<TextAction href="#/gpu">GPU page →</TextAction>}
+      action={<TextAction href="#/ai">AI page →</TextAction>}
     >
       <div className="card-body stack" style={{ gap: 12 }}>
         <SetupDownloads gpu={!account} />
@@ -424,7 +424,7 @@ export function OwnGpuConnect({
             </>}
             <div className="t-body-sm c-muted">
               Choose <b>{account ? "ChatGPT or Claude account" : insightsOnly ? "AI insights only" : "Parallax + AI insights"}</b> in the installer.{" "}
-              Your computer will appear on the GPU page. To disconnect, revoke the key in the list below.
+              Your computer will appear on the AI page. To disconnect, revoke the key in the list below.
             </div>
             <div>
               <SecondaryButton small onClick={() => setCreated(null)}>

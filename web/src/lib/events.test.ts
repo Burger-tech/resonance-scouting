@@ -3,7 +3,7 @@ import { assigned, csv, importEvent, planSchema, scheduleFromTba, scopeFeed, sug
 import { toTeamSettings } from "./teamdocs";
 import { TeamDocs } from "./useReports";
 import { simulation } from "./practice";
-import { autoRisks, candidates, starts, confidence, reviewIndex, prediction } from "./strategy";
+import { autoRisks, candidates, starts, reviewIndex, forecast, matchup } from "./strategy";
 import { isFlagged, teamRows } from "./stats";
 import { buildDoc, blankForm } from "./scout";
 import { Assembly, decodeReport, frames } from "./transfer";
@@ -86,9 +86,12 @@ describe("competition workflow", () => {
     expect(c?.score).toBe(1);
     expect(c?.issues).toBe(0);
     expect(c?.defense).toBe(true);
-    expect(confidence(2)).toBe("Low");
-    expect(confidence(5)).toBe("High");
-    expect(prediction([c!, c!, c!])).toContain("Low confidence");
+    const f = forecast([c!, c!, c!])!;
+    expect(f).toMatchObject({ unit: "rating", seen: c!.games.length });
+    expect(forecast([c!, c!])).toBeNull();
+    expect(matchup(f, f)).toBe("Looks close");
+    expect(matchup(f, { ...f, value: f.value * 2 })).toBe("Blue looks stronger");
+    expect(matchup(f, { ...f, unit: "cycles" })).toBeNull();
   });
   it("counts tracked robots as covered without manual ratings in AI mode", () => {
     const team = sample.ai[0]!;
@@ -142,9 +145,9 @@ describe("competition workflow", () => {
         },
       ],
     };
-    expect(autoRisks(["1", "2"], [m])[0]).toContain("within 1 m");
+    expect(autoRisks(["1", "2"], [m])[0]).toMatchObject({ teams: ["1", "2"], close: 1, compared: 1 });
     m.robots[1]!.pieces[0]!.times = [3, 5];
-    expect(autoRisks(["1", "2"], [m])[0]).toContain("no overlapping");
+    expect(autoRisks(["1", "2"], [m])[0]).toMatchObject({ close: 0, compared: 0 });
     const p = sample.pits[0]!;
     expect(
       starts([

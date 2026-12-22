@@ -82,10 +82,10 @@ setup on the website without removing its local video tools.
 5. Wait for your computer to appear under **Verify and enable**. Click
    **Enable AI insights** back on the dashboard. Select the active event under
    **Events**. No video run is needed for local AI rankings. To analyse match
-   videos as well, start the event separately on the **GPU** page.
+   videos as well, start the event separately on the **AI** page.
 
 In the split setup, add your video keys in the RunPod section of the website
-when you need video analysis. **Start** on the GPU page starts a rental for
+when you need video analysis. **Start** on the AI page starts a rental for
 video only; the local model reads the synced results from your team database.
 
 The full local Parallax install takes 20 to 40 minutes and downloads about 20 GB. It asks for:
@@ -101,7 +101,7 @@ The full local Parallax install takes 20 to 40 minutes and downloads about 20 GB
   24 GB, or about 15 GB on AMD cards. Without Jev or the reader, robots aren't
   named, and match pages show no robot paths.
 
-When it finishes, the computer shows up on the **GPU** page within a minute,
+When it finishes, the computer shows up on the **AI** page within a minute,
 with its GPU readings. Only a video runner gets an **Event run** card. On Windows with an AMD card,
 the readings come from Windows: GPU load and memory, but no temperature or
 power.
@@ -141,7 +141,7 @@ Parallax provides it. It also shows when the model is loading, ranking teams,
 choosing partners, or waiting for Parallax. Text generation has no known
 finish percentage, so the app shows the task and elapsed time instead.
 
-Closing the activity view doesn't stop a run. Use the dashboard's **GPU**
+Closing the activity view doesn't stop a run. Use the dashboard's **AI**
 page to start or stop it, and to check RunPod activity. Older installations
 need an update before they can report local activity.
 
@@ -178,7 +178,7 @@ shortcut to a stable copy so you don't need to keep launching from Downloads.
 
 In the split setup, use the [RunPod controls](cloud-gpus.md) instead. For local video:
 
-On the GPU page, type the event key (such as `2026cocc`) and the hours to follow
+On the AI page, type the event key (such as `2026cocc`) and the hours to follow
 it, then press **Start**. First Parallax calibrates the event's cameras from its match
 videos and confirms the result, which takes a few minutes. If the event has no
 videos yet, it tries again every 10 minutes, and matches start once the main

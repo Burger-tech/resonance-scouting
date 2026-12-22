@@ -9,7 +9,7 @@ FRC 9068's scouting system, in one repo, open to any FRC team.
 | [`android/`](android) | Tablet app (Kotlin, Jetpack Compose) that scouts matches offline-first and syncs reports to the cloud or a self-hosted server | [![Android CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/android-ci.yml) |
 | [`web/`](web) | Stands dashboard (React, Vite): live stats from every tablet, plus a Scout page for reporting matches from a laptop or phone. Live at **https://scout.chatfieldrobotics.org** with accounts and teams | [![Web CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/web-ci.yml) |
 | [`auth/`](auth) | Sign-in service for the public site (Cloudflare Worker): Google, GitHub and email accounts, teams, join approvals. All data in CouchDB | [![Auth CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/auth-ci.yml) |
-| [`agent/`](agent) | Runs beside [Parallax](https://github.com/Paradox2102/frc-vision-scorer) on a GPU machine: GPU status for the dashboard's GPU page, and Parallax's AI match results for the team board. Also a runner that rents RunPod GPUs for an event when an admin presses Start. Includes the [event-day guide](agent/README.md) | [![Agent CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml) |
+| [`agent/`](agent) | Runs beside [Parallax](https://github.com/Paradox2102/frc-vision-scorer) on a GPU machine: GPU status for the dashboard's AI page, and Parallax's AI match results for the team board. Also a runner that rents RunPod GPUs for an event when an admin presses Start. Includes the [event-day guide](agent/README.md) | [![Agent CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/agent-ci.yml) |
 | [`docs/`](docs) | User docs: getting started, tablets, scouting, the dashboard, AI scouting, self-hosting. Built into **https://scout.chatfieldrobotics.org/docs/** | (Web CI) |
 | [`selfhost/`](selfhost) | One-command install of CouchDB + the dashboard for a single team, no accounts; copies reports off tablets plugged in by USB | [![Self-host CI](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml/badge.svg)](https://github.com/Burger-tech/resonance-scouting/actions/workflows/selfhost-ci.yml) |
 
@@ -41,7 +41,7 @@ rented GPU and people do pit scouting: the tablets and the dashboard put the pit
 checklist first and rank the team board by Parallax's numbers. On the hosted
 site a team admin saves the team's RunPod, Hugging Face and The Blue Alliance
 keys in Settings and starts
-[cloud GPUs](agent/README.md#cloud-gpus-hosted-site) from the GPU page; they
+[cloud GPUs](agent/README.md#cloud-gpus-hosted-site) from the AI page; they
 run on the team's own RunPod account. Or the team runs Parallax on
 [a GPU of its own](docs/own-gpu.md), connected with [Resonance Setup](desktop/README.md), and starts it
 from the same page. Self-hosted, see the
@@ -52,7 +52,7 @@ computer.
 **AI insights** explain team rankings and suggest alliance partners for your
 robot. An admin enables them in the team setup guide or Settings. With a
 ChatGPT or Claude account signed in on one of your computers, or the team's own
-Claude or OpenAI API key, they need no GPU: scouting summaries go to that service. On RunPod, opt in on the GPU page before pressing **Start**. The runner
+Claude or OpenAI API key, they need no GPU: scouting summaries go to that service. On RunPod, opt in on the AI page before pressing **Start**. The runner
 sends scouting summaries to an idle pod from that run, not to a separate AI
 service. It never rents an extra pod for insights. The model download and
 inference use paid time on the existing rental. On your own GPU, the model

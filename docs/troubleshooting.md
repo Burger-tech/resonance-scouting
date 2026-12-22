@@ -132,7 +132,7 @@ that they entered your team number, not another one.
 
 ### The AI view is empty
 
-- Check the **GPU** page: is a run going, and is Parallax working through
+- Check the **AI** page: is a run going, and is Parallax working through
   matches?
 - Results arrive as matches finish, a few minutes after each match's video is
   posted on The Blue Alliance.
@@ -202,7 +202,7 @@ that folder: they hold your sign-in and connection key.
 
 ### AI insights with an API key show an error
 
-The **GPU** page shows the reason, and it tries again after 10 minutes. Saving
+The **AI** page shows the reason, and it tries again after 10 minutes. Saving
 the key again under **Settings → AI insights** retries right away.
 
 - **Out of credit or over its rate limit**, or **needs billing**: add credit or
@@ -250,7 +250,7 @@ reader isn't set up.
 
 ### GPUs are still billing after the event
 
-Press **Stop** on the GPU page, then look at your RunPod console to be sure
+Press **Stop** on the AI page, then look at your RunPod console to be sure
 every GPU is gone. See [Cloud GPUs](cloud-gpus.md#safety-nets).
 
 If a run ended in an error saying some GPUs may still be running, Resonance
