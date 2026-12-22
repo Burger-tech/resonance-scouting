@@ -496,7 +496,7 @@ class Runner:
         step = s.get("current") or s.get("next")
         status = insights or {}
         # Failed inference can include a library exception. Don't persist that text here.
-        summary = {k: status.get(k) for k in ("state", "at", "model", "device", "nextAt", "event")}
+        summary = {k: status.get(k) for k in ("state", "at", "model", "device", "nextAt", "event", "covering")}
         last = status.get("lastResult")
         if isinstance(last, dict) and all(type(last.get(k)) is int for k in ("at", "ranked", "picks")):
             summary["lastResult"] = {k: last[k] for k in ("at", "ranked", "picks")}

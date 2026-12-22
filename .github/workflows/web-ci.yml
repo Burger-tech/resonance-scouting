@@ -40,7 +40,7 @@ defaults:
 
 jobs:
   setup-app:
-    name: Package Resonance Setup (${{ matrix.os }})
+    name: Package Resonance Desktop (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -60,13 +60,22 @@ jobs:
         run: python -m unittest -v
       - if: runner.os == 'Linux'
         run: xvfb-run -a python -m unittest -v
+      - if: runner.os == 'Windows'
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --version 6.4.3 -y --no-progress }
       - run: python build.py
+      - if: runner.os == 'Windows'
+        run: ./test-installer.ps1
       - if: runner.os == 'Linux'
         run: |
           xvfb-run -a dist/Resonance-Setup-Linux-x86_64 --smoke-gui
+          xvfb-run -a dist/resonance-desktop/resonance-desktop --smoke-gui
           dpkg-deb --info dist/*.deb
           dpkg-deb --contents dist/*.deb
           bsdtar -tf dist/*.pkg.tar.zst | grep -Fx 'usr/bin/resonance-setup'
+          sudo apt-get install -y ./dist/Resonance-Setup-Debian-amd64.deb
+          xvfb-run -a resonance-setup --smoke-gui
+          sudo apt-get remove -y resonance-setup
+          test ! -e /opt/resonance-desktop
       - uses: actions/upload-artifact@v4
         with:
           name: setup-${{ matrix.os }}

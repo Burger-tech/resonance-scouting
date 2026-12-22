@@ -168,8 +168,8 @@ class ChatGPTSignIn:
                          and hmac.compare_digest(query.get('state', '').encode(), signin.state.encode()))
                 if known:
                     signin.answer = query
-                body = (b'<!doctype html><meta charset="utf-8"><title>Resonance Setup</title><body style="font:18px sans-serif;margin:3em">'
-                        + (b'Go back to Resonance Setup to finish.' if known else b'This sign-in link is not valid.'))
+                body = (b'<!doctype html><meta charset="utf-8"><title>Resonance Desktop</title><body style="font:18px sans-serif;margin:3em">'
+                        + (b'Go back to Resonance Desktop to finish.' if known else b'This sign-in link is not valid.'))
                 self.send_response(200 if known else 400)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
                 self.send_header('Content-Length', str(len(body)))
@@ -250,7 +250,7 @@ def _tokens(res: dict, now: float) -> dict:
 
 #: OAuth errors that mean this refresh token will never work again.
 REVOKED = {'invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused'}
-SIGN_IN_AGAIN = 'Sign in to ChatGPT again in Resonance Setup on this computer.'
+SIGN_IN_AGAIN = 'Sign in to ChatGPT again in Resonance Desktop on this computer.'
 
 
 class ChatGPT:
@@ -325,7 +325,7 @@ def _plan_failure(status: int, res) -> None:
     if status == 403:
         raise SetupError('ChatGPT refused the request. Check that Resonance may use your plan at chatgpt.com/settings/usage.')
     if status in (400, 404):
-        raise SetupError('ChatGPT can’t use the selected model. Pick another one in Resonance Setup.')
+        raise SetupError('ChatGPT can’t use the selected model. Pick another one in Resonance Desktop.')
     raise SetupError(f'ChatGPT is having trouble ({code or f"HTTP {status}"}).')
 
 
@@ -449,7 +449,7 @@ def ask_claude(path: str, model: str, messages: list[dict], picks: bool, check, 
             proc = subprocess.Popen(cmd, cwd=empty, env=claude_env(env), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, creationflags=HIDDEN)
         except OSError:
-            raise SignInNeeded('Claude Code isn’t installed on this computer. Open Resonance Setup.') from None
+            raise SignInNeeded('Claude Code isn’t installed on this computer. Open Resonance Desktop.') from None
         with proc:
             payload = user.encode()
             try:
@@ -476,7 +476,7 @@ def ask_claude(path: str, model: str, messages: list[dict], picks: bool, check, 
         if 'limit' in said.lower() or status == 429:
             raise LimitReached('Your Claude plan’s usage limit was reached. Trying again in an hour.')
         if status == 401 or '/login' in said or 'authenticat' in said.lower() or 'logged in' in said.lower():
-            raise SignInNeeded('Sign in to Claude Code again in Resonance Setup on this computer.')
+            raise SignInNeeded('Sign in to Claude Code again in Resonance Desktop on this computer.')
         raise SetupError(f'Claude couldn’t answer{f" (HTTP {status})" if status else ""}.')
     used = res.get('modelUsage')
     answered = next(iter(used)) if isinstance(used, dict) and len(used) == 1 else model

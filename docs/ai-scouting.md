@@ -76,12 +76,12 @@ off or resume them on that source. Turning them off stops new insights,
 not Parallax match scouting. The last results stay visible.
 
 - **[ChatGPT or Claude on a computer](#insights-with-a-chatgpt-or-claude-account):**
-  sign in to a ChatGPT or Claude plan in Resonance Setup. No GPU and no API
+  sign in to a ChatGPT or Claude plan in Resonance Desktop. No GPU and no API
   bill, but that computer has to stay on.
 - **[Claude or OpenAI API key](#insights-with-an-api-key):** use your team's
   own API account. No GPU, no rental and, on the hosted site, nothing to
   install. Parallax can still run on RunPod, your own computer or not at all.
-- **RunPod video + local AI insights (recommended for a team with a GPU):** install **AI insights only**
+- **RunPod video + local AI insights (recommended for a team with a GPU):** install **Local AI**
   on a local PC, or upgrade an existing runner. Choose an active event. Rankings
   work with or without a rental. Start video processing separately on RunPod;
   it does not send ranking prompts to the pod.
@@ -115,22 +115,23 @@ show the computed baseline instead.
 
 ### Insights with a ChatGPT or Claude account
 
-Resonance Setup, the desktop app, can rank teams with a ChatGPT or Claude plan
+Resonance Desktop, our app for Windows and Linux, can rank teams with a ChatGPT or Claude plan
 you already have. It works on any 64-bit Windows or Linux computer that stays
 on and online. It doesn't need a graphics card, WSL or a model download. Linux
 needs a graphical desktop with systemd.
 
 1. In the dashboard, open **Settings → AI insights** and choose **ChatGPT or
    Claude on a computer**. On the hosted site, a team admin then presses
-   **Create connection key**. Download Resonance Setup from the same page.
-2. Open Resonance Setup on that computer and choose **ChatGPT or Claude account**.
+   **Create connection key**. Download the installer from the same page.
+2. Install and open Resonance Desktop on that computer and press **Use an AI
+   account**.
 3. Pick the account:
    - **ChatGPT:** press **Continue with ChatGPT**. OpenAI's page opens in your
-     browser. Allow Resonance Scouting to use your plan, then go back to Setup.
+     browser. Allow Resonance Scouting to use your plan, then go back to the app.
    - **Claude:** Resonance uses Claude Code, Anthropic's own app. If it's
      missing, press **Install Claude Code**. Then press **Sign in to Claude
      Code**: it opens in its own window and sends you to Anthropic's page. If
-     that page shows a code, paste it in the Claude Code window. Setup
+     that page shows a code, paste it in the Claude Code window. The app
      continues by itself once you're signed in.
    - **API key:** paste a Claude or OpenAI key. This one is billed per use.
 4. Pick a model, then enter the connection key, or your server's address if you
@@ -140,9 +141,9 @@ needs a graphical desktop with systemd.
 
 Setup installs a small background program, so you can close the app. It starts
 when you sign in to the computer, unless you turn that off, and runs while
-you're signed in. Open Resonance Setup again to see its status, stop it, switch
-accounts or **Disconnect**. Updating Resonance Setup and opening it also
-updates the background program.
+you're signed in. Open Resonance Desktop again to see its status, stop it or
+switch accounts on **Home**. **Disconnect** is under **Settings**. Updating the
+app also updates the background program.
 
 **Limits:** rankings count toward the same limits as everything else you do on
 that plan. Insights check for new data at most every 15 minutes and only ask if
@@ -159,8 +160,8 @@ another one. The **AI** page says when local AI has taken over, and the pick
 list and team pages show which model ranked. The account takes back over when
 it works again. Local models are smaller, so local AI only ranks when
 there's new data and never replaces the account's ranking of the same data. It
-also waits while Parallax is using the GPU. Open Resonance Setup 1.6.0 or
-newer once on each computer to get this.
+also waits while Parallax is using the GPU. It needs version 1.6.0 or
+newer of the app on each computer.
 
 **Whose account:** use your own, with its owner's agreement. Both companies
 design these plans for one person's use, and neither says clearly whether
@@ -225,7 +226,7 @@ results stay up.
 | | What you need | Best for |
 | --- | --- | --- |
 | **Cloud GPUs** | Your team's RunPod, Hugging Face and The Blue Alliance keys. Nothing to install. | Teams on scout.chatfieldrobotics.org. See [Cloud GPUs](cloud-gpus.md). |
-| **Your own GPU** | A computer with a 16 GB+ NVIDIA or AMD GPU (Linux, or Windows with WSL). Use the Resonance Setup app. | Teams with a gaming PC or workstation. See [Your own GPU](own-gpu.md). |
+| **Your own GPU** | A computer with a 16 GB+ NVIDIA or AMD GPU (Linux, or Windows with WSL). Use the Resonance Desktop app. | Teams with a gaming PC or workstation. See [Your own GPU](own-gpu.md). |
 | **Run Parallax yourself** | A laptop to set up Parallax, a rented GPU, and the Resonance agent. | Teams that already use Parallax, or want full control. |
 | **A runner on your own computer** | An always-on Linux computer with Parallax set up. | Self-hosted servers that want Start and Stop on the AI page. |
 

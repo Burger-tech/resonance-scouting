@@ -43,7 +43,7 @@ site a team admin saves the team's RunPod, Hugging Face and The Blue Alliance
 keys in Settings and starts
 [cloud GPUs](agent/README.md#cloud-gpus-hosted-site) from the AI page; they
 run on the team's own RunPod account. Or the team runs Parallax on
-[a GPU of its own](docs/own-gpu.md), connected with [Resonance Setup](desktop/README.md), and starts it
+[a GPU of its own](docs/own-gpu.md), connected with [Resonance Desktop](desktop/README.md), and starts it
 from the same page. Self-hosted, see the
 [event-day guide](agent/README.md), or leave the
 [runner](agent/README.md#runner-runpod-gpus-from-the-gpu-page) on an always-on

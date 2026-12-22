@@ -350,7 +350,7 @@ with your server's address filled in.
 
 Insights start off. Use the team setup guide or **Settings → AI insights**
 to connect a machine and enable them. For desktop installation, see
-[Resonance Setup](../desktop/README.md).
+[Resonance Desktop](../desktop/README.md).
 
 With your **own API key**, on your **own GPU** or on an **idle GPU in your RunPod run**, a model ranks up to 60 teams and suggests up
 to 16 undrafted partners for your robot. The agent calculates the numbers, not
@@ -387,7 +387,7 @@ offer the option.
 
 ### Local AI as a backup for an account
 
-With `aiInsightsSetup: "account"`, Resonance Setup's background program ranks.
+With `aiInsightsSetup: "account"`, Resonance Desktop's background program ranks.
 A local GPU agent stands by, reading the `gpu-*` status docs with
 `insights.via` about once a minute. If none is online without an error, it
 ranks the active event from the same summaries the account gets and reports

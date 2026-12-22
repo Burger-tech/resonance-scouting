@@ -175,6 +175,74 @@ def installed_distro_dir(distro=DISTRO):
         return None  # An inaccessible old drive must not block the folder picker.
 
 
+def distro_entries():
+    """Every registered distribution and its folder, whether or not the disk still exists."""
+    if not WINDOWS:
+        return {}
+    import winreg
+    found = {}
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Lxss') as registry:
+            for index in range(winreg.QueryInfoKey(registry)[0]):
+                try:
+                    with winreg.OpenKey(registry, winreg.EnumKey(registry, index)) as key:
+                        found[winreg.QueryValueEx(key, 'DistributionName')[0]] = Path(
+                            winreg.QueryValueEx(key, 'BasePath')[0].removeprefix('\\\\?\\'))
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return found
+
+
+def stale_distros():
+    """Our own old entries whose disk is gone. An unplugged drive isn't proof of that."""
+    current = Folders.load().distro
+    stale = []
+    for name, folder in distro_entries().items():
+        try:
+            gone = Path(folder.anchor).is_dir() and not (folder / 'ext4.vhdx').exists()
+        except OSError:
+            gone = False
+        if DISTRO_NAME.fullmatch(name) and name != current and gone:
+            stale.append(name)
+    return stale
+
+
+def remove_stale_distro(name, env):
+    """The only thing this app ever unregisters: an entry with nothing left behind it."""
+    if name not in stale_distros():
+        raise SetupError('That entry is in use or its disk still exists, so it was left alone.')
+    wsl, current = str(windows_dir() / 'wsl.exe'), Folders.load().distro
+    if installed_distro_dir(current):
+        run_hidden([wsl, '--set-default', current], env, timeout=30)
+    run_hidden([wsl, '--unregister', name], env, timeout=60)
+    # WSL reports an error for the missing disk even when it removes the entry.
+    if name in distro_entries():
+        raise SetupError('Windows could not remove the old entry. Restart Windows and try again.')
+    try:
+        (Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu/Programs' / name).rmdir()  # only if empty
+    except OSError:
+        pass
+
+
+def old_startup_file():
+    """The keep-awake shortcut from the command-line installer, once its distribution is gone."""
+    path = Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu/Programs/Startup/resonance-gpu-wsl.vbs' if WINDOWS else None
+    try:
+        script = path.read_text(encoding='ascii', errors='replace') if path else ''
+    except OSError:
+        return None
+    target = re.search(r'Run "wsl\.exe -d (\S+) --exec /bin/sleep infinity"', script)
+    if 'Written by connect-gpu.ps1' in script and target and target[1].casefold() not in map(str.casefold, distro_entries()):
+        return path
+    return None
+
+
+def startup_enabled():
+    return WINDOWS and startup_file().is_file()
+
+
 def startup_file():
     return Path(os.environ['APPDATA']) / 'Microsoft/Windows/Start Menu/Programs/Startup/resonance-setup-wsl.vbs'
 
@@ -197,6 +265,11 @@ def keep_wsl(env, distro=DISTRO):
     # A direct, single-instance client for this session. No Startup shortcut unless opted in.
     subprocess.Popen([str(windows_dir() / 'wsl.exe'), '-d', distro, *KEEP_ARGS], env=env, creationflags=HIDDEN,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def no_runner_file():
+    """Our WSL distribution exists, but without a working runner: setup never finished, or it was disconnected."""
+    return preferences_file().with_name('no-runner')
 
 
 def preferences_file():
@@ -263,7 +336,7 @@ def move_wsl_disk(source: Path, target: Path, env, progress):
     """Move only the dedicated WSL 2 disk. WSL owns both transfer and registration."""
     current = Folders.load()
     if installed_distro_dir(current.distro) != source or not (source / 'ext4.vhdx').is_file():
-        raise SetupError('Cannot confirm the current Resonance-GPU disk. Reopen Setup and check its location.')
+        raise SetupError('Cannot confirm the current Resonance-GPU disk. Reopen this app and check its location.')
     folders = Folders(str(target), current.models, current.distro)
     folders.validate(source)
     dest = target.resolve()
@@ -286,7 +359,7 @@ def move_wsl_disk(source: Path, target: Path, env, progress):
     progress('Stopping Resonance-GPU…')
     stop_wsl(env, current.distro)
     if installed_distro_dir(current.distro) != source:
-        raise SetupError('The registered disk changed. Reopen Setup to check its location.')
+        raise SetupError('The registered disk changed. Open this app again to check its location.')
     progress('Moving the WSL disk…')
     # Never time out or cancel a transfer, and never fall back to unregister/import.
     result = run_hidden([str(windows_dir() / 'wsl.exe'), '--manage', current.distro, '--move', str(target)], env, timeout=None)
@@ -295,9 +368,9 @@ def move_wsl_disk(source: Path, target: Path, env, progress):
         raise SetupError('WSL could not complete the move. Check folder permissions and update WSL in Microsoft Store. '
                          f'Currently registered folder: {registered or "unknown"}.')
     if registered != target or not (target / 'ext4.vhdx').is_file():
-        raise SetupError('Could not verify the moved disk. Reopen Setup and check the registered folder before retrying. Do not delete either folder.')
+        raise SetupError('Could not verify the moved disk. Open this app again and check the registered folder before retrying. Do not delete either folder.')
     try:
         folders.save()
     except OSError:
-        return 'The disk moved, but Setup could not save your folder preferences.'
+        return 'The disk moved, but this app could not save your folder preferences.'
     return ''

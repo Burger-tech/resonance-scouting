@@ -1,0 +1,423 @@
+"""The real window, with a fake installer and a simulated runner. Nothing here leaves the computer."""
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+import unittest
+from unittest.mock import patch
+
+import activity
+import app
+import background
+import connect
+import runtime
+import services
+import updates
+import wizard
+from test_connect import FORM
+
+
+def widgets(parent, kind=tk.Widget):
+    for child in parent.winfo_children():
+        if isinstance(child, kind):
+            yield child
+        yield from widgets(child, kind)
+
+
+@unittest.skipUnless(os.getenv('DISPLAY') or connect.WINDOWS, 'Needs an X display or Windows')
+class AppTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        env = dict(HOME=tmp.name, USERPROFILE=tmp.name, LOCALAPPDATA=tmp.name, APPDATA=tmp.name)
+        self.doc = dict(at=time.time() * 1000, sampledAt=time.time() * 1000, event='2026test', phase='idle', reachable=True,
+                        metrics=dict(gpus=[dict(util=71, name='Radeon', memUsedMb=2048, memTotalMb=16384)]), insights=dict(state='waiting'))
+        for p in (patch.dict(os.environ, env), patch.object(services, 'graphics', return_value=[('Radeon RX 7800 XT', 'amd')]),
+                  patch.object(app.messagebox, 'showinfo'), patch.object(app.messagebox, 'showerror'),
+                  patch.object(app.messagebox, 'askyesno', return_value=True), patch.object(app.webbrowser, 'open')):
+            p.start()
+            self.addCleanup(p.stop)
+        self.app = app.App('2.0.0')
+        self.app.pump()
+        self.addCleanup(lambda: None if self.app.closed else self.app.quit())
+
+        def crash(kind, value, trace):  # Tk would only print it
+            self.crash = value
+        self.crash, self.app.root.report_callback_exception = None, crash
+
+    def tearDown(self):
+        if self.crash:
+            raise self.crash
+
+    def patch(self, target, name, *args, **options):
+        p = patch.object(target, name, *args, **options)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def shown(self):
+        """All the text on the page that's open."""
+        frame = self.app.frames[self.app.current]
+        return '\n'.join(str(w.cget('text')) for w in widgets(frame) if 'text' in w.keys() and w.winfo_ismapped())
+
+    def wait(self, condition, seconds=5):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.app.root.update()
+            if condition():
+                return
+            time.sleep(0.01)
+        self.fail('Timed out. On screen:\n' + self.shown())
+
+    def wait_for(self, text):
+        self.wait(lambda: text in self.shown())
+
+    def click(self, name):
+        self.app.root.update()
+        found = [b for b in widgets(self.app.root, ttk.Button) if b.cget('text') == name and b.winfo_ismapped()]
+        self.assertTrue(found, f'No {name!r} button in:\n{self.shown()}')
+        found[0].invoke()
+        self.app.root.update()
+
+    def see(self, **state):
+        seen = app.State()
+        seen.known = True
+        for key, value in state.items():
+            setattr(seen, key, value)
+        self.app._seen(seen)
+        self.app.root.update()
+
+    # --- Home ---
+
+    def test_new_computer_offers_both_ways_to_set_up(self):
+        self.see()
+        self.assertIn('Set up this computer', self.shown())
+        self.click('Use an AI account')
+        self.assertEqual((self.app.current, self.app.wizard.mode.get()), ('setup', 'account'))
+
+    def test_running_runner_shows_numbers_and_stops_and_starts(self):
+        stop, start = self.patch(services, 'stop_runner'), self.patch(services, 'start_runner')
+        self.see(runner=True, doc=self.doc)
+        for text in ('71%', '2.0 GiB', 'of 16.0 GiB', 'Radeon', 'Ready', 'Active event: 2026test'):
+            self.assertIn(text, self.shown())
+        self.click('Stop')
+        self.wait(lambda: not self.app.action)
+        stop.assert_called_once()
+        self.see(runner=True, doc=None)
+        self.assertIn('Not running.', self.shown())
+        self.click('Start')
+        self.wait(lambda: not self.app.action)
+        start.assert_called_once()
+
+    def test_a_failed_start_says_why_and_can_be_tried_again(self):
+        self.patch(services, 'start_runner', side_effect=runtime.SetupError('Linux started, but its services don’t answer.'))
+        self.see(runner=True)
+        self.click('Start')
+        self.wait_for('its services don’t answer')
+        self.assertTrue(self.app.home.toggle.instate(['!disabled']))
+
+    def test_asks_before_interrupting_a_match(self):
+        stop = self.patch(services, 'stop_runner')
+        app.messagebox.askyesno.return_value = False
+        self.see(runner=True, doc=dict(self.doc, phase='running', step='live', job=dict(match='qm4', message='Tracking robots', progress=0.45)))
+        self.assertIn('Tracking robots', self.shown())
+        self.assertEqual(float(self.app.home.bar['value']), 45)
+        self.click('Stop')
+        app.messagebox.askyesno.assert_called_once()
+        stop.assert_not_called()
+
+    def test_windows_startup_reminder(self):
+        self.patch(app, 'WINDOWS', True)
+        change = self.patch(services, 'change_startup')
+        self.see(runner=True, doc=self.doc, startup=False)
+        self.click('Start with Windows')
+        self.wait(lambda: change.called)
+        self.see(runner=True, doc=self.doc, startup=True)
+        self.assertNotIn('after a restart', self.shown())
+
+    def test_account_card_stops_and_starts_the_background_program(self):
+        stop = self.patch(background, 'stop')
+        config = dict(source='chatgpt', model='gpt', name='Team PC')
+        self.see(account=True, account_state=('Connected', '42 ranked'), config=config)
+        for text in ('ChatGPT account', 'Connected', '42 ranked', 'Add local AI as a backup'):
+            self.assertIn(text, self.shown())
+        self.click('Stop')
+        self.wait(lambda: not self.app.account_action)
+        stop.assert_called_once()
+
+    def test_monitor_reads_status_and_ignores_a_stopped_services_last_words(self):
+        self.patch(app, 'WINDOWS', False)
+        self.patch(services, 'runner_installed', return_value=True)
+        self.patch(connect, 'read_activity', side_effect=lambda: self.doc)
+        self.patch(services, 'runner_active', return_value=False)
+        threading.Thread(target=self.app.monitor, daemon=True).start()
+        self.wait_for('71%')
+        self.doc = dict(self.doc, at=1)
+        self.app.wake.set()
+        self.wait_for('Not running.')
+
+    # --- Upgrades and updates ---
+
+    def test_packaged_app_upgrades_the_runner_and_waits_while_it_is_busy(self):
+        self.patch(app, 'packaged', return_value=True)
+        self.patch(services, 'runner_installed', return_value=True)
+        self.patch(connect, 'upgrade_account_program', return_value='')
+        launcher = self.patch(updates, 'install_launcher')
+        self.patch(updates, 'remove_old_copy')
+        self.patch(updates, 'clean_downloads')
+        upgrade = self.patch(connect, 'upgrade_local', return_value='busy')
+        self.see(runner=True, doc=self.doc)
+        self.app.upgrade()
+        self.wait(lambda: self.app.pending)
+        self.see(runner=True, doc=self.doc)
+        upgrade.assert_called_once()  # not again within the minute
+        upgrade.return_value, self.app.upgrade_after = 'updated', 0
+        self.see(runner=True, doc=self.doc)
+        self.wait_for('The GPU runner was updated to 2.0.0.')
+        launcher.assert_called()
+
+    def test_update_check_download_and_handoff(self):
+        self.patch(app, 'packaged', return_value=True)
+        latest = self.patch(updates, 'latest', return_value=None)
+        self.app.show('settings')
+        self.click('Check for updates')
+        self.wait_for('is the latest')
+        latest.return_value = ('2.1.0', updates.WIN, 'digest')
+        self.click('Check for updates')
+        self.wait_for('Version 2.1.0 is available')
+        self.assertTrue(self.app.update_badge.winfo_ismapped())
+        self.patch(updates, 'download', side_effect=runtime.SetupError('Checksum verification failed.'))
+        self.click('Update now')
+        self.wait_for('Checksum verification failed.')
+        self.assertFalse(self.app.busy)
+        self.patch(updates, 'download', return_value=self.tmp / updates.WIN)
+        handoff = self.patch(updates, 'apply', return_value=None)
+        self.click('Update now')
+        self.wait_closed()
+        self.assertEqual(handoff.call_args.args[:2], (self.tmp / updates.WIN, 'digest'))
+
+    def wait_closed(self):
+        end = time.monotonic() + 5
+        while not self.app.closed and time.monotonic() < end:
+            self.app.root.update()
+            time.sleep(0.01)
+        self.assertTrue(self.app.closed)
+
+    # --- Settings ---
+
+    def settings(self, disk=None):
+        self.patch(app, 'WINDOWS', True)
+        self.patch(app, 'startup_enabled', return_value=False)
+        self.patch(app, 'installed_distro_dir', return_value=disk)
+        self.patch(app, 'old_startup_file', return_value=None)
+        self.stale = self.patch(app, 'stale_distros', return_value=['Resonance-GPU'])
+        self.see(runner=True, doc=self.doc)
+        self.app.show('settings')
+
+    def test_removes_old_entries_and_disconnects_after_asking(self):
+        self.settings()
+        remove = self.patch(app, 'remove_stale_distro', side_effect=lambda *_: setattr(self.stale, 'return_value', []))
+        self.wait_for('Old entry with no disk: Resonance-GPU')
+        self.click('Remove old entries')
+        self.wait(lambda: 'Old entry' not in self.shown())
+        self.assertEqual(remove.call_args.args[0], 'Resonance-GPU')
+        disconnect = self.patch(services, 'disconnect_runner')
+        app.messagebox.askyesno.return_value = False
+        self.click('Disconnect')
+        disconnect.assert_not_called()
+        app.messagebox.askyesno.return_value = True
+        self.click('Disconnect')
+        self.wait_for('The GPU runner is disconnected.')
+
+    def test_moving_the_disk_asks_and_blocks_closing(self):
+        disk, target = self.tmp / 'C', self.tmp / 'D' / 'Resonance' / 'WSL'
+        disk.mkdir()
+        (disk / 'ext4.vhdx').write_bytes(b'x')
+        self.settings(disk)
+        self.patch(wizard, 'windows_drives', return_value=[(self.tmp / 'C', 1024), (self.tmp / 'D', 120 * 2**30)])
+        release = threading.Event()
+        self.addCleanup(release.set)
+        move = self.patch(app, 'move_wsl_disk', side_effect=lambda *a: release.wait(5) and '')
+        self.wait_for('Linux environment')
+        self.click('Move to another drive…')
+        menu = next(widgets(self.app.settings.mover, tk.Menu))
+        self.assertIn('120.0 GiB', menu.entrycget(1, 'label'))
+        menu.invoke(1)
+        app.messagebox.askyesno.return_value = False
+        self.click('Move')
+        move.assert_not_called()
+        app.messagebox.askyesno.return_value = True
+        self.click('Move')
+        self.wait(lambda: move.called)
+        self.assertEqual(move.call_args.args[:2], (disk, target))
+        self.app.close()
+        self.assertFalse(self.app.closed)
+        release.set()
+        self.wait(lambda: not self.app.busy)
+        self.app.show('home')
+        self.wait_for('Moved to')
+
+    # --- Help ---
+
+    def test_checks_show_a_fix_and_logs_can_be_copied(self):
+        self.patch(services, 'checks', side_effect=lambda _: iter([('Internet', 'ok', 'Fine.', ''), ('Linux services', 'bad', 'No answer.', 'repair')]))
+        self.patch(services, 'log', side_effect=lambda source: f'{source} log line')
+        repair = self.patch(services, 'repair')
+        self.see(runner=True, doc=self.doc)
+        self.app.show('help')
+        self.wait(lambda: 'runner log line' in self.app.help.log.get('1.0', 'end'))
+        self.click('Copy')
+        self.assertEqual(self.app.root.clipboard_get(), 'runner log line')
+        self.click('Run checks')
+        self.wait_for('Run again')
+        self.click('Repair')
+        self.wait(lambda: repair.called and not self.app.action)
+
+    def test_report_file(self):
+        self.patch(services, 'checks', side_effect=lambda _: iter([('Internet', 'ok', 'Fine.', '')]))
+        self.patch(services, 'log', return_value='a line')
+        path = self.tmp / 'report.txt'
+        self.patch(app.filedialog, 'asksaveasfilename', return_value=str(path))
+        self.app.show('help')
+        self.click('Save report…')
+        self.wait_for('Saved')
+        self.assertIn('Resonance Desktop 2.0.0', path.read_text(encoding='utf-8'))
+
+    # --- Set up ---
+
+    def fill(self, *keys):
+        for key in keys:
+            self.app.wizard.entries[key].insert(0, FORM[key])
+
+    def to_install(self):
+        """Through setup for local AI, up to the install button."""
+        self.app.wizard.open('local')
+        self.wait(lambda: self.app.wizard.cards is not None)
+        self.assertEqual(self.app.wizard.vendor.get(), 'amd')
+        self.click('Continue')
+        self.app.wizard.location.set(str(self.tmp / 'install'))
+        self.click('Continue')
+        self.click('Continue')
+        self.assertIn('Paste the full agent key', self.shown())
+        self.fill('key')
+        self.click('Continue')
+
+    def test_install_shows_progress_and_other_pages_still_work(self):
+        self.patch(wizard, 'WINDOWS', False)
+        finish = threading.Event()
+        self.addCleanup(finish.set)
+
+        def install(payload, progress, vendor, **options):
+            self.assertTrue(options['insights_only'])
+            self.assertEqual(payload.split(b'\0')[7:10], [b'', b'', b''])
+            progress('Installing system packages')
+            progress(activity.transfer('RESONANCE_DOWNLOAD ranking bytes 1000 4000'))
+            finish.wait(5)
+        self.patch(connect, 'install', side_effect=install)
+        self.to_install()
+        self.click('Install and connect')
+        self.wait_for('25%')
+        self.assertIn('✓  Installing system packages', self.shown())
+        self.app.show('home')
+        self.app.wizard.open('account')  # keeps the installation's page
+        self.app.root.update()
+        self.assertIn('Setting up this computer', self.shown())
+        finish.set()
+        self.wait_for('This computer is connected')
+        self.assertEqual(self.app.wizard.values['key'].get(), '')
+
+    def test_failed_install_explains_and_retries(self):
+        self.patch(wizard, 'WINDOWS', False)
+        install = self.patch(connect, 'install', side_effect=runtime.SetupError('Not enough disk space.'))
+        self.to_install()
+        self.click('Install and connect')
+        self.wait_for('Not enough disk space.')
+        install.side_effect = None
+        install.return_value = None
+        self.click('Try again')
+        self.wait_for('This computer is connected')
+
+    def test_cancel_stops_the_installer_before_its_wsl_environment(self):
+        self.patch(wizard, 'WINDOWS', True)
+        self.patch(wizard, 'installed_distro_dir', return_value=None)
+        self.patch(wizard, 'windows_drives', return_value=[])
+        self.patch(runtime, 'fixed_drive', return_value=True)
+        calls, started = [], threading.Event()
+
+        def install(payload, progress, vendor, *, session, **options):
+            session.distro = 'Resonance-GPU-0123456789ab'
+            started.set()
+            session.cancelled.wait(5)
+            calls.append('installer finished')
+            session.check()
+        self.patch(connect, 'install', side_effect=install)
+        self.patch(wizard, 'stop_wsl', side_effect=lambda env, distro: calls.append(distro))
+        self.to_install()
+        self.click('Install and connect')
+        self.assertTrue(started.wait(2))
+        app.messagebox.askyesno.return_value = False
+        self.click('Cancel')
+        self.assertEqual(calls, [])
+        app.messagebox.askyesno.return_value = True
+        self.app.close()
+        self.wait_closed()
+        self.assertEqual(calls, ['installer finished', 'Resonance-GPU-0123456789ab'])
+
+    def test_every_page_builds_and_draws_quickly(self):
+        self.see(runner=True, account=True, doc=self.doc, account_state=('Connected', ''))
+        began = time.monotonic()
+        for _ in range(2):
+            for name, _ in app.App.PAGES:
+                self.app.show(name)
+                self.app.root.update()
+        self.assertLess(time.monotonic() - began, 5)  # it was 40 when ttk tiled two-pixel images over the cards
+
+    def test_performance_graph(self):
+        now = 780000
+        chart, frame = self.app.performance.history, self.app.root
+        self.app.show('performance')
+        rows = app.readings({'samples': [[1, 70, 500, 99, 50], [660000, 0, 1024, None, 1024],
+                                         [675000, 40, 2048, 25, 512], [690000, None, 2048, 10, 0],
+                                         [750000, 71, 2048, 20, 10], [750000, 81, 3000, 50, 50],
+                                         [780000, 20, 4096, 42, 66], [800000, 0, 0, 0, 0]]}, now)
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[0][1:], (0, 1, None, 1))
+        frame.update()
+        chart.update([('—', '')] * 4, rows, now, 15)
+        frame.update()
+        self.assertEqual(len(chart.plot.find_withtag('endpoint')), 3)
+        chart.plot.event_generate('<Motion>', x=int(chart.x(675000)), y=25)
+        frame.update()
+        self.assertIn('40%', chart.caption.cget('text'))
+        chart.step(-1)
+        self.assertIn('0%', chart.caption.cget('text'))
+        chart.select(1)
+        chart.step(0)
+        self.assertIn('4.0 GiB', chart.caption.cget('text'))
+        chart.toggle.invoke()
+        self.assertEqual(chart.grid.get_children()[0], '780000')
+        self.assertEqual(chart.grid.set('690000', 'GPU'), '—')
+        chart.update([('—', '')] * 4, [], 1400000, 15)
+        self.assertFalse(chart.grid.get_children())
+
+
+@unittest.skipUnless(os.getenv('DISPLAY') or connect.WINDOWS, 'Needs an X display or Windows')
+class OneWindow(unittest.TestCase):
+    def test_a_second_start_asks_the_first_to_show_itself(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, LOCALAPPDATA=tmp), patch.object(app, 'App') as window:
+            first = background.Lock(app.app_lock())
+            self.assertTrue(first.acquire())
+            self.assertEqual(app.open_app('2.0.0'), 0)
+            window.assert_not_called()
+            self.assertTrue(app.app_lock().with_name('show').exists())
+            first.release()
+            app.open_app('2.0.0')
+            window.assert_called_once()
+            window.call_args.args[1].release()
+
+
+if __name__ == '__main__':
+    unittest.main()
