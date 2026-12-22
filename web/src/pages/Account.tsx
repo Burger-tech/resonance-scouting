@@ -3,9 +3,9 @@ import type { OfflineSupport } from "../lib/offline";
 import { useState, type FormEvent } from "react";
 import { ModeCard, TbaKeyCard } from "../components/parallax";
 import { Avatar, InviteTeammates, Requests, TabletLoginFields, useRoster, useSyncLogin, via, type Roster } from "../components/team";
-import { Card, DangerButton, Field, PageHeading, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
+import { Card, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill } from "../components/ui";
 import { serverUrl } from "../lib/couch";
-import { dashboardUrl, docsUrl } from "../lib/router";
+import { dashboardUrl, href, type SettingsPage } from "../lib/router";
 import { api, type Me, type Session, type SessionResponse } from "../lib/session";
 import { AlertsCard } from "../components/alerts";
 import { pluralize } from "../lib/stats";
@@ -13,13 +13,13 @@ import type { Cloud } from "../lib/useCloud";
 import { useNow } from "../lib/useNow";
 import type { MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
-import { InsightsLink } from "./InsightsSettings";
 import { feedPill } from "./feedPill";
 
 type TeamMe = Me & { team: NonNullable<Me["team"]> };
 
-/** Settings on the public site: team, members, tablets and the signed-in profile. */
+/** Settings on the public site: one page of the sidebar at a time (AI insights is its own component). */
 export function Account({
+  page = "team",
   session,
   me,
   feed,
@@ -31,6 +31,7 @@ export function Account({
   onNewSession,
   discordResult,
 }: {
+  page?: SettingsPage;
   session: Session;
   me: TeamMe;
   feed: ReportFeed;
@@ -41,7 +42,7 @@ export function Account({
   /** Cloud GPUs, when the site offers them. */
   cloud?: Cloud;
   /** Whether this browser keeps the dashboard for offline scouting. */
-  offline?: OfflineSupport;
+  offline: OfflineSupport;
   /** A password change ends every session; this browser carries on with the new one. */
   onNewSession?: (r: SessionResponse) => void;
   /** How adding the Discord bot went (`#/settings?discord=…`), shown once on the Alerts card. */
@@ -52,41 +53,46 @@ export function Account({
   const roster = useRoster(session, me.team.number);
   const alone = roster.data?.members.length === 1;
 
+  const requests = (admin && roster.data?.requests) || [];
+
   return (
     <div className="page narrow">
-      <PageHeading
-        title="Settings"
-        subtitle={`Signed in as ${me.user.name}${me.user.email ? ` · ${me.user.email}` : ""}`}
-        trailing={
-          <div className="toolbar">
-            <a className="text-action" href={docsUrl()} target="_blank" rel="noreferrer">
-              Docs
-            </a>
-            <SecondaryButton onClick={onSignOut}>Sign out</SecondaryButton>
-          </div>
-        }
-      />
-      <TeamCard session={session} me={me} feed={feed} />
-      <InsightsLink settings={feed.settings} admin={admin} />
-      {admin && !!roster.data?.requests.length && (
-        <Requests session={session} team={me.team.number} requests={roster.data.requests} onChange={roster.reload} />
+      {page === "team" && (
+        <>
+          {requests.length > 0 && (
+            <div className="banner">
+              <div className="banner-main t-title">{pluralize(requests.length, "person", "people")} asking to join your team</div>
+              <PrimaryButton href={href({ name: "settings", page: "members" })}>Review</PrimaryButton>
+            </div>
+          )}
+          <TeamCard session={session} me={me} feed={feed} />
+          {admin && alone && <DeleteTeam session={session} team={me.team.number} />}
+        </>
       )}
-      <Members session={session} me={me} roster={roster} />
-      <InviteTeammates session={session} team={me.team.number} admin={admin} signupUrl={`${dashboardUrl()}#/signup`} onChange={() => void roster.reload()} />
-      {admin && <AlertsCard session={session} team={me.team.number} discordResult={discordResult} />}
+      {page === "members" && (
+        <>
+          {requests.length > 0 && <Requests session={session} team={me.team.number} requests={requests} onChange={roster.reload} />}
+          <Members session={session} me={me} roster={roster} />
+          <InviteTeammates session={session} team={me.team.number} admin={admin} signupUrl={`${dashboardUrl()}#/signup`} onChange={() => void roster.reload()} />
+        </>
+      )}
+      {page === "alerts" && admin && <AlertsCard session={session} team={me.team.number} discordResult={discordResult} />}
+      {page === "match-scouting" && (
+        <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
+      )}
       {/* Official scores, OPR and rankings for everyone, whatever runs Parallax (and cloud runs use the same key). */}
-      <TbaKeyCard
-        session={session}
-        team={me.team.number}
-        admin={admin}
-        keys={cloud?.keys}
-        onSaved={cloud?.info ? cloud.setKeys : undefined}
-      />
-      <ModeCard settings={feed.settings} canEdit={admin && !!onSaveMode && feed.loaded} onSave={onSaveMode ?? (async () => {})} now={now} />
-      <Tablets session={session} me={me} couchUrl={couchUrl} />
-      {offline && <OfflineCard state={offline} hosted />}
-      <Profile session={session} me={me} onNewSession={onNewSession} />
-      {admin && alone && <DeleteTeam session={session} team={me.team.number} />}
+      {page === "blue-alliance" && (
+        <TbaKeyCard
+          session={session}
+          team={me.team.number}
+          admin={admin}
+          keys={cloud?.keys}
+          onSaved={cloud?.info ? cloud.setKeys : undefined}
+        />
+      )}
+      {page === "tablets" && <Tablets session={session} me={me} couchUrl={couchUrl} />}
+      {page === "offline" && <OfflineCard state={offline} hosted />}
+      {page === "profile" && <Profile session={session} me={me} onNewSession={onNewSession} onSignOut={onSignOut} />}
     </div>
   );
 }
@@ -290,7 +296,17 @@ function Tablets({ session, me, couchUrl }: { session: Session; me: TeamMe; couc
   );
 }
 
-function Profile({ session, me, onNewSession }: { session: Session; me: TeamMe; onNewSession?: (r: SessionResponse) => void }) {
+function Profile({
+  session,
+  me,
+  onNewSession,
+  onSignOut,
+}: {
+  session: Session;
+  me: TeamMe;
+  onNewSession?: (r: SessionResponse) => void;
+  onSignOut: () => void;
+}) {
   const [name, setName] = useState(me.user.name);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -312,7 +328,11 @@ function Profile({ session, me, onNewSession }: { session: Session; me: TeamMe; 
   }
 
   return (
-    <Card title="Your profile" subtitle={`Signs in with ${via(me.user.logins)}`}>
+    <Card
+      title="Your profile"
+      subtitle={`${me.user.email ? `${me.user.email} · ` : ""}Signs in with ${via(me.user.logins)}`}
+      action={<SecondaryButton onClick={onSignOut}>Sign out</SecondaryButton>}
+    >
       <div className="card-body">
       <form className="inline-form" style={{ marginTop: 0 }} onSubmit={save}>
         <Field label="Name" value={name} onChange={setName} autoComplete="name" />

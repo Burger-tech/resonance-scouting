@@ -4,18 +4,19 @@ import { ModeCard } from "../components/parallax";
 import { OfflineCard } from "../components/offline";
 import { UsbSyncCard } from "../components/usb";
 import type { OfflineSupport } from "../lib/offline";
-import { Card, Field, PageHeading, PrimaryButton, SecondaryButton, SectionHeading, StatusPill } from "../components/ui";
+import { Card, Field, PrimaryButton, SecondaryButton, SectionHeading, StatusPill } from "../components/ui";
 import { getDbInfo } from "../lib/couch";
-import { docsUrl } from "../lib/router";
+import type { SettingsPage } from "../lib/router";
 import type { DashboardSettings } from "../lib/settings";
 import type { MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
-import { InsightsLink } from "./InsightsSettings";
 import { feedPill } from "./feedPill";
 
 type TestState = { kind: "idle" } | { kind: "testing" } | { kind: "ok"; text: string } | { kind: "fail"; text: string };
 
+/** Settings on a self-hosted dashboard: one page of the sidebar at a time (AI insights is its own component). */
 export function Settings({
+  page = "database",
   settings,
   feed,
   onSave,
@@ -23,6 +24,7 @@ export function Settings({
   now = Date.now(),
   offline,
 }: {
+  page?: SettingsPage;
   settings: DashboardSettings;
   feed: ReportFeed;
   onSave: (s: DashboardSettings) => void;
@@ -30,7 +32,7 @@ export function Settings({
   onSaveMode?: (mode: MatchScoutingMode) => Promise<void>;
   now?: number;
   /** Whether this browser keeps the dashboard for offline scouting. */
-  offline?: OfflineSupport;
+  offline: OfflineSupport;
 }) {
   const [draft, setDraft] = useState(settings);
   const [test, setTest] = useState<TestState>({ kind: "idle" });
@@ -59,18 +61,39 @@ export function Settings({
     setSaved(true);
   }
 
+  if (page === "match-scouting")
+    return (
+      <div className="page narrow">
+        <ModeCard
+          settings={feed.settings}
+          canEdit={!!onSaveMode && feed.status === "live"}
+          readOnlyNote="Connect to the database to change who scouts matches."
+          onSave={onSaveMode ?? (async () => {})}
+          now={now}
+        />
+      </div>
+    );
+  if (page === "blue-alliance")
+    return (
+      <div className="page narrow">
+        <LocalTbaKey />
+      </div>
+    );
+  if (page === "usb")
+    return (
+      <div className="page narrow">
+        <UsbSyncCard usb={feed.usb} now={now} />
+      </div>
+    );
+  if (page === "offline")
+    return (
+      <div className="page narrow">
+        <OfflineCard state={offline} hosted={false} />
+      </div>
+    );
+
   return (
     <div className="page narrow">
-      <PageHeading
-        title="Settings"
-        subtitle="Where the dashboard reads tablet reports from."
-        trailing={
-          <a className="text-action" href={docsUrl()} target="_blank" rel="noreferrer">
-            Docs
-          </a>
-        }
-      />
-
       <Card>
         <SectionHeading
           title="Stands database"
@@ -147,23 +170,6 @@ export function Settings({
           </div>
         )}
       </Card>
-
-      {settings.source !== "demo" && settings.url.trim() !== "" && (
-        <>
-          <UsbSyncCard usb={feed.usb} now={now} />
-          {offline && <OfflineCard state={offline} hosted={false} />}
-          <ModeCard
-            settings={feed.settings}
-            canEdit={!!onSaveMode && feed.status === "live"}
-            readOnlyNote="Connect to the database to change who scouts matches."
-            onSave={onSaveMode ?? (async () => {})}
-            now={now}
-          />
-          <InsightsLink settings={feed.settings} admin />
-        </>
-      )}
-
-      <LocalTbaKey />
 
       <Card>
         <SectionHeading

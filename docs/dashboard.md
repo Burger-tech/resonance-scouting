@@ -89,9 +89,24 @@ when it last updated.
 
 ### Settings
 
-Settings covers your team, members, invites, alerts, tablet login, match
-scouting mode, Blue Alliance key and profile. Most settings on the hosted
-site are for admins: see [Your team and accounts](team-and-accounts.md).
+Pick a page from the sidebar that folds out beside the main menu. The arrow at
+its top folds it down to icons, and this browser remembers that. On a phone or
+tablet, tap the **Settings** bar at the top of the page to slide it out.
+
+| Hosted site | |
+| --- | --- |
+| **Team** | Team details, Members (with join requests and invites), Alerts (admins) |
+| **Scouting** | Match scouting, AI insights, The Blue Alliance |
+| **Devices** | Tablets, Works offline |
+| **You** | Your profile, where you also sign out |
+
+Most settings on the hosted site are for admins: see [Your team and
+accounts](team-and-accounts.md). A self-hosted dashboard has **Database**
+(the connection and demo data), the same Scouting pages, **Tablets over USB**
+and **Works offline**. Until a database is connected, only the pages that work
+without one are listed.
+
+Each page has its own link, and Ctrl/⌘K finds them by name.
 
 ### AI insights settings
 

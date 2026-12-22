@@ -109,13 +109,13 @@ export function Overview({
           title={!hosted && feed.status === "unconfigured" ? "Connect the stands database" : "No reports yet"}
           body={
             hosted
-              ? "Connect your team's tablets using the details on the Settings page. Reports show up here the moment they sync."
+              ? "Connect your team's tablets using the details under Settings → Tablets. Reports show up here the moment they sync."
               : feed.status === "unconfigured"
                 ? "Open Settings to connect to your team’s CouchDB server or load demo reports."
                 : "Scout your first match here or sync reports from a tablet over Wi-Fi or USB."
           }
         >
-          <PrimaryButton href="#/settings">Open settings</PrimaryButton>
+          <PrimaryButton href={hosted ? "#/settings/tablets" : "#/settings"}>Open settings</PrimaryButton>
         </EmptyStateCard>
       </div>
     );

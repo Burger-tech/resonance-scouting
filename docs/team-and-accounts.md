@@ -30,13 +30,13 @@ After signing up, enter your team number.
 - The **first person** from a team registers it and becomes its admin. See
   [Getting started](getting-started.md).
 - **Everyone after** asks to join. An admin approves the request under
-  **Settings**, where a count shows how many people are waiting. A tablet that
+  **Settings → Members**, where a count shows how many people are waiting. A tablet that
   was waiting starts uploading within a minute of the approval.
 - **With an invite link** you join in one click, no approval needed.
 
 ## Inviting teammates
 
-Admins can invite people by email from **Settings → Invite teammates**. The
+Admins can invite people by email from **Settings → Members**. The
 email comes from `invite@scout.chatfieldrobotics.org` and has a link that:
 
 - works once, for 7 days,
@@ -77,7 +77,7 @@ admin before leaving.
 - **Leave:** **Settings → Members → Leave**. Coming back needs an admin's
   approval, or a new invite.
 - **Delete the team:** when you're the last member, an admin can delete the
-  team from the bottom of Settings. This removes its database and every report
+  team under **Settings → Team details**. This removes its database and every report
   in it, and can't be undone.
 
 ## Shared tablets

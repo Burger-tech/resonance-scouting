@@ -6,10 +6,12 @@ import { usePractice } from "./lib/practice";
 import { CommandPalette } from "./components/CommandPalette";
 import { Icon } from "./components/icons";
 import { AuthShell, Shell } from "./components/Shell";
+import { SettingsLayout } from "./components/SettingsLayout";
 import { Card, PageHeading, PrimaryButton, SecondaryButton, Skeleton } from "./components/ui";
 import type { AppConfig } from "./lib/config";
 import { CouchError, putDoc, upsertDoc, type Connection } from "./lib/couch";
 import { dashboardUrl, navigate, useRoute } from "./lib/router";
+import { settingsGroups, settingsPage } from "./lib/settingsPages";
 import { loadSettings, saveSettings, type DashboardSettings } from "./lib/settings";
 import { api, pendingInvite, type Session, type SessionResponse } from "./lib/session";
 import { pluralize, summarizeMatches, teamRows } from "./lib/stats";
@@ -414,6 +416,22 @@ export function App({ config }: { config: AppConfig }) {
   // TBA through the auth service, with the team's saved key, as this user.
   const hostedTba = hosted && signedIn && me.team ? { session, team: me.team.number } : null;
 
+  // Signed out on the public site there's nothing to set, so no sidebar.
+  const settingsNav =
+    hosted && !(signedIn && me.team) ? null : settingsGroups({ hosted, admin: !!admin, connected: !demo && settings.url.trim() !== "" });
+  const settingsAt =
+    settingsNav && route.name === "settings" ? settingsPage(settingsNav, route) : undefined;
+  const insights = (
+    <InsightsSettings
+      key={raw.scope}
+      feed={raw}
+      hosted={hosted && signedIn && me.team ? { session, team: me.team.number, cloud, admin: !!admin } : undefined}
+      local={!hosted && !demo && writeTarget ? settings : undefined}
+      onSave={saveAiInsights}
+      onSaveSource={saveGpuSource}
+    />
+  );
+
   return (
     <HostedTbaSession.Provider value={hostedTba}>
       <Shell
@@ -560,55 +578,57 @@ export function App({ config }: { config: AppConfig }) {
           )}
           {practice.data && (route.name==="gpu"||route.name==="settings") && <div className="page"><Card>End practice to manage the live team or its GPUs.</Card></div>}
           {!practice.data && route.name === "gpu" && <Gpu feed={raw} hosted={hosted} control={runnerControl} cloud={cloudGpu} />}
-          {!practice.data && route.name === "settings" && route.page === "ai-insights" && (
-            <InsightsSettings
-              key={raw.scope}
-              feed={raw}
-              hosted={hosted && signedIn && me.team ? { session, team: me.team.number, cloud, admin } : undefined}
-              local={!hosted && !demo && writeTarget ? settings : undefined}
-              onSave={saveAiInsights}
-              onSaveSource={saveGpuSource}
-            />
-          )}
-          {!practice.data && route.name === "settings" && !route.page &&
-            (hosted ? (
-              signedIn && me.team ? (
-                <Account
-                  session={session}
-                  me={{ ...me, team: me.team }}
-                  feed={feed}
-                  couchUrl={config.couchUrl}
-                  onSignOut={signOut}
-                  onSaveMode={saveMode}
-                  cloud={cloud}
-                  offline={offline}
-                  onNewSession={auth.signIn}
-                  discordResult={route.name === "settings" ? route.discord : undefined}
-                />
-              ) : (
-                <div className="page narrow">
-                  <div className="banner">
-                    <div className="banner-main">
-                      <div className="t-title">Not signed in</div>
-                      <div className="t-body-sm c-muted">You're viewing demo data.</div>
-                    </div>
-                    <PrimaryButton
-                      onClick={() => {
-                        setDemo(false);
-                        navigate({ name: "login" });
-                      }}
-                    >
-                      Sign in
-                    </PrimaryButton>
-                  </div>
-                </div>
-              )
+          {!practice.data && route.name === "settings" &&
+            (settingsNav ? (
+              <SettingsLayout
+                groups={settingsNav}
+                page={settingsAt!}
+                requests={requests ?? 0}
+                account={signedIn ? { label: me.user.name, onSignOut: signOut } : undefined}
+              >
+                {settingsAt === "ai-insights" ? (
+                  insights
+                ) : signedIn && me.team ? (
+                  <Account
+                    page={settingsAt}
+                    session={session}
+                    me={{ ...me, team: me.team }}
+                    feed={feed}
+                    couchUrl={config.couchUrl}
+                    onSignOut={signOut}
+                    onSaveMode={saveMode}
+                    cloud={cloud}
+                    offline={offline}
+                    onNewSession={auth.signIn}
+                    discordResult={route.discord}
+                  />
+                ) : (
+                  <Settings page={settingsAt} settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} now={now} offline={offline} />
+                )}
+              </SettingsLayout>
+            ) : route.page === "ai-insights" ? (
+              insights
             ) : (
-              <Settings settings={settings} feed={feed} onSave={updateSettings} onSaveMode={saveMode} now={now} offline={offline} />
+              <div className="page narrow">
+                <div className="banner">
+                  <div className="banner-main">
+                    <div className="t-title">Not signed in</div>
+                    <div className="t-body-sm c-muted">You're viewing demo data.</div>
+                  </div>
+                  <PrimaryButton
+                    onClick={() => {
+                      setDemo(false);
+                      navigate({ name: "login" });
+                    }}
+                  >
+                    Sign in
+                  </PrimaryButton>
+                </div>
+              </div>
             ))}
         </main>
 
-        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} teams={teams} matches={matches} />
+        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} teams={teams} matches={matches} settings={settingsNav ?? undefined} />
 
         {unseen > 0 && (
           <div className="toast" role="status" aria-live="polite">
@@ -711,7 +731,7 @@ function bannerFor(o: {
     return {
       title: `${pluralize(o.requests, "person", "people")} asking to join your team`,
       body: "Approve or deny them in Settings.",
-      action: <PrimaryButton href="#/settings">Review</PrimaryButton>,
+      action: <PrimaryButton href="#/settings/members">Review</PrimaryButton>,
     };
   }
   if (o.setupTeam !== null && o.route === "overview") {

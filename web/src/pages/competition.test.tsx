@@ -121,14 +121,28 @@ it("shares strategy changes, keeps practice in memory and can present briefings"
   expect(document.body.textContent).toContain("Saved");
   expect(writes.length).toBe(1);
 });
+it("finds Settings pages by name in search", async () => {
+  // jsdom has no modal dialogs or scrolling.
+  HTMLDialogElement.prototype.showModal ??= function () {};
+  HTMLDialogElement.prototype.close ??= function () {};
+  Element.prototype.scrollIntoView ??= function () {};
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true })));
+  const search = input(".palette input");
+  expect(document.querySelector('.palette a[href="#/settings/usb"]')).toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "usb");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(document.querySelector('.palette a[href="#/settings/usb"]')?.textContent).toContain("Tablets over USB");
+});
 it("keeps insights on a separate Settings route and preserves the active event", async () => {
   await go("settings");
   expect(document.querySelector('[role="switch"][aria-label="AI insights"]')).toBeNull();
   const link = document.querySelector('main a[href="#/settings/ai-insights"]')!;
-  expect(link.textContent).toBe("Manage AI insights");
+  expect(link.textContent).toBe("AI insights");
   await go(link.getAttribute("href")!.slice(2));
   expect(document.querySelector("main h1")?.textContent).toBe("AI insights");
-  expect(document.querySelector('main .crumbs a')?.getAttribute('href')).toBe("#/settings");
+  expect(document.querySelector('main nav [aria-current="page"]')?.textContent).toBe("AI insights");
   expect(document.body.textContent).not.toContain("Stands database");
   const toggle = input('[role="switch"][aria-label="AI insights"]');
   expect(toggle.checked).toBe(true);

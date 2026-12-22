@@ -868,6 +868,69 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* ---------- Settings ---------- */
+.app-main > main:has(> .settings-layout) { flex: 1; display: flex; flex-direction: column; }
+.settings-layout { flex: 1; display: flex; align-items: stretch; min-width: 0; }
+.settings-content { flex: 1; min-width: 0; }
+.settings-side {
+  flex: none;
+  width: 226px;
+  overflow: clip;
+  background: var(--black-soft);
+  border-right: 1px solid var(--line);
+  transition: width 0.2s ease;
+  animation: settings-unfold 0.2s ease;
+}
+.settings-side.folded { width: 65px; }
+@keyframes settings-unfold { from { width: 0; } }
+.settings-side-inner { position: sticky; top: 0; max-height: 100dvh; overflow: hidden auto; padding: 20px 12px; }
+.settings-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 34px; padding-left: 12px; margin-bottom: 18px; }
+.settings-group { display: flex; flex-direction: column; gap: 3px; margin-bottom: 18px; }
+.settings-group .nav-item { padding: 9px 11px; white-space: nowrap; }
+.settings-group .nav-heading { white-space: nowrap; }
+.settings-side.folded .settings-label { display: none; }
+.settings-side.folded .settings-side-head { padding: 0; justify-content: center; }
+/* Folded, a line stands in for each group's name. */
+.settings-side.folded .nav-heading { height: 1px; padding: 0; margin: 0 8px 8px; overflow: hidden; text-indent: 100px; background: var(--line); }
+.settings-side.folded .settings-group:first-child .nav-heading { background: none; }
+.settings-side.folded .settings-group { margin-bottom: 10px; }
+.settings-side.folded .nav-count { position: absolute; top: 0; right: 0; }
+.settings-open { display: none; }
+.settings-drawer {
+  width: min(300px, 86vw);
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar);
+  color: var(--text);
+  animation: settings-slide 0.2s ease;
+}
+.settings-drawer::backdrop { background: rgb(0 0 0 / 0.6); }
+@keyframes settings-slide { from { transform: translateX(-100%); } }
+.settings-drawer-inner { min-height: 100%; display: flex; flex-direction: column; padding: 16px 12px calc(16px + env(safe-area-inset-bottom)); }
+.settings-drawer .nav-item { min-height: 44px; }
+.settings-drawer-foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); }
+.settings-drawer-foot button.nav-item { width: 100%; background: none; border: none; cursor: pointer; text-align: left; }
+@media (max-width: 1023px) {
+  .settings-side { display: none; }
+  .settings-open {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 48px;
+    padding: 0 16px;
+    background: var(--black-soft);
+    border: none;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    cursor: pointer;
+  }
+}
+
 /* ---------- GPU page ---------- */
 details.readings > summary { cursor: pointer; padding: 14px 16px; color: var(--silver); list-style-position: inside; }
 details.readings > summary:hover { color: var(--text); }
