@@ -696,25 +696,28 @@ class LocalGpu(unittest.TestCase):
         write(["done", "failed"])
         self.assertFalse(h.runner.matches_waiting())
 
-    def test_app_restarts_between_matches_every_few_matches(self):
-        h, write = self.live_run(["done"])
+    def test_app_restarts_between_matches_only_when_gpu_memory_is_nearly_full(self):
+        h, write = self.live_run(["done"] * 5)
         idle = {"reachable": True, "job": None}
-        self.assertFalse(h.runner.maybe_restart_app(idle))  # counts from here
-        write(["done"] * 4 + ["running"])
-        self.assertFalse(h.runner.maybe_restart_app(idle))  # never while a match runs
-        write(["done"] * 5)
-        self.assertFalse(h.runner.maybe_restart_app(dict(idle, job={"match": "qm6"})))
-        self.assertTrue(h.runner.maybe_restart_app(idle))
+        full, roomy = [{"memUsedMb": 15200, "memTotalMb": 16384}], [{"memUsedMb": 9800, "memTotalMb": 16384}]
+        self.assertFalse(h.runner.maybe_restart_app(idle, roomy))  # the leak is fixed: no restart for nothing
+        self.assertFalse(h.runner.maybe_restart_app(idle, None))  # no readings
+        self.assertFalse(h.runner.maybe_restart_app(dict(idle, job={"match": "qm6"}), full))
+        self.assertFalse(h.runner.maybe_restart_app(idle, full, other_gpu_work=True))  # insights' model, not Parallax's
+        write(["done"] * 5 + ["running"])
+        self.assertFalse(h.runner.maybe_restart_app(idle, full))  # never while a match runs
+        write(["done"] * 6)
+        self.assertTrue(h.runner.maybe_restart_app(idle, full))
         self.assertIn(["systemctl", "--user", "restart", "--no-block", "parallax-app.service"],
                       [c.args[0] for c in h.runner.run_cmd.call_args_list])
+        self.assertIn("93% full", h.messages[-1])
+        self.assertFalse(h.runner.maybe_restart_app(idle, full))  # at most every 5 minutes
         h.now += 600
-        self.assertFalse(h.runner.maybe_restart_app(idle))  # the next one, 4 matches later
         h.runner.run_cmd.return_value = subprocess.CompletedProcess([], 3)
-        write(["done"] * 9)
-        self.assertFalse(h.runner.maybe_restart_app(idle))  # an app someone runs by hand is left alone
-        h.runner.app_restart_every = 0
+        self.assertFalse(h.runner.maybe_restart_app(idle, full))  # an app someone runs by hand is left alone
+        h.runner.app_restart_vram = 0
         h.runner.run_cmd.return_value = subprocess.CompletedProcess([], 0)
-        self.assertFalse(h.runner.maybe_restart_app(idle))
+        self.assertFalse(h.runner.maybe_restart_app(idle, full))
 
     def test_stop_while_calibrating(self):
         h = Harness(self, local=True)
