@@ -1,5 +1,15 @@
 # Windows performance counters for AMD in WSL. A compute queue need not appear as 3D.
 $ErrorActionPreference = 'SilentlyContinue'
+# One reading at a time. On a busy PC the counters can take longer than the runner waits, and a copy
+# started every 15 seconds would pile up and use the memory that's already short.
+$lock = New-Object Threading.Mutex($false, 'Local\ResonanceGpuReadings')
+try { $mine = $lock.WaitOne(0) } catch { $mine = $true }  # the last one was killed while holding it
+if (!$mine) {
+  Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object {
+    $_.ProcessId -ne $PID -and $_.CommandLine -like '*wsl-gpu.ps1*' -and $_.CreationDate -lt (Get-Date).AddMinutes(-1)
+  } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+  exit 1
+}
 $samples = (Get-Counter '\GPU Engine(*)\Utilization Percentage', '\GPU Adapter Memory(*)\Dedicated Usage').CounterSamples
 $engines = @{}; $mem = @{}
 foreach ($c in $samples) {

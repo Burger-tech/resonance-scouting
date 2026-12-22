@@ -207,6 +207,19 @@ Two keys with the same name aren't duplicates: revoking either one disconnects
 the program using it. To tell them apart, give each its own name. Making a new key
 never turns off an old one.
 
+### The computer runs out of memory during match video
+
+Match video needs 32 GB of RAM. On Windows, WSL can take up to half of the
+computer's memory by itself, so a browser or a game next to it can fill the rest.
+
+1. Close games and browsers you don't need while matches are being analyzed.
+2. If it froze and recovered, open **Help → Logs** in Resonance Desktop and choose
+   the GPU runner. A line starting with **memory** says how full the runner's memory
+   was and what was using it. No such line means something on the Windows side
+   filled it: check Task Manager, sorted by memory.
+3. Between matches, the runner restarts Parallax by itself when its memory is
+   nearly full. The next match takes a little longer to start.
+
 ### Windows won't open the installer
 
 The installer isn't code-signed, so Windows may say it protected your PC. Check

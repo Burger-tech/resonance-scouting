@@ -246,9 +246,11 @@ with that Start's settings instead of resuming an earlier run. Matches already
 finished in the local database are skipped. Stop ends the run; there's nothing
 to give back.
 As a safety net, the runner restarts the `parallax-app` service between matches if GPU
-memory is at least 90% full (`--app-restart-vram PCT`, `0` to turn it off). Parallax
-fixed its per-job GPU memory leak, so normally this never happens. Local AI insights
-wait while a match is running or queued.
+memory is at least 90% full (`--app-restart-vram PCT`) or the computer's own memory is
+at least 85% full (`--app-restart-ram PCT`, at most every 30 minutes); `0` turns either
+off. Parallax fixed its per-job GPU memory leak, so normally this never happens. Each
+time memory reaches 85%, during a match too, the runner's log says which processes hold
+it. Local AI insights wait while a match is running or queued.
 `connect-gpu.sh` (Linux, WSL) and `connect-gpu.ps1` (Windows) set this up from
 scratch: Parallax, its keys, and systemd user services for the app and the
 runner. The dashboard serves both scripts and gives the exact command under

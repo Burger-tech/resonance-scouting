@@ -1,6 +1,7 @@
 """Tests for parallax_runner.py. Run: python3 -m unittest -v (from agent/)."""
 import io
 import json
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -718,6 +719,49 @@ class LocalGpu(unittest.TestCase):
         h.runner.app_restart_vram = 0
         h.runner.run_cmd.return_value = subprocess.CompletedProcess([], 0)
         self.assertFalse(h.runner.maybe_restart_app(idle, full))
+
+    def test_app_restarts_between_matches_when_the_computers_memory_is_nearly_full(self):
+        h, write = self.live_run(["done"] * 5)
+        idle, gpus = {"reachable": True, "job": None}, [{"memUsedMb": 9800, "memTotalMb": 16384}]
+        full, roomy = {"usedMb": 14500, "totalMb": 16000}, {"usedMb": 9000, "totalMb": 16000}
+        restart = lambda memory, p=idle: h.runner.maybe_restart_app(p, gpus, memory=memory)
+        self.assertFalse(restart(roomy))
+        self.assertFalse(restart(None))
+        self.assertFalse(restart(dict(full, container=True)))  # counts cached files
+        self.assertFalse(restart(full, dict(idle, job={"match": "qm6"})))
+        self.assertTrue(restart(full))
+        self.assertIn("between matches: memory 91% full", h.messages[-1])
+        h.now += 600
+        self.assertFalse(restart(full))  # it didn't help, so something else has the memory
+        h.now += 1800
+        self.assertTrue(restart(full))
+        h.now += 3600
+        h.runner.app_restart_ram = 0
+        self.assertFalse(restart(full))
+
+    def test_logs_once_what_fills_the_memory(self):
+        h = Harness(self, local=True)
+        with unittest.mock.patch.object(pr, "biggest_processes", return_value="Parallax 11.0 GB"):
+            before = len(h.messages)
+            for used in (8000, 14500, 15000, 13000, 14500):  # 81% isn't a recovery
+                h.runner.note_memory((used, 16000))
+            self.assertEqual(len(h.messages) - before, 1)
+            self.assertIn("memory 91% full (14.2 of 15.6 GB): Parallax 11.0 GB", h.messages[-1])
+            h.runner.note_memory((8000, 16000))
+            h.runner.note_memory((14500, 16000))
+            self.assertEqual(len(h.messages) - before, 2)
+            h.runner.note_memory(None)
+
+    def test_names_the_biggest_processes_without_their_arguments(self):
+        proc = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, proc)
+        for pid, name, rss, swap, args in ((1, "python", 8, 2, "python -m uvicorn app:app"), (2, "ffmpeg", 3, 0, "ffmpeg --key rsa_secret"),
+                                           (3, "kthread", None, None, "")):
+            (proc / str(pid)).mkdir()
+            sizes = "" if rss is None else f"VmRSS:\t{rss * 2**20} kB\nVmSwap:\t{swap * 2**20} kB\n"
+            (proc / str(pid) / "status").write_text(f"Name:\t{name}\n{sizes}")
+            (proc / str(pid) / "cmdline").write_text(args.replace(" ", "\0"))
+        self.assertEqual(pr.biggest_processes(proc, top=2), "Parallax 10.0 GB, ffmpeg 3.0 GB")
 
     def test_stop_while_calibrating(self):
         h = Harness(self, local=True)

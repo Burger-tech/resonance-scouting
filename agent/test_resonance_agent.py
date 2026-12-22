@@ -1,8 +1,14 @@
 """Tests for resonance_agent.py. Run: python3 -m unittest -v (from agent/)."""
 import argparse
 import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
 import unittest
 import urllib.parse
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import resonance_agent as ra
@@ -328,6 +334,41 @@ class FakeServers:
                 key = u.path.rsplit("/", 1)[1]
                 return 200, next(e for e in ENVELOPES if e["metric"] == key)
         return 404, None
+
+
+class GpuReader(unittest.TestCase):
+    def test_a_reading_that_hangs_leaves_nothing_running(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        script, pid = folder / "stats.sh", folder / "pid"
+        # Like wsl-gpu-stats.sh: the slow part is a grandchild of the shell that times out.
+        script.write_text(f"#!/bin/sh\nout=$(sh -c 'echo $$ > {pid}; exec sleep 300' | tail -1)\necho \"$out\"\n")
+        script.chmod(0o755)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            ra.run_reader(str(script), shell=True, timeout=1)
+        child = int(pid.read_text())
+        for _ in range(50):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return
+            if "\nState:\tZ" in (ra._read(f"/proc/{child}/status") or ""):
+                return  # dead, and waiting for init to collect it
+            time.sleep(0.1)
+        self.fail("the reading's own child is still running")
+
+    def test_reads_the_command_it_is_given(self):
+        gpus, error = ra.Machine("echo '0, RX 7800 XT, 40, 9000, 16384, , , , , '").gpus()
+        self.assertIsNone(error)
+        self.assertEqual((gpus[0]["util"], gpus[0]["memUsedMb"]), (40, 9000))
+
+    @unittest.skipUnless(shutil.which("pwsh"), "needs PowerShell")
+    def test_the_windows_reader_parses(self):
+        script = Path(ra.__file__).with_name("wsl-gpu.ps1")
+        check = "$e = $null; [void][Management.Automation.Language.Parser]::ParseFile($env:READER, [ref]$null, [ref]$e); $e; exit $e.Count"
+        result = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", check], capture_output=True, text=True,
+                                timeout=60, env=dict(os.environ, READER=str(script)))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class FakeMachine:
