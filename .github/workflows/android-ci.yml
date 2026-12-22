@@ -6,10 +6,7 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/android-ci.yml"
-  pull_request:
-    paths:
-      - "android/**"
-      - ".github/workflows/android-ci.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:

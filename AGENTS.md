@@ -1,0 +1,32 @@
+# Resonance Scouting
+
+FRC 9068's scouting system. One monorepo:
+
+| Folder | What | Check before a PR |
+| --- | --- | --- |
+| `android/` | Tablet app (Kotlin, Compose) | `cd android && ./gradlew testDebugUnitTest assembleDebug` |
+| `web/` | Dashboard, browser Scout/Pit pages, docs site build | `cd web && npm ci && npm run typecheck && npm test && npm run build` |
+| `auth/` | Sign-in Worker (Cloudflare) | `cd auth && npm ci && npm run typecheck && npm test` |
+| `agent/` | Python glue beside Parallax on a GPU | `cd agent && python -m unittest -v` |
+| `desktop/` | Resonance Setup desktop app | `cd desktop && python -m unittest -v` |
+| `selfhost/` | Docker install for one team | `shellcheck selfhost/install.sh selfhost/init.sh && python3 -m unittest discover -s selfhost/usb -v` |
+| `docs/` | User docs, built by `web/` (a broken link fails the web build) | `cd web && npm run build` |
+
+## Working with other agents
+
+Several agents work in this repo at the same time. To keep them from colliding:
+
+- Never push to `main`. Work on your own branch named `agent/<short-task>`, in your own git worktree (`git worktree add ../rs-<short-task> -b agent/<short-task> origin/main`).
+- Open a pull request for every change. `main` only accepts PRs whose `CI / All checks passed` check is green, and each branch must be up to date with `main` before it merges.
+- Before opening a PR, rebase onto the latest `main` and run the checks for every folder you touched (table above).
+- Stay inside the folder of your task. If another folder needs a change, say so in the PR rather than spreading the change around.
+- The report format is shared. If you change match, pit or status fields, update both apps in the same PR: Android `MatchScoring.kt` (`MatchData`) and `data/Reports.kt`, `PitScouting.kt`; web `lib/scout.ts`, `lib/couch.ts`, `lib/transfer.ts`, `lib/types.ts`, `lib/teamdocs.ts`, and `web/README.md`.
+- If your PR conflicts with `main`, rebase and resolve it on your own branch. Never force-push to someone else's branch.
+- Commenting `@claude rebase onto main and fix the conflicts` on a PR asks the Claude GitHub Action to do that on the PR's branch. A person still reviews and merges.
+
+## Things to keep in mind
+
+- The repo is public. Secrets go in repository secrets or Worker vars, never in files.
+- Ratings are strings `"1"`..`"5"`, and team numbers are canonicalized (`"09068"` → `"9068"`) on both sides.
+- `v*` tags release the Android app; the desktop app uses `desktop-v*` tags. Don't create tags unless asked.
+- Pushes to `main` deploy the public site (`web/`, `docs/`, `selfhost/`) and the auth Worker (`auth/`).

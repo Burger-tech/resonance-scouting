@@ -1,0 +1,88 @@
+name: CI
+
+# The one required check for main. Runs each folder's workflow only when that
+# folder changed, on pull requests and in the merge queue.
+on:
+  pull_request:
+  merge_group:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      agent: ${{ steps.filter.outputs.agent }}
+      android: ${{ steps.filter.outputs.android }}
+      auth: ${{ steps.filter.outputs.auth }}
+      selfhost: ${{ steps.filter.outputs.selfhost }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          files="$(git diff --name-only "$BASE...$HEAD")"
+          printf '%s\n' "$files"
+          match() {
+            if printf '%s\n' "$files" | grep -Eq "$1|^\.github/workflows/ci\.yml$"; then echo "$2=true"; else echo "$2=false"; fi
+          }
+          {
+            match '^agent/|^\.github/workflows/agent-ci\.yml$' agent
+            match '^android/|^\.github/workflows/android-ci\.yml$' android
+            match '^auth/|^\.github/workflows/auth-ci\.yml$' auth
+            match '^(selfhost|web)/|^\.github/workflows/selfhost-ci\.yml$' selfhost
+            match '^(web|docs|desktop|selfhost)/|^agent/(resonance_agent\.py|parallax_runner\.py|connect-gpu\.sh|connect-gpu\.ps1|wsl-gpu\.ps1|upgrade_runner\.py|insights[^/]*\.py|setup_progress\.py)$|^assets/icon\.svg$|^\.github/workflows/web-ci\.yml$' web
+          } >> "$GITHUB_OUTPUT"
+
+  agent:
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    uses: ./.github/workflows/agent-ci.yml
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    uses: ./.github/workflows/android-ci.yml
+
+  auth:
+    needs: changes
+    if: needs.changes.outputs.auth == 'true'
+    uses: ./.github/workflows/auth-ci.yml
+
+  selfhost:
+    needs: changes
+    if: needs.changes.outputs.selfhost == 'true'
+    uses: ./.github/workflows/selfhost-ci.yml
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    uses: ./.github/workflows/web-ci.yml
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+
+  all-green:
+    name: All checks passed
+    if: always()
+    needs: [changes, agent, android, auth, selfhost, web]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done
