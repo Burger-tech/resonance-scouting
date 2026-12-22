@@ -24,9 +24,10 @@ data class EventPlan(
 ) {
     /** Null leaves manual seat selection in charge. An empty string denotes a break. */
     fun seat(match: String, name: String): String? {
-        val number = match.toIntOrNull() ?: return null
         if (name.isBlank()) return null
-        val shift = shifts.find { number in it.from..it.to } ?: return null
+        // Qualifications by number; playoffs ("sf2m1") keep the seats of the last shift.
+        val number = match.toIntOrNull()
+        val shift = (if (number != null) shifts.find { number in it.from..it.to } else shifts.maxByOrNull { it.to }) ?: return null
         val index = shift.names.indexOfFirst { it.equals(name.trim(), true) }
         if (index >= 0) return listOf("R1","R2","R3","B1","B2","B3").getOrNull(index)
         return if (shifts.any { s -> s.names.any { it.equals(name.trim(), true) } }) "" else null

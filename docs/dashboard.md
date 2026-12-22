@@ -15,6 +15,9 @@ reload. The dot next to your team number shows the connection:
 | **Connecting…** / **Reconnecting…** | Getting (back) in touch with the database. It tries every 5 seconds, and at once when the device comes back online. |
 | **Offline** | Can't reach the database. What's already loaded stays on screen. |
 
+On a phone the dot has a word beside it, and **N waiting** when reports saved
+on this device haven't uploaded yet.
+
 ## Events and strategy
 
 Use [Running an event](events.md) for schedule imports, shifts, coverage,

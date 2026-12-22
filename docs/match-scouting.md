@@ -94,7 +94,14 @@ tablet.
   Known teams are suggested as you type the team number.
 - If you tap **Clear** by mistake, tap **Undo** before editing or leaving the form.
 - **Ctrl + Enter** (**⌘ + Enter** on a Mac) saves.
-- With a shift assignment, saving advances to the next match. Otherwise the form keeps the match number for the next robot.
+- Without a shift assignment, pick **Your seat** (R1 to B3) and the team fills
+  in from the schedule. This device remembers the seat.
+- With a shift assignment or a seat, saving advances to the next match.
+  Otherwise the form keeps the match number for the next robot.
+- When the event has scout shifts, tap your name above **Your name** so your
+  seat matches the shift list. Playoff matches keep the last shift's seats.
+- Tap a chosen rating again to clear it. The screen stays on while the form is
+  open, in browsers that allow it.
 - The side panel shows who has already scouted that match, and **Your reports**
   lists what you've saved.
 - Saving in the browser frees the form for your next report while the upload

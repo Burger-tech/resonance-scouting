@@ -64,6 +64,7 @@ function NavLinks({ route, counts, aiOnly }: { route: Route; counts?: Partial<Re
 export function Shell({
   route,
   status,
+  pending = 0,
   lastSync,
   now,
   team,
@@ -76,6 +77,8 @@ export function Shell({
 }: {
   route: Route;
   status: FeedStatus;
+  /** Reports saved here and not uploaded yet. */
+  pending?: number;
   lastSync: number | null;
   now: number;
   team?: string;
@@ -148,9 +151,10 @@ export function Shell({
         <header className={`mobilebar ${quietHeader ? "compact" : ""}`}>
           <div className="mobilebar-row">
             <Brand />
-            <a className="mobile-status" href="#/settings" aria-label={look.text} style={{ color: look.color }}>
+            <a className="mobile-status" href="#/settings" aria-label={pending ? `${look.text}, ${pending} waiting to upload` : look.text} style={{ color: look.color }}>
               <span className="dot" style={{ background: "currentColor" }} />
-              {status === "demo" && "Demo"}
+              <span>{status === "demo" ? "Demo" : status === "live" ? "Live" : status === "error" ? "Offline" : status === "unconfigured" ? "No server" : "Connecting"}</span>
+              {pending > 0 && <span className="mobile-pending">{pending} waiting</span>}
             </a>
             <button type="button" className="icon-btn" onClick={onSearch} aria-label="Search">
               <Icon name="search" />

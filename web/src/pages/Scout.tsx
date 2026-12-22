@@ -1,5 +1,5 @@
 import { canonicalNumber } from "../lib/couch";
-import { assigned, roster, suggestedMatch } from "../lib/events";
+import { assigned, roster, scoutNames, seats, suggestedMatch } from "../lib/events";
 import { Questions, useDraft } from "../components/Questions";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Icon } from "../components/icons";
@@ -25,6 +25,54 @@ export const storeName = (name: string) => {
   } catch {
     /* private mode */
   }
+};
+
+const SEAT_KEY = "resonance.seat";
+const loadSeat = () => {
+  try {
+    const seat = localStorage.getItem(SEAT_KEY) ?? "";
+    return seats.includes(seat) ? seat : "";
+  } catch {
+    return "";
+  }
+};
+const storeSeat = (seat: string) => {
+  try {
+    if (seat) localStorage.setItem(SEAT_KEY, seat);
+    else localStorage.removeItem(SEAT_KEY);
+  } catch {
+    /* private mode */
+  }
+};
+
+/** Keeps the screen on while a form is open: scouts watch the field, not the phone. */
+export function useWakeLock() {
+  useEffect(() => {
+    const lock = (navigator as Navigator & { wakeLock?: { request(type: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock;
+    if (!lock) return;
+    let held: { release(): Promise<void> } | undefined;
+    let done = false;
+    const take = () => {
+      if (document.visibilityState !== "visible") return;
+      lock.request("screen").then(
+        (l) => (done ? void l.release() : (held = l)),
+        () => undefined,
+      );
+    };
+    // The browser lets go when the tab is hidden, so ask again on return.
+    document.addEventListener("visibilitychange", take);
+    take();
+    return () => {
+      done = true;
+      document.removeEventListener("visibilitychange", take);
+      void held?.release().catch(() => undefined);
+    };
+  }, []);
+}
+
+/** No keyboard popping up on a phone right after Save; a laptop keeps the quick focus. */
+const focusIfKeyboard = (el: HTMLElement | null) => {
+  if (!window.matchMedia?.("(pointer: coarse)").matches) el?.focus();
 };
 
 export function UploadError({ outbox }: { outbox: Outbox }) {
@@ -91,6 +139,8 @@ export function Scout({
   const [saved, setSaved] = useState<MatchDoc | null>(null);
   const teamInput = useRef<HTMLInputElement>(null);
   const matchInput = useRef<HTMLInputElement>(null);
+  const [seat, setSeat] = useState(loadSeat);
+  useWakeLock();
 
   const [saveError, setError] = useState("");
   const errors: FormErrors = showErrors ? validate(form) : {};
@@ -105,9 +155,14 @@ export function Scout({
   const duplicate = robot ? inMatch.filter((r) => r.robotNumber === robot) : [];
   const name = form.scouterName.trim();
   const assignment = assigned(feed.plan, match, name);
+  /** The robot in this scout's own seat, when no shift assigns one. */
+  const seatTeam = (id: string) => (seat ? feed.plan?.schedule.find((row) => row.match === id)?.teams[seats.indexOf(seat)] : undefined);
+  const autoTeam = assignment.team ?? (assignment.onBreak ? undefined : seatTeam(match));
   useEffect(() => {
-    if (assignment.team && !prefill.team) setForm((f) => (f.auto || f.teleop || f.text || f.robotNumber ? f : { ...f, robotNumber: assignment.team! }));
-  }, [match, assignment.team, prefill.team, setForm]);
+    if (autoTeam && !prefill.team) setForm((f) => (f.auto || f.teleop || f.text || f.robotNumber ? f : { ...f, robotNumber: autoTeam }));
+  }, [match, autoTeam, prefill.team, setForm]);
+  const names = useMemo(() => scoutNames(feed.plan), [feed.plan]);
+  const offShifts = names.length > 0 && !!name && !names.some((n) => n.toLowerCase() === name.toLowerCase());
   const mine: (MatchReport & { waiting?: boolean })[] = reports.filter((r) => r.scouterName === name).slice(0, 8);
   const following = (number: string) => {
     const schedule = feed.plan?.schedule ?? [];
@@ -136,9 +191,10 @@ export function Scout({
       setSaved(doc);
       navigator.vibrate?.(45);
       setShowErrors(false);
-      const next = assignment.team ? following(doc.matchNumber) : doc.matchNumber;
-      setForm((f) => ({ ...blankForm(f.scouterName, next), robotNumber: assigned(feed.plan, next, name).team ?? "" }));
-      teamInput.current?.focus();
+      // With a seat, from a shift or picked here, move on to the next match like the tablets do.
+      const next = assignment.team || seat ? following(doc.matchNumber) : doc.matchNumber;
+      setForm((f) => ({ ...blankForm(f.scouterName, next), robotNumber: assigned(feed.plan, next, name).team ?? seatTeam(next) ?? "" }));
+      focusIfKeyboard(teamInput.current);
     } catch (error) {
       setError(String(error));
     } finally {
@@ -212,9 +268,9 @@ export function Scout({
                 <TextAction
                   onClick={() => {
                     const next = following(match);
-                    setForm((f) => ({ ...f, matchNumber: next, robotNumber: assigned(feed.plan, next, name).team ?? "" }));
+                    setForm((f) => ({ ...f, matchNumber: next, robotNumber: assigned(feed.plan, next, name).team ?? seatTeam(next) ?? "" }));
                     setSaved(null);
-                    teamInput.current?.focus();
+                    focusIfKeyboard(teamInput.current);
                   }}
                 >
                   Next match →
@@ -231,11 +287,11 @@ export function Scout({
               onChange={(v) => {
                 const id = matchId(v);
                 const scheduled = feed.plan?.schedule.some((row) => row.match === id);
-                const nextTeam = assigned(feed.plan, id, name).team;
+                const nextTeam = assigned(feed.plan, id, name).team ?? seatTeam(id);
                 setForm((f) => ({
                   ...f,
                   matchNumber: scheduled ? v.toLowerCase() : v,
-                  robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat ? "" : f.robotNumber)),
+                  robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat || seat ? "" : f.robotNumber)),
                 }));
               }}
               error={errors.matchNumber}
@@ -276,6 +332,33 @@ export function Scout({
               ))}
             </div>
           )}
+          {!assignment.seat && !assignment.onBreak && (
+            <fieldset className="scout-block">
+              <legend className="scout-label">
+                Your seat <span className="scout-hint">{feed.plan?.schedule.length ? "Fills in the team from the schedule" : "Remembered on this device"}</span>
+              </legend>
+              <div className="seat-options" role="radiogroup" aria-label="Your seat">
+                {seats.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    role="radio"
+                    aria-checked={seat === s}
+                    className={`seat-option ${s.startsWith("R") ? "red" : "blue"}`}
+                    onClick={() => {
+                      const value = seat === s ? "" : s;
+                      setSeat(value);
+                      storeSeat(value);
+                      const team = value ? feed.plan?.schedule.find((row) => row.match === match)?.teams[seats.indexOf(value)] : undefined;
+                      if (team) set("robotNumber", team);
+                    }}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+          )}
           {assignment.team && (
             <div className="scout-note">
               Assigned {assignment.seat} · Team {assignment.team}
@@ -293,6 +376,7 @@ export function Scout({
             </div>
           )}
 
+          <p className="scout-scale">1 is poor, 3 is typical at this event, 5 is elite. Tap a rating again to clear it.</p>
           <Rating
             id="scout-auto"
             label="Autonomous"
@@ -309,6 +393,8 @@ export function Scout({
             onChange={(v) => set("teleop", v)}
             error={errors.teleop}
           />
+
+          <Questions feed={feed} form="match" answers={form.answers} change={(a) => set("answers", a)} />
 
           <fieldset className="scout-block">
             <legend className="scout-label">Robot status</legend>
@@ -335,11 +421,19 @@ export function Scout({
           </label>
 
           {(saveError || draftError) && <p role="alert">{saveError || draftError}</p>}
-          <Questions feed={feed} form="match" answers={form.answers} change={(a) => set("answers", a)} />
           <div className="scout-foot">
             <div className="field scout-name">
+              {names.length > 0 && (
+                <div className="scout-names" role="radiogroup" aria-label="Who's scouting?">
+                  {names.map((n) => (
+                    <button key={n} type="button" role="radio" aria-checked={n.toLowerCase() === name.toLowerCase()} onClick={() => set("scouterName", n)}>
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              )}
               <label>
-                Your name
+                {names.length ? "Or type a name" : "Your name"}
                 <input
                   id="scout-scouterName"
                   value={form.scouterName}
@@ -350,6 +444,7 @@ export function Scout({
                 />
               </label>
               {errors.scouterName && <div className="field-error">{errors.scouterName}</div>}
+              {offShifts && <div className="field-hint">Not on this event's shifts, so no seat is assigned. Pick your name above if it's there.</div>}
             </div>
             <div className="scout-actions">
               <SecondaryButton
@@ -488,7 +583,7 @@ function Rating({
   label: string;
   hint: string;
   value: number | null;
-  onChange: (v: number) => void;
+  onChange: (v: number | null) => void;
   error?: string;
 }) {
   return (
@@ -501,7 +596,16 @@ function Rating({
           const n = i + 1;
           return (
             <label key={n} className="rating-option" title={`${n}: ${h}`}>
-              <input type="radio" id={n === 1 ? id : undefined} name={id} value={n} checked={value === n} onChange={() => onChange(n)} />
+              <input
+                type="radio"
+                id={n === 1 ? id : undefined}
+                name={id}
+                value={n}
+                checked={value === n}
+                onChange={() => onChange(n)}
+                // A checked radio fires no change, so a second tap clears it here.
+                onClick={() => value === n && onChange(null)}
+              />
               <span className="rating-num">{n}</span>
               <span className="rating-hint">{h}</span>
             </label>
