@@ -73,6 +73,14 @@ moves to the next match and clears the ratings, ready for the next robot. If
 you're staying on the same match, tap **Back to M12** (with the match you
 saved) in the banner to go back to it.
 
+Spotted a mistake? For 30 minutes after saving, tap **Fix** in the banner. The
+form fills with the report you saved; change what's wrong and tap **Save fix**.
+It replaces that report instead of adding a second one. If it already
+uploaded, the fix goes up on the next sync and the earlier values are kept in
+the report's history, the same as a correction on the dashboard. On a USB
+cable, the app sends the fix itself while it's open; the server computer's own
+copy of the tablet's files only adds reports it doesn't have yet.
+
 - When the event has scout shifts, tap your name in **Who's scouting?** so your
   seat matches the shift list. A typed name that isn't on any shift gets no
   seat.

@@ -29,6 +29,7 @@ import org.chatfieldrobotics.scouting.MatchData
 import org.chatfieldrobotics.scouting.ScoutingRepository
 import org.chatfieldrobotics.scouting.dataStore
 import org.chatfieldrobotics.scouting.loadAllMatchesLocally
+import org.chatfieldrobotics.scouting.rewriteMatchLocally
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -199,6 +200,27 @@ object SyncEngine {
         else remote.rosters.values.filter { active.event.isBlank() || it.event == active.event }
     }
 
+    /**
+     * Rewrites this tablet's copy of [match] (same id) after its scout fixed it. If it was
+     * already uploaded, the next sync sends it again with [before] kept in its history.
+     */
+    suspend fun fix(context: Context, match: MatchData, before: MatchData): Boolean {
+        val done = lock.withLock {
+            withContext(Dispatchers.IO) {
+                if (!rewriteMatchLocally(context, match)) return@withContext false
+                val state = SyncState.load(context)
+                if (state.uploaded(match.id)) {
+                    Corrections.add(context, match.id, Corrections.Fix(match.scouterName, System.currentTimeMillis(), Corrections.before(before)))
+                    state.forget(match.id)
+                    state.save(context)
+                }
+                true
+            }
+        }
+        if (done) ScoutingRepository.onReportSaved(match)
+        return done
+    }
+
     suspend fun syncNow(context: Context): SyncStatus = lock.withLock {
         withContext(Dispatchers.IO) { runSync(context) }.also { _status.value = it }
     }
@@ -290,11 +312,15 @@ object SyncEngine {
         // report: then the rest still go, and that one is tried again next time.
         var pushError: HttpException? = null
         var refused: HttpException? = null
+        val fixes = Corrections.load(context)
         for ((id, document) in local) {
             if (id in target.synced) continue
             try {
-                val res = Http.request("PUT", "$dbUrl/${Http.encode(id)}", headers, document().toString())
+                val url = "$dbUrl/${Http.encode(id)}"
+                val res = Http.request("PUT", url, headers, document().toString())
                 // Only CouchDB's {"ok": true} counts: a Wi-Fi sign-in page also answers 200.
+                // A fixed report is already there: send the fix over it, unless someone changed it meanwhile.
+                if (res.status == 409 && fixes[id]?.let { sendFix(url, headers, document(), it) } == false) continue
                 if (res.savedDocument || res.status == 409) {
                     target.synced += id
                 } else {
@@ -473,6 +499,11 @@ object SyncEngine {
 internal class SyncState(private val targets: MutableMap<String, Target>) {
     class Target(val synced: MutableSet<String> = mutableSetOf(), var lastSync: Long? = null)
 
+    fun uploaded(id: String) = targets.values.any { id in it.synced }
+
+    /** Uploads [id] again everywhere, after its scout fixed it. */
+    fun forget(id: String) = targets.values.forEach { it.synced.remove(id) }
+
     /** Uploads to [key]; empty for a database this tablet hasn't synced with. */
     fun of(key: String): Target = targets[key] ?: Target().also { targets[key] = it }
 
@@ -531,6 +562,18 @@ internal fun atomicWrite(file: File, text: String) {
         file.writeText(text)
         tmp.delete()
     }
+}
+
+/** Puts [fix] over the server's copy at [url]. False: someone changed it since, so try again next sync. */
+private suspend fun sendFix(url: String, headers: Map<String, String>, local: JSONObject, fix: Corrections.Fix): Boolean {
+    val current = Http.request("GET", url, headers)
+    if (current.status == 404) return true
+    if (!current.ok) throw Http.errorOf(current, "Couldn't read a report to fix (HTTP ${current.status}).")
+    val body = Corrections.patch(current.json(), local, fix) ?: return true
+    val res = Http.request("PUT", url, headers, body.toString())
+    if (res.savedDocument) return true
+    if (res.status == 409) return false
+    throw Http.errorOf(res, "The server refused a fixed report (HTTP ${res.status}).")
 }
 
 /** HTTP statuses about one report (malformed, too large), not the connection or the login. */

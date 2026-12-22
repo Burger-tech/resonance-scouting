@@ -1,6 +1,7 @@
 package org.chatfieldrobotics.scouting
 
 import org.chatfieldrobotics.scouting.data.CloudAuth
+import org.chatfieldrobotics.scouting.data.Corrections
 import org.chatfieldrobotics.scouting.data.HttpException
 import org.chatfieldrobotics.scouting.data.HttpResponse
 import org.chatfieldrobotics.scouting.data.Pkce
@@ -221,5 +222,29 @@ class SyncLogicTest {
         for (s in listOf(401, 403, 404, 500, 502, 503, null)) {
             assertFalse(org.chatfieldrobotics.scouting.data.refusedOnlyThisReport(s))
         }
+    }
+
+    @Test fun aFixGoesOverTheServersCopyOnce() {
+        val match = MatchData("12", "Ana", "9068", "254", "4", "3", "Tipped Over", "fast", 1_000L, "m-12")
+        val fix = Corrections.Fix("Ana", 2_000L, Corrections.before(match))
+        val server = JSONObject(Reports.toDocument(match).toString()).put("_rev", "1-a").put("event", "2026test")
+        val local = Reports.toDocument(match.copy(robotNumber = "118", special = specialOptions.first(), text = ""))
+        val body = Corrections.patch(server, local, fix)!!
+        assertEquals("1-a", body.getString("_rev"))
+        assertEquals("118", body.getString("robotNumber"))
+        assertEquals("2026test", body.getString("event"))
+        assertEquals("254", JSONObject(body.getJSONArray("history").getJSONObject(0).getString("before")).getString("robotNumber"))
+        assertNull(Corrections.patch(body, local, fix))
+        assertNull(Corrections.patch(JSONObject(server.toString()).put("type", "removed-match"), local, fix))
+        assertTrue(Corrections.canFix(match, now = 1_000L + 29 * 60_000L))
+        assertFalse(Corrections.canFix(match, now = 1_000L + 31 * 60_000L))
+    }
+
+    @Test fun aFixedReportUploadsAgainEverywhere() {
+        val state = SyncState.fromJson(JSONObject("""{"targets":[{"key":"a","synced":["m-1","m-2"]},{"key":"b","synced":["m-1"]}]}"""))
+        assertTrue(state.uploaded("m-1"))
+        state.forget("m-1")
+        assertFalse(state.uploaded("m-1"))
+        assertTrue(state.uploaded("m-2"))
     }
 }
