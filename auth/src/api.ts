@@ -673,6 +673,7 @@ export const AGENT_GUARD = `function (newDoc, oldDoc, userCtx) {
 }`;
 
 const publicAgent = (a: AgentKey) => ({ id: a.id, name: a.name, createdAt: a.createdAt, lastUsedAt: a.lastUsedAt });
+const KEY_HELP = "Make a new one in Settings → AI insights → Our own computer.";
 
 /**
  * Installs the agent guard in a team database. A validate function that can't
@@ -721,7 +722,13 @@ export const listAgents: Handler = async (ctx) => {
   const n = parseTeam(ctx.params.team);
   requireAdmin(user, n);
   const agents = (await ctx.store.agents(n)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return json({ agents: agents.map(publicAgent) });
+  return json({
+    agents: agents.filter((a) => !a.revokedAt).map(publicAgent),
+    revoked: agents
+      .filter((a) => a.revokedAt)
+      .sort((a, b) => b.revokedAt!.localeCompare(a.revokedAt!))
+      .map((a) => ({ ...publicAgent(a), revokedAt: a.revokedAt, revokedBy: a.revokedBy })),
+  });
 };
 
 export const createAgent: Handler = async (ctx) => {
@@ -730,7 +737,7 @@ export const createAgent: Handler = async (ctx) => {
   requireAdmin(user, n);
   const b = await body<{ name?: unknown }>(ctx.req);
   const name = b.name === undefined ? "GPU" : str(b.name, "name", 60);
-  if ((await ctx.store.agents(n)).length >= MAX_AGENT_KEYS) {
+  if ((await ctx.store.agents(n)).filter((a) => !a.revokedAt).length >= MAX_AGENT_KEYS) {
     throw new HttpError(409, `A team can have ${MAX_AGENT_KEYS} agent keys. Revoke an old one first.`, "too_many_keys");
   }
   await ensureAgentGuard(ctx, n);
@@ -742,7 +749,7 @@ export const deleteAgent: Handler = async (ctx) => {
   const user = await requireUser(ctx);
   const n = parseTeam(ctx.params.team);
   requireAdmin(user, n);
-  if (!(await ctx.store.removeAgent(n, ctx.params.id ?? ""))) throw new HttpError(404, "No such agent key.", "not_found");
+  if (!(await ctx.store.revokeAgent(n, ctx.params.id ?? "", user.name))) throw new HttpError(404, "No such agent key.", "not_found");
   return json({ ok: true });
 };
 
@@ -752,7 +759,12 @@ export const agentToken: Handler = async (ctx) => {
   const key = typeof b.key === "string" ? b.key : "";
   const agent = key ? await ctx.store.agentForKey(key) : null;
   if (!agent || !(await ctx.store.getTeam(agent.team))) {
-    throw new HttpError(401, "That agent key isn't valid. It may have been revoked; make a new one in Settings → AI insights → Our own computer.", "unauthorized");
+    throw new HttpError(401, `That agent key isn't on record. It may be mistyped, or its team was deleted. ${KEY_HELP}`, "unauthorized");
+  }
+  if (agent.revokedAt) {
+    // No names, of the person or the computer: this goes into logs people share. Admins see both in Settings.
+    const at = `${agent.revokedAt.slice(0, 16).replace("T", " ")} UTC`;
+    throw new HttpError(401, `That agent key was revoked at ${at}. ${KEY_HELP}`, "key_revoked");
   }
   const now = Math.floor(Date.now() / 1000);
   const exp = now + ACCESS_TTL_S;

@@ -50,7 +50,13 @@ export interface AgentKey {
   createdAt: string;
   createdBy: string;
   lastUsedAt: string | null;
+  /** Revoked keys stay on record, so admins can see who did it and the computer using one is told when. */
+  revokedAt?: string;
+  revokedBy?: string;
 }
+
+/** Revoked keys kept per team; older ones are deleted. */
+const REVOKED_KEPT = 10;
 
 interface Expiring {
   _id: string;
@@ -263,6 +269,7 @@ export class Store {
 
   // Agent keys ----------------------------------------------------------------
 
+  /** Every key on record, revoked ones included. */
   agents(n: number) {
     return this.couch.find<AgentKey>(this.db, { type: "agent", team: n });
   }
@@ -286,6 +293,7 @@ export class Store {
     return { agent, key: `rsa_${id}_${secret}` };
   }
 
+  /** The key's record, or null if there's none. Check `revokedAt`: only a key without it works. */
   async agentForKey(key: string): Promise<AgentKey | null> {
     const m = /^rsa_([0-9a-f]{16})_([A-Za-z0-9_-]{16,64})$/.exec(key.trim());
     if (!m) return null;
@@ -294,17 +302,20 @@ export class Store {
     return (await sha256(m[2]!)) === agent.secretHash ? agent : null;
   }
 
-  async removeAgent(n: number, id: string): Promise<boolean> {
-    const agent = await this.couch.get<AgentKey>(this.db, `agent:${id}`);
-    if (!agent || agent.team !== n) return false;
-    await this.couch.remove(this.db, agent._id);
+  async revokeAgent(n: number, id: string, by: string): Promise<boolean> {
+    const revoked = await this.couch.update<AgentKey>(this.db, `agent:${id}`, (a) =>
+      a.type !== "agent" || a.team !== n || a.revokedAt ? null : { ...a, revokedAt: nowIso(), revokedBy: by },
+    );
+    if (!revoked) return false;
+    const old = (await this.agents(n)).filter((a) => a.revokedAt).sort((a, b) => b.revokedAt!.localeCompare(a.revokedAt!)).slice(REVOKED_KEPT);
+    await this.couch.removeAll(this.db, old.map((a) => a._id)).catch(() => {});
     return true;
   }
 
   /** Records use at most every 10 minutes (the agent refreshes its token every ~13). */
   async touchAgent(agent: AgentKey): Promise<void> {
     if (agent.lastUsedAt && Date.now() - Date.parse(agent.lastUsedAt) < 10 * 60 * 1000) return;
-    await this.couch.update<AgentKey>(this.db, agent._id, (a) => ({ ...a, lastUsedAt: nowIso() })).catch(() => {});
+    await this.couch.update<AgentKey>(this.db, agent._id, (a) => (a.revokedAt ? null : { ...a, lastUsedAt: nowIso() })).catch(() => {});
   }
 
   // Sessions & one-time codes ------------------------------------------------

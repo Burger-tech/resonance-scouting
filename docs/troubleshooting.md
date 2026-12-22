@@ -196,10 +196,16 @@ Windows: it starts when you sign in, not before.
 The GPU runner is running, but the website isn't answering it.
 
 1. Check the computer's internet connection.
-2. If other sites load, the runner's connection key was probably revoked. Create
-   a new one on the website under **Settings → AI insights**, then open **Set
-   up** in the app and enter it. Keep the same folder, so nothing downloads
-   again.
+2. If other sites load, look at **Help → Logs** in the app. **That agent key was
+   revoked at** gives the time, and **Recently revoked** on the website, under
+   **Settings → AI insights**, shows who did it.
+3. Create a new key there, then open **Set up** in the app and enter it. Keep the
+   same folder, so nothing downloads again.
+
+Match video and an AI account can each have their own key, even on one computer.
+Two keys with the same name aren't duplicates: revoking either one disconnects
+the program using it. To tell them apart, give each its own name. Making a new key
+never turns off an old one.
 
 ### Windows won't open the installer
 

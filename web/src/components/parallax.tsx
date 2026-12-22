@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type AgentKeyInfo, type CloudInfo, type GpuKeyName, type GpuKeys, type Session } from "../lib/session";
+import { api, type AgentKeyInfo, type CloudInfo, type GpuKeyName, type GpuKeys, type RevokedKeyInfo, type Session } from "../lib/session";
 import { formatReportTime } from "../lib/stats";
 import { MODES } from "../lib/teamdocs";
 import type { MatchScoutingMode, TeamSettings } from "../lib/types";
@@ -347,6 +347,7 @@ export function OwnGpuConnect({
   split?: boolean;
 }) {
   const [keys, setKeys] = useState<AgentKeyInfo[] | null>(null);
+  const [revoked, setRevoked] = useState<RevokedKeyInfo[]>([]);
   const [created, setCreated] = useState<{ id: string; name: string; key: string } | null>(null);
   const [name, setName] = useState("Team PC");
   const [busy, setBusy] = useState(false);
@@ -354,7 +355,9 @@ export function OwnGpuConnect({
 
   const load = useCallback(async () => {
     try {
-      setKeys((await api.agents(session, team)).agents);
+      const list = await api.agents(session, team);
+      setKeys(list.agents);
+      setRevoked(list.revoked ?? []);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -381,7 +384,10 @@ export function OwnGpuConnect({
   }
 
   async function revoke(k: AgentKeyInfo) {
-    if (!(await confirmAction(`Revoke "${k.name}"? An agent using it stops reporting within 15 minutes.`, { confirm: "Revoke", danger: true }))) return;
+    // The service notes use at most every 10 minutes, and a running computer asks again within 15.
+    const inUse = !!k.lastUsedAt && now - Date.parse(k.lastUsedAt) < 30 * 60_000;
+    const warning = inUse ? "A computer is using this key right now. It" : "Any computer using it";
+    if (!(await confirmAction(`Revoke "${k.name}"? ${warning} will be disconnected within 15 minutes and need a new key.`, { confirm: "Revoke", danger: true }))) return;
     setError(null);
     try {
       await api.deleteAgent(session, team, k.id);
@@ -462,6 +468,16 @@ export function OwnGpuConnect({
               </div>
             ))}
           </div>
+        )}
+        {revoked.length > 0 && (
+          <details>
+            <summary>Recently revoked · {revoked.length}</summary>
+            {revoked.map((k) => (
+              <div className="ai-hint" key={k.id}>
+                {k.name}: revoked by {k.revokedBy} {formatReportTime(Date.parse(k.revokedAt), now)}
+              </div>
+            ))}
+          </details>
         )}
         {keys && keys.length === 0 && !created && <div className="t-body-sm c-muted">No agent keys yet.</div>}
         {keys && keys.length >= 10 && <span className="t-body-sm c-warning">Revoke an unused key before creating another.</span>}
