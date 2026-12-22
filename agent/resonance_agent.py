@@ -35,6 +35,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -833,6 +834,26 @@ def _read(path: str) -> Optional[str]:
         return None
 
 
+def run_reader(argv: Any, shell: bool = False, timeout: float = 20) -> "subprocess.CompletedProcess[str]":
+    """subprocess.run for a GPU utility, but a timeout ends everything it started. Killing only the shell
+    leaves its child running, and under WSL that's a Windows PowerShell for every reading that hangs."""
+    proc = subprocess.Popen(argv, shell=shell, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except BaseException:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (OSError, AttributeError):  # already gone, or no process groups (Windows)
+            proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass  # something left the group and still holds the pipe
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, out, err)
+
+
 class Machine:
     def __init__(self, gpu_cmd: Optional[str] = None, disk_path: Optional[str] = None, has_gpu: bool = True):
         self.gpu_cmd = gpu_cmd
@@ -850,7 +871,7 @@ class Machine:
             argv, shell = ["nvidia-smi", f"--query-gpu={GPU_QUERY}", "--format=csv,noheader,nounits"], False
         elif shutil.which("rocm-smi"):
             try:
-                out = subprocess.run(ROCM_SMI, capture_output=True, text=True, timeout=20)
+                out = run_reader(ROCM_SMI)
             except (OSError, subprocess.TimeoutExpired) as e:
                 return [], f"rocm-smi failed: {e}"
             gpus = parse_rocm_smi(out.stdout)
@@ -858,7 +879,7 @@ class Machine:
         else:
             return [], "neither nvidia-smi nor rocm-smi is installed on this machine"
         try:
-            out = subprocess.run(argv, shell=shell, capture_output=True, text=True, timeout=20)
+            out = run_reader(argv, shell)
         except (OSError, subprocess.TimeoutExpired) as e:
             return [], f"nvidia-smi failed: {e}"
         gpus = parse_nvidia_smi(out.stdout)
