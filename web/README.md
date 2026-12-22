@@ -234,8 +234,10 @@ the Scout page both write them with ids like
 active event add `event` (its key) and `answers` (custom questions, label →
 text); a corrected report adds `history` (`[{ by, at, before }]`, where
 `before` is the earlier fields as JSON). Design docs and
-documents without `matchNumber`/`robotNumber` aren't match reports. Rankings
-use the tablet's composite: `(avg auto × 0.75 + avg teleop) ÷ 2`.
+documents without `matchNumber`/`robotNumber` aren't match reports. The composite is
+`(avg auto × 0.75 + avg teleop) ÷ 2`. Tablets rank by it; the dashboard ranks by
+Overall (composite, EPA and OPR, `src/lib/overall.ts`) unless **Rank by** is set
+to *Scouting only*.
 
 The same database holds a few other kinds of document:
 
@@ -245,7 +247,7 @@ The same database holds a few other kinds of document:
 | `ai-<event>-<team>` | `ai` | [agent](../agent/README.md) | Parallax's per-team summary, ranks, auto routine paths and per-match numbers |
 | `ai-match-<event>-<match>` | `ai-match` | agent | Every robot's path in one match, for the briefing and replays |
 | `ai-insights-<event>` | `ai-insights` | agent, cloud runner | Ranked teams and suggested partners, with the model and time |
-| `event-<key>` | `event` | dashboard (admins) | An event: `title`, `roster`, `schedule [{ match, teams[6], time? }]`, `shifts [{ from, to, names[6] }]`, `fields` (custom questions), `order` (pick list), `archived` |
+| `event-<key>` | `event` | dashboard (admins set it up; any member orders the pick list) | An event: `event` (its key), `title`, `roster`, `schedule [{ match, teams[6], time? }]`, `shifts [{ from, to, names[6] }]`, `fields` (custom questions), `order` (pick list), `archived` |
 | `pick-<event>-<team>` | `pick` | dashboard | A team's place on the pick list: `favorite`, `selected`, `preference`, `note` |
 | `tablet-<uuid>` | `tablet` | tablets | A check-in: `scout`, `event`, `at`, `battery`, `pending`, `ready`, `seat` |
 | `usb-sync` | `usb` | self-hosted [USB sync](../selfhost/README.md) | The tablets plugged into the server computer |

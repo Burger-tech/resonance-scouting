@@ -81,7 +81,8 @@ Open **Settings → Works offline** on that device while it's online:
 ### I saved a report with the wrong team or match number
 
 Once it has synced, an admin can correct it: open **Events → Reports** on the
-dashboard, find the report and change it. The old values stay in its history.
+dashboard, find the report and change it. Its event has to be the active one.
+The old values stay in its history.
 On a self-hosted server anyone on the dashboard can do this. See
 [Reports and transfers](events.md#reports-and-transfers).
 
