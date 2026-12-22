@@ -1214,8 +1214,12 @@ a.pit-row:hover { background: var(--card-hover); }
 .projector .app main {margin:0;zoom:1.3}
 .projector .page {max-width:none}
 
+/* ---------- Toast dismiss ---------- */
+.toast-dismiss { width: 28px; height: 28px; border: none; }
+
 /* ---------- Confirm dialog ---------- */
-.confirm-dialog { width: min(440px, 92vw); padding: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); box-shadow: 0 18px 50px rgb(0 0 0 / 0.5); }
+.confirm-dialog { width: min(440px, 92vw); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); box-shadow: 0 18px 50px rgb(0 0 0 / 0.5); }
+.confirm-box { padding: 20px; }
 .confirm-dialog::backdrop { background: rgb(5 6 9 / 0.74); }
 .confirm-text { margin: 0 0 18px; font-size: 15px; line-height: 22px; }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
@@ -1231,6 +1235,7 @@ a.pit-row:hover { background: var(--card-hover); }
   .path-key { padding: 10px 12px; }
   .work button { min-height: 44px; }
   .sort-btn { min-height: 44px; }
+  .toast-dismiss { width: 44px; height: 44px; }
 }
 /* Small print, one step larger, so it reads at arm's length. */
 .t-label-sm, .t-overline { font-size: 12px; line-height: 16px; }
