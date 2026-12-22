@@ -5,10 +5,11 @@ import { InsightsCredit, insightsHint } from "../components/insights";
 import { outsideLine } from "../components/official";
 import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, PrimaryButton, SecondaryButton, SelectField, StatusPill, TextAction } from "../components/ui";
 import { download, type Patch, type PickEntry, type Write } from "../lib/events";
+import { ColumnHelp } from "../components/columnHelp";
 import { DEFAULT_WEIGHTS, eventMeasures, formatOverall, overallRanks, type Overall } from "../lib/overall";
 import { href, type StrategyTab } from "../lib/router";
 import { formatEpa } from "../lib/statbotics";
-import { isFlagged, pluralize } from "../lib/stats";
+import { isFlagged, pluralize, reportComposite } from "../lib/stats";
 import { aiOrderPatch, autoRisks, candidates, forecast, matchup, starts, suggestedPicks, type Candidate, type Forecast } from "../lib/strategy";
 import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
@@ -291,6 +292,18 @@ function PickList({
           </Chip>
         ))}
       </div>
+      <ColumnHelp
+        items={[
+          ["Place", sortable ? "Tap a place number to type where the team should go, or use its arrows to move it one at a time." : "Where the team sits in the list."],
+          ["Overall", "0 to 100, against the rest of the event, from your scouts' ratings and the public EPA and OPR."],
+          ...(rated ? ([["Auto and Teleop", "Your scouts' average ratings, out of 5."]] as [string, string][]) : []),
+          ...(cycles ? ([["Cycles", "Teleop scoring trips per match, counted by Parallax."]] as [string, string][]) : []),
+          ...(epa ? ([["EPA", "Statbotics: points this robot adds."]] as [string, string][]) : []),
+          ...(standings ? ([["OPR", "The Blue Alliance: points this robot adds."]] as [string, string][]) : []),
+          ["Seen", "How many of its matches were scouted or tracked, and how many had problems."],
+          ["Our plan", "First or second pick and a note, shared with everyone on the team."],
+        ]}
+      />
       <Card
         className="pick-card"
         title={order.length ? "Your team's order" : "Best overall first"}
@@ -355,7 +368,19 @@ function PickList({
                   }}
                 >
                   <td className="pick-place">
-                    <span className="tabular">{place.get(c.team)}</span>
+                    {sortable ? (
+                      <PlaceInput
+                        team={c.team}
+                        place={place.get(c.team) ?? 0}
+                        max={others.length}
+                        onMove={(to) => {
+                          const target = others[to - 1]?.team;
+                          if (target) move(c.team, target);
+                        }}
+                      />
+                    ) : (
+                      <span className="tabular">{place.get(c.team)}</span>
+                    )}
                     {sortable && (
                       <span className="pick-arrows">
                         {[-1, 1].map((d) => (
@@ -703,7 +728,7 @@ function Compare({
       of: (c) =>
         c.games
           .slice(-5)
-          .map((g) => ((Number(g.autoPerformance) * 0.75 + Number(g.pointScoring)) / 1.75).toFixed(1))
+          .map((g) => reportComposite(g)?.toFixed(1) ?? "—")
           .join(" → "),
     },
     { label: "Drivetrain", of: (c) => c.pit?.drivetrain },
@@ -865,5 +890,39 @@ export function Strategy({ feed, write, team, tab }: { feed: ReportFeed; write?:
       )}
       {tab && settings}
     </div>
+  );
+}
+
+/** The team's place; tap it to type a new one, so a long move isn't dozens of arrow taps. */
+function PlaceInput({ team, place, max, onMove }: { team: string; place: number; max: number; onMove: (to: number) => void }) {
+  const [editing, setEditing] = useState(false);
+  if (!editing)
+    return (
+      <button type="button" className="pick-place-btn tabular" aria-label={`Place ${place}. Move ${team} to another place`} onClick={() => setEditing(true)}>
+        {place}
+      </button>
+    );
+  const commit = (value: string) => {
+    setEditing(false);
+    const to = Math.round(Number(value));
+    if (to >= 1 && to <= max && to !== place) onMove(to);
+  };
+  return (
+    <input
+      className="pick-place-input"
+      type="number"
+      inputMode="numeric"
+      min={1}
+      max={max}
+      defaultValue={place}
+      aria-label={`New place for ${team}, 1 to ${max}`}
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={(e) => commit(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit(e.currentTarget.value);
+        if (e.key === "Escape") setEditing(false);
+      }}
+    />
   );
 }

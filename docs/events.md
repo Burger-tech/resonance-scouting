@@ -168,8 +168,11 @@ the whole team shares it.
 
 - Star favorites, mark teams as a first or second pick, and add notes. Notes
   save when you leave the field.
-- Drag teams or use the arrow buttons to put them in your own order. **Back to
+- Drag teams (with a mouse), use the arrow buttons, or tap a team's place
+  number and type where it should go, to put them in your own order. **Back to
   automatic** ranks by Overall again, for everyone.
+- **What the columns mean**, above the list, explains each number; the Teams
+  page has the same.
 - Press **Taken** as robots are picked. They move to **Already taken** under the
   list; the × there puts one back.
 - Filter by favorites, first or second picks, strong auto or teleop, or defense.

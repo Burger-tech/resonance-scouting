@@ -3,6 +3,7 @@ import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoMap, AutoRoutines, Driv
 import { InsightsCredit, insightsHint } from "../components/insights";
 import { RatingChart } from "../components/charts";
 import { Icon } from "../components/icons";
+import { ColumnHelp } from "../components/columnHelp";
 import { OutsideCard } from "../components/official";
 import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, SecondaryButton, Skeleton, StatusPill, TextAction, Tiles } from "../components/ui";
@@ -201,6 +202,20 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
       ) : rows.length === 0 ? (
         <EmptyStateCard title="No teams match" body="Clear the filters to see every team." />
       ) : (
+        <>
+        <ColumnHelp
+          items={[
+            ["Overall", "Out of 100: your scouting (half), Statbotics EPA and TBA OPR (a quarter each), each as a percentile at this event."],
+            ["AI rank", "Parallax's ranking. Open a team for its reasons."],
+            ["Reports", "Match reports from your scouts."],
+            ["Auto and Teleop", "Your scouts' average ratings, out of 5."],
+            ["Composite", "(avg auto × 0.75 + avg teleop) ÷ 2, the same on tablets."],
+            ["EPA", "Statbotics' expected points added at this event."],
+            ["OPR", "The Blue Alliance's offensive power rating at this event."],
+            ["Consistency", "Spread of per-match composite. Lower is steadier."],
+            ["Flags", "Matches where a scout reported a breakdown, a lost connection or a tip-over."],
+          ]}
+        />
         <Card flush>
           <div className="table-wrap">
             <table className="data">
@@ -260,6 +275,7 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
             </table>
           </div>
         </Card>
+        </>
       )}
     </div>
   );
