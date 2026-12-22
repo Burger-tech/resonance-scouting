@@ -314,6 +314,8 @@ export interface GpuStatus {
     provider?: "anthropic" | "openai" | null;
     /** Set by Resonance Setup's background program: whose account does the ranking. */
     via?: "chatgpt" | "claude" | "key" | null;
+    /** Local AI that is ranking because the team's ChatGPT or Claude account can't. */
+    covering?: boolean;
     event?: string | null;
     nextAt?: number | null;
     state: "off" | "waiting" | "running" | "ok" | "skipped" | "error";

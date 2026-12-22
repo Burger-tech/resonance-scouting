@@ -104,6 +104,7 @@ class ApiInsights(ins.Insights):
 
     #: Free-text pit answers, notes and names stay out of what leaves for the model service.
     summaries_only = True
+    covers_account = False
     off_message = "AI insights with an API key are off in Settings → AI insights."
 
     def __init__(self, db: ra.Database, account: Callable[[], dict], every: float = 15, team: str | None = None,

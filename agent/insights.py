@@ -344,6 +344,8 @@ class Insights:
     remote = False
     #: Leave free-text pit answers out of the prompt, for a model that isn't on this machine.
     summaries_only = False
+    #: Take over ranking while the team's ChatGPT or Claude account can't do it.
+    covers_account = True
     off_message = "Enable local AI insights in Settings → AI insights."
 
     def __init__(self, db: ra.Database, parallax: ra.Parallax | None, python: str, every: float = 15,
@@ -359,6 +361,9 @@ class Insights:
         self.last_result = None
         self.event = None
         self.hybrid = False
+        self.covering = False
+        #: Account programs' status docs: {id: (updatedAt, when this computer saw it change)}
+        self.seen: dict[str, tuple] = {}
         self._status("waiting", "Waiting for an idle GPU.")
 
     def _status(self, state: str, message: str, result: dict | None = None) -> None:
@@ -415,7 +420,7 @@ class Insights:
     def snapshot(self) -> dict:
         """Local status is shared with the desktop and team dashboard, never the prompt or results."""
         return dict(self.status, installed=True, event=self.event, nextAt=int(self.next_at * 1000),
-                    lastResult=self.last_result, hybrid=self.hybrid)
+                    lastResult=self.last_result, hybrid=self.hybrid, covering=self.covering)
 
     def _run(self, block: dict) -> None:
         if self.remote:
@@ -441,12 +446,36 @@ class Insights:
         source = "cloud" if self.remote else "own"
         return settings.get("aiInsights") is True and (setup is None or setup == settings.get("gpuSource") == source)
 
+    def _backs_up(self, settings: dict) -> bool:
+        return self.covers_account and settings.get("aiInsights") is True and settings.get("aiInsightsSetup") == "account"
+
+    def _account_available(self) -> bool:
+        """Is a computer with a ChatGPT or Claude account online and able to rank?"""
+        rows = self.db.find({"_id": {"$gte": "gpu-", "$lt": "gpu-\ufff0"}, "type": "gpu", "role": "insights"},
+                            ["_id", "updatedAt", "intervalS", "insights"])
+        now, seen, available = self.clock(), {}, False
+        for row in rows:
+            status = row.get("insights")
+            if not isinstance(status, dict) or not status.get("via"):
+                continue
+            # Time the heartbeats here: the two computers' clocks may disagree.
+            last = self.seen.get(row["_id"])
+            seen[row["_id"]] = last if last and last[0] == row.get("updatedAt") else (row.get("updatedAt"), now)
+            online = now - seen[row["_id"]][1] < max(90, 3 * (number(row.get("intervalS")) or 0))
+            available = available or (online and status.get("state") != "error")
+        self.seen = seen
+        return available
+
     def _generate(self, block: dict) -> None:
         settings = self.db.get("team-settings") or {}
         self.hybrid = settings.get("aiInsightsSetup") == "hybrid" and settings.get("gpuSource") == "cloud"
-        fallback = None if block.get("idle") or self.hybrid else block.get("event")
+        backup = self._backs_up(settings)
+        if not backup:
+            self.covering = False
+        # As a backup, rank exactly what the account would.
+        fallback = None if block.get("idle") or self.hybrid or backup else block.get("event")
         event = settings.get("activeEvent") or fallback
-        enabled = self._enabled(settings)
+        enabled = backup or self._enabled(settings)
         if not self.remote:
             selected = (enabled, event, settings.get("aiInsightsSetup"), settings.get("gpuSource"))
             if selected == self.selection and self.clock() < self.next_at:
@@ -466,6 +495,11 @@ class Insights:
             self._status("waiting", "Choose an active event.")
             return
         self.event = event
+        if backup:
+            self.covering = not self._account_available()
+            if not self.covering:
+                self._status("waiting", "Standing by in case the ChatGPT or Claude account can't rank.")
+                return
         doc_id = f"ai-insights-{ra.slug(event)}"
         last = self.db.get(doc_id) or {}
         generated = number(last.get("generatedAt"))
@@ -477,10 +511,11 @@ class Insights:
             self.next_at = generated / 1000 + self.every_s
             self._status("skipped", "Recently generated.", last)
             return
-        own = team_number(self.db.team) or self.team
-        roster = (block.get("teams") or []) if block.get("event") == event else []
+        # A command-line agent on a team's own server may not know its team, but the account's last result does.
+        own = team_number(self.db.team) or self.team or (team_number(last.get("ownTeam")) if backup else None)
+        roster = (block.get("teams") or []) if block.get("event") == event and not backup else []
         self._status("running", f"Reading scouting and EPA for {event}.")
-        facts, drafted, scope = gather(self.db, event, roster, own, remote=self.summaries_only)
+        facts, drafted, scope = gather(self.db, event, roster, own, remote=self.summaries_only or backup)
         if not any(r["score"] is not None or r["pit"] or any(r[k] is not None for k in AI_FIELDS) for r in facts):
             self._status("waiting", "Waiting for scouting data.")
             return
@@ -488,10 +523,19 @@ class Insights:
         robot = next((r for r in facts if r["team"] == own), {"team": own}) if own else None
         candidates = [r for r in facts if r["team"] != own and r["team"] not in drafted][:MAX_TEAMS] if own else []
         model_id = self._model_id()
-        inputs = json.dumps([event, scope, rows, robot, candidates, *([model_id] if model_id else [])], sort_keys=True, allow_nan=False)
-        digest = hashlib.sha256(inputs.encode()).hexdigest()
+        def fingerprint(*inputs) -> str:
+            return hashlib.sha256(json.dumps(inputs, sort_keys=True, allow_nan=False).encode()).hexdigest()
+        data = fingerprint(event, scope, rows, robot, candidates)
+        digest = fingerprint(event, scope, rows, robot, candidates, model_id) if model_id else data
+        # The same without EPA or anything computed from it.
+        scouted = [{k: v for k, v in r.items() if k not in ("epa", "score", "baselineRank")} for r in facts]
+        scouted = sorted((r for r in scouted if any(v for k, v in r.items() if k != "team")), key=lambda r: int(r["team"]))
+        scouting_only = fingerprint(event, own, scouted, sorted(drafted))
         self.next_at = self.clock() + self.every_s
-        if last.get("inputsHash") == digest:
+        # A smaller local model never replaces the account's ranking of the same data, nor of the
+        # same scouting when only this computer couldn't get EPA.
+        same = last.get("dataHash") == data or (not scope and last.get("scoutingHash") == scouting_only)
+        if last.get("inputsHash") == digest or (backup and same):
             self._status("skipped", "Inputs unchanged.", last)
             return
         self._status("running", f"Ranking {len(rows)} teams at {event}.")
@@ -500,6 +544,8 @@ class Insights:
         seconds, picks = result["seconds"], []
         notes = ["Reasons are AI-written; numbers come from scouting, Parallax and available Statbotics EPA."
                  if source == "llm" else "Incomplete AI response. Showing the calculated baseline order."]
+        if backup:
+            notes.append("Ranked by local AI because the ChatGPT or Claude account wasn't available.")
         if scope == "season":
             notes.append("Using season EPA because the event has none.")
         if len(facts) > MAX_TEAMS:
@@ -522,15 +568,20 @@ class Insights:
             picks = [dict(p, rank=i) for i, p in enumerate(available, 1)]
         # Settings may have changed during the two generations.
         current = self.db.get("team-settings") or {}
-        if not self._enabled(current) or (current.get("activeEvent") or fallback) != event:
+        still_on = self._backs_up(current) if backup else self._enabled(current)
+        if not still_on or (current.get("activeEvent") or fallback) != event:
             self.next_at = self.clock() + min(15, self.every_s)
             self._status("skipped", "Team settings changed during generation.")
+            return
+        if backup and (self.db.get(doc_id) or {}).get("generatedAt") != last.get("generatedAt"):
+            self.next_at = self.clock() + min(60, self.every_s)
+            self._status("skipped", "The account ranked first.")
             return
         self._check_idle()  # Stop, a new assignment or a replaced pod while checking drafts/settings
         published = int(self.clock() * 1000)
         self.db.put({"_id": doc_id, "type": "ai-insights", "version": 1, "event": event, "ownTeam": own,
                      "generatedAt": published, "model": result["model"], "device": result["device"],
-                     "seconds": seconds, "inputsHash": digest, "source": source, "rankings": rankings,
+                     "seconds": seconds, "inputsHash": digest, "dataHash": data, "scoutingHash": scouting_only, "source": source, "rankings": rankings,
                      "picks": picks, "summary": summary, "notes": notes})
         self.last_result = {"at": published, "ranked": len(rankings), "picks": len(picks)}
         self.next_at = self.clock() + self.every_s
@@ -541,6 +592,7 @@ class PodInsights(Insights):
     """A runner's live swarm supplies the GPU; its local Parallax app supplies at most a roster."""
 
     remote = summaries_only = True
+    covers_account = False
 
     def __init__(self, runner, every: float, team: str | None):
         super().__init__(runner.db, None, "", every, team, runner.log, runner.clock)
