@@ -121,6 +121,43 @@ it("shares strategy changes, keeps practice in memory and can present briefings"
   expect(document.body.textContent).toContain("Saved");
   expect(writes.length).toBe(1);
 });
+it("compares the pick list's top teams", async () => {
+  await click("Start practice");
+  await go("strategy");
+  const listed = () => Array.from(document.querySelectorAll('tr[draggable="true"] .team-num')).map((a) => a.textContent);
+  const before = listed().slice(0, 3);
+  await act(async () => input(`[aria-label="Move up ${listed()[3]}"]`).click());
+  const top = listed().slice(0, 3);
+  expect(top).not.toEqual(before);
+  await go("strategy/compare");
+  await click("Top 3 available");
+  expect(Array.from(document.querySelectorAll(".compare-table thead .team-num")).map((a) => a.textContent)).toEqual(top);
+});
+it("compare leaves problems and defense blank for a robot no one has scouted", async () => {
+  // Team 2 has been seen by the AI only.
+  const ai = { _id: "ai-2026test-2", type: "ai", team: "2", event: "2026test", summary: { counted: 3, cyclesTeleop: 4 }, matches: [] };
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).includes("_changes") && !String(url).includes("feed=longpoll")
+      ? Response.json({ last_seq: 5, results: [...docs, ai].map((doc, i) => ({ id: doc._id, seq: i, doc })) })
+      : answer(url, init),
+  );
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  await go("strategy/compare");
+  for (const team of ["7", "2"])
+    await act(async () => {
+      const add = document.querySelector<HTMLSelectElement>('[aria-label="Add a team"]')!;
+      add.value = team;
+      add.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  const row = (label: string) =>
+    Array.from(Array.from(document.querySelectorAll(".compare-table tbody tr")).find((r) => r.querySelector("th")?.textContent === label)!.querySelectorAll("td")).map((d) => d.textContent);
+  expect(row("Matches seen")).toEqual(["1", "3"]);
+  expect(row("Matches with problems")).toEqual(["0", "—"]);
+  expect(row("Plays defense")).toEqual(["Not seen", "—"]);
+});
 it("finds Settings pages by name in search", async () => {
   // jsdom has no modal dialogs or scrolling.
   HTMLDialogElement.prototype.showModal ??= function () {};

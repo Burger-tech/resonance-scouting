@@ -612,8 +612,10 @@ function MatchPlan({ feed, all, team, outside, overall }: { feed: ReportFeed; al
   const robots = (from: number) => current.teams.slice(from, from + 3).flatMap((t) => all.find((c) => c.team === t) ?? []);
   const red = robots(0),
     blue = robots(3);
-  const verdict = matchup(forecast(red), forecast(blue));
-  const seen = Math.min(...[...red, ...blue].map(seenMatches));
+  const forecasts = [forecast(red), forecast(blue)] as const;
+  const verdict = matchup(...forecasts);
+  // Counted in whatever the forecast used: scouted matches, or tracked ones for AI cycles.
+  const seen = Math.min(...forecasts.map((f) => f?.seen ?? 0));
   const sides = [
     { color: "Red" as const, group: red },
     { color: "Blue" as const, group: blue },
@@ -692,7 +694,8 @@ function Compare({
     { label: "Statbotics EPA", of: (c) => epa?.get(c.team)?.total },
     { label: "TBA OPR", of: (c) => standings?.get(c.team)?.opr?.opr },
     { label: "Matches seen", of: (c) => seenMatches(c), show: String },
-    { label: "Matches with problems", of: (c) => (seenMatches(c) ? c.issues : null), show: String, low: true },
+    // Problems and defense come from scouts; the AI tracking a robot says nothing about either.
+    { label: "Matches with problems", of: (c) => (c.games.length ? c.issues : null), show: String, low: true },
   ];
   const facts: { label: string; of: (c: Candidate) => ReactNode }[] = [
     {
@@ -706,7 +709,7 @@ function Compare({
     { label: "Drivetrain", of: (c) => c.pit?.drivetrain },
     { label: "Endgame", of: (c) => c.pit?.endgame },
     { label: "Scoring", of: (c) => c.pit?.scoring },
-    { label: "Plays defense", of: (c) => (c.defense ? "Yes" : seenMatches(c) ? "Not seen" : null) },
+    { label: "Plays defense", of: (c) => (c.defense ? "Yes" : c.games.length ? "Not seen" : null) },
     { label: "Latest scout note", of: (c) => c.notes.find((r) => r.text)?.text },
     { label: "Our note", of: (c) => c.pick?.note },
     { label: "Photo", of: (c) => c.pit?.photo && <img className="robot-photo" src={c.pit.photo} alt={"Robot " + c.team} /> },
@@ -852,7 +855,7 @@ export function Strategy({ feed, write, team, tab }: { feed: ReportFeed; write?:
       {tab === "match" ? (
         <MatchPlan feed={feed} all={all} team={team} outside={outside} overall={overall} />
       ) : tab === "compare" ? (
-        <Compare all={all} team={team} overall={overall} epa={epa} standings={standings} teams={compare} onChange={setCompare} />
+        <Compare all={ranked} team={team} overall={overall} epa={epa} standings={standings} teams={compare} onChange={setCompare} />
       ) : (
         <>
           {feed.loaded && <AiPickList feed={feed} team={team} save={write && save} />}

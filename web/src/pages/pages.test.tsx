@@ -157,6 +157,20 @@ describe("pages render", () => {
     expect(render(<Strategy feed={{ ...feed, aiInsights: [{ ...data, ownTeam: null }] }} team="" />)).toContain("doesn’t know your team number yet");
   });
 
+  it("strategy: a verdict from AI cycles warns by tracked matches, not scouted ones", () => {
+    const feed = simulation(NOW);
+    const teams = feed.ai.slice(0, 6).map((a) => a.team);
+    const report = feed.reports[0]!;
+    feed.plan = { ...feed.plan!, schedule: [{ match: "90", teams }] };
+    // One robot has plenty of reports but a single tracked match; its partners are AI-only.
+    feed.reports = Array.from({ length: 6 }, (_, i) => ({ ...report, id: `r${i}`, matchNumber: String(i + 1), robotNumber: teams[0]! }));
+    const tracked = (first: number) => feed.ai.map((a) => ({ ...a, summary: { ...a.summary, cyclesTeleop: 4, counted: a.team === teams[0] ? first : 6 } }));
+    const plan = (first: number) => render(<Strategy feed={{ ...feed, ai: tracked(first) }} team="" tab="match" />);
+    expect(plan(1)).toContain("teleop cycles together");
+    expect(plan(1)).toContain("A rough guess");
+    expect(plan(6)).toContain("Going by scouting");
+  });
+
   it("teams: AI board and AI-only team pages", () => {
     const board = render(<Teams feed={live} teams={teams} now={NOW} mode="ai" />);
     expect(board).not.toContain('aria-label="Board"');
