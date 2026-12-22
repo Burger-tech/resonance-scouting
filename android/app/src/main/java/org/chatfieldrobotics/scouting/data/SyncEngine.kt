@@ -224,8 +224,17 @@ object SyncEngine {
 
     /** Saves [state], first undoing uploads of reports fixed since [since], so a fix made mid-sync still goes up. */
     private suspend fun saveState(context: Context, state: SyncState, since: Long) = fixLock.withLock {
-        Corrections.load(context).forEach { (id, fix) -> if (fix.at >= since) state.forget(id) }
+        Corrections.load(context).forEach { (id, fixes) -> if (fixes.any { it.at >= since }) state.forget(id) }
         state.save(context)
+    }
+
+    /** Sends [id]'s fixes oldest first, crossing each off as the server takes it. False: try the rest next sync. */
+    private suspend fun sendFixes(context: Context, id: String, url: String, headers: Map<String, String>, local: JSONObject, fixes: List<Corrections.Fix>): Boolean {
+        for (fix in fixes) {
+            if (!sendFix(url, headers, local, fix)) return false
+            fixLock.withLock { Corrections.done(context, id, fix.at) }
+        }
+        return true
     }
 
     suspend fun syncNow(context: Context): SyncStatus = lock.withLock {
@@ -235,7 +244,7 @@ object SyncEngine {
     private suspend fun runSync(context: Context): SyncStatus {
         val started = System.currentTimeMillis()
         // Read before the reports: a fix saved after this goes up on the next sync, never with an older copy.
-        val fixes = Corrections.load(context)
+        val fixes = fixLock.withLock { Corrections.load(context) }
         val localMatches = loadAllMatchesLocally(context)
         val localPits = PitStore.loadAll(context)
         // Everything this tablet scouted, as (id, document) pairs, oldest first.
@@ -327,11 +336,11 @@ object SyncEngine {
             try {
                 val url = "$dbUrl/${Http.encode(id)}"
                 val res = Http.request("PUT", url, headers, document().toString())
-                val fix = fixes[id]
-                // A fixed report is already there: send the fix over it, unless someone changed it meanwhile.
+                val fix = fixes[id]?.lastOrNull()
+                // A fixed report is already there: send each fix over it, unless someone changed it meanwhile.
                 if (res.status == 409 && fix != null) {
                     val sent = try {
-                        sendFix(url, headers, document(), fix)
+                        sendFixes(context, id, url, headers, document(), fixes[id].orEmpty())
                     } catch (e: HttpException) {
                         if (!refusedOnlyThisReport(e.status)) throw e
                         refused = refused ?: e
@@ -341,7 +350,7 @@ object SyncEngine {
                 }
                 // Only CouchDB's {"ok": true} counts: a Wi-Fi sign-in page also answers 200.
                 if (res.savedDocument || res.status == 409) {
-                    if (fix != null) Corrections.done(context, id, fix.at)
+                    if (fix != null) fixLock.withLock { Corrections.done(context, id, fix.at) }
                     target.synced += id
                 } else {
                     val err = if (res.ok) HttpException(HttpResponse.NOT_JSON, null)

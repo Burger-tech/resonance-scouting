@@ -22,7 +22,7 @@ internal object Corrections {
     /** The fields a scout can change. */
     private val FIELDS = listOf("matchNumber", "robotNumber", "autoPerformance", "pointScoring", "special", "defense", "text", "answers")
 
-    /** [before] holds the report as the scout first saved it, so only what they changed is sent. */
+    /** [before] holds the report as it was just before this fix, so only what it changed is sent. */
     data class Fix(val by: String, val at: Long, val before: String)
 
     fun canFix(match: MatchData, now: Long = System.currentTimeMillis()) = match.timestamp > 0 && now - match.timestamp in 0 until WINDOW_MS
@@ -72,28 +72,36 @@ internal object Corrections {
 
     private fun file(context: Context) = File(context.filesDir, "corrections.json")
 
-    fun load(context: Context, now: Long = System.currentTimeMillis()): MutableMap<String, Fix> = runCatching {
+    private fun fixOf(o: JSONObject) = Fix(o.optString("by"), o.optLong("at"), o.optString("before"))
+
+    /** Each report's fixes still to send, oldest first. */
+    fun load(context: Context, now: Long = System.currentTimeMillis()): MutableMap<String, List<Fix>> = runCatching {
         val o = JSONObject(file(context).readText())
-        o.keys().asSequence().mapNotNull { id ->
-            o.optJSONObject(id)?.let { id to Fix(it.optString("by"), it.optLong("at"), it.optString("before")) }
-        }.filter { now - it.second.at < KEEP_MS }.toMap(mutableMapOf())
+        o.keys().asSequence().associateWith { id ->
+            val list = o.optJSONArray(id)
+            (if (list != null) (0 until list.length()).mapNotNull { list.optJSONObject(it)?.let(::fixOf) } else listOfNotNull(o.optJSONObject(id)?.let(::fixOf)))
+                .filter { now - it.at < KEEP_MS }
+                .sortedBy { it.at }
+        }.filterValues { it.isNotEmpty() }.toMutableMap()
     }.getOrElse { mutableMapOf() }
 
-    private fun save(context: Context, all: Map<String, Fix>) = atomicWrite(
+    private fun save(context: Context, all: Map<String, List<Fix>>) = atomicWrite(
         file(context),
-        JSONObject(all.mapValues { (_, f) -> JSONObject().put("by", f.by).put("at", f.at).put("before", f.before) } as Map<*, *>).toString(),
+        JSONObject(all.mapValues { (_, fixes) -> JSONArray(fixes.map { JSONObject().put("by", it.by).put("at", it.at).put("before", it.before) }) } as Map<*, *>).toString(),
     )
 
-    /** Records a fix. A fix still waiting keeps its first [Fix.before], so the two go up as one. */
+    /** Records a fix after any still waiting, each with the values just before it, so a later fix can undo an earlier one. */
     fun add(context: Context, id: String, fix: Fix) {
         val all = load(context)
-        all[id] = all[id]?.let { fix.copy(before = it.before) } ?: fix
+        all[id] = all[id].orEmpty() + fix
         save(context, all)
     }
 
-    /** The server has [id]'s fix made at [at] (or none is needed); a newer fix stays. */
+    /** The server has [id]'s fixes up to [at] (or they weren't needed); newer ones stay. */
     fun done(context: Context, id: String, at: Long) {
         val all = load(context)
-        if (all[id]?.at == at && all.remove(id) != null) save(context, all)
+        val left = all[id]?.filter { it.at > at } ?: return
+        if (left.isEmpty()) all.remove(id) else all[id] = left
+        save(context, all)
     }
 }

@@ -256,6 +256,18 @@ class SyncLogicTest {
         assertEquals("Yes", answers.getString("Climbed"))
     }
 
+    @Test fun aSecondFixCanUndoTheFirst() {
+        val saved = MatchData("12", "Ana", "9068", "254", "4", "3", "None", "", 1_000L, "m-12")
+        val first = saved.copy(robotNumber = "118")
+        val fix1 = Corrections.Fix("Ana", 2_000L, Corrections.before(saved))
+        val fix2 = Corrections.Fix("Ana", 3_000L, Corrections.before(first))
+        val server = JSONObject(Reports.toDocument(saved).toString()).put("_rev", "1-a")
+        val local = Reports.toDocument(saved)
+        val afterFirst = Corrections.patch(server, Reports.toDocument(first), fix1)!!
+        assertNull(Corrections.patch(afterFirst, local, fix1))
+        assertEquals("254", Corrections.patch(afterFirst, local, fix2)!!.getString("robotNumber"))
+    }
+
     @Test fun aScoutsPendingFixWinsOverACorrectedServerCopy() {
         val server = MatchData("12", "Ana", "9068", "254", "4", "3", "None", "", 1_000L, "m-12", corrected = true)
         val fixed = server.copy(robotNumber = "118", corrected = false)
