@@ -11,6 +11,7 @@ import time
 
 
 MODULES = ('resonance_agent.py', 'parallax_runner.py', 'insights.py', 'insights_llm.py')
+WSL = '/mnt/c/Windows/System32/wsl.exe'
 
 
 def version(value):
@@ -33,6 +34,28 @@ def idle(snapshot):
                 and doc['insights']['state'] not in (None, 'running'))
     except (OSError, ValueError, KeyError, TypeError):
         return False
+
+
+def silent(snapshot):
+    """The runner writes every few seconds, so minutes without one mean it isn't running."""
+    try:
+        return time.time() - json.loads(snapshot.read_text())['at'] / 1000 > 180
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def restore_services():
+    """WSL can start with the user's service manager running but its folder hidden under another
+    mount, so systemctl --user can't reach it. Only in Setup's own distro, start both over."""
+    distro = os.environ.get('WSL_DISTRO_NAME', '')
+    if not re.fullmatch(r'Resonance-GPU(-[0-9a-f]{12})?', distro):
+        return
+    uid = os.getuid()
+    subprocess.run([WSL, '-d', distro, '-u', 'root', '--cd', '/', '--exec', 'systemctl', 'restart',
+                    f'user-runtime-dir@{uid}.service', f'user@{uid}.service'], capture_output=True, timeout=120)
+    time.sleep(2)
 
 
 def upgrade(bundle, home, snapshot):
@@ -63,6 +86,9 @@ def upgrade(bundle, home, snapshot):
         if all((bundle / f).read_bytes() == (target / f).read_bytes() for f in files):
             return 'current'
         state = service('is-active')
+        if not state and (idle(snapshot) or silent(snapshot)):  # no answer at all, and no work to interrupt
+            restore_services()
+            state = service('is-active')
         if state not in (b'active', b'inactive', b'failed'):
             return 'busy'
         active = state == b'active'

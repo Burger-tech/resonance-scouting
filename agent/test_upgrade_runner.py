@@ -64,6 +64,29 @@ class Upgrade(unittest.TestCase):
         self.assertTrue(all(c.args == ('is-active',) for c in self.service.call_args_list))
         self.assertFalse((self.target / 'desktop-version').exists())
 
+    def test_restores_unreachable_wsl_services_only_when_nothing_is_interrupted(self):
+        with patch.dict(update.os.environ, {'WSL_DISTRO_NAME': 'Resonance-GPU-0123456789ab'}), \
+                patch.object(update.subprocess, 'run') as run:
+            self.service.side_effect = [b'', b'active', b'', b'', b'active']
+            self.assertEqual(self.run_update(), 'updated')
+            uid = update.os.getuid()
+            self.assertEqual(run.call_args.args[0], [update.WSL, '-d', 'Resonance-GPU-0123456789ab', '-u', 'root', '--cd', '/',
+                             '--exec', 'systemctl', 'restart', f'user-runtime-dir@{uid}.service', f'user@{uid}.service'])
+            for name in self.files:
+                (self.target / name).write_text('# old')
+            run.reset_mock()
+            self.service.side_effect = lambda action: b''
+            self.snapshot.write_text(json.dumps(dict(self.idle, phase='running')))
+            self.assertEqual(self.run_update(), 'busy')
+            run.assert_not_called()
+            self.snapshot.write_text(json.dumps(dict(self.idle, phase='running', at=1)))  # not running any more
+            self.assertEqual(self.run_update(), 'busy')
+            run.assert_called_once()
+            run.reset_mock()
+            update.os.environ['WSL_DISTRO_NAME'] = 'Ubuntu'
+            self.assertEqual(self.run_update(), 'busy')
+            run.assert_not_called()
+
     def test_failed_service_start_restores_previous_modules(self):
         self.service.side_effect = [b'active', b'', b'', b'failed', b'']
         with self.assertRaises(RuntimeError):

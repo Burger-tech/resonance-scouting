@@ -117,6 +117,31 @@ sudo_() {
   elif [ -n "${SUDO_ASKPASS:-}" ]; then sudo -A "$@"
   else sudo "$@"; fi
 }
+# The runner is a systemd user service. WSL can fail to start those, or mount over /run/user after
+# they start, which leaves them running but out of reach: "systemctl start" then does nothing.
+# Starting them and their folder over fixes it. See https://github.com/microsoft/WSL/issues/13826.
+user_services() {
+  local uid try
+  systemctl --user show-environment >/dev/null 2>&1 && return 0
+  desktop_wsl && [ -d /run/systemd/system ] || return 1
+  uid="$(id -u)"
+  for try in 1 2 3; do
+    note "Restarting Linux user services (try $try)"
+    sudo_ systemctl restart "user-runtime-dir@$uid.service" "user@$uid.service" >/dev/null 2>&1 || true
+    sleep 2
+    systemctl --user show-environment >/dev/null 2>&1 && return 0
+  done
+  return 1
+}
+need_user_services() {
+  user_services && return 0
+  if ! grep -qi microsoft /proc/version 2>/dev/null; then
+    die "systemd user services aren't available, so the runner can't stay running. Re-run with --no-services and start it yourself."
+  elif [ -d /run/systemd/system ]; then
+    die "WSL couldn't start Linux user services. Close other WSL apps such as Docker, run 'wsl --update' and then 'wsl --shutdown' in PowerShell, and retry. Finished downloads are kept."
+  fi
+  die "systemd isn't on in this WSL distro. Add '[boot]' and 'systemd=true' to /etc/wsl.conf, run 'wsl --shutdown' in Windows, then run this again (connect-gpu.ps1 does this for you)."
+}
 # A question that can be skipped: unanswered (empty) when there's no terminal to ask on.
 ask_optional() {
   if interactive; then ask "$@"; else printf -v "$1" '%s' ""; fi
@@ -151,8 +176,9 @@ if [ "$GUI" = 1 ]; then
   if desktop_wsl; then
     export PATH="$PATH:/usr/lib/wsl/lib"
     export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    sudo_ loginctl enable-linger "$USER"
-    sudo_ systemctl start "user@$(id -u).service"
+    sudo_ loginctl enable-linger "$USER" || true
+    sudo_ systemctl start "user@$(id -u).service" || true
+    need_user_services  # before the long downloads
   fi
 fi
 
@@ -585,12 +611,7 @@ if [ "$SERVICES" = 0 ]; then
   exit 0
 fi
 
-if ! systemctl --user show-environment >/dev/null 2>&1; then
-  if [ "$WSL" = 1 ]; then
-    die "systemd isn't on in this WSL distro. Add '[boot]' and 'systemd=true' to /etc/wsl.conf, run 'wsl --shutdown' in Windows, then run this again (connect-gpu.ps1 does this for you)."
-  fi
-  die "systemd user services aren't available, so the runner can't stay running. Re-run with --no-services and start it yourself."
-fi
+need_user_services
 
 say "Installing the services"
 UNIT_DIR="$HOME/.config/systemd/user"; mkdir -p "$UNIT_DIR"

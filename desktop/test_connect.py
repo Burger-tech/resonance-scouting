@@ -118,7 +118,7 @@ case ${0##*/} in
 esac
 ''')
             mock.chmod(0o755)
-            for tool in ('id', 'wsl.exe', 'rocminfo', 'nvidia-smi', 'rocm-smi', 'curl'):
+            for tool in ('id', 'wsl.exe', 'rocminfo', 'nvidia-smi', 'rocm-smi', 'curl', 'systemctl'):
                 (home / tool).symlink_to(mock)
 
             def probe(vendor='amd', success=True, **extras):
@@ -248,6 +248,48 @@ exit 0
                 self.assertEqual(subprocess.check_output(['/bin/bash', app], text=True).strip(), str(checkout))
                 (checkout / '.venv/bin/python').unlink()
                 (checkout / '.venv/bin/python').symlink_to(fake)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Bash installer')
+    def test_wsl_restarts_lost_user_services(self):
+        source = (connect.ROOT / 'connect-gpu.sh').read_text()
+        functions = source[source.index('\nsay() {'):source.index('# A question that can be skipped')]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            for path in ('/proc/version', '/run/systemd/system', '/mnt/c/Windows/System32/wsl.exe'):
+                functions = functions.replace(path, f'{tmp}/{Path(path).name}')
+            (home / 'probe.sh').write_text('set -euo pipefail\nGUI=1\n' + functions + '\nneed_user_services\necho READY\n')
+            (home / 'version').write_text('Microsoft WSL2')
+            mock = home / 'mock'
+            # wsl.exe restarts the services; systemctl --user works after RESTARTS of those.
+            mock.write_text('''#!/bin/bash
+case ${0##*/} in
+  id) echo 1000 ;;
+  wsl.exe) echo "$*" >> "$HOME/restarts"; exit 1 ;;
+  systemctl) [ "$(grep -c . "$HOME/restarts")" -ge "$RESTARTS" ] ;;
+esac
+''')
+            mock.chmod(0o755)
+            for tool in ('id', 'wsl.exe', 'systemctl', 'sleep'):
+                (home / tool).symlink_to(mock)
+
+            def probe(restarts, distro='Resonance-GPU'):
+                (home / 'restarts').write_text('')
+                result = subprocess.run(['/bin/bash', home / 'probe.sh'], capture_output=True, text=True, timeout=5,
+                                        env={'HOME': tmp, 'PATH': tmp + ':/usr/bin:/bin', 'RESTARTS': str(restarts), 'WSL_DISTRO_NAME': distro})
+                return result.stdout + result.stderr, (home / 'restarts').read_text().splitlines()
+
+            self.assertIn("systemd isn't on", probe(9)[0])
+            (home / 'system').mkdir()
+            self.assertEqual(probe(0), ('READY\n', []))
+            output, calls = probe(2)
+            self.assertIn('READY', output)
+            self.assertEqual(calls, ['-d Resonance-GPU -u root --cd / --exec systemctl restart '
+                                     'user-runtime-dir@1000.service user@1000.service'] * 2)
+            output, calls = probe(9)
+            self.assertIn("Stopped: WSL couldn't start Linux user services", output)
+            self.assertNotIn('READY', output)
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(probe(9, 'Ubuntu')[1], [])  # never restart someone's own distro's services
 
     def test_no_installer_overrides_inherited(self):
         with patch.dict(os.environ, {'RESONANCE_SITE': 'bad', 'LD_LIBRARY_PATH': 'bundle', 'LD_LIBRARY_PATH_ORIG': 'system'}):
