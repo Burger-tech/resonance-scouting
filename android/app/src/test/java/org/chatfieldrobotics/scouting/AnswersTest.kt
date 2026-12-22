@@ -21,22 +21,22 @@ class AnswersTest {
         Question("pit", "Battery count", "text"),
     )
 
-    @Test fun averagesCountsChoicesAndLatestText() {
+    @Test fun countsYesAndChoicesAndKeepsTheLatestText() {
         val rows = Answers.summarize(listOf(
             report("1", mapOf("Fuel" to "4", "Climbed" to "Yes", "Start" to "Left", "Driver" to "calm")),
             report("2", mapOf("Fuel" to "8", "Climbed" to "No", "Start" to "Left")),
-            report("3", mapOf("Fuel" to "", "Climbed" to "Yes", "Start" to "Right", "Driver" to "aggressive")),
+            report("3", mapOf("Climbed" to "Yes", "Start" to "Right", "Driver" to "aggressive", "Old" to "gone")),
         ), fields)
         assertEquals(listOf(
-            AnswerSummary("Fuel", "6.0", "average of 2 matches, best 8"),
             AnswerSummary("Climbed", "67%", "yes in 2 of 3 matches"),
             AnswerSummary("Start", "Left", "Left 2, Right 1"),
             AnswerSummary("Driver", "aggressive", "latest of 2 matches, M3"),
         ), rows)
     }
 
-    @Test fun keepsAnswersToRemovedQuestions() {
-        assertEquals(listOf(AnswerSummary("Old", "kept", "latest of 1 match, M1")), Answers.summarize(listOf(report("1", mapOf("Old" to "kept"))), fields))
+    @Test fun countersAndRatingsAreAveraged() {
+        val rows = answerAverages(listOf(report("1", mapOf("Fuel" to "4")), report("2", mapOf("Fuel" to "8"))), fields)
+        assertEquals(6.0, rows.single().average, 0.0)
     }
 
     @Test fun readsChoiceOptionsFromThePlan() {

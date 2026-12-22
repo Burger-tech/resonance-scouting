@@ -14,24 +14,18 @@ const fields: Question[] = [
   { form: "pit", kind: "text", label: "Battery count" },
 ];
 
-it("averages numbers, counts yes and choices, and keeps the latest text", () => {
+it("counts yes and choices, keeps the latest text, and leaves numbers to the averages", () => {
   const rows = summarizeAnswers(
     [
       report("1", { Fuel: "4", Climbed: "Yes", Start: "Left", Driver: "calm" }),
       report("2", { Fuel: "8", Climbed: "No", Start: "Left" }),
-      report("3", { Fuel: "", Climbed: "Yes", Start: "Right", Driver: "aggressive" }),
+      report("3", { Climbed: "Yes", Start: "Right", Driver: "aggressive", Old: "gone" }),
     ],
     fields,
   );
   expect(rows).toEqual([
-    { label: "Fuel", value: "6.0", detail: "average of 2 matches, best 8" },
     { label: "Climbed", value: "67%", detail: "yes in 2 of 3 matches" },
     { label: "Start", value: "Left", detail: "Left 2, Right 1" },
     { label: "Driver", value: "aggressive", detail: "latest of 2 matches, M3" },
   ]);
-});
-
-it("leaves out unanswered questions and keeps answers to removed ones", () => {
-  const rows = summarizeAnswers([report("1", { Old: "kept" })], fields);
-  expect(rows).toEqual([{ label: "Old", value: "kept", detail: "latest of 1 match, M1" }]);
 });

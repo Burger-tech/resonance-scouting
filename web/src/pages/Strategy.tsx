@@ -10,7 +10,7 @@ import { summarizeAnswers } from "../lib/answers";
 import { DEFAULT_WEIGHTS, eventMeasures, formatOverall, overallRanks, type Overall } from "../lib/overall";
 import { href, type StrategyTab } from "../lib/router";
 import { formatEpa } from "../lib/statbotics";
-import { isFlagged, pluralize, reportComposite } from "../lib/stats";
+import { answerAverages, formatAverage, isFlagged, pluralize, reportComposite } from "../lib/stats";
 import { aiOrderPatch, autoRisks, candidates, forecast, matchup, starts, suggestedPicks, type Candidate, type Forecast } from "../lib/strategy";
 import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
@@ -726,7 +726,16 @@ function Compare({
     // Problems and defense come from scouts; the AI tracking a robot says nothing about either.
     { label: "Matches with problems", of: (c) => (c.games.length ? c.issues : null), show: String, low: true },
   ];
-  const answers = new Map(chosen.map((c) => [c.team, summarizeAnswers(feed.reports.filter((r) => r.robotNumber === c.team), feed.plan?.fields ?? [])]));
+  const answers = new Map(
+    chosen.map((c) => {
+      const reports = feed.reports.filter((r) => r.robotNumber === c.team);
+      const fields = feed.plan?.fields ?? [];
+      return [
+        c.team,
+        [...answerAverages(reports, fields).map((a) => ({ label: a.label, value: formatAverage(a.average) })), ...summarizeAnswers(reports, fields)],
+      ] as const;
+    }),
+  );
   const answerLabels = [...new Set([...answers.values()].flatMap((rows) => rows.map((r) => r.label)))];
   const facts: { label: string; of: (c: Candidate) => ReactNode }[] = [
     {

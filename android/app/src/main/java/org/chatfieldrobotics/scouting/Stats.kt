@@ -156,7 +156,7 @@ private val DECIMAL = Regex("""-?(\d+(\.\d*)?|\.\d+)""")
  * match are averaged first, and blank or non-number answers don't count.
  */
 fun answerAverages(matches: List<MatchData>, questions: List<Question>): List<AnswerAverage> =
-    questions.filter { it.form == "match" && it.kind == "number" }.mapNotNull { q ->
+    questions.filter { it.form == "match" && it.kind in setOf("number", "counter", "rating") }.mapNotNull { q ->
         val games = matches.groupBy { it.event to it.matchNumber }.values.mapNotNull { game ->
             game.mapNotNull { m -> m.answers[q.label]?.trim()?.takeIf(DECIMAL::matches)?.toDouble() }
                 .takeIf { it.isNotEmpty() }?.average()
@@ -517,6 +517,7 @@ private fun RobotDetail(
 ) {
     val plan by SyncEngine.plan.collectAsState()
     val averages = remember(stats, plan) { stats?.let { answerAverages(it.matches, plan.fields) }.orEmpty() }
+    val answered = remember(stats, plan) { stats?.let { Answers.summarize(it.matches, plan.fields) }.orEmpty() }
     LazyColumn(
         modifier = modifier.padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -547,14 +548,11 @@ private fun RobotDetail(
             item {
                 PerformanceChart(stats.matches)
             }
-            if (averages.isNotEmpty()) {
-                item { AnswerAveragesCard(averages) }
+            if (averages.isNotEmpty() || answered.isNotEmpty()) {
+                item { AnswerAveragesCard(averages, answered) }
             }
         }
         item { PitFactsCard(pit) }
-        if (stats != null) {
-            item { QuestionsCard(stats.matches) }
-        }
         if (ai != null && !(aiFirst || stats == null)) {
             item { AiStatsCard(ai) }
         }
@@ -897,15 +895,3 @@ internal fun formatScore(value: Float): String = String.format(Locale.US, "%.2f"
 
 internal fun formatAverage(value: Float): String = String.format(Locale.US, "%.1f", value)
 
-/** The event's own questions, summed up over this robot's matches. */
-@Composable
-private fun QuestionsCard(matches: List<MatchData>) {
-    val plan by SyncEngine.plan.collectAsState()
-    val rows = remember(matches, plan) { Answers.summarize(matches, plan.fields) }
-    if (rows.isEmpty()) return
-    BrandCard {
-        SectionHeading(title = "Event questions", subtitle = "Your form's own questions, over every match scouted.")
-        Spacer(Modifier.height(6.dp))
-        rows.forEach { KeyValue(it.label, it.value, note = it.detail) }
-    }
-}

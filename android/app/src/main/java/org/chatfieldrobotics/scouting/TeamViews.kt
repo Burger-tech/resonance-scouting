@@ -1,5 +1,6 @@
 package org.chatfieldrobotics.scouting
 
+import org.chatfieldrobotics.scouting.data.AnswerSummary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -85,16 +86,17 @@ fun AiStatsCard(ai: AiStats, modifier: Modifier = Modifier) {
     }
 }
 
-/** A team's averages for the event's own number questions. */
+/** A team's answers to the event's own questions: averages, how often, the usual choice and the latest text. */
 @Composable
-fun AnswerAveragesCard(averages: List<AnswerAverage>, modifier: Modifier = Modifier) {
+fun AnswerAveragesCard(averages: List<AnswerAverage>, answered: List<AnswerSummary> = emptyList(), modifier: Modifier = Modifier) {
     BrandCard(modifier = modifier) {
-        SectionHeading(title = "Your questions", subtitle = "Average per match for this event's number questions.")
+        SectionHeading(title = "Your questions", subtitle = "This event's own questions, over every match scouted.")
         Spacer(Modifier.height(6.dp))
         averages.forEach { a ->
             val range = if (a.games > 1) " · ${dec(a.min, 1)} to ${dec(a.max, 1)}" else ""
             KeyValue(a.label, dec(a.average, 1), note = "${a.games} ${if (a.games == 1) "match" else "matches"}$range")
         }
+        answered.forEach { KeyValue(it.label, it.value, note = it.detail) }
     }
 }
 

@@ -21,7 +21,7 @@ import {
   type TeamSortKey,
 } from "../lib/stats";
 import { currentAi, latestPits, pitSummary } from "../lib/teamdocs";
-import type { AiMatchPaths, AiStats, MatchReport, MatchScoutingMode, PitReport } from "../lib/types";
+import type { AiMatchPaths, AiStats, MatchScoutingMode, PitReport } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 import { formatEpa } from "../lib/statbotics";
 import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
@@ -623,6 +623,7 @@ function TeamDetail({
   const notes = [...t.matches].filter((m) => m.text.trim()).reverse();
   const scouts = new Set(t.matches.map((m) => m.scouterName)).size;
   const averages = answerAverages(t.matches, feed.plan?.fields ?? []);
+  const answered = summarizeAnswers(t.matches, feed.plan?.fields ?? []);
 
   return (
     <div className="page">
@@ -698,8 +699,8 @@ function TeamDetail({
         </div>
       </Card>
 
-      {averages.length > 0 && (
-        <Card title="Your questions" subtitle="Average per match for this event's number questions">
+      {averages.length + answered.length > 0 && (
+        <Card title="Your questions" subtitle="This event's own questions: averages per match, how often, the usual choice and the latest text">
           {averages.map((a) => (
             <div className="list-row" key={a.label}>
               <span className="list-main">{a.label}</span>
@@ -708,6 +709,13 @@ function TeamDetail({
                 {a.games > 1 && ` · ${formatAverage(a.min)} to ${formatAverage(a.max)}`}
               </span>
               <span className="t-label-lg tabular">{formatAverage(a.average)}</span>
+            </div>
+          ))}
+          {answered.map((a) => (
+            <div className="list-row" key={a.label}>
+              <span className="list-main">{a.label}</span>
+              <span className="t-body-sm c-muted">{a.detail}</span>
+              <span className="t-label-lg">{a.value}</span>
             </div>
           ))}
         </Card>
@@ -719,7 +727,6 @@ function TeamDetail({
         </Card>
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <PitCard pit={pit} team={t.robotNumber} now={now} />
-          <QuestionsCard reports={t.matches} feed={feed} />
           <Card title="Scout notes" subtitle={notes.length ? `${pluralize(notes.length, "note")}, newest first` : undefined}>
             {notes.length === 0 ? (
               <div className="empty-note">No notes yet.</div>
@@ -755,22 +762,3 @@ function TeamDetail({
   );
 }
 
-/** The event's own questions, summed up across this robot's matches. */
-function QuestionsCard({ reports, feed }: { reports: MatchReport[]; feed: ReportFeed }) {
-  const rows = useMemo(() => summarizeAnswers(reports, feed.plan?.fields ?? []), [reports, feed.plan]);
-  if (!rows.length) return null;
-  return (
-    <Card title="Event questions" subtitle="Your form's own questions, over every match scouted">
-      <div className="card-body" style={{ paddingTop: 6, paddingBottom: 6 }}>
-        {rows.map((r) => (
-          <div className="kv" key={r.label}>
-            <span className="kv-label">{r.label}</span>
-            <span className="kv-value tabular" title={r.detail}>
-              {r.value} <span className="t-body-sm c-muted">· {r.detail}</span>
-            </span>
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
-}
