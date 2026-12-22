@@ -370,6 +370,7 @@ class LocalGpu(unittest.TestCase):
                   patch.object(pr, "fetch_downloaded_weights"), patch.object(pr.signal, "signal"), patch("builtins.print"),
                   patch.object(pr.time, "sleep", side_effect=KeyboardInterrupt)):
                 runner_cls.return_value.max_hours = 10
+                runner_cls.return_value.matches_waiting.return_value = False
                 runner_cls.return_value.state = {"phase": phase, "current": step}
                 agent = agent_cls.return_value
                 agent.insights = unittest.mock.Mock(next_at=0, event=None) if local else None
@@ -387,6 +388,31 @@ class LocalGpu(unittest.TestCase):
                     agent.configure_insights.assert_not_called()
                     runner_cls.return_value.configure_pod_insights.assert_called_once_with(agent, enabled=True, every=15, team=None)
                     runner_cls.return_value.pod_insights.tick.assert_called_once_with(block)
+
+    def test_app_restart_waits_for_a_running_results_import(self):
+        h = Harness(self, local=True)
+        (h.parallax / "deploy" / "runpod" / "runpod_cli.py").touch()
+        release, started = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def slow_import(raw):
+            started.set()
+            release.wait(5)
+        patch = unittest.mock.patch
+        with (patch.object(pr, "Runner") as runner_cls, patch.object(ra, "Agent") as agent_cls,
+              patch.object(pr, "fetch_downloaded_weights"), patch.object(pr.signal, "signal"), patch("builtins.print"),
+              patch.object(pr.time, "sleep", side_effect=KeyboardInterrupt)):
+            runner = runner_cls.return_value
+            runner.max_hours, runner.state = 10, {"phase": "running", "current": "live"}
+            runner.matches_waiting.return_value = False
+            agent = agent_cls.return_value
+            agent.insights, agent.extras = None, {"insights": lambda: {}}
+            agent.heartbeat.return_value = ({"parallax": {"reachable": True, "job": None}}, "raw")
+            agent.import_results.side_effect = slow_import
+            pr.main(["--parallax-dir", str(h.parallax), "--key", "rsa_test", "--local-gpu"])
+            self.assertTrue(started.wait(5))
+            runner.maybe_restart_app.assert_not_called()  # the import is still talking to the app
+        release.set()
 
     def test_insights_only_needs_no_checkout_and_never_accepts_video_work(self):
         h = Harness(self, local=True)
@@ -485,7 +511,7 @@ class LocalGpu(unittest.TestCase):
         self.assertEqual(argv[1], "deploy/runpod/runpod_cli.py")  # no pod_videos: the videos download here
         self.assertRegex(argv[argv.index("--name") + 1], r"^rs-2026cocc-local-\d{8}$")
         self.assertEqual(argv[argv.index("--local-url") + 1], "http://127.0.0.1:8004")
-        self.assertEqual(argv[argv.index("--hours") + 1], "6")
+        self.assertTrue(5.9 < float(argv[argv.index("--hours") + 1]) <= 6)  # less the time calibration took
         for flag in ("--local", "--no-restart-each", "--config-json"):
             self.assertIn(flag, argv)
         for flag in ("--terminate-when-done", "--auto-import"):
@@ -607,6 +633,88 @@ class LocalGpu(unittest.TestCase):
         nvidia.command("start", event="2026cocc", hours=4)
         nvidia.calibrate()
         self.assertIs(json.loads(nvidia.proc.argv[nvidia.proc.argv.index("--config-json") + 1])["sam3_compile"], True)
+
+    def test_a_restarted_local_run_keeps_its_deadline_and_job_settings(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
+        swarm = h.runner.state["swarm"]
+        path = h.parallax / "deploy" / "runpod" / ".swarm" / f"{swarm}.json"
+        path.write_text(json.dumps({"name": swarm, "run": {"config": {"floor_fuel_track": True}}}))
+        h.runner.shutdown(wait_s=0)  # the distribution stops hard; the runner comes back later
+        h.now += 3 * 3600
+        h.runner = h.make()
+        h.runner.tick()
+        argv = h.proc.argv
+        self.assertEqual(h.step(), "live")
+        self.assertAlmostEqual(float(argv[argv.index("--hours") + 1]), 1, delta=0.05)  # not another 4 h
+        self.assertFalse(json.loads(path.read_text())["run"]["config"]["floor_fuel_track"])  # Parallax ignores --config-json here
+
+    def test_time_limit_holds_while_calibration_keeps_failing(self):
+        h = Harness(self, local=True)
+        h.calib_result = {"main": "failed"}
+        h.command("start", event="2026cocc", hours=1)
+        h.calibrate()
+        self.assertEqual(h.runner.state["phase"], "running")
+        h.now += 3600 + pr.WATCHDOG_EXTRA_S + 1
+        h.runner.tick()
+        self.assertNotEqual(h.runner.state["phase"], "running")  # before, it retried calibration forever
+
+    def test_a_start_during_a_network_blip_is_retried(self):
+        h = Harness(self, local=True)
+        real = h.db.get
+        h.db.get = Mock(side_effect=lambda doc_id: (_ for _ in ()).throw(ra.HttpError(0, "can't reach db")) if doc_id == "team-settings" else real(doc_id))
+        h.command("start", event="2026cocc", hours=4)
+        self.assertEqual(h.runner.state.get("phase", "idle"), "idle")
+        h.db.get = real
+        h.runner.tick()
+        self.assertEqual(h.runner.state["phase"], "running")
+
+    def test_state_survives_a_hard_stop_mid_save(self):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.runner._save()
+        h.runner.state_path.write_text("")  # what a hard stop can leave behind
+        self.assertEqual(h.make().state["event"], "2026cocc")
+
+    def live_run(self, statuses):
+        h = Harness(self, local=True)
+        h.command("start", event="2026cocc", hours=4)
+        h.calibrate()
+        self.assertEqual(h.step(), "live")
+        path = h.parallax / "deploy" / "runpod" / ".swarm" / f"{h.runner.state['swarm']}.json"
+        write = lambda st: path.write_text(json.dumps({"run": {"items": {f"qm{i}": {"status": x} for i, x in enumerate(st)}}}))  # noqa: E731
+        write(statuses)
+        h.runner.run_cmd = Mock(return_value=subprocess.CompletedProcess([], 0))
+        return h, write
+
+    def test_insights_wait_while_a_match_is_queued(self):
+        h, write = self.live_run(["done", "pending"])
+        self.assertTrue(h.runner.matches_waiting())
+        write(["done", "retry"])
+        self.assertTrue(h.runner.matches_waiting())
+        write(["done", "failed"])
+        self.assertFalse(h.runner.matches_waiting())
+
+    def test_app_restarts_between_matches_every_few_matches(self):
+        h, write = self.live_run(["done"])
+        idle = {"reachable": True, "job": None}
+        self.assertFalse(h.runner.maybe_restart_app(idle))  # counts from here
+        write(["done"] * 4 + ["running"])
+        self.assertFalse(h.runner.maybe_restart_app(idle))  # never while a match runs
+        write(["done"] * 5)
+        self.assertFalse(h.runner.maybe_restart_app(dict(idle, job={"match": "qm6"})))
+        self.assertTrue(h.runner.maybe_restart_app(idle))
+        self.assertIn(["systemctl", "--user", "restart", "--no-block", "parallax-app.service"],
+                      [c.args[0] for c in h.runner.run_cmd.call_args_list])
+        h.now += 600
+        self.assertFalse(h.runner.maybe_restart_app(idle))  # the next one, 4 matches later
+        h.runner.run_cmd.return_value = subprocess.CompletedProcess([], 3)
+        write(["done"] * 9)
+        self.assertFalse(h.runner.maybe_restart_app(idle))  # an app someone runs by hand is left alone
+        h.runner.app_restart_every = 0
+        h.runner.run_cmd.return_value = subprocess.CompletedProcess([], 0)
+        self.assertFalse(h.runner.maybe_restart_app(idle))
 
     def test_stop_while_calibrating(self):
         h = Harness(self, local=True)

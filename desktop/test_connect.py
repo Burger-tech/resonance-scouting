@@ -9,6 +9,18 @@ import unittest
 from unittest.mock import patch
 
 import connect
+import runtime
+
+
+def setUpModule():
+    # Otherwise runtime.action() and setup's "no-runner" marker write to the real per-user folder.
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    for p in (patch.object(runtime, 'actions_file', return_value=Path(folder.name) / 'actions.log'),
+              patch.object(runtime, 'preferences_file', return_value=Path(folder.name) / 'folders.json')):
+        p.start()
+        unittest.addModuleCleanup(p.stop)
+
 
 
 FORM = dict(name='Team PC', key='rsa_' + 'a' * 16 + '_' + 'b' * 32, tba='blue-alliance-123', hf='hf_example',

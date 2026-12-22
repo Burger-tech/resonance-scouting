@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 import updates
@@ -269,6 +270,32 @@ def upgrade_account_program(version):
     return ''
 
 
+def linux_clock(output, now):
+    """The activity file, with `at` moved onto this computer's clock when WSL's has drifted."""
+    first, _, rest = output.partition(b'\n')
+    if not first.strip().isdigit():
+        return json.loads(output)
+    doc = json.loads(rest)
+    skew = now - int(first)
+    if not isinstance(doc, dict) or abs(skew) <= 2000:
+        return doc
+
+    def shift(parent, key):
+        if isinstance(parent, dict) and type(parent.get(key)) in (int, float):
+            parent[key] += skew
+    for key in ('at', 'sampledAt'):
+        shift(doc, key)
+    for sample in doc.get('samples') or []:
+        if isinstance(sample, list) and sample and type(sample[0]) in (int, float):
+            sample[0] += skew
+    shift(doc.get('job'), 'startedAt')
+    ai = doc.get('insights')
+    for key in ('at', 'nextAt'):
+        shift(ai, key)
+    shift((ai or {}).get('lastResult') if isinstance(ai, dict) else None, 'at')
+    return doc
+
+
 def read_activity():
     # Read only when the user asks. Don't start WSL just to show the welcome page.
     relative = '.local/state/resonance-runner/activity.json'
@@ -276,11 +303,14 @@ def read_activity():
         distro = Folders.load().distro
         if distro.casefold() not in running_distros(environment()):
             return None  # A status refresh must not reboot a stopped distribution.
-        cmd = [str(windows_dir() / 'wsl.exe'), '-d', distro, '-u', 'resonance', '--exec',
-               'cat', '/home/resonance/' + relative]
-        response = run_hidden(cmd, environment(), timeout=5)
+        # WSL's clock drifts from Windows' after sleep, so send its time along and judge freshness by it.
+        cmd = [str(windows_dir() / 'wsl.exe'), '-d', distro, '-u', 'resonance', '--exec', 'sh', '-c',
+               'test -e "$1" || exit 3; date +%s%3N; cat "$1"', '-', '/home/resonance/' + relative]
+        response = run_hidden(cmd, environment(), timeout=15)
+        if response.returncode == 3:
+            return None  # not written yet: the runner hasn't started
         if response.returncode:
-            return None
-        return json.loads(response.stdout)
+            raise SetupError('WSL didn’t answer the status check.')
+        return linux_clock(response.stdout, time.time() * 1000)
     state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
     return json.loads((state / 'resonance-runner/activity.json').read_text(encoding='utf-8'))

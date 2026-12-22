@@ -18,6 +18,7 @@ WINDOWS = sys.platform == 'win32'
 DISTRO = 'Resonance-GPU'
 DISTRO_NAME = re.compile(r'Resonance-GPU(?:-[0-9a-f]{12})?')
 HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+BREAKAWAY = 0x01000000 if sys.platform == 'win32' else 0  # CREATE_BREAKAWAY_FROM_JOB
 
 
 class SetupError(Exception):
@@ -104,6 +105,12 @@ def windows_dir():
 def running_distros(env):
     result = run_hidden([str(windows_dir() / 'wsl.exe'), '--list', '--running', '--quiet'], env, timeout=10)
     if result.returncode:
+        # With nothing running, WSL prints a (localized) message and exits non-zero. Real errors do too,
+        # with a "Wsl/..." code, and then listing every distribution fails as well.
+        text = result.stdout.replace(b'\0', b'')
+        if text.strip() and b'Wsl/' not in text and run_hidden(
+                [str(windows_dir() / 'wsl.exe'), '--list', '--quiet'], env, timeout=10).returncode == 0:
+            return set()
         raise SetupError('Windows could not list running WSL distributions.')
     return distro_names(result.stdout)
 
@@ -118,6 +125,7 @@ def stop_wsl(env, distro=DISTRO):
     wsl = windows_dir() / 'wsl.exe'
     if not wsl.exists() or distro.casefold() not in running_distros(env):
         return
+    action(f'stopping {distro} (wsl --terminate)')
     run_hidden([str(wsl), '--terminate', distro], env, timeout=30)
     for _ in range(5):
         if distro.casefold() not in running_distros(env):
@@ -259,10 +267,58 @@ def set_startup(enabled, distro=DISTRO):
         launcher.unlink()
 
 
+#: This app's own keep-alive. Without `-n` it waits for the lock while another client (the Startup
+#: shortcut, a terminal, an agent) holds it, so it's still a WSL client when that one goes away.
+HOLD_ARGS = ['-u', 'resonance', '--exec', 'flock', '/home/resonance/.keep-alive', 'sleep', 'infinity']
+_keepers: dict[str, subprocess.Popen] = {}
+_keepers_lock = threading.Lock()
+
+
 def keep_wsl(env, distro=DISTRO):
-    # A direct, single-instance client for this session. No Startup shortcut unless opted in.
-    subprocess.Popen([str(windows_dir() / 'wsl.exe'), '-d', distro, *KEEP_ARGS], env=env, creationflags=HIDDEN,
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """Keep our distribution running for as long as this app runs. Windows stops a distribution soon
+    after its last wsl.exe client exits, whatever its services are doing. No Startup shortcut unless opted in."""
+    with _keepers_lock:
+        proc = _keepers.get(distro)
+        if proc and proc.poll() is None:
+            return
+        if proc:
+            action(f'keep-alive for {distro} exited with code {proc.returncode}')
+        cmd = [str(windows_dir() / 'wsl.exe'), '-d', distro, '--cd', '/', *HOLD_ARGS]
+        options = dict(env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       cwd=str(windows_dir()) if WINDOWS else None)
+        group = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+        try:
+            # Out of the launcher's job object: closing the shell that started this app mustn't end it.
+            _keepers[distro] = subprocess.Popen(cmd, creationflags=HIDDEN | group | BREAKAWAY, **options)
+            how = 'started'
+        except OSError:  # that job doesn't allow breaking away
+            _keepers[distro] = subprocess.Popen(cmd, creationflags=HIDDEN | group, **options)
+            how = 'started (inside the launcher\'s job)'
+        action(f'keep-alive for {distro} {how}')
+
+
+def kept(distro=DISTRO):
+    """Is this app's keep-alive for the distribution still running?"""
+    with _keepers_lock:
+        proc = _keepers.get(distro)
+        return bool(proc) and proc.poll() is None
+
+
+def actions_file():
+    return preferences_file().with_name('actions.log')
+
+
+def action(message):
+    """A dated line for every start, stop and keep-alive change, so an unexpected stop can be traced."""
+    path = actions_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > 256_000:
+            path.replace(path.with_suffix('.log.1'))
+        with path.open('a', encoding='utf-8') as f:
+            f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S %z")} [{os.getpid()}] {message}\n')
+    except OSError:
+        pass
 
 
 def no_runner_file():

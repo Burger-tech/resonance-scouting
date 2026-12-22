@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,16 @@ import background
 import runtime
 import services
 from runtime import Folders, SetupError
+
+
+def setUpModule():
+    # runtime.action() appends to the real per-user log otherwise.
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    p = patch.object(runtime, 'actions_file', return_value=Path(folder.name) / 'actions.log')
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
 
 
 def result(data=b'', code=0):
@@ -111,10 +122,13 @@ class Windows(unittest.TestCase):
         self.assertFalse(services.runner_installed())
 
     def test_repair_restarts_the_hidden_service_manager_as_root_in_our_distro_only(self):
-        with patch.object(services, 'run_hidden', side_effect=lambda cmd, env, **_: result(b'1000\n')) as run, \
-                patch.object(services, 'keep_wsl'):
-            services.repair()
-        commands = [c.args[0] for c in run.call_args_list]
+        self.wsl(True)
+        services.repair()  # the services answer: restarting them would only end the match in progress
+        self.assertEqual(self.restarts(), 0)
+        self.wsl(False)
+        services.repair()
+        self.assertEqual(self.restarts(), 1)
+        commands = self.commands
         self.assertTrue(all(c[1:3] == ['-d', self.DISTRO] and '--shutdown' not in c for c in commands))
         root = [c for c in commands if 'user@1000.service' in c]
         self.assertEqual(root[0][root[0].index('-u') + 1], 'root')
@@ -147,6 +161,45 @@ class Windows(unittest.TestCase):
                     self.assertEqual(self.restarts(), expected)
                     self.assertIn('is-active', self.commands[-1])
                     services.keep_wsl.assert_called_once()  # or Windows stops it when whatever started it ends
+
+    def test_keep_alive_is_ours_even_when_something_else_started_the_distribution(self):
+        self.wsl(True)
+        services.start_runner_host()
+        services.keep_wsl.assert_called_once()  # its starter may exit, and Windows then stops it
+
+    def test_watch_replaces_a_lost_keep_alive_but_never_boots_or_undoes_a_stop(self):
+        self.wsl(True)
+        with patch.object(services, 'kept', return_value=False), patch.object(services, 'runner_installed', return_value=True):
+            services.stopped.clear()
+            services.watch_keep_alive()
+            self.assertEqual(services.keep_wsl.call_count, 1)
+            self.running.discard(self.DISTRO.casefold())
+            services.watch_keep_alive()  # stopped by something else: leave it stopped
+            self.assertEqual(services.keep_wsl.call_count, 1)
+            self.running.add(self.DISTRO.casefold())
+            services.stop_runner()
+            services.watch_keep_alive()
+            self.assertEqual(services.keep_wsl.call_count, 1)
+            services.start_runner()
+            self.assertFalse(services.stopped.is_set())
+            count = services.keep_wsl.call_count
+            held = threading.Event()
+            done = threading.Event()
+
+            def hold():  # an update holds the lock for minutes
+                with services.wsl:
+                    held.set()
+                    done.wait(5)
+            holder = threading.Thread(target=hold)
+            holder.start()
+            held.wait(5)
+            services.watch_keep_alive()  # returns at once instead of queueing behind it
+            done.set()
+            holder.join()
+            self.assertEqual(services.keep_wsl.call_count, count)
+        log = services.log('actions')
+        for word in ('Stop', 'Start'):
+            self.assertIn(word, log)
 
     def test_checks_offer_the_fix_that_fits(self):
         response = io.BytesIO(b'2.0.0')

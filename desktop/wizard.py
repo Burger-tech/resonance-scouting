@@ -18,7 +18,7 @@ from account_ui import SENT, AccountPages
 from activity import Transfer, elapsed, size
 from background import SPLIT
 from connect import FIELDS, SITE, MissingWSL, form_bytes
-from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, environment, installed_distro_dir, set_startup,
+from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, action, environment, installed_distro_dir, set_startup,
                      stop_wsl, windows_dir, windows_drives)
 from theme import ACCENT, BG, CARD, FIELD, LINE, MUTED, RED_DARK, TEXT, WHITE, Card, Label, Row, Scroll
 
@@ -409,6 +409,8 @@ class Wizard:
                     self.accounts.connect(*account, sign_in, lambda msg: events.put(('progress', f'AI account: {msg[0].lower()}{msg[1:]}')))
                 notice = connect.install(payload, lambda msg: events.put(('progress', msg)), vendor, session=session, folders=folders,
                                          startup=sign_in, insights_only=only)
+                services.stopped.clear()  # setup started the runner again: watch its keep-alive
+                action('Set up finished')
                 events.put(('done', notice))
             except Cancelled:
                 events.put(('cancelled', ''))

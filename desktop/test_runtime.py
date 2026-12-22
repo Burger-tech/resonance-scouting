@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,16 @@ from unittest.mock import patch
 import connect
 import runtime
 from runtime import Cancelled, Folders, SetupError, SetupSession
+
+
+def setUpModule():
+    # runtime.action() appends to the real per-user log otherwise.
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    p = patch.object(runtime, 'actions_file', return_value=Path(folder.name) / 'actions.log')
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
 
 
 def result(data=b'', code=0):
@@ -172,13 +183,52 @@ class RuntimeTests(unittest.TestCase):
             runtime.set_startup(True, distro)
             self.assertIn('-d ' + distro + ' ', launcher.read_text())
             runtime.set_startup(False, distro)
-            runtime.keep_wsl({}, distro)
+            with patch.object(runtime, 'actions_file', return_value=self.folder / 'actions.log'):
+                launch.return_value.poll.return_value = None
+                runtime.keep_wsl({}, distro)
+                runtime.keep_wsl({}, distro)  # one keep-alive while it runs
+                self.assertEqual(launch.call_count, 1)
+                self.assertNotIn('-n', launch.call_args.args[0])  # waits for the lock instead of exiting
+                self.assertTrue(runtime.kept(distro))
+                launch.return_value.poll.return_value = 1
+                launch.return_value.returncode = 1
+                self.assertFalse(runtime.kept(distro))
+                runtime.keep_wsl({}, distro)
+                self.assertEqual(launch.call_count, 2)
+                self.assertIn('exited with code 1', (self.folder / 'actions.log').read_text())
+                runtime._keepers.clear()
             self.assertEqual(launch.call_args.args[0][1:3], ['-d', distro])
             self.assertEqual(connect.read_activity(), {})
             self.assertEqual(read.call_args.args[0][1:3], ['-d', distro])
             run.side_effect = [result(('Resonance-GPU\n' + distro).encode()), result(), result(b'Resonance-GPU')]
             runtime.stop_wsl({}, distro)
             self.assertEqual(run.call_args_list[1].args[0][1:], ['--terminate', distro])
+
+    def test_status_reads_survive_wsl_quirks(self):
+        none = result('There are no running distributions.'.encode('utf-16'), 4294967295)
+        broken = result('Error code: Wsl/Service/E_UNEXPECTED'.encode('utf-16'), 4294967295)
+        for outputs, expected in (([none, result(b'Resonance-GPU')], set()),  # not an error: nothing is running
+                                  ([none, result(b'', 1)], SetupError),  # WSL itself doesn't work
+                                  ([broken], SetupError), ([result(b'', 1)], SetupError)):
+            with self.subTest(outputs=outputs), patch.object(runtime, 'windows_dir', return_value=self.folder), \
+                    patch.object(runtime, 'run_hidden', side_effect=outputs):
+                if expected is SetupError:
+                    self.assertRaises(SetupError, runtime.running_distros, {})
+                else:
+                    self.assertEqual(runtime.running_distros({}), expected)
+        raw = {"at": 999000, "sampledAt": 998000, "samples": [[990000, 1, 2, 3, 4]], "job": {"startedAt": 900000},
+               "insights": {"at": 995000, "nextAt": 1005000, "lastResult": {"at": 980000}}}
+        doc = connect.linux_clock(b'1000000\n' + json.dumps(raw).encode(), 1060000)  # WSL's clock is a minute behind
+        self.assertEqual((doc['at'], doc['sampledAt'], doc['samples'][0][0], doc['job']['startedAt']), (1059000, 1058000, 1050000, 960000))
+        self.assertEqual((doc['insights']['at'], doc['insights']['nextAt'], doc['insights']['lastResult']['at']), (1055000, 1065000, 1040000))
+        self.assertEqual(connect.linux_clock(b'1000000\n{"at": 999000}', 1000500)['at'], 999000)
+        with patch.object(connect, 'WINDOWS', True), patch.object(connect, 'windows_dir', return_value=self.folder), \
+                patch.object(Folders, 'load', return_value=Folders(distro='Resonance-GPU')), \
+                patch.object(connect, 'running_distros', return_value={'resonance-gpu'}):
+            with patch.object(connect, 'run_hidden', return_value=result(b'', 3)):
+                self.assertIsNone(connect.read_activity())  # not written yet
+            with patch.object(connect, 'run_hidden', return_value=result(b'', 1)), self.assertRaises(SetupError):
+                connect.read_activity()  # WSL failed: not the same as stopped
 
     def test_drive_picker_skips_network_removable_and_locked_volumes(self):
         with patch.object(runtime, 'WINDOWS', True), patch('ctypes.windll', create=True) as api, \

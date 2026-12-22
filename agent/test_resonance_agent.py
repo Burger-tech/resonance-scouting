@@ -109,6 +109,22 @@ class Helpers(unittest.TestCase):
         self.assertEqual(ra.slug("2026 Curie!"), "2026-curie")
 
 
+class RealHttp(unittest.TestCase):
+    """The real http(), not an injected fake: every network failure has to be an HttpError(0)."""
+
+    def test_network_failures_are_http_errors(self):
+        import http.client
+        import urllib.error
+        for failure in (urllib.error.URLError("refused"), ConnectionResetError(), TimeoutError(),
+                        http.client.IncompleteRead(b"partial"), http.client.BadStatusLine("")):
+            with self.subTest(failure=type(failure).__name__), \
+                    patch.object(ra.urllib.request, "urlopen", side_effect=failure), self.assertRaises(ra.HttpError) as caught:
+                ra.http("GET", "http://127.0.0.1:8004/api/status")
+            self.assertEqual(caught.exception.status, 0)
+        with self.assertRaises(ra.HttpError):  # nothing listens on port 1
+            ra.http("GET", "http://127.0.0.1:1/x", timeout=2)
+
+
 class AiDocs(unittest.TestCase):
     def setUp(self):
         self.logged = []

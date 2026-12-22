@@ -20,6 +20,16 @@ import wizard
 from test_connect import FORM
 
 
+def setUpModule():
+    # runtime.action() appends to the real per-user log otherwise.
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    p = patch.object(runtime, 'actions_file', return_value=Path(folder.name) / 'actions.log')
+    p.start()
+    unittest.addModuleCleanup(p.stop)
+
+
+
 def widgets(parent, kind=tk.Widget):
     for child in parent.winfo_children():
         if isinstance(child, kind):
@@ -344,6 +354,8 @@ class AppTests(unittest.TestCase):
             progress(activity.transfer('RESONANCE_DOWNLOAD ranking bytes 1000 4000'))
             finish.wait(5)
         self.patch(connect, 'install', side_effect=install)
+        services.stopped.set()  # Stop or Disconnect earlier in this session
+        self.addCleanup(services.stopped.clear)
         self.to_install()
         self.click('Install and connect')
         self.wait_for('25%')
@@ -354,6 +366,7 @@ class AppTests(unittest.TestCase):
         self.assertIn('Setting up this computer', self.shown())
         finish.set()
         self.wait_for('This computer is connected')
+        self.assertFalse(services.stopped.is_set())  # setup started it again: the keep-alive watch is back on
         self.assertEqual(self.app.wizard.values['key'].get(), '')
 
     def test_match_video_and_an_account_are_set_up_together(self):

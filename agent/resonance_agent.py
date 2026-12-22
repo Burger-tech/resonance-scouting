@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from http.client import HTTPException
 import importlib.util
 import json
 import os
@@ -684,7 +685,7 @@ def http(method: str, url: str, body: Any = None, headers: Optional[Dict[str, st
             status = res.status
     except urllib.error.HTTPError as e:
         raw, status = e.read(), e.code
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, OSError, HTTPException) as e:  # IncompleteRead when the app dies mid-reply
         raise HttpError(0, f"can't reach {urllib.parse.urlsplit(url).netloc}: {getattr(e, 'reason', e)}") from None
     try:
         return status, json.loads(raw) if raw else None
