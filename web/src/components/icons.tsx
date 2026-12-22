@@ -44,6 +44,7 @@ const outlines = {
   wifi: "M2 9a15 15 0 0 1 20 0 M5.5 13a10 10 0 0 1 13 0 M9 16.5a5 5 0 0 1 6 0 M12 20h.01",
   panel: "M3 4h18v16H3z M9 4v16",
   book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  contrast: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18 M12 3v18 M12 7h5 M12 11h7 M12 15h6",
 } as const;
 
 export type IconName = keyof typeof paths | keyof typeof outlines;

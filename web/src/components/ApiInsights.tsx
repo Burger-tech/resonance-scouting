@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, type AiKey, type AiProvider, type Session } from "../lib/session";
 import { servedUrl, shellQuote } from "./parallax";
 import { Card, CopyBox, DangerButton, Field, PrimaryButton, StatusPill } from "./ui";
+import { confirmAction } from "./confirm";
 
 const PROVIDERS: { id: AiProvider; name: string; keys: string; url: string }[] = [
   { id: "anthropic", name: "Claude (Anthropic)", keys: "platform.claude.com → API keys", url: "https://platform.claude.com/settings/keys" },
@@ -69,8 +70,8 @@ export function AiKeyCard({ session, team, onSaved }: { session: Session; team: 
     if (busy || !changed || !chosen) return;
     void run(() => api.saveAiKey(session, team, { provider, model: chosen.id, ...(key.trim() && { key: key.trim() }) }), "Saved.");
   }
-  function remove() {
-    if (!window.confirm("Remove the team's AI key? Insights that use it turn off. The last results stay.")) return;
+  async function remove() {
+    if (!(await confirmAction("Remove the team's AI key? Insights that use it turn off. The last results stay.", { confirm: "Remove key", danger: true }))) return;
     void run(() => api.deleteAiKey(session, team), "Removed.");
   }
 

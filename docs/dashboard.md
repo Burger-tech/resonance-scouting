@@ -120,6 +120,11 @@ without one are listed.
 
 Each page has its own link, and Ctrl/⌘K finds them by name.
 
+**High contrast**, in the main menu (and at the bottom of the Settings menu on a
+phone), darkens the background and brightens text and edges for bright venues.
+This device remembers it. Actions that are hard to undo, like revoking a key or
+renting GPUs, ask in a box that names what happens before they go ahead.
+
 ### AI insights settings
 
 Open **Settings → AI insights** or search for **AI insights** with Ctrl/⌘K.

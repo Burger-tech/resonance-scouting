@@ -3,6 +3,7 @@ import { api, providerLabel, type InviteList, type InviteResult, type JoinReques
 import { formatReportTime, pluralize } from "../lib/stats";
 import { useNow } from "../lib/useNow";
 import { Card, CopyBox, Field, PrimaryButton, SecondaryButton, TextAction } from "./ui";
+import { confirmAction } from "./confirm";
 
 /** Team pieces shared by Settings and the setup guide: roster, join requests, the tablet login. */
 
@@ -115,7 +116,7 @@ export function useSyncLogin(session: Session, team: number, admin: boolean) {
   }, [admin, session, team]);
 
   async function reset() {
-    if (login?.exists && !window.confirm("Make a new tablet password? Tablets using the old one stop syncing until you update them.")) return;
+    if (login?.exists && !(await confirmAction("Make a new tablet password? Tablets using the old one stop syncing until you update them.", { confirm: "Make new password", danger: true }))) return;
     setBusy(true);
     setError(null);
     try {
@@ -287,8 +288,8 @@ export function InviteTeammates({
                       {busy === inv.id ? "…" : emailOn ? "Send again" : "New link"}
                     </SecondaryButton>
                     <TextAction
-                      onClick={() => {
-                        if (!window.confirm(`Revoke the invite for ${inv.email}? Its link stops working.`)) return;
+                      onClick={async () => {
+                        if (!(await confirmAction(`Revoke the invite for ${inv.email}? Its link stops working.`, { confirm: "Revoke", danger: true }))) return;
                         setResult((r) => (r?.invite.id === inv.id ? null : r));
                         void act(`x${inv.id}`, async () => (await api.revokeInvite(session, team, inv.id), null));
                       }}

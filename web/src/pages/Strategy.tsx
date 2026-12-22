@@ -13,6 +13,7 @@ import { isFlagged, pluralize, reportComposite } from "../lib/stats";
 import { aiOrderPatch, autoRisks, candidates, forecast, matchup, starts, suggestedPicks, type Candidate, type Forecast } from "../lib/strategy";
 import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
+import { confirmAction } from "../components/confirm";
 
 const TABS: { tab?: StrategyTab; label: string; about: string }[] = [
   { label: "Pick list", about: "Who to pick at alliance selection. Everyone on the team shares this list." },
@@ -125,7 +126,7 @@ function AiPickList({ feed, team, save }: { feed: ReportFeed; team: string; save
   const top = picks.filter((p) => !drafted.has(p.team)).slice(0, 3);
   async function apply() {
     if (!save || !plan || !data || saving) return;
-    if (plan.order.length && !window.confirm("Replace your team’s manual pick order with this list? Unlisted teams stay at the end. Notes and taken marks won’t change.")) return;
+    if (plan.order.length && !(await confirmAction("Replace your team’s manual pick order with this list? Unlisted teams stay at the end. Notes and taken marks won’t change.", { confirm: "Replace order" }))) return;
     setSaving(true);
     try {
       await save("event-" + plan.event, aiOrderPatch(plan, data, team));
@@ -321,8 +322,8 @@ function PickList({
             {sortable && order.length > 0 && (
               <SecondaryButton
                 small
-                onClick={() => {
-                  if (window.confirm("Drop your team's order and rank by Overall again? This changes the list for everyone.")) void save("event-" + feed.event, { order: [] });
+                onClick={async () => {
+                  if (await confirmAction("Drop your team's order and rank by Overall again? This changes the list for everyone.", { confirm: "Back to automatic" })) void save("event-" + feed.event, { order: [] });
                 }}
               >
                 Back to automatic

@@ -21,6 +21,7 @@ import type { CloudInfo } from "../lib/session";
 import type { GpuOption, GpuPrices, GpuStatus, ParallaxStatus, RunnerCommand, RunnerLimits, RunnerState, RunnerStatus } from "../lib/types";
 import { useNow } from "../lib/useNow";
 import type { ReportFeed } from "../lib/useReports";
+import { confirmAction } from "../components/confirm";
 
 const WINDOW_MS = 30 * 60_000;
 
@@ -773,9 +774,9 @@ function RunnerCard({
     }
   };
   const local = r.mode === "local";
-  const stop = () => {
+  const stop = async () => {
     const what = local ? `Stop ${r.event ?? "the run"}?` : `Stop ${r.event ?? "the run"} and give the GPUs back?`;
-    if (!window.confirm(`${what} A match that's still being analysed is lost.`)) return;
+    if (!(await confirmAction(`${what} A match that's still being analysed is lost.`, { confirm: "Stop", danger: true }))) return;
     void send({ action: "stop" });
   };
 
@@ -1011,7 +1012,7 @@ function StartForm({
   // Don't restore an earlier opt-in if the team switch is turned off and back on.
   if (insightsEnabled !== true && runpodInsights) setRunpodInsights(false);
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     const key = event.trim().toLowerCase();
     const h = Number(hours);
@@ -1020,14 +1021,14 @@ function StartForm({
     if (!(h > 0 && h <= maxHours)) return setProblem(`Pick up to ${maxHours} hours.`);
     setProblem(null);
     if (r.mode === "local") {
-      if (!window.confirm(`Run ${key} on this computer for up to ${h} hours? Its GPU is busy until then, or until you press Stop.`)) return;
+      if (!(await confirmAction(`Run ${key} on this computer for up to ${h} hours? Its GPU is busy until then, or until you press Stop.`, { confirm: "Start" }))) return;
       return onStart({ action: "start", event: key, gpu: null, count: 1, hours: h });
     }
     const what = `${n} × ${gpuChoice(gpu)}`;
     const cost = choice?.price ? ` At ${perHour(choice.price)} a GPU, that's about $${(choice.price * n * h).toFixed(2)} for ${h} hours.` : "";
     const optIn = insightsEnabled === true && runpodInsights;
     const notice = optIn ? " AI insights will send scouting summaries to the pod. Model setup time may be billed." : "";
-    if (!window.confirm(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.${cost}${notice}`)) {
+    if (!(await confirmAction(`Rent ${what} on RunPod for ${key}? They bill until ${h} hours have passed and the last matches are done, or until you press Stop.${cost}${notice}`, { confirm: "Rent GPUs" }))) {
       return;
     }
     setRunpodInsights(false);
