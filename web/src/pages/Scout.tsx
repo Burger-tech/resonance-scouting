@@ -10,6 +10,8 @@ import { formatReportTime, isFlagged, pluralize } from "../lib/stats";
 import type { MatchReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
 import type { ReportFeed } from "../lib/useReports";
+import type { Write } from "../lib/events";
+import { canFix, FixReport } from "../components/FixReport";
 
 const NAME_KEY = "resonance.scoutName";
 export const loadName = () => {
@@ -100,7 +102,10 @@ export function Scout({
   accountName,
   prefill,
   now,
+  fix,
 }: {
+  /** Writes a correction to one of this scout's own reports; absent when it can't be saved. */
+  fix?: Write;
   feed: ReportFeed;
   outbox: Outbox;
   /** False in demo mode or when no database is connected. */
@@ -135,6 +140,7 @@ export function Scout({
     formStarted,
   );
   const [showErrors, setShowErrors] = useState(false);
+  const [fixing, setFixing] = useState("");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState<MatchDoc | null>(null);
   const teamInput = useRef<HTMLInputElement>(null);
@@ -495,29 +501,39 @@ export function Scout({
               ))}
           </Card>
 
-          <Card title="Your reports" subtitle={name ? `Newest from ${name}` : "Add your name to see your reports"}>
+          <Card
+            title="Your reports"
+            subtitle={name ? `Newest from ${name}${fix ? ". Fix a mistake for 30 minutes after saving." : ""}` : "Add your name to see your reports"}
+          >
             {mine.length === 0 ? (
               <div className="empty-note">Nothing yet. Your saved reports show up here.</div>
             ) : (
-              mine.map((r) => (
-                <a key={r.id} className="list-row" href={href({ name: "teams", team: r.robotNumber })}>
-                  <div className="list-main">
-                    <div className="t-label-lg">
-                      {r.robotNumber} <span className="c-muted t-label-sm">· M{r.matchNumber}</span>
-                    </div>
-                    <div className="t-body-sm c-muted ellipsis">
-                      Auto {r.autoPerformance} · Teleop {r.pointScoring}
-                    </div>
+              mine.map((r) =>
+                fixing === r.id && fix ? (
+                  <FixReport key={r.id} report={r} by={name} fix={fix} onDone={() => setFixing("")} />
+                ) : (
+                  <div key={r.id} className="list-row">
+                    <a className="list-main" href={href({ name: "teams", team: r.robotNumber })}>
+                      <div className="t-label-lg">
+                        {r.robotNumber} <span className="c-muted t-label-sm">· M{r.matchNumber}</span>
+                      </div>
+                      <div className="t-body-sm c-muted ellipsis">
+                        Auto {r.autoPerformance} · Teleop {r.pointScoring}
+                      </div>
+                    </a>
+                    {r.waiting ? (
+                      <StatusPill text="Waiting" color="var(--warning)" />
+                    ) : (
+                      <>
+                        {fix && canFix(r, now) && <TextAction onClick={() => setFixing(r.id)}>Fix</TextAction>}
+                        <span className="t-body-sm c-muted" style={{ whiteSpace: "nowrap" }}>
+                          {formatReportTime(r.timestamp, now)}
+                        </span>
+                      </>
+                    )}
                   </div>
-                  {r.waiting ? (
-                    <StatusPill text="Waiting" color="var(--warning)" />
-                  ) : (
-                    <span className="t-body-sm c-muted" style={{ whiteSpace: "nowrap" }}>
-                      {formatReportTime(r.timestamp, now)}
-                    </span>
-                  )}
-                </a>
-              ))
+                ),
+              )
             )}
           </Card>
         </div>

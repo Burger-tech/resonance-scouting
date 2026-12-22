@@ -626,6 +626,8 @@ body:has(.palette-backdrop[open]) { overflow: hidden; }
 /* ---------- Scout (match report form) ---------- */
 .scout-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
 .scout-side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 24px; }
+.fix-report { padding: 12px 16px; border-bottom: 1px solid var(--line-soft); display: grid; gap: 10px; }
+.scout-actions-inline { display: flex; justify-content: flex-end; gap: 8px; }
 .scout-form { display: flex; flex-direction: column; gap: 24px; padding: 20px; }
 .scout-ids { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .scout-label { display: block; margin: 0 0 8px; padding: 0; font-family: var(--display); font-size: 15px; line-height: 18px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: var(--silver); }
