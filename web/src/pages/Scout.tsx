@@ -292,8 +292,8 @@ export function Scout({
                 setForm((f) => ({
                   ...f,
                   matchNumber: scheduled ? v.toLowerCase() : v,
-                  // A seat only clears a typed team where the schedule can fill it in.
-                  robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat || (seat && scheduled) ? "" : f.robotNumber)),
+                  // A seat only clears the team it filled in, never a typed one.
+                  robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat || (seat && f.robotNumber === seatTeam(matchId(f.matchNumber))) ? "" : f.robotNumber)),
                 }));
               }}
               error={errors.matchNumber}
