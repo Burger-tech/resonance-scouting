@@ -48,7 +48,7 @@ interface Pick {
 }
 
 /** Same as the dashboard's isFlagged (web/src/lib/stats.ts). */
-export const flagged = (r: Pick<Report, "special">) => !NORMAL.includes((r.special ?? "").trim().toLowerCase());
+export const flagged = (r: { special?: string }) => !NORMAL.includes((r.special ?? "").trim().toLowerCase());
 
 const num = (v: unknown) => {
   const n = Number.parseFloat(String(v ?? ""));
