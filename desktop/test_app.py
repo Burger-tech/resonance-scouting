@@ -112,6 +112,19 @@ class AppTests(unittest.TestCase):
         self.wait(lambda: not self.app.action)
         start.assert_called_once()
 
+    def test_an_old_status_right_after_starting_is_not_an_alarm(self):
+        self.patch(services, 'restart_runner')
+        old = dict(self.doc, at=1)
+        self.see(runner=True, doc=old)
+        self.assertIn('Not reporting', self.shown())
+        self.click('Restart')
+        self.wait(lambda: not self.app.action)
+        self.see(runner=True, doc=old)
+        self.assertIn('Starting…', self.shown())
+        self.app.settling = 0
+        self.see(runner=True, doc=old)
+        self.assertIn('Not reporting', self.shown())
+
     def test_a_failed_start_says_why_and_can_be_tried_again(self):
         self.patch(services, 'start_runner', side_effect=runtime.SetupError('Linux started, but its services don’t answer.'))
         self.see(runner=True)

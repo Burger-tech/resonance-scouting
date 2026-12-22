@@ -206,6 +206,8 @@ class Home(View):
     def _runner(self, state):
         px, now, action = self.theme.px, time.time() * 1000, self.app.action
         word, tone = runner_state(state.doc, now)
+        if word == 'Not reporting' and time.monotonic() < self.app.settling:
+            word, tone = 'Starting…', 'busy'  # its last status is from before
         if state.error:
             word, tone = 'Can’t check', 'warn'
         if action in ('Starting…', 'Stopping…', 'Restarting…'):
@@ -724,7 +726,7 @@ class App:
         self.inbox, self.state = queue.Queue(), State()
         self.busy = self.action = self.account_action = ''  # what must finish before closing; what a card shows meanwhile
         self.notice, self.pending, self.closed = None, False, False
-        self.wake, self.upgrade_after = threading.Event(), 0.0
+        self.wake, self.upgrade_after, self.settling = threading.Event(), 0.0, 0.0
         self.upgrading = threading.Lock()
 
         side = tk.Frame(root, bg=SIDE, width=px(196))
@@ -937,6 +939,8 @@ class App:
 
         def finish(problem=''):
             self.action = ''
+            if not problem and what in ('start', 'restart', 'repair'):
+                self.settling = time.monotonic() + 30
             self.say(problem or message, 'bad' if problem else 'ok')
             self.refresh()
             if not problem and what in ('start', 'restart', 'repair'):
