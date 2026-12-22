@@ -365,7 +365,8 @@ class Wizard:
             self.link('Get a Blue Alliance key', 'https://www.thebluealliance.com/account')
             self.field('tba', 'The Blue Alliance read key', True)
             self.link('Ask for SAM 3 access', 'https://huggingface.co/facebook/sam3')
-            self.field('hf', 'Hugging Face token', True, 'Lets Parallax download SAM 3, the model that follows each robot in the video. Request access early: approval can take a while. '
+            self.field('hf', 'Hugging Face token', True, 'Lets Parallax download SAM 3, the model that follows each robot in the video. '
+                       'Request access early: approval can take a while. '
                        'The token’s account needs access to SAM 3.')
             self.field('jev', 'Jev token (optional)', True, 'Jev reads the robots’ bumper numbers. '
                        'Leave blank to install a free reader instead (about 10 GB).')
