@@ -528,3 +528,25 @@ it("can undo loading a previous pit visit and clearing the draft", async () => {
   await click("Undo");
   expect(input("#pit-drivetrain").checked).toBe(true);
 });
+
+it("asks again at once when the device comes back online, without reporting a problem", async () => {
+  const polls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes("feed=longpoll"));
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((url, init) =>
+    String(url).includes("feed=longpoll")
+      ? new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))))
+      : real(url, init),
+  );
+  // Start over, so the hanging request is one the feed can drop.
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  const hanging = polls().length;
+  await act(async () => {
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(polls()).toHaveLength(hanging + 1);
+  expect(polls()[hanging - 1]![1]!.signal!.aborted).toBe(true);
+  expect(document.body.textContent).toContain("Live");
+  expect(document.body.textContent).not.toContain("Reconnecting");
+});

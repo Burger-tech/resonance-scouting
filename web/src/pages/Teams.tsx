@@ -553,8 +553,8 @@ function TeamDetail({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      // Alt+← is the browser's Back, and arrows belong to a focused field or chart.
-      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      // Alt+← and ⌘+[ are the browser's Back. Many keyboards type brackets with AltGr or Option, so those still count.
+      if (e.metaKey || ((e.altKey || e.ctrlKey || e.shiftKey) && e.key.startsWith("Arrow"))) return;
       if (el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.closest("svg"))) return;
       if ((e.key === "[" || e.key === "ArrowLeft") && prev) navigate({ name: "teams", team: prev.robotNumber });
       if ((e.key === "]" || e.key === "ArrowRight") && next) navigate({ name: "teams", team: next.robotNumber });

@@ -1,7 +1,7 @@
 import { get, set, del } from "idb-keyval";
 import { readPlan, readPick, readTablet, type Plan, type PickEntry, type Tablet } from "./events";
 import { useEffect, useRef, useState } from "react";
-import { getChanges, QuietError, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
+import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
 import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoReports } from "./demo";
 import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toGpuStatus, toPitReport, toTeamSettings, toUsbSync } from "./teamdocs";
 import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
@@ -46,9 +46,8 @@ export interface ReportFeed {
 export type FeedSource = ({ kind: "couch"; getToken?: (force: boolean) => Promise<string> } & Connection) | { kind: "demo" } | { kind: "none" };
 
 const RETRY_MS = 5_000;
-/** The feed answers at least every 25 s; past this the connection has died. */
+/** The feed answers at least every 25 s; with nothing for this long, the connection has died. */
 const QUIET_MS = 60_000;
-const MAX_QUIET_MS = 8 * QUIET_MS;
 
 /** Waits, cut short when the feed is closed or the device comes back online. */
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -161,15 +160,18 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
       const docs = new TeamDocs();
       let since: string | number | undefined;
       let rejected = false;
-      let quietMs = QUIET_MS;
       while (!signal.aborted) {
+        // Back online, a request from before may never be answered: drop it and ask again.
+        const attempt = new AbortController();
+        const drop = () => attempt.abort();
+        signal.addEventListener("abort", drop);
+        window.addEventListener("online", drop);
         try {
           const token = usesToken ? await tokenRef.current?.(rejected) : undefined;
           if (signal.aborted) return;
-          const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, giveUpMs: since !== undefined ? quietMs : undefined, signal });
+          const res = await getChanges({ ...conn, token }, { since, longpoll: since !== undefined, giveUpMs: QUIET_MS, signal: attempt.signal });
           if (signal.aborted) return;
           rejected = false;
-          quietMs = QUIET_MS;
           docs.apply(res.results);
           since = res.last_seq;
           const data = docs.snapshot();
@@ -184,10 +186,9 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
           setFeed({ ...blank("live", true), ...data, scope, lastSync: Date.now() });
         } catch (err) {
           if (signal.aborted) return;
+          if (attempt.signal.aborted) continue;
           const e = err as CouchError;
           rejected = e.status === 401 || e.status === 403;
-          // It may have been a big update on slow Wi-Fi rather than a dead connection: allow longer each time.
-          if (e instanceof QuietError) quietMs = Math.min(quietMs * 2, MAX_QUIET_MS);
           setFeed((prev) => ({
             ...prev,
             ...(rejected ? { ...blank("error", true), plans: [], picks: [], tablets: [], snapshotAt: undefined } : {}),
@@ -198,6 +199,9 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
             errorStatus: e.status || null,
           }));
           await sleep(RETRY_MS, signal);
+        } finally {
+          signal.removeEventListener("abort", drop);
+          window.removeEventListener("online", drop);
         }
       }
     })();

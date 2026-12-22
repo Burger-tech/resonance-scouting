@@ -104,6 +104,22 @@ describe("HTTP", () => {
     await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
   });
 
+  it("waits out a slow answer as long as some of it keeps arriving", async () => {
+    const parts = ['{"results":[', '{"id":"a","seq":1}', "],", '"last_seq":', '"9-é"}'].map((s) => new TextEncoder().encode(s));
+    vi.stubGlobal("fetch", async () => {
+      const body = new ReadableStream({
+        async pull(c) {
+          await new Promise((r) => setTimeout(r, 30));
+          const next = parts.shift();
+          if (next) c.enqueue(next);
+          else c.close();
+        },
+      });
+      return new Response(body);
+    });
+    await expect(getChanges(conn, { since: "5-x", longpoll: true, giveUpMs: 100 })).resolves.toMatchObject({ last_seq: "9-é" });
+  });
+
   it("turns HTTP failures into readable errors", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "not_found" }), { status: 404 })));
     await expect(getDbInfo(conn)).rejects.toThrow('Database "scouting" does not exist');

@@ -74,12 +74,26 @@ export function authHeaders(creds?: Partial<Credentials>): Record<string, string
   return h;
 }
 
-/** fetch + CouchDB error handling. `notFound` customizes the 404 message. */
+/** The whole body as text, calling `onData` for each piece that arrives. */
+async function readText(res: Response, onData: () => void): Promise<string> {
+  if (!res.body) return res.text();
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    onData();
+    if (done) return text + decoder.decode();
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/** fetch + CouchDB error handling. `notFound` customizes the 404 message; `onData` hears about each piece of the answer. */
 export async function couchFetch<T>(
   url: string,
-  init: RequestInit & { creds?: Partial<Credentials>; notFound?: string } = {},
+  init: RequestInit & { creds?: Partial<Credentials>; notFound?: string; onData?: () => void } = {},
 ): Promise<T> {
-  const { creds, notFound, headers, ...rest } = init;
+  const { creds, notFound, onData, headers, ...rest } = init;
   let res: Response;
   try {
     res = await fetch(url, {
@@ -107,7 +121,7 @@ export async function couchFetch<T>(
     throw new CouchError(reason, res.status);
   }
   try {
-    return (await res.json()) as T;
+    return (onData ? JSON.parse(await readText(res, onData)) : await res.json()) as T;
   } catch (err) {
     if ((err as Error).name === "AbortError") throw err;
     throw new CouchError("That address answered, but it isn't a CouchDB server. Check the URL.");
@@ -130,8 +144,9 @@ export const getDbInfo = (conn: Connection, signal?: AbortSignal) =>
  * (one round trip instead of _all_docs + a separate seq lookup). With
  * `longpoll` the request is held open until something changes or the
  * timeout elapses, which is how the dashboard stays live. Wi-Fi can drop
- * without closing the connection, so a request with no whole answer after
- * `giveUpMs` fails with a QuietError instead of looking live forever.
+ * without closing the connection, so after `giveUpMs` with nothing arriving
+ * the request fails with a QuietError instead of looking live forever. A big
+ * answer on slow Wi-Fi is fine: every piece of it restarts the wait.
  */
 export async function getChanges(
   conn: Connection,
@@ -148,16 +163,21 @@ export async function getChanges(
   if (opts.signal?.aborted) cancel();
   opts.signal?.addEventListener("abort", cancel);
   let quiet = false;
-  const timer = opts.giveUpMs
-    ? setTimeout(() => {
-        quiet = true;
-        cancel();
-      }, opts.giveUpMs)
-    : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = () => {
+    clearTimeout(timer);
+    if (!opts.giveUpMs) return;
+    timer = setTimeout(() => {
+      quiet = true;
+      cancel();
+    }, opts.giveUpMs);
+  };
+  wait();
   try {
     return await couchFetch<ChangesResponse>(`${dbUrl(conn)}/_changes?${params}`, {
       creds: conn,
       signal: stop.signal,
+      onData: wait,
       notFound: missingDb(conn.db),
     });
   } catch (err) {
