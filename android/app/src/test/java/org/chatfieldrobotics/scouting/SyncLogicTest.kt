@@ -1,6 +1,7 @@
 package org.chatfieldrobotics.scouting
 
 import org.chatfieldrobotics.scouting.data.CloudAuth
+import org.chatfieldrobotics.scouting.data.Corrections
 import org.chatfieldrobotics.scouting.data.HttpException
 import org.chatfieldrobotics.scouting.data.HttpResponse
 import org.chatfieldrobotics.scouting.data.Pkce
@@ -221,5 +222,64 @@ class SyncLogicTest {
         for (s in listOf(401, 403, 404, 500, 502, 503, null)) {
             assertFalse(org.chatfieldrobotics.scouting.data.refusedOnlyThisReport(s))
         }
+    }
+
+    @Test fun aFixGoesOverTheServersCopyOnce() {
+        val match = MatchData("12", "Ana", "9068", "254", "4", "3", "Tipped Over", "fast", 1_000L, "m-12")
+        val fix = Corrections.Fix("Ana", 2_000L, Corrections.before(match))
+        // An admin corrected the notes after upload; the scout then fixes only the team.
+        val server = JSONObject(Reports.toDocument(match).toString()).put("_rev", "1-a").put("event", "2026test").put("text", "very fast")
+        val local = Reports.toDocument(match.copy(robotNumber = "118"))
+        val body = Corrections.patch(server, local, fix)!!
+        assertEquals("1-a", body.getString("_rev"))
+        assertEquals("118", body.getString("robotNumber"))
+        assertEquals("very fast", body.getString("text"))
+        assertEquals("2026test", body.getString("event"))
+        val before = JSONObject(body.getJSONArray("history").getJSONObject(0).getString("before"))
+        assertEquals("254", before.getString("robotNumber"))
+        assertEquals("very fast", before.getString("text"))
+        assertNull(Corrections.patch(body, local, fix))
+        // A later fix with nothing new for the server adds no history.
+        assertNull(Corrections.patch(body, local, fix.copy(at = 3_000L)))
+        assertNull(Corrections.patch(JSONObject(server.toString()).put("type", "removed-match"), local, fix))
+        assertTrue(Corrections.canFix(match, now = 1_000L + 29 * 60_000L))
+        assertFalse(Corrections.canFix(match, now = 1_000L + 31 * 60_000L))
+    }
+
+    @Test fun aFixChangesOnlyTheAnswersTheScoutChanged() {
+        val match = MatchData("12", "Ana", "9068", "254", "4", "3", "None", "", 1_000L, "m-12", answers = mapOf("Fuel" to "3", "Climbed" to "No"))
+        val fix = Corrections.Fix("Ana", 2_000L, Corrections.before(match))
+        val server = JSONObject(Reports.toDocument(match).toString()).put("answers", JSONObject().put("Fuel", "5").put("Climbed", "No"))
+        val local = Reports.toDocument(match.copy(answers = mapOf("Fuel" to "3", "Climbed" to "Yes")))
+        val answers = Corrections.patch(server, local, fix)!!.getJSONObject("answers")
+        assertEquals("5", answers.getString("Fuel"))
+        assertEquals("Yes", answers.getString("Climbed"))
+    }
+
+    @Test fun aSecondFixCanUndoTheFirst() {
+        val saved = MatchData("12", "Ana", "9068", "254", "4", "3", "None", "", 1_000L, "m-12")
+        val first = saved.copy(robotNumber = "118")
+        val fix1 = Corrections.Fix("Ana", 2_000L, Corrections.before(saved))
+        val fix2 = Corrections.Fix("Ana", 3_000L, Corrections.before(first))
+        val server = JSONObject(Reports.toDocument(saved).toString()).put("_rev", "1-a")
+        val local = Reports.toDocument(saved)
+        val afterFirst = Corrections.patch(server, Reports.toDocument(first), fix1)!!
+        assertNull(Corrections.patch(afterFirst, local, fix1))
+        assertEquals("254", Corrections.patch(afterFirst, local, fix2)!!.getString("robotNumber"))
+    }
+
+    @Test fun aScoutsPendingFixWinsOverACorrectedServerCopy() {
+        val server = MatchData("12", "Ana", "9068", "254", "4", "3", "None", "", 1_000L, "m-12", corrected = true)
+        val fixed = server.copy(robotNumber = "118", corrected = false)
+        assertEquals("254", Reports.merge(listOf(fixed), listOf(server)).single().robotNumber)
+        assertEquals("118", Reports.merge(listOf(fixed), listOf(server), fixing = setOf("m-12")).single().robotNumber)
+    }
+
+    @Test fun aFixedReportUploadsAgainEverywhere() {
+        val state = SyncState.fromJson(JSONObject("""{"targets":[{"key":"a","synced":["m-1","m-2"]},{"key":"b","synced":["m-1"]}]}"""))
+        assertTrue(state.uploaded("m-1"))
+        state.forget("m-1")
+        assertFalse(state.uploaded("m-1"))
+        assertTrue(state.uploaded("m-2"))
     }
 }

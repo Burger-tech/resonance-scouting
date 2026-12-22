@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +54,7 @@ import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.answers
 import org.chatfieldrobotics.scouting.data.Answers
 import org.chatfieldrobotics.scouting.data.Reports
+import org.chatfieldrobotics.scouting.data.Corrections
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.SyncStatus
 import org.chatfieldrobotics.scouting.ui.BrandCard
@@ -174,6 +176,26 @@ fun saveMatchLocally(context: Context, match: MatchData): String? {
         Log.e("ScoutingApp", "Failed to save match: ${e.message}")
         null
     }
+}
+
+/** Writes a fixed report over this tablet's file with the same id. False if there's no such file or it couldn't be written. */
+fun rewriteMatchLocally(context: Context, match: MatchData): Boolean = try {
+    val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)
+    val target = directory?.listFiles { _, name -> name.endsWith(".json") }
+        ?.firstOrNull { runCatching { JSONObject(it.readText()).optString("id") }.getOrNull() == match.id }
+    if (directory == null || target == null) false
+    else {
+        val temporary = File(directory, ".${target.name}.tmp")
+        temporary.writeText(match.toJsonString())
+        if (!temporary.renameTo(target)) {
+            target.writeText(match.toJsonString())
+            temporary.delete()
+        }
+        true
+    }
+} catch (e: Exception) {
+    Log.e("ScoutingApp", "Failed to fix match: ${e.message}")
+    false
 }
 
 
@@ -298,6 +320,8 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
     var defense by rememberSaveable { mutableStateOf(false) }
     var notes by rememberSaveable { mutableStateOf("") }
     var station by rememberSaveable { mutableStateOf<String?>(null) }
+    /** The id of the saved report being fixed, if any. */
+    var fixing by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Start from what's already in memory so the first frame shows the right scout.
     var scoutName by rememberSaveable { mutableStateOf(AppState.scouterName.takeUnless { it == "Unknown Scouter" }.orEmpty()) }
@@ -340,6 +364,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
             notes = d.optString("notes")
             answers = HashMap(d.answers())
             scoutName = d.optString("scout", scoutName)
+            fixing = d.optString("fix").ifEmpty { null }
         }
         // Start on this scout's next match, with the robot in their seat filled in.
         if (matchNumber.isBlank()) {
@@ -350,12 +375,12 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
         ready = true
     }
 
-    LaunchedEffect(ready, matchNumber, robotNumber, auto, teleop, special, defense, notes, answers, scoutName, saving) {
+    LaunchedEffect(ready, matchNumber, robotNumber, auto, teleop, special, defense, notes, answers, scoutName, saving, fixing) {
         if (!ready || saving) return@LaunchedEffect
-        val started = auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
+        val started = fixing != null || auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
         draft.write(if (started) JSONObject().put("match", matchNumber).put("robot", robotNumber)
             .put("auto", auto).put("teleop", teleop).put("notes", notes).put("special", special).put("defense", defense)
-            .put("answers", JSONObject(answers)).put("scout", scoutName) else null)
+            .put("answers", JSONObject(answers)).put("scout", scoutName).put("fix", fixing) else null)
     }
 
     val assignment = plan.seat(matchNumber, scoutName)
@@ -415,7 +440,8 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                 val now = System.currentTimeMillis()
                 val matchKey = Reports.canonicalNumber(matchNumber)
                 val robotKey = Reports.canonicalNumber(robotNumber)
-                val match = MatchData(
+                val original = fixing?.let { id -> withContext(Dispatchers.IO) { loadAllMatchesLocally(context).firstOrNull { it.id == id } } }
+                val fresh = MatchData(
                     event = plan.event,
                     answers = Answers.fillUntouched(answers, plan.fields),
                     matchNumber = matchKey,
@@ -430,10 +456,15 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                     timestamp = now,
                     id = Reports.newId(matchKey, robotKey, now),
                 )
-                val filename = withContext(Dispatchers.IO) { saveMatchLocally(context, match) }
-                if (filename != null) {
+                // A fix keeps the report's id, time and event, so it replaces the report everywhere.
+                // It stays the report of the scout who saved it; whoever fixes it goes in its history.
+                val match = original?.let { fresh.copy(id = it.id, timestamp = it.timestamp, event = it.event, scouterName = it.scouterName, scoutingTeam = it.scoutingTeam) } ?: fresh
+                val stored = if (original != null) SyncEngine.fix(context, match, original, scoutName.trim())
+                else withContext(Dispatchers.IO) { saveMatchLocally(context, match) } != null
+                if (stored) {
                     draft.write(null)
-                    ScoutingRepository.onReportSaved(match)
+                    if (original == null) ScoutingRepository.onReportSaved(match)
+                    fixing = null
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     saved = SavedReport(match)
                     editingScout = false
@@ -462,7 +493,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
 
     KeepScreenOn()
     val matchKey = Reports.canonicalNumber(matchNumber.trim())
-    val inMatch = teamReports.filter { it.matchNumber == matchKey }
+    val inMatch = teamReports.filter { it.matchNumber == matchKey && it.id != fixing }
     val scoutsByTeam = inMatch.groupBy({ it.robotNumber }, { it.scouterName.ifBlank { "someone" } })
     val roster = plan.scoutNames
     val offShifts = plan.shifts.isNotEmpty() && scoutName.isNotBlank() && roster.none { it.equals(scoutName.trim(), ignoreCase = true) }
@@ -478,7 +509,42 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                     }, color = ResonanceText)
                 }
 
-                saved?.let { SavedBanner(it.match, sync, onUndoAdvance = { matchNumber = it.match.matchNumber; robotNumber = it.match.robotNumber; saved = null }) }
+                saved?.let { s ->
+                    // Once the next report is started, fixing this one would throw it away.
+                    val nextStarted = auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
+                    SavedBanner(
+                        s.match,
+                        sync,
+                        canFix = !nextStarted && Corrections.canFix(s.match),
+                        onUndoAdvance = { matchNumber = s.match.matchNumber; robotNumber = s.match.robotNumber; saved = null },
+                        onFix = {
+                            fixing = s.match.id
+                            matchNumber = s.match.matchNumber
+                            robotNumber = s.match.robotNumber
+                            auto = s.match.autoPerformance.toIntOrNull()?.takeIf { it in 1..5 }
+                            teleop = s.match.pointScoring.toIntOrNull()?.takeIf { it in 1..5 }
+                            special = s.match.special
+                            defense = s.match.defense
+                            notes = s.match.text
+                            answers = HashMap(s.match.answers)
+                            saved = null
+                        },
+                    )
+                }
+                fixing?.let {
+                    FixingBanner(onCancel = {
+                        fixing = null
+                        val next = nextMatchNumber(matchNumber, scheduleOrder(matchRegistry))
+                        matchNumber = next
+                        robotNumber = robotAt(matchRegistry[next], station).orEmpty()
+                        auto = null
+                        teleop = null
+                        special = specialOptions.first()
+                        defense = false
+                        notes = ""
+                        answers = hashMapOf()
+                    })
+                }
 
                 BoxWithConstraints {
                     val wide = maxWidth >= 900.dp
@@ -554,6 +620,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                 showErrors = showErrors,
                 saveError = saveError,
                 saving = saving,
+                fixing = fixing != null,
                 onSave = ::submit,
             )
         }
@@ -569,6 +636,7 @@ private fun SaveBar(
     showErrors: Boolean,
     saveError: String?,
     saving: Boolean,
+    fixing: Boolean,
     onSave: () -> Unit,
 ) {
     val (hint, hintColor) = when {
@@ -610,7 +678,7 @@ private fun SaveBar(
             }
             Spacer(Modifier.width(12.dp))
             PrimaryButton(
-                text = if (saving) "Saving…" else "Save report",
+                text = if (saving) "Saving…" else if (fixing) "Save fix" else "Save report",
                 onClick = onSave,
                 enabled = !saving,
                 modifier = Modifier.heightIn(min = 52.dp),
@@ -620,7 +688,7 @@ private fun SaveBar(
 }
 
 @Composable
-private fun SavedBanner(match: MatchData, sync: SyncStatus, onUndoAdvance: () -> Unit) {
+private fun SavedBanner(match: MatchData, sync: SyncStatus, canFix: Boolean, onUndoAdvance: () -> Unit, onFix: () -> Unit) {
     val uploaded = sync.state == SyncStatus.State.SYNCED && sync.pending == 0
     val color = if (uploaded || sync.state == SyncStatus.State.OFFLINE) ResonanceSuccess else ResonanceWarning
     Row(
@@ -647,15 +715,43 @@ private fun SavedBanner(match: MatchData, sync: SyncStatus, onUndoAdvance: () ->
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        Text(
-            "Back to M${match.matchNumber}",
-            color = ResonanceAccent,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
-                .selectable(selected = false, role = Role.Button, onClick = onUndoAdvance)
-                .padding(6.dp),
-        )
+        if (canFix) BannerAction("Fix", onFix)
+        BannerAction("Back to M${match.matchNumber}", onUndoAdvance)
+    }
+}
+
+@Composable
+private fun BannerAction(text: String, onClick: () -> Unit) {
+    Text(
+        text,
+        color = ResonanceAccent,
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .selectable(selected = false, role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .wrapContentHeight()
+            .padding(horizontal = 8.dp),
+    )
+}
+
+@Composable
+private fun FixingBanner(onCancel: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 14.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(ResonanceWarning.copy(alpha = 0.08f))
+            .border(1.dp, ResonanceWarning.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Fixing your saved report", color = ResonanceText, style = MaterialTheme.typography.titleMedium)
+            Text("Change what's wrong and tap Save fix. It replaces the report you saved.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
+        }
+        BannerAction("Cancel", onCancel)
     }
 }
 
