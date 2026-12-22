@@ -14,8 +14,9 @@ import webbrowser
 
 import connect
 import services
-from account_ui import SENT, SPLIT, AccountPages
+from account_ui import SENT, AccountPages
 from activity import Transfer, elapsed, size
+from background import SPLIT
 from connect import FIELDS, SITE, MissingWSL, form_bytes
 from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, environment, installed_distro_dir, set_startup,
                      stop_wsl, windows_dir, windows_drives)

@@ -12,11 +12,10 @@ import webbrowser
 import accounts
 import background
 import insights_api as api
+from background import SPLIT
 from runtime import SetupError, environment
 from theme import WHITE, Label
 
-#: What the website calls Parallax on the team's own GPU with an account for rankings.
-SPLIT = 'Parallax on our own GPU + ChatGPT or Claude account'
 NAMES = {'chatgpt': 'ChatGPT account', 'claude': 'Claude account', 'key': 'API key'}
 KEY_MODELS = {'anthropic': {'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5'}, 'openai': {'gpt-6.2-sol': 'GPT-6.2 Sol', 'gpt-6.3-astra': 'GPT-6.3 Astra', 'gpt-6-luna': 'GPT-6 Luna'}}
 KEY_PAGES = {'anthropic': 'https://platform.claude.com/settings/keys', 'openai': 'https://platform.openai.com/api-keys'}
