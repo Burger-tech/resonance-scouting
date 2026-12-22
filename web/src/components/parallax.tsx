@@ -4,6 +4,7 @@ import { formatReportTime } from "../lib/stats";
 import { MODES } from "../lib/teamdocs";
 import type { MatchScoutingMode, TeamSettings } from "../lib/types";
 import { Card, CopyBox, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
+import { confirmAction } from "./confirm";
 
 /** Where the dashboard serves the agent script (built in from agent/resonance_agent.py). */
 export function agentScriptUrl(): string {
@@ -164,7 +165,7 @@ export function CloudGpuKeys({
 
   async function remove(name: GpuKeyName | "all") {
     const what = name === "all" ? "all of the team's cloud GPU keys" : `the ${GPU_KEY_FIELDS.find((f) => f.name === name)!.label}`;
-    if (!window.confirm(`Remove ${what}? Cloud GPUs can't be started without the RunPod and Hugging Face keys. (The Blue Alliance key stays.)`)) return;
+    if (!(await confirmAction(`Remove ${what}? Cloud GPUs can't be started without the RunPod and Hugging Face keys. (The Blue Alliance key stays.)`, { confirm: "Remove", danger: true }))) return;
     setError(null);
     try {
       const names = name === "all" ? GPU_KEY_FIELDS.map((f) => f.name) : [name];
@@ -380,7 +381,7 @@ export function OwnGpuConnect({
   }
 
   async function revoke(k: AgentKeyInfo) {
-    if (!window.confirm(`Revoke "${k.name}"? An agent using it stops reporting within 15 minutes.`)) return;
+    if (!(await confirmAction(`Revoke "${k.name}"? An agent using it stops reporting within 15 minutes.`, { confirm: "Revoke", danger: true }))) return;
     setError(null);
     try {
       await api.deleteAgent(session, team, k.id);

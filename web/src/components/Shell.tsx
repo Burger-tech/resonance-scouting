@@ -3,6 +3,7 @@ import { docsUrl, href, type Route } from "../lib/router";
 import { formatReportTime } from "../lib/stats";
 import type { FeedStatus } from "../lib/useReports";
 import { BrandLogo, Icon, type IconName } from "./icons";
+import { ContrastToggle } from "./contrast";
 
 const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
   { name: "overview", label: "Overview", icon: "overview" },
@@ -112,6 +113,7 @@ export function Shell({
             <Icon name="book" size={18} />
             <span>Docs</span>
           </a>
+          <ContrastToggle />
           <a className={`nav-item ${route.name === "settings" ? "active" : ""}`} href="#/settings">
             <Icon name="settings" size={18} />
             <span>Settings</span>

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { navigate } from "../lib/router";
 import { api, returnAddress, type AlertChannel, type AlertKind, type AlertSettings, type Member, type Session } from "../lib/session";
 import { Card, DangerButton, Field, PrimaryButton, SecondaryButton, StatusPill, TextAction } from "./ui";
+import { confirmAction } from "./confirm";
 
 /** What came back from Discord's "Add to server" dialog (`#/settings?discord=…`). */
 const DISCORD_RESULT: Record<string, { ok: boolean; text: string }> = {
@@ -141,8 +142,8 @@ export function AlertsCard({ session, team, discordResult }: { session: Session;
                     </SecondaryButton>
                     <DangerButton
                       small
-                      onClick={() => {
-                        if (window.confirm("Remove the Resonance bot from your Discord server? Alerts there stop, and /scout stops working.")) {
+                      onClick={async () => {
+                        if (await confirmAction("Remove the Resonance bot from your Discord server? Alerts there stop, and /scout stops working.", { confirm: "Remove bot", danger: true })) {
                           void run("discord-off", () => api.removeDiscord(session, team), "The bot left your Discord server.");
                         }
                       }}

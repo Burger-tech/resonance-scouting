@@ -24,6 +24,8 @@
   --card-hover: #23262c;
   --line: #30323a;
   --line-soft: #282a31;
+  /* Edges of things to tap (ratings, chips, fields, buttons): at least 3:1 against cards. */
+  --control-line: #626875;
   /* Brand red for fills (buttons, the active-nav bar); the lighter tint for red text on dark. */
   --brand: #d82b39;
   --brand-hover: #ed3745;
@@ -52,6 +54,20 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --sidebar-w: 238px;
   color-scheme: dark;
+}
+/* High contrast (toggled per device): darker surfaces, lighter secondary text, clearer edges. */
+:root[data-contrast="high"] {
+  --black: #000;
+  --black-soft: #050506;
+  --sidebar: #050506;
+  --card: #101114;
+  --card-hover: #1c1e23;
+  --line: #5a5e68;
+  --line-soft: #3e4149;
+  --control-line: #9aa0ac;
+  --silver: #e4e7ec;
+  --text: #fff;
+  --muted: #c9cdd5;
 }
 
 * { box-sizing: border-box; }
@@ -157,6 +173,8 @@ kbd {
   font-weight: 500;
 }
 .nav-item:hover { background: var(--card); color: var(--silver); }
+button.nav-item { width: 100%; background: none; border: none; font: inherit; text-align: left; cursor: pointer; }
+button.nav-item[aria-pressed="true"] { color: var(--text); }
 .nav-item.active { background: var(--accent-dark); color: var(--accent); font-weight: 650; }
 .nav-count { margin-left: auto; padding: 0 7px; border-radius: 6px; background: var(--card-hover); font-size: 11px; font-weight: 600; color: var(--silver); font-variant-numeric: tabular-nums; }
 .nav-count-alert { color: var(--black); background: var(--warning); border-radius: 9px; min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; }
@@ -255,7 +273,7 @@ kbd {
 .btn-primary { background: var(--brand); color: #fff; }
 .btn-primary:hover:not(:disabled) { background: var(--brand-hover); }
 .btn-primary:disabled { background: var(--card-hover); color: var(--muted); cursor: default; }
-.btn-secondary { background: var(--card); color: var(--silver); border-color: var(--line); }
+.btn-secondary { background: var(--card); color: var(--silver); border-color: var(--control-line); }
 .btn-secondary:hover:not(:disabled) { background: var(--card-hover); }
 .btn-secondary:disabled { color: var(--muted); cursor: default; }
 .btn-block { width: 100%; }
@@ -280,7 +298,7 @@ kbd {
   display: inline-grid;
   place-items: center;
   border-radius: 6px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   background: transparent;
   color: var(--silver);
   cursor: pointer;
@@ -297,7 +315,7 @@ kbd {
   height: 44px;
   padding: 0 12px;
   border-radius: 6px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--control-line);
   background: var(--black-soft);
   color: var(--text);
   font-size: 15px;
@@ -655,8 +673,8 @@ input[aria-invalid="true"] { border-color: var(--red) !important; }
 .rating-option:hover { border-color: var(--muted); }
 .rating-num { font-family: var(--display); font-size: 28px; line-height: 28px; font-weight: 700; color: var(--silver); }
 .rating-hint { font-size: 11px; line-height: 14px; font-weight: 600; color: var(--muted); }
-.rating-option:has(input:checked) { background: var(--brand); border-color: var(--brand); }
-.rating-option:has(input:checked) .rating-num, .rating-option:has(input:checked) .rating-hint { color: #fff; }
+.rating-option:has(input:checked) { background: var(--text); border-color: var(--text); }
+.rating-option:has(input:checked) .rating-num, .rating-option:has(input:checked) .rating-hint { color: var(--black); }
 .rating-option:has(input:focus-visible), .status-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .status-options { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1169,13 +1187,20 @@ a.pit-row:hover { background: var(--card-hover); }
 .work p {margin:6px 0 12px}
 .work .c-warning, .work [role=alert] {color:var(--warning)}
 .work .c-success {color:var(--success)}
-.work button,.work select,.work input,.work textarea {font:inherit; color:var(--text);background:var(--black-soft);border:1px solid var(--line);border-radius:8px; padding:9px 12px;min-width:0;max-width:100%;accent-color:var(--brand)}
+.work select,.work input,.work textarea {font:inherit; color:var(--text);background:var(--black-soft);border:1px solid var(--control-line);border-radius:6px; padding:9px 12px;min-width:0;max-width:100%;accent-color:var(--brand)}
+.work select,.work input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]) {min-height:44px}
+.work input:focus-visible,.work select:focus-visible,.work textarea:focus-visible {outline:2px solid var(--accent);outline-offset:1px}
+/* Plain buttons in the newer tools look like the secondary buttons everywhere else. */
+.work button {font:inherit; font-size:14px; font-weight:600; color:var(--silver); background:var(--card); border:1px solid var(--control-line); border-radius:8px; min-height:40px; padding:8px 14px; min-width:0; max-width:100%}
 .work button,.work select,.work summary {cursor:pointer}
-.work button:hover,.work button[aria-pressed=true] {border-color:var(--brand);background:var(--card-hover)}
-.work button[aria-pressed=true] {box-shadow:inset 0 -3px var(--brand)}
+.work button:hover:not(:disabled) {background:var(--card-hover);color:var(--text)}
+.work button[aria-pressed=true] {border-color:var(--silver);background:var(--card-hover);color:var(--text)}
+.work button[aria-pressed=true] {box-shadow:inset 0 -3px var(--silver)}
 .work button:disabled {opacity:.55;cursor:default}
 .work input[type=checkbox] {width:20px;height:20px;vertical-align:middle}
 .work label {display:grid;gap:5px;font-size:14px;min-width:0;max-width:100%}
+/* A checkbox and its words are one target. */
+.work label:has(> input[type=checkbox]) {display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
 .work textarea {width:100%}
 .work input[type=color] {height:40px;padding:3px}
 .work details {padding:14px 0;border-top:1px solid var(--line)}
@@ -1188,3 +1213,30 @@ a.pit-row:hover { background: var(--card-hover); }
 .projector .app {display:block}
 .projector .app main {margin:0;zoom:1.3}
 .projector .page {max-width:none}
+
+/* ---------- Toast dismiss ---------- */
+.toast-dismiss { width: 28px; height: 28px; border: none; }
+
+/* ---------- Confirm dialog ---------- */
+.confirm-dialog { width: min(440px, 92vw); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--text); box-shadow: 0 18px 50px rgb(0 0 0 / 0.5); }
+.confirm-box { padding: 20px; }
+.confirm-dialog::backdrop { background: rgb(5 6 9 / 0.74); }
+.confirm-text { margin: 0 0 18px; font-size: 15px; line-height: 22px; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 10px; flex-wrap: wrap; }
+
+/* ---------- Touch: everything tappable is at least 44px ---------- */
+@media (pointer: coarse) {
+  .btn, .btn-sm { min-height: 44px; }
+  .btn-sm { height: auto; padding: 0 14px; font-size: 13px; }
+  .icon-btn, .mobilebar .icon-btn { width: 44px; height: 44px; }
+  .text-action { min-height: 44px; padding: 10px 8px; display: inline-flex; align-items: center; }
+  .seg button { padding: 12px 14px; }
+  .chart-range { padding: 12px 12px; }
+  .path-key { padding: 10px 12px; }
+  .work button { min-height: 44px; }
+  .sort-btn { min-height: 44px; }
+  .toast-dismiss { width: 44px; height: 44px; }
+}
+/* Small print, one step larger, so it reads at arm's length. */
+.t-label-sm, .t-overline { font-size: 12px; line-height: 16px; }
+.nav-heading { font-size: 11px; }

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { docsUrl, href, type SettingsPage } from "../lib/router";
 import type { SettingsGroup } from "../lib/settingsPages";
 import { Icon } from "./icons";
+import { ContrastToggle } from "./contrast";
 
 const FOLDED_KEY = "resonance.settings-folded";
 
@@ -138,6 +139,7 @@ export function SettingsLayout({
                 <Icon name="book" size={18} />
                 <span>Docs</span>
               </a>
+              <ContrastToggle />
               {account && (
                 <button type="button" className="nav-item" onClick={account.onSignOut}>
                   <Icon name="logout" size={18} />

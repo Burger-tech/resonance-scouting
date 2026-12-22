@@ -640,8 +640,7 @@ export function App({ config }: { config: AppConfig }) {
             </a>
             <button
               type="button"
-              className="icon-btn"
-              style={{ width: 28, height: 28, border: "none" }}
+              className="icon-btn toast-dismiss"
               aria-label="Dismiss"
               onClick={clearUnseen}
             >

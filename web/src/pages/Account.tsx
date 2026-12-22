@@ -14,6 +14,7 @@ import { useNow } from "../lib/useNow";
 import type { MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 import { feedPill } from "./feedPill";
+import { confirmAction } from "../components/confirm";
 
 type TeamMe = Me & { team: NonNullable<Me["team"]> };
 
@@ -186,7 +187,7 @@ function Members({
   const admins = members?.filter((m) => m.role === "admin").length ?? 0;
 
   async function act(id: string, fn: () => Promise<unknown>, confirmText?: string) {
-    if (confirmText && !window.confirm(confirmText)) return;
+    if (confirmText && !(await confirmAction(confirmText, { danger: true }))) return;
     setBusy(id);
     setError(null);
     try {
