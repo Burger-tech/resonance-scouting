@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { App } from "../App";
 import { get, clear } from "idb-keyval";
+import { saveTbaKey } from "../lib/tba";
 import type { ReportFeed } from "../lib/useReports";
 
 let root: Root;
@@ -120,6 +121,26 @@ it("shares strategy changes, keeps practice in memory and can present briefings"
   await click("Save report");
   expect(document.body.textContent).toContain("Saved");
   expect(writes.length).toBe(1);
+});
+it("updates the active event from The Blue Alliance with the key saved in this browser", async () => {
+  const button = () => Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "Update from TBA");
+  expect(button()).toBeUndefined();
+  const alliances = { red: { team_keys: ["frc1", "frc2", "frc3"] }, blue: { team_keys: ["frc4", "frc5", "frc9068"] } };
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (!String(url).startsWith("https://www.thebluealliance.com/")) return real(url, init);
+    expect(new Headers(init!.headers).get("X-TBA-Auth-Key")).toBe("saved");
+    return Response.json(
+      String(url).endsWith("teams/simple") ? [{ key: "frc1" }] : [{ key: "2026test_qm3", comp_level: "qm", match_number: 3, alliances }],
+    );
+  });
+  await act(async () => saveTbaKey("saved"));
+  await click("Update from TBA");
+  expect(document.body.textContent).toContain("6 teams and 1 match imported.");
+  expect(writes).toHaveLength(1);
+  // Shifts and questions already in the plan stay.
+  expect(writes[0]).toMatchObject({ _id: "event-2026test", schedule: [{ match: "3" }], shifts: docs[1]!.shifts });
+  await act(async () => saveTbaKey(""));
 });
 it("compares the pick list's top teams", async () => {
   await click("Start practice");

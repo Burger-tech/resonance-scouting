@@ -38,7 +38,7 @@ export class TbaError extends Error {
 }
 
 /** The paths the auth service passes through (the same list is enforced here for direct calls). */
-const ALLOWED = /^event\/[a-z0-9][a-z0-9_-]{1,39}\/(matches|matches\/simple|teams\/simple|oprs|rankings|coprs)$/;
+const ALLOWED = /^(event\/[a-z0-9][a-z0-9_-]{1,39}\/(matches|matches\/simple|teams\/simple|oprs|rankings|coprs)|events\/20\d\d\/simple)$/;
 export const isAllowedTbaPath = (path: string) => ALLOWED.test(path);
 
 /** One GET from TBA through whichever route this dashboard has. */
