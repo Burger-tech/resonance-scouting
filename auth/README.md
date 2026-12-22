@@ -37,7 +37,7 @@ teams, join requests and sessions all live in CouchDB.
   takes the guard out again (and refuses the key) if that write fails.
   Revoking a key stops the agent at its next token refresh.
 - **Parallax runners:** a runner (`agent/parallax_runner.py`) rents RunPod
-  GPUs when someone presses Start on the GPU page, so its controls
+  GPUs when someone presses Start on the AI page, so its controls
   (`runner-<name>`) are written only by this Worker, for team admins
   (`POST /teams/:n/runners/:runner/command`). The guard refuses `runner-*`
   writes from everyone but the server admin. Version 2 of the guard adds that
@@ -128,11 +128,12 @@ teams, join requests and sessions all live in CouchDB.
 | `GET`/`POST /teams/:n/agents` `{name}`, `DELETE /teams/:n/agents/:id` | List, create (the key is returned once) or revoke Parallax agent keys (admin) |
 | `POST /agent/token` `{key}` | Agent key → 15-minute token, CouchDB URL and database |
 | `POST /teams/:n/runners/:runner/command` `{action: "start", event, gpu?, count, hours, runpodInsights?}` or `{action: "stop"}` | Start or stop a Parallax runner that has reported in (admin). Only `runpodInsights: true` opts this rental into AI insights. |
-| `POST /teams/:n/insights` | Admin: `{enabled, setup?: "own", "cloud", "hybrid", "api" or "account", runner?: GPU document id}` verifies setup or toggles a configured source. `{gpuSource}` changes the source and turns insights off, unless they use an API key or account. `{enabled: true, setup: "account", gpuSource}` sets both at once. `account` needs a live computer running [Resonance Setup's background program](../desktop/README.md#insights-with-an-account); its login never comes here. |
+| `POST /teams/:n/insights` | Admin: `{enabled, setup?: "own", "cloud", "hybrid", "api" or "account", runner?: GPU document id}` verifies setup or toggles a configured source. `{gpuSource}` changes the source and turns insights off, unless they use an API key or account. `{enabled: true, setup: "account", gpuSource}` sets both at once. `account` needs a live computer running [Resonance Desktop's background program](../desktop/README.md#insights-with-an-account); its login never comes here. |
 | `GET /teams/:n/gpu-keys`, `PATCH /teams/:n/gpu-keys` `{runpod?, hf?, tba?, jev?}` | Which cloud GPU keys are set / check and save them (a string sets, `null` removes) (admin) |
+| `GET /teams/:n/gpu-options` | The cards the team may rent, with RunPod's price and stock for each (admin) |
 | `GET /teams/:n/ai-key`, `PUT /teams/:n/ai-key` `{provider: "anthropic" or "openai", model, key?}`, `DELETE /teams/:n/ai-key` | The saved Claude or OpenAI key's service, model and last 4 characters, and the models on offer / check and save (without `key`, changes the model) / remove, turning those insights off (admin) |
 | `POST /teams/:n/runners/cloud/command` | Start or stop the team's cloud GPUs, same body as the runner command (admin). The team-wide AI insights switch must also be on. |
-| `GET /teams/:n/tba?path=event/<key>/<matches\|matches/simple\|teams/simple\|oprs\|coprs\|rankings>` | The Blue Alliance with the team's saved key (any member). 409 `tba_key_missing` when there's no key, or TBA stopped taking it |
+| `GET /teams/:n/tba?path=event/<key>/<matches\|matches/simple\|teams/simple\|oprs\|coprs\|rankings>` or `path=events/<year>/simple` | The Blue Alliance with the team's saved key (any member). 409 `tba_key_missing` when there's no key, or TBA stopped taking it |
 | `GET`/`PATCH /teams/:n/alerts` `{routes?: {<joins\|gpu\|usage\|picks\|underrated>: {discord?, slack?, email?}}, emailRecipients?: [user ids]}` | Which alerts go where, and which teammates get alert emails (at most 5 a day per team) (admin) |
 | `PUT /teams/:n/alerts/slack` `{webhookUrl}`, `DELETE /teams/:n/alerts/slack` | Check (by posting a hello) and save, or remove, a Slack incoming webhook (admin) |
 | `POST /teams/:n/alerts/discord` `{returnTo}`, `DELETE /teams/:n/alerts/discord` | Discord's page for adding the bot and picking a channel / unlink (the bot leaves) (admin) |

@@ -1569,7 +1569,7 @@ describe("integrations", () => {
         record();
         return ok(statbotics);
       }
-      if (url.startsWith("https://www.thebluealliance.com/api/v3/event/")) {
+      if (url.startsWith("https://www.thebluealliance.com/api/v3/event")) {
         record();
         return new Headers(init?.headers).get("X-TBA-Auth-Key") === "tba_goodkey" ? ok([{ key: "2026test_qm1" }]) : new Response("{}", { status: 401 });
       }
@@ -1600,6 +1600,9 @@ describe("integrations", () => {
     expect(r.data).toEqual([{ key: "2026test_qm1" }]);
     expect(out.at(-1)!.url).toBe("https://www.thebluealliance.com/api/v3/event/2026test/matches");
     expect((await call("GET", "/teams/4001/tba?path=team/frc254/media/2026", { token: member })).status).toBe(400);
+    // The season's event list, for picking the active event.
+    expect((await call("GET", "/teams/4001/tba?path=events/2026/simple", { token: member })).status).toBe(200);
+    expect((await call("GET", "/teams/4001/tba?path=events/2026", { token: member })).status).toBe(400);
     expect((await call("GET", "/teams/4001/tba?path=event/2026test/../../status", { token: member })).status).toBe(400);
     const outsider = await signUp("Eve", "eve-int@example.com");
     expect((await call("GET", "/teams/4001/tba?path=event/2026test/matches", { token: outsider.accessToken })).status).toBe(403);
