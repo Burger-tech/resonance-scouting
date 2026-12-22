@@ -43,8 +43,8 @@ jobs:
             match '^android/|^\.github/workflows/android-ci\.yml$' android
             match '^auth/|^\.github/workflows/auth-ci\.yml$' auth
             match '^(selfhost|web)/|^\.github/workflows/selfhost-ci\.yml$' selfhost
-            match '^(web|docs|desktop|selfhost)/|^agent/(resonance_agent\.py|parallax_runner\.py|connect-gpu\.sh|connect-gpu\.ps1|wsl-gpu\.ps1|upgrade_runner\.py|insights[^/]*\.py|setup_progress\.py)$|^assets/icon\.svg$|^\.github/workflows/web-ci\.yml$' web
-            match '^desktop/|^agent/(resonance_agent\.py|parallax_runner\.py|connect-gpu\.sh|connect-gpu\.ps1|wsl-gpu\.ps1|upgrade_runner\.py|insights[^/]*\.py|setup_progress\.py)$|^assets/icon\.svg$|^web/public/apple-touch-icon\.png$|^web/src/components/InsightsSetup\.tsx$|^\.github/workflows/web-ci\.yml$' desktop
+            match '^(web|docs|desktop|selfhost)/|^agent/(resonance_agent\.py|parallax_runner\.py|connect-gpu\.sh|connect-gpu\.ps1|wsl-gpu\.ps1|upgrade_runner\.py|(pod_)?insights[^/]*\.py|setup_progress\.py)$|^assets/icon\.svg$|^\.github/workflows/web-ci\.yml$' web
+            match '^desktop/|^agent/(resonance_agent\.py|parallax_runner\.py|connect-gpu\.sh|connect-gpu\.ps1|wsl-gpu\.ps1|upgrade_runner\.py|(pod_)?insights[^/]*\.py|setup_progress\.py)$|^assets/icon\.svg$|^web/public/apple-touch-icon\.png$|^web/src/components/InsightsSetup\.tsx$|^\.github/workflows/web-ci\.yml$' desktop
           } >> "$GITHUB_OUTPUT"
 
   agent:

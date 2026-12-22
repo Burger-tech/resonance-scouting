@@ -19,6 +19,7 @@ on:
       - "agent/wsl-gpu.ps1"
       - "agent/upgrade_runner.py"
       - "agent/insights*.py"
+      - "agent/pod_insights.py"
       - "agent/setup_progress.py"
       - "desktop/**"
       - "assets/icon.svg"
