@@ -342,6 +342,10 @@ function ApiStatus({ feed, now }: { feed: ReportFeed; now: number }) {
   const computers = feed.gpus.filter((g) => g.insights?.via).sort((a, b) => b.updatedAt - a.updatedAt);
   const pc = account ? computers.find((g) => gpuOnline(g, now) && g.insights?.state !== "error") ?? computers[0] : undefined;
   const offline = pc && !gpuOnline(pc, now);
+  const working = pc && !offline && pc.insights?.state !== "error";
+  const backup = account && feed.settings?.aiInsights && !working
+    ? feed.gpus.find((g) => g.insights?.covering && g.insights.state !== "error" && gpuOnline(g, now))
+    : undefined;
   const ai = (pc ?? (account ? undefined : feed.gpus.find((g) => g.role === "insights" && !g.insights?.via) ?? feed.gpus.find((g) => g.insights?.provider && !g.insights.via && gpuOnline(g, now))))?.insights;
   const via = ai?.via === "chatgpt" ? "a ChatGPT account" : ai?.via === "claude" ? "a Claude account" : ai?.via === "key" ? "an API key" : "a ChatGPT or Claude account";
   return (
@@ -360,6 +364,7 @@ function ApiStatus({ feed, now }: { feed: ReportFeed; now: number }) {
                 ? ai.message
                 : "Waiting for the first check."}
         </div>
+        {backup && <div role="status">Local AI on {backup.name} has taken over. The account resumes when it&apos;s available.</div>}
         {result && (
           <div className="toolbar">
             <span className="c-muted">{result.model} · {ago(result.generatedAt, now)}</span>

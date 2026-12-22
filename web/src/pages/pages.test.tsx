@@ -234,6 +234,21 @@ describe("pages render", () => {
     expect(blocked).toContain("Connect first");
   });
 
+  it("gpu: says when local AI has taken over from an account that can't rank", () => {
+    const settings = toTeamSettings({ _id: "team-settings", activeEvent: "2026cocc", aiInsights: true, aiInsightsSetup: "account" });
+    const machine = (id: string, insights: object, over = {}) =>
+      toGpuStatus({ _id: id, type: "gpu", name: id, updatedAt: NOW, intervalS: 60, insights: { at: NOW, message: "", model: null, device: null, ...insights }, ...over })!;
+    const local = (state = "ok") => machine("gpu-shop", { state, covering: true });
+    const account = (state: string, over = {}) => machine("gpu-pc-account", { state, via: "claude", message: "Usage limit reached" }, { role: "insights", ...over });
+    const page = (...gpus: ReturnType<typeof machine>[]) => render(<Gpu feed={{ ...live, settings, gpus }} hosted now={NOW} />);
+    const html = page(account("error"), local());
+    expect(html).toContain("Usage limit reached");
+    expect(html).toContain("has taken over");
+    expect(page(account("ok", { updatedAt: NOW - 3_600_000 }), local())).toContain("has taken over");
+    expect(page(account("ok"), local())).not.toContain("has taken over");
+    expect(page(account("error"), local("error"))).not.toContain("has taken over");
+  });
+
   it("gpu: live machine, Parallax progress, charts and readings", () => {
     const html = render(<Gpu feed={live} hosted now={NOW} />);
     for (const s of ["Vast RTX 5090", "Online", "GPU load", "VRAM in use", "Temperature", "Power draw", "Parallax", "Q15", "14 / 72", "Rest of the schedule", "Readings table", "Vast.ai"])

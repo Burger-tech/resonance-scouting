@@ -7,7 +7,8 @@ also run both jobs locally. Keep the PC awake while you want it to work.
 
 No GPU? The same app can use
 [your ChatGPT or Claude account](ai-scouting.md#insights-with-a-chatgpt-or-claude-account)
-instead. That option needs none of the requirements below.
+instead. That option needs none of the requirements below. With both set up,
+local AI takes over whenever the account can't rank.
 
 ## What the computer needs
 
