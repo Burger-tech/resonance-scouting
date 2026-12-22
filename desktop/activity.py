@@ -125,6 +125,9 @@ def describe(doc, now):
         current = 'Local AI only · Run video analysis on RunPod.'
     elif doc.get('reachable') is not True:
         current = 'Waiting for Parallax to respond'
+        why = doc.get('parallaxError')
+        if isinstance(why, str) and why.strip():
+            current += f" · {why.strip().splitlines()[0][:160]}"
     elif isinstance(job, dict) and job:
         task = job.get('message') or job.get('status') or 'Processing video'
         current = f"{job.get('match') or 'Current match'} · {str(task)[:160]}"

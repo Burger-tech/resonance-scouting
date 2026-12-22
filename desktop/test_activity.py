@@ -78,6 +78,10 @@ class ProgressTests(unittest.TestCase):
         self.assertIn('Qwen · GPU', ai)
         self.assertIn('unknown', activity.describe(doc, 150000)[3])
         self.assertIn('Calibrating', activity.describe(dict(doc, step='calibrate'), 100000)[1])
+        down = dict(doc, reachable=False, parallaxError="can't reach 127.0.0.1:8004: timed out\nmore")
+        self.assertEqual(activity.describe(down, 100000)[1],
+                         "Waiting for Parallax to respond · can't reach 127.0.0.1:8004: timed out")
+        self.assertEqual(activity.describe(dict(down, parallaxError=None), 100000)[1], 'Waiting for Parallax to respond')
 
     def test_a_clock_slightly_ahead_is_still_fresh(self):
         doc = dict(at=100600, sampledAt=100600, phase='idle', reachable=True, insights=dict(state='waiting'), metrics={})
