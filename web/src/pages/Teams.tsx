@@ -26,6 +26,7 @@ import type { ReportFeed } from "../lib/useReports";
 import { formatEpa } from "../lib/statbotics";
 import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 import { roster } from "../lib/events";
+import { summarizeAnswers } from "../lib/answers";
 import { eventMeasures, formatOverall, overallRanks, useRankBy, type Overall, type RankBy } from "../lib/overall";
 
 export function Teams({
@@ -622,6 +623,7 @@ function TeamDetail({
   const notes = [...t.matches].filter((m) => m.text.trim()).reverse();
   const scouts = new Set(t.matches.map((m) => m.scouterName)).size;
   const averages = answerAverages(t.matches, feed.plan?.fields ?? []);
+  const answered = summarizeAnswers(t.matches, feed.plan?.fields ?? []);
 
   return (
     <div className="page">
@@ -697,8 +699,8 @@ function TeamDetail({
         </div>
       </Card>
 
-      {averages.length > 0 && (
-        <Card title="Your questions" subtitle="Average per match for this event's number questions">
+      {averages.length + answered.length > 0 && (
+        <Card title="Your questions" subtitle="This event's own questions: averages per match, how often, the usual choice and the latest text">
           {averages.map((a) => (
             <div className="list-row" key={a.label}>
               <span className="list-main">{a.label}</span>
@@ -707,6 +709,13 @@ function TeamDetail({
                 {a.games > 1 && ` · ${formatAverage(a.min)} to ${formatAverage(a.max)}`}
               </span>
               <span className="t-label-lg tabular">{formatAverage(a.average)}</span>
+            </div>
+          ))}
+          {answered.map((a) => (
+            <div className="list-row" key={a.label}>
+              <span className="list-main">{a.label}</span>
+              <span className="t-body-sm c-muted">{a.detail}</span>
+              <span className="t-label-lg">{a.value}</span>
             </div>
           ))}
         </Card>
@@ -752,3 +761,4 @@ function TeamDetail({
     </div>
   );
 }
+

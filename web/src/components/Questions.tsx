@@ -58,26 +58,61 @@ export function Questions({
 }) {
   const fields = feed.plan?.fields.filter((q) => q.form === form);
   if (!fields?.length) return null;
+  const set = (label: string, value: string) => change({ ...answers, [label]: value });
   return (
-    <div className="work work-grid">
-      {fields.map((q) => (
-        <label key={q.label}>
-          {q.label}
-          {q.kind === "check" ? (
-            <input
-              type="checkbox"
-              checked={answers[q.label] === "Yes"}
-              onChange={(e) => change({ ...answers, [q.label]: e.target.checked ? "Yes" : "No" })}
-            />
-          ) : (
-            <input
-              type={q.kind}
-              value={Object.hasOwn(answers, q.label) ? answers[q.label] : ""}
-              onChange={(e) => change({ ...answers, [q.label]: e.target.value })}
-            />
-          )}
-        </label>
-      ))}
+    <div className="questions">
+      {fields.map((q) => {
+        const value = Object.hasOwn(answers, q.label) ? (answers[q.label] ?? "") : "";
+        if (q.kind === "counter") {
+          const n = Number(value) || 0;
+          return (
+            <div key={q.label} className="question" role="group" aria-label={q.label}>
+              <span className="scout-label">{q.label}</span>
+              <div className="counter">
+                <button type="button" aria-label={`${q.label}: one less`} disabled={n <= 0} onClick={() => set(q.label, String(Math.max(0, n - 1)))}>
+                  −
+                </button>
+                <output aria-live="polite">{value === "" ? 0 : n}</output>
+                <button type="button" aria-label={`${q.label}: one more`} onClick={() => set(q.label, String(n + 1))}>
+                  +
+                </button>
+              </div>
+            </div>
+          );
+        }
+        if (q.kind === "choice" || q.kind === "rating") {
+          const options = q.kind === "rating" ? ["1", "2", "3", "4", "5"] : (q.options ?? []);
+          return (
+            <div key={q.label} className="question" role="radiogroup" aria-label={q.label}>
+              <span className="scout-label">{q.label}</span>
+              <div className={`question-options ${q.kind}`}>
+                {options.map((o) => (
+                  <button key={o} type="button" role="radio" aria-checked={value === o} onClick={() => set(q.label, value === o ? "" : o)}>
+                    {o}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div key={q.label} className="question work">
+            <label>
+              {q.kind === "check" ? (
+                <>
+                  <input type="checkbox" checked={value === "Yes"} onChange={(e) => set(q.label, e.target.checked ? "Yes" : "No")} />
+                  {q.label}
+                </>
+              ) : (
+                <>
+                  <span className="scout-label">{q.label}</span>
+                  <input type={q.kind} inputMode={q.kind === "number" ? "decimal" : undefined} value={value} onChange={(e) => set(q.label, e.target.value)} />
+                </>
+              )}
+            </label>
+          </div>
+        );
+      })}
     </div>
   );
 }

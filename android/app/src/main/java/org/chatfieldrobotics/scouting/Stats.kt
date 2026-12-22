@@ -68,6 +68,7 @@ import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.PitReport
 import org.chatfieldrobotics.scouting.data.Question
 import org.chatfieldrobotics.scouting.data.answers
+import org.chatfieldrobotics.scouting.data.Answers
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.TeamData
@@ -155,7 +156,7 @@ private val DECIMAL = Regex("""-?(\d+(\.\d*)?|\.\d+)""")
  * match are averaged first, and blank or non-number answers don't count.
  */
 fun answerAverages(matches: List<MatchData>, questions: List<Question>): List<AnswerAverage> =
-    questions.filter { it.form == "match" && it.kind == "number" }.mapNotNull { q ->
+    questions.filter { it.form == "match" && it.kind in setOf("number", "counter", "rating") }.mapNotNull { q ->
         val games = matches.groupBy { it.event to it.matchNumber }.values.mapNotNull { game ->
             game.mapNotNull { m -> m.answers[q.label]?.trim()?.takeIf(DECIMAL::matches)?.toDouble() }
                 .takeIf { it.isNotEmpty() }?.average()
@@ -516,6 +517,7 @@ private fun RobotDetail(
 ) {
     val plan by SyncEngine.plan.collectAsState()
     val averages = remember(stats, plan) { stats?.let { answerAverages(it.matches, plan.fields) }.orEmpty() }
+    val answered = remember(stats, plan) { stats?.let { Answers.summarize(it.matches, plan.fields) }.orEmpty() }
     LazyColumn(
         modifier = modifier.padding(vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -546,8 +548,8 @@ private fun RobotDetail(
             item {
                 PerformanceChart(stats.matches)
             }
-            if (averages.isNotEmpty()) {
-                item { AnswerAveragesCard(averages) }
+            if (averages.isNotEmpty() || answered.isNotEmpty()) {
+                item { AnswerAveragesCard(averages, answered) }
             }
         }
         item { PitFactsCard(pit) }
@@ -892,3 +894,4 @@ internal fun pluralize(count: Int, singular: String): String = when {
 internal fun formatScore(value: Float): String = String.format(Locale.US, "%.2f", value)
 
 internal fun formatAverage(value: Float): String = String.format(Locale.US, "%.1f", value)
+

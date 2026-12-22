@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.answers
+import org.chatfieldrobotics.scouting.data.Answers
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.SyncStatus
@@ -402,7 +403,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                 val robotKey = Reports.canonicalNumber(robotNumber)
                 val match = MatchData(
                     event = plan.event,
-                    answers = answers,
+                    answers = Answers.fillUntouched(answers, plan.fields),
                     matchNumber = matchKey,
                     scouterName = scoutName.trim(),
                     scoutingTeam = teamLabel.ifBlank { AppState.teamNumber },

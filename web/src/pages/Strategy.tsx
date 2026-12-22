@@ -6,10 +6,11 @@ import { outsideLine } from "../components/official";
 import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, PrimaryButton, SecondaryButton, SelectField, StatusPill, TextAction } from "../components/ui";
 import { download, type Patch, type PickEntry, type Write } from "../lib/events";
 import { ColumnHelp } from "../components/columnHelp";
+import { summarizeAnswers } from "../lib/answers";
 import { DEFAULT_WEIGHTS, eventMeasures, formatOverall, overallRanks, type Overall } from "../lib/overall";
 import { href, type StrategyTab } from "../lib/router";
 import { formatEpa } from "../lib/statbotics";
-import { isFlagged, pluralize, reportComposite } from "../lib/stats";
+import { answerAverages, formatAverage, isFlagged, pluralize, reportComposite } from "../lib/stats";
 import { aiOrderPatch, autoRisks, candidates, forecast, matchup, starts, suggestedPicks, type Candidate, type Forecast } from "../lib/strategy";
 import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
@@ -697,6 +698,7 @@ function Compare({
   standings,
   teams,
   onChange,
+  feed,
 }: {
   all: Candidate[];
   team: string;
@@ -704,6 +706,7 @@ function Compare({
   epa: Map<string, { total: number | null }> | null;
   standings: Map<string, { opr: { opr: number | null } | null }> | null;
   teams: string[];
+  feed: ReportFeed;
   onChange: (teams: string[]) => void;
 }) {
   const chosen = teams.flatMap((t) => all.find((c) => c.team === t) ?? []);
@@ -723,7 +726,18 @@ function Compare({
     // Problems and defense come from scouts; the AI tracking a robot says nothing about either.
     { label: "Matches with problems", of: (c) => (c.games.length ? c.issues : null), show: String, low: true },
   ];
-  const facts: { label: string; of: (c: Candidate) => ReactNode }[] = [
+  const answers = new Map(
+    chosen.map((c) => {
+      const reports = feed.reports.filter((r) => r.robotNumber === c.team);
+      const fields = feed.plan?.fields ?? [];
+      return [
+        c.team,
+        [...answerAverages(reports, fields).map((a) => ({ label: a.label, value: formatAverage(a.average) })), ...summarizeAnswers(reports, fields)],
+      ] as const;
+    }),
+  );
+  const answerLabels = [...new Set([...answers.values()].flatMap((rows) => rows.map((r) => r.label)))];
+  const facts: { label: string; key?: string; of: (c: Candidate) => ReactNode }[] = [
     {
       label: "Last 5 matches",
       of: (c) =>
@@ -738,6 +752,8 @@ function Compare({
     { label: "Plays defense", of: (c) => (c.defense ? "Yes" : c.games.length ? "Not seen" : null) },
     { label: "Latest scout note", of: (c) => c.notes.find((r) => r.text)?.text },
     { label: "Our note", of: (c) => c.pick?.note },
+    // The event's own questions, one row each, from every match scouted.
+    ...answerLabels.map((label) => ({ label, key: "q:" + label, of: (c: Candidate) => answers.get(c.team)?.find((a) => a.label === label)?.value })),
     { label: "Photo", of: (c) => c.pit?.photo && <img className="robot-photo" src={c.pit.photo} alt={"Robot " + c.team} /> },
   ];
 
@@ -804,7 +820,7 @@ function Compare({
                   const values = chosen.map(f.of);
                   if (!values.some(Boolean)) return null;
                   return (
-                    <tr key={f.label}>
+                    <tr key={f.key ?? f.label}>
                       <th scope="row">{f.label}</th>
                       {values.map((v, i) => (
                         <td key={chosen[i]!.team}>{v || "—"}</td>
@@ -881,7 +897,7 @@ export function Strategy({ feed, write, team, tab }: { feed: ReportFeed; write?:
       {tab === "match" ? (
         <MatchPlan feed={feed} all={all} team={team} outside={outside} overall={overall} />
       ) : tab === "compare" ? (
-        <Compare all={ranked} team={team} overall={overall} epa={epa} standings={standings} teams={compare} onChange={setCompare} />
+        <Compare all={ranked} team={team} overall={overall} epa={epa} standings={standings} teams={compare} onChange={setCompare} feed={feed} />
       ) : (
         <>
           {feed.loaded && <AiPickList feed={feed} team={team} save={write && save} />}

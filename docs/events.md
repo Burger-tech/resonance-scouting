@@ -60,12 +60,17 @@ the name matches the one on their device. Case doesn't matter. Add consecutive r
 range but omitted from the current one is on break. Ranges cannot overlap.
 A missing assignment leaves manual selection available.
 
-Add number, text or checkbox questions to the standard match or pit form.
-Copy questions from a previous event to reuse a season's form. Labels must
-be unique. Removing a question keeps earlier answers.
+Add questions to the standard match or pit form. **Counter** gives big + and −
+buttons (pieces scored), **Choice** a row of options to tap (type them
+separated by commas), **Rating 1 to 5** five buttons, and **Number**, **Text**
+and **Yes or no** the usual fields. Counters and choices are quickest during a
+match. Copy questions from a previous event to reuse a season's form. Labels
+must be unique. Removing a question keeps earlier answers.
 
-Each number question on the match form gets an average on every team's page, on
-the dashboard and the tablets. See
+Match-form answers are summed up under **Your questions** on every team's page,
+on the dashboard and the tablets, and as rows in **Strategy → Compare**:
+averages for counters, ratings and numbers, how often for yes or no, the usual
+choice, and the latest text. See
 [Your own questions](scores.md#your-own-questions).
 
 Team branding changes

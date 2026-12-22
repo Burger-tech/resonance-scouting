@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Card, PageHeading } from "../components/ui";
 import { ScoutingAccuracy } from "../components/official";
-import { visibleReports, download, type Write, eventKey, fieldSchema, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftFor, shiftSchema, type Plan } from "../lib/events";
+import { visibleReports, download, type Write, eventKey, fieldSchema, QUESTION_KINDS, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftFor, shiftSchema, type Plan } from "../lib/events";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
 
 import { distinctMatchCount, formatReportTime, processRobotStats } from "../lib/stats";
@@ -228,7 +228,8 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
           {plan.fields.map((q) => (
             <div key={q.label} className="work-row">
               <strong>{q.label}</strong>
-              {q.form} · {q.kind}
+              {q.form} · {KIND_LABELS[q.kind]}
+              {q.options?.length ? ` (${q.options.join(", ")})` : ""}
               <button onClick={() => run(() => save((cur) => ({ fields: cur.fields.filter((x) => x.label !== q.label) })))}>Remove</button>
             </div>
           ))}
@@ -238,7 +239,9 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
               e.preventDefault();
               const f = new FormData(e.currentTarget);
               run(async () => {
-                const q = fieldSchema.parse(Object.fromEntries(f));
+                const { options, ...rest } = Object.fromEntries(f) as Record<string, string>;
+                const choices = String(options ?? "").split(",").map((o) => o.trim()).filter(Boolean);
+                const q = fieldSchema.parse({ ...rest, ...(rest.kind === "choice" && { options: choices }) });
                 if (plan.fields.some((x) => x.label === q.label)) throw Error("Choose a unique question.");
                 await save((cur) => ({ fields: [...cur.fields.filter((x) => x.label !== q.label), q] }));
               });
@@ -250,10 +253,13 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
               <option>pit</option>
             </select>
             <select name="kind" aria-label="Answer type">
-              <option>number</option>
-              <option>text</option>
-              <option>check</option>
+              {QUESTION_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABELS[k]}
+                </option>
+              ))}
             </select>
+            <input name="options" aria-label="Choices, separated by commas" placeholder="Choices: Left, Center, Right" maxLength={250} />
             <button>Add question</button>
           </form>
         </Card>
@@ -379,6 +385,16 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
     </>
   );
 }
+
+/** How each answer type reads in the builder. Counters and choices are taps, so they're quickest to fill during a match. */
+const KIND_LABELS: Record<(typeof QUESTION_KINDS)[number], string> = {
+  counter: "Counter (+ and −)",
+  choice: "Choice (tap one)",
+  rating: "Rating 1 to 5",
+  number: "Number (typed)",
+  text: "Text",
+  check: "Yes or no",
+};
 
 export function Events({
   raw,

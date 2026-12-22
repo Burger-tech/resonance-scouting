@@ -51,7 +51,7 @@ export interface AnswerAverage {
 const DECIMAL = /^-?(\d+(\.\d*)?|\.\d+)$/;
 
 /**
- * One robot's average for each custom number question on the match form, in the
+ * One robot's average for each number, counter and rating question on the match form, in the
  * form's order. Scouts who watched the same match are averaged first, like the
  * ratings. Blank and non-number answers don't count. The tablet does the same
  * (Stats.kt).
@@ -59,7 +59,7 @@ const DECIMAL = /^-?(\d+(\.\d*)?|\.\d+)$/;
 export function answerAverages(reports: MatchReport[], questions: readonly { label: string; kind: string; form: string }[]): AnswerAverage[] {
   const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
   return questions
-    .filter((q) => q.form === "match" && q.kind === "number")
+    .filter((q) => q.form === "match" && (q.kind === "number" || q.kind === "counter" || q.kind === "rating"))
     .flatMap(({ label }) => {
       const byMatch = new Map<string, number[]>();
       for (const r of reports) {

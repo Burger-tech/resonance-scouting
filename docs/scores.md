@@ -31,12 +31,17 @@ Rank 1 is the highest composite.
 
 ## Your own questions
 
-If your event has [number questions](events.md#assign-scouts-and-customize-forms)
+If your event has [number, counter or rating questions](events.md#assign-scouts-and-customize-forms)
 on the match form, a team's page lists its average for each one under **Your
 questions**, with how many matches it covers and the lowest and highest match.
-Scouts who watched the same match are averaged first, so each match counts once.
-Blank answers, and answers that aren't plain numbers, are left out rather than
-counted as zero. A question you've removed no longer shows here. None of this
+Yes-or-no questions show how often the answer was yes, choice questions the
+usual choice with a count of each, and text questions the latest answer.
+Scouts who watched the same match are combined first, so each match counts once:
+numbers are averaged, and for the other kinds the most common answer counts,
+with the latest report breaking a tie. A counter that's never tapped is saved
+as 0 and an unticked yes-or-no box as No, so those matches count too. Blank
+answers, and number answers that aren't plain numbers, are left out rather
+than counted as zero. A question you've removed no longer shows here. None of this
 changes the composite or the rankings.
 
 ## Strategy ratings

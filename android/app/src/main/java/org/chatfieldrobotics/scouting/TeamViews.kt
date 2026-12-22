@@ -1,5 +1,6 @@
 package org.chatfieldrobotics.scouting
 
+import org.chatfieldrobotics.scouting.data.AnswerSummary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.PitReport
@@ -85,16 +87,17 @@ fun AiStatsCard(ai: AiStats, modifier: Modifier = Modifier) {
     }
 }
 
-/** A team's averages for the event's own number questions. */
+/** A team's answers to the event's own questions: averages, how often, the usual choice and the latest text. */
 @Composable
-fun AnswerAveragesCard(averages: List<AnswerAverage>, modifier: Modifier = Modifier) {
+fun AnswerAveragesCard(averages: List<AnswerAverage>, answered: List<AnswerSummary> = emptyList(), modifier: Modifier = Modifier) {
     BrandCard(modifier = modifier) {
-        SectionHeading(title = "Your questions", subtitle = "Average per match for this event's number questions.")
+        SectionHeading(title = "Your questions", subtitle = "This event's own questions, over every match scouted.")
         Spacer(Modifier.height(6.dp))
         averages.forEach { a ->
             val range = if (a.games > 1) " · ${dec(a.min, 1)} to ${dec(a.max, 1)}" else ""
             KeyValue(a.label, dec(a.average, 1), note = "${a.games} ${if (a.games == 1) "match" else "matches"}$range")
         }
+        answered.forEach { KeyValue(it.label, it.value, note = it.detail) }
     }
 }
 
@@ -130,11 +133,11 @@ internal fun KeyValue(label: String, value: String, note: String? = null) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(ResonanceLine.copy(alpha = 0.6f)))
         Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = ResonanceMuted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-            if (note != null) {
-                Text(note, color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.width(10.dp))
+            // Half the row each, so a long answer or note wraps instead of squeezing out the label.
+            Column(Modifier.weight(1f).padding(start = 10.dp), horizontalAlignment = Alignment.End) {
+                Text(value, color = ResonanceText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End)
+                if (note != null) Text(note, color = ResonanceMuted, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.End)
             }
-            Text(value, color = ResonanceText, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
         }
     }
 }
