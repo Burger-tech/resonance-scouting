@@ -201,6 +201,24 @@ class Windows(unittest.TestCase):
         for word in ('Stop', 'Start'):
             self.assertIn(word, log)
 
+    def test_reconnect_only_starts_the_same_installed_runner_if_still_down(self):
+        self.wsl(True)
+        with patch.object(services, 'stopped', threading.Event()):
+            services.reconnect_runner(self.DISTRO)  # already recovered
+            self.running.clear()
+            services.reconnect_runner('Resonance-GPU')  # installation changed
+            services.stopped.set()
+            services.reconnect_runner(self.DISTRO)
+            services.stopped.clear()
+            runtime.no_runner_file().touch()
+            services.reconnect_runner(self.DISTRO)  # disconnected
+            services.keep_wsl.assert_not_called()
+            runtime.no_runner_file().unlink()
+            services.reconnect_runner(self.DISTRO)
+            services.keep_wsl.assert_called_once()
+            self.assertIn('start', self.commands[-2])
+            self.assertEqual(self.restarts(), 0)
+
     def test_checks_offer_the_fix_that_fits(self):
         response = io.BytesIO(b'2.0.0')
         response.headers = {}

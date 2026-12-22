@@ -152,7 +152,7 @@ def describe(doc, now):
     elif job or phase in ('starting', 'finishing', 'stopping') or (phase == 'running' and step != 'live'):
         info = 'Parallax has priority. Insights wait for an idle GPU.'
     elif doc.get('reachable') is not True:
-        info = 'Waiting for a fresh connection to Parallax.'
+        info = 'The runner is connected. Local AI waits while it retries Parallax.'
     else:
         message = str(ai.get('message') or 'Waiting for insights.')[:220]
         info = {'Inputs unchanged.': 'Up to date · No new scouting inputs.',
@@ -187,6 +187,8 @@ def runner_state(doc, now):
         return 'Can’t reach your team', 'warn'
     if doc.get('phase') == 'error' or ai.get('state') == 'error':
         return 'Needs attention', 'bad'
+    if doc.get('reachable') is False and not doc.get('insightsOnly') and doc.get('phase') in ('idle', 'running'):
+        return 'Retrying Parallax', 'warn'
     if doc.get('job') or doc.get('phase') in ('starting', 'running', 'finishing', 'stopping'):
         return 'Working on video', 'busy'
     if ai.get('state') == 'running':

@@ -164,6 +164,54 @@ class AppTests(unittest.TestCase):
         stop.assert_called_once()
         start.assert_not_called()
 
+    def test_windows_recovers_a_lost_session_but_does_not_boot_on_open_or_after_stop(self):
+        self.patch(app, 'WINDOWS', True)
+        self.patch(app, 'startup_enabled', return_value=True)
+        self.patch(services, 'stopped', threading.Event())
+        installed = self.patch(services, 'runner_installed', return_value=True)
+        running = self.patch(services, 'distro_running', return_value=False)
+        read = self.patch(connect, 'read_activity', return_value=None)
+        reconnect = self.patch(services, 'reconnect_runner', side_effect=runtime.SetupError('WSL is unavailable.'))
+        self.patch(services, 'stop_runner', side_effect=services.stopped.set)
+        self.patch(self.app, 'keep_focus')
+        self.patch(app.Folders, 'load', return_value=runtime.Folders(distro='Resonance-GPU-0123456789ab'))
+        threading.Thread(target=self.app.monitor, daemon=True).start()
+
+        def poll():
+            last = self.app.state
+            self.app.wake.set()
+            self.wait(lambda: self.app.state is not last and not self.app.action)
+
+        self.wait_for('Press Start to reconnect')
+        read.return_value = dict(self.doc, at=1)  # a stale file isn't evidence of a running session
+        poll()
+        read.return_value = None
+        poll()
+        reconnect.assert_not_called()
+        read.return_value = dict(self.doc, phase='running', step='live', reachable=False, parallaxError='timed out')
+        poll()
+        self.assertIn('Retrying Parallax', self.shown())
+        installed.return_value = False
+        poll()
+        self.assertIn('Can’t find the WSL disk', self.shown())
+        self.assertNotIn('Set up local AI', self.shown())
+        installed.return_value = running.return_value = True
+        read.return_value = None  # no snapshot yet, but WSL is alive
+        poll()
+        reconnect.assert_not_called()
+        running.return_value = False
+        poll()
+        reconnect.assert_called_once_with('Resonance-GPU-0123456789ab')
+        poll()  # don't boot in a tight loop
+        reconnect.assert_called_once()
+        self.assertIn('Desktop will retry automatically', self.shown())
+        self.click('Stop')
+        self.wait(lambda: not self.app.action)
+        self.app.retry_after = 0
+        read.return_value = None
+        poll()
+        reconnect.assert_called_once()
+
     def test_windows_startup_reminder(self):
         self.patch(app, 'WINDOWS', True)
         change = self.patch(services, 'change_startup')
