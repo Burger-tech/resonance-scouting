@@ -279,6 +279,9 @@ exit 0
                     self.assertIn('EnvironmentFile=%h/.config/resonance-runner/env', unit)
                     self.assertNotIn(str(checkout), unit)
                 app = home / '.local/share/resonance-runner/run-parallax.sh'
+                import upgrade_parallax
+                (app.parent / 'desktop-version').write_text('2.1.7')
+                self.assertEqual(upgrade_parallax.managed_checkout(home, app.parent), checkout)
                 (checkout / '.venv/bin/python').unlink()
                 (checkout / '.venv/bin/python').write_text('#!/bin/bash\npwd\n')
                 (checkout / '.venv/bin/python').chmod(0o755)

@@ -48,7 +48,7 @@ def main(argv):
         import tkinter
         import app  # noqa: F401  and through it every page and the agent's modules
         tkinter.Tcl()
-        return 0 if all((connect.ROOT / name).is_file() for name in connect.FILES) else 1
+        return 0 if all(connect.resource(name).is_file() for name in connect.FILES) else 1
     dpi_aware()
     import app
     return app.smoke(version) if '--smoke-gui' in argv else app.open_app(version)

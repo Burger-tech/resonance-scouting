@@ -458,6 +458,8 @@ class Wizard:
                 self.running = False
                 if kind == 'done':
                     self._finished(message)
+                    if not only:
+                        self.app.upgrade()  # setup can reuse an older checkout
                 elif kind != 'cancelled':
                     self._failed(label.cget('text'), message, kind == 'wsl')
                 self.app.refresh()
