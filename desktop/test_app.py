@@ -256,11 +256,34 @@ class AppTests(unittest.TestCase):
         self.app.upgrade()
         self.wait(lambda: self.app.pending)
         self.see(runner=True, doc=self.doc)
-        upgrade.assert_called_once()  # not again within the minute
+        self.wait_for('GPU runner update pending')
+        upgrade.assert_called_once()  # not again within the retry delay
         upgrade.return_value, self.app.upgrade_after = 'updated', 0
+        self.see(runner=True, doc=dict(self.doc, phase='running'))
+        self.wait_for('end the event on the AI page')
+        upgrade.assert_called_once()
         self.see(runner=True, doc=self.doc)
         self.wait_for('The GPU runner was updated.')
         launcher.assert_called()
+
+    def test_pending_upgrade_recovers_from_sleep_and_transient_failure(self):
+        self.patch(app, 'packaged', return_value=True)
+        self.patch(connect, 'upgrade_account_program', return_value='')
+        self.patch(updates, 'install_launcher')
+        self.patch(updates, 'remove_old_copy')
+        self.patch(updates, 'clean_downloads')
+        upgrade = self.patch(connect, 'upgrade_installed_runner', side_effect=['asleep', OSError(), 'current'])
+        self.see(runner=True)
+        self.app.upgrade()
+        self.wait_for('will check for a GPU runner update')
+        self.see(runner=True)
+        upgrade.assert_called_once()
+        self.see(runner=True, doc=self.doc)
+        self.wait_for('Desktop will retry')
+        self.app.upgrade_after = 0
+        self.see(runner=True, doc=self.doc)
+        self.wait(lambda: upgrade.call_count == 3 and not self.app.upgrading.locked())
+        self.wait(lambda: 'Desktop will retry' not in self.shown())
 
     def test_update_check_download_and_handoff(self):
         self.patch(app, 'packaged', return_value=True)

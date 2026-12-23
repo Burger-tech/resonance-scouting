@@ -260,6 +260,24 @@ def upgrade_local(env, *, resume=False):
     return result.stdout.decode().strip()
 
 
+def upgrade_installed_runner(version):
+    """Used by both the installer and the window. Never wake a stopped distribution to update it."""
+    import services
+    from runtime import action
+    with services.wsl:
+        if not services.runner_installed():
+            return 'missing'
+        try:
+            state = upgrade_local(environment())
+            if state not in ('current', 'updated', 'stopped', 'asleep', 'busy', 'newer', 'unmanaged', 'missing'):
+                raise SetupError('The GPU runner didn’t confirm its update.')
+        except (SetupError, OSError, ValueError, subprocess.SubprocessError):
+            action(f'GPU runner update for Desktop {version} failed')
+            raise
+        action(f'GPU runner update for Desktop {version}: {state}')
+        return state
+
+
 def upgrade_account_program(version):
     """One computer can have both. Its problems must never hold up the GPU runner's own upgrade."""
     import background
