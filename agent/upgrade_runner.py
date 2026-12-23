@@ -1,5 +1,6 @@
 """In-place upgrade for a desktop-managed user service. Runs inside Linux/WSL, never as root."""
 import fcntl
+import http.client
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import time
 
 MODULES = ('resonance_agent.py', 'parallax_runner.py', 'insights.py', 'insights_llm.py')
 WSL = '/mnt/c/Windows/System32/wsl.exe'
+SERIAL_LOAD = b'export HF_DEACTIVATE_ASYNC_LOAD="${HF_DEACTIVATE_ASYNC_LOAD:-1}"\n'
 
 
 def version(value):
@@ -20,8 +22,8 @@ def version(value):
     return tuple(map(int, value.split('.')))
 
 
-def service(action):
-    result = subprocess.run(['systemctl', '--user', action, 'resonance-runner.service'],
+def service(action, unit='resonance-runner.service'):
+    result = subprocess.run(['systemctl', '--user', action, unit],
                             capture_output=True, timeout=120, check=action != 'is-active')
     return result.stdout.strip()
 
@@ -72,8 +74,38 @@ def serial_reader_launcher(app, env):
     if (len(lines) != 3 or lines[0] != b'#!/usr/bin/env bash\n' or not lines[1].startswith(b'cd -- ')
             or lines[2] != b'exec .venv/bin/python -m uvicorn --app-dir web app:app --host 127.0.0.1 --port 8004\n'):
         return None
-    lines.insert(2, b'export HF_DEACTIVATE_ASYNC_LOAD="${HF_DEACTIVATE_ASYNC_LOAD:-1}"\n')
+    lines.insert(2, SERIAL_LOAD)
     return b''.join(lines)
+
+
+def reader_needs_restart(unit, app, launcher_update):
+    """2.1.7 could install the launcher without reloading the running Parallax process."""
+    if (not unit.is_file() or unit.is_symlink() or not app.is_file() or app.is_symlink()
+            or 'ExecStart=%h/.local/share/resonance-runner/run-parallax.sh' not in unit.read_text().splitlines()
+            or (launcher_update is None and SERIAL_LOAD not in app.read_bytes().splitlines(keepends=True))):
+        return False
+    result = subprocess.run(['systemctl', '--user', 'show', unit.name, '-p', 'MainPID', '--value'],
+                            capture_output=True, timeout=15)
+    if not result.stdout.strip().isdigit():
+        return None  # the runner's service manager may need recovery first
+    pid = int(result.stdout)
+    if pid <= 0:
+        return False  # never start a stopped service for an update
+    env = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
+    return not any(item.startswith(b'HF_DEACTIVATE_ASYNC_LOAD=') for item in env)
+
+
+def parallax_idle():
+    """The heartbeat can be old or offline. Ask the managed app itself before restarting it."""
+    conn = http.client.HTTPConnection('127.0.0.1', 8004, timeout=3)
+    try:
+        conn.request('GET', '/api/job/active')
+        response = conn.getresponse()
+        return response.status == 200 and json.loads(response.read(65536)) == {'job_id': None}
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
 
 
 def upgrade(bundle, home, snapshot):
@@ -97,13 +129,26 @@ def upgrade(bundle, home, snapshot):
         except BlockingIOError:
             return 'busy'
         marker = target / 'desktop-version'
-        if marker.exists() and version(marker.read_text().strip()) > wanted:
+        if marker.is_symlink():
+            return 'unmanaged'
+        installed_version = version(marker.read_text().strip()) if marker.exists() else None
+        if installed_version and installed_version > wanted:
             return 'newer'
         if any((target / f).is_symlink() or not (target / f).is_file() for f in files):
             return 'unmanaged'
         app = target / 'run-parallax.sh'
         launcher_update = serial_reader_launcher(app, home / '.config/resonance-runner/env')
-        if launcher_update is None and all((bundle / f).read_bytes() == (target / f).read_bytes() for f in files):
+        app_unit = unit.with_name('parallax-app.service')
+        reload_app = reader_needs_restart(app_unit, app, launcher_update)
+        if (reload_app is False and launcher_update is None
+                and all((bundle / f).read_bytes() == (target / f).read_bytes() for f in files)):
+            # Desktop releases can ship identical modules. Still record the verified version
+            # so the next older installer cannot downgrade this runner.
+            if installed_version != wanted:
+                with tempfile.TemporaryDirectory(dir=target, prefix='.update-') as temp:
+                    staged = Path(temp) / marker.name
+                    staged.write_text(release + '\n')
+                    os.replace(staged, marker)
             return 'current'
         state = service('is-active')
         if not state and (idle(snapshot) or silent(snapshot)):  # no answer at all, and no work to interrupt
@@ -111,8 +156,12 @@ def upgrade(bundle, home, snapshot):
             state = service('is-active')
         if state not in (b'active', b'inactive', b'failed'):
             return 'busy'
+        if reload_app is None:
+            reload_app = reader_needs_restart(app_unit, app, launcher_update)
+            if reload_app is None:
+                return 'busy'
         active = state == b'active'
-        if active and not idle(snapshot):
+        if active and (not idle(snapshot) or (reload_app and not parallax_idle())):
             return 'busy'
         # Stage and syntax-check the complete set on the same filesystem first.
         with tempfile.TemporaryDirectory(dir=target, prefix='.update-') as temp:
@@ -124,7 +173,6 @@ def upgrade(bundle, home, snapshot):
                 (stage / name).write_bytes(data)
                 shutil.copy2(target / name, stage / (name + '.previous'))
             if launcher_update is not None:
-                # Picked up the next time Parallax starts. Never interrupt it for an upgrade.
                 (stage / app.name).write_bytes(launcher_update)
                 shutil.copymode(app, stage / app.name)
                 shutil.copy2(app, stage / (app.name + '.previous'))
@@ -136,12 +184,21 @@ def upgrade(bundle, home, snapshot):
                 service('stop')
             installed = []
             try:
+                # No new dispatch while the runner is stopped. Check again in case a
+                # match started between the last snapshot and stopping the runner.
+                if active and reload_app and not parallax_idle():
+                    service('start')
+                    return 'busy'
                 for name in files:
                     os.replace(stage / name, target / name)
                     installed.append(name)
                 if active:
+                    if reload_app:
+                        service('try-restart', app_unit.name)
                     service('start')
                     time.sleep(2)
+                    if reload_app and service('is-active', app_unit.name) != b'active':
+                        raise RuntimeError('Parallax did not stay active')
                     if service('is-active') != b'active':
                         raise RuntimeError('Runner did not stay active')
                 os.replace(stage / 'desktop-version', marker)
