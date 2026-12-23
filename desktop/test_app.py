@@ -667,15 +667,19 @@ class AppTests(unittest.TestCase):
 @unittest.skipUnless(os.getenv('DISPLAY') or connect.WINDOWS, 'Needs an X display or Windows')
 class OneWindow(unittest.TestCase):
     def test_a_second_start_asks_the_first_to_show_itself(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, LOCALAPPDATA=tmp), patch.object(app, 'App') as window:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, HOME=tmp, LOCALAPPDATA=tmp), \
+                patch.object(app, 'App') as window, patch.object(app, 'keep_awake') as awake:
             first = background.Lock(app.app_lock())
             self.assertTrue(first.acquire())
             self.assertEqual(app.open_app('2.0.0'), 0)
             window.assert_not_called()
+            awake.assert_not_called()
             self.assertTrue(app.app_lock().with_name('show').exists())
             first.release()
             app.open_app('2.0.0')
             window.assert_called_once()
+            awake.return_value.__enter__.assert_called_once()
+            awake.return_value.__exit__.assert_called_once()
             window.call_args.args[1].release()
 
 

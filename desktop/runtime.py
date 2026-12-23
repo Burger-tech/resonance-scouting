@@ -98,6 +98,50 @@ def environment() -> dict[str, str]:
     return env
 
 
+@contextmanager
+def keep_awake():
+    """Prevent system sleep while Desktop is open, without keeping the display on."""
+    if WINDOWS:
+        import ctypes
+        # The request belongs to the calling thread. Restore its previous flags on exit.
+        continuous, system_required = 0x80000000, 0x00000001
+        set_state = ctypes.windll.kernel32.SetThreadExecutionState
+        set_state.argtypes = [ctypes.c_uint32]
+        set_state.restype = ctypes.c_uint32
+        previous = set_state(continuous | system_required)
+        if not previous:
+            action('Windows could not prevent automatic sleep.')
+        try:
+            yield
+        finally:
+            if previous:
+                set_state(continuous | previous)
+        return
+
+    # cat sees EOF even if Desktop crashes. Never leave a sleep blocker behind.
+    try:
+        proc = subprocess.Popen(['systemd-inhibit', '--what=sleep', '--mode=block', '--who=Resonance Desktop',
+                                 '--why=Keep the scouting runner available', 'cat'],
+                                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=environment())
+    except OSError as e:
+        action(f'Could not prevent automatic sleep: {e}')
+        yield
+        return
+
+    def watch():
+        if proc.wait():
+            action('Could not prevent automatic sleep: systemd-inhibit failed.')
+
+    # A denied request exits immediately. Report it without blocking the window.
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        yield
+    finally:
+        proc.stdin.close()
+        watcher.join(timeout=1)
+
+
 def windows_dir():
     return Path(os.environ['SystemRoot']) / 'System32'
 

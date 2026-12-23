@@ -19,8 +19,8 @@ import updates
 from activity import describe, elapsed, is_fresh, is_idle, performance, runner_state, size
 from connect import ROOT, SITE
 from history import UsageHistory, readings
-from runtime import (WINDOWS, Folders, SetupError, action, environment, installed_distro_dir, move_wsl_disk, no_runner_file, old_startup_file, remove_stale_distro,
-                     set_startup, stale_distros, startup_enabled)
+from runtime import (WINDOWS, Folders, SetupError, action, environment, installed_distro_dir, keep_awake, move_wsl_disk, no_runner_file,
+                     old_startup_file, remove_stale_distro, set_startup, stale_distros, startup_enabled)
 from theme import ACCENT, BG, CARD, FIELD, LINE, MUTED, RED_DARK, SIDE, TEXT, TONES, WHITE, Card, Label, Pill, Row, Scroll, Theme
 from wizard import Wizard, folder_row
 
@@ -1200,7 +1200,8 @@ def open_app(version):
         app_lock().with_name('show').touch()
         return 0
     mark_open()
-    App(version, lock).run()
+    with keep_awake():
+        App(version, lock).run()
     return 0
 
 
