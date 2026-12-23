@@ -266,6 +266,24 @@ class AppTests(unittest.TestCase):
         self.wait_for('The GPU runner was updated.')
         launcher.assert_called()
 
+    def test_parallax_update_waits_for_idle_and_reports_rollback(self):
+        self.patch(app, 'packaged', return_value=True)
+        self.patch(connect, 'upgrade_account_program', return_value='')
+        self.patch(updates, 'install_launcher')
+        self.patch(updates, 'remove_old_copy')
+        self.patch(updates, 'clean_downloads')
+        upgrade = self.patch(connect, 'upgrade_installed_runner', side_effect=['parallax-busy', 'parallax-rollback'])
+        self.see(runner=True, doc=dict(self.doc, phase='running'))
+        self.app.upgrade()
+        self.wait(lambda: self.app.pending == 'parallax-busy')
+        self.app.upgrade_after = 0
+        self.see(runner=True, doc=dict(self.doc, phase='running'))
+        self.wait_for('Parallax update pending')
+        upgrade.assert_called_once()
+        self.see(runner=True, doc=self.doc)
+        self.wait_for('The previous version is running again.')
+        self.assertFalse(self.app.pending)
+
     def test_pending_upgrade_recovers_from_sleep_and_transient_failure(self):
         self.patch(app, 'packaged', return_value=True)
         self.patch(connect, 'upgrade_account_program', return_value='')

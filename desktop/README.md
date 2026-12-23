@@ -8,6 +8,16 @@ The Windows installer checks for a connected GPU runner in `--resume`, even on s
 
 Leave Resonance Desktop open or minimized to keep the computer awake. On Windows and Linux (systemd), Desktop requests that the computer stay awake without keeping the display on or changing power settings. Close the window to release the request. The background services alone don’t prevent sleep. If the request fails, check **Help → Logs → Desktop actions**.
 
+### Automatic Parallax updates
+
+On a full match-video install the packaged app also checks Parallax when it checks the runner, and after setup reuses an existing checkout. Each Desktop build carries a specific Parallax commit, not a request to pull whatever is newest. If the checkout already has that commit or is ahead, it stays put. A new installation still clones the fork's `main` as part of GPU setup.
+
+Leave Desktop open during an event. The update waits for an idle runner, no match or queued work and no active calibration. It fetches the approved commit before pausing services, then checks again after stopping dispatch. The runner resumes only after the local Parallax API is ready on the new revision or after an attempted rollback. Check **Help → Logs → Desktop actions** for the result. A failed fetch is retried. After a rollback, reopen Desktop to try again.
+
+Only the Desktop-managed `main` checkout of `Burger-tech/frc-vision-scorer` is eligible. Local edits, conflicting untracked files, other branches or forks, and changes requiring new dependencies or models are left for manual setup. Desktop doesn't clean the checkout, replace credentials, update weights, or wake a stopped WSL distribution. Account-only and local-insights-only installations don't need Parallax.
+
+Maintainers: advance `REVISION` in `upgrade_parallax.py` to a full, merged fork commit after validating it with the bundled runner and installed environments. This is a code-only update path, not a dependency or database migration mechanism. Never pin an unmerged branch.
+
 ## Where things are
 
 | File | What |
@@ -19,6 +29,7 @@ Leave Resonance Desktop open or minimized to keep the computer awake. On Windows
 | `services.py` | Start, stop, repair, checks, logs, hiding secrets |
 | `connect.py`, `runtime.py` | Installing and upgrading the runner; WSL, folders, startup |
 | `background.py`, `accounts.py` | The account's background program |
+| `upgrade_parallax.py` | Linux/WSL helper for pinned Parallax updates and rollback |
 | `updates.py` | Checking for, downloading and handing over to a new version |
 | `installer.iss`, `package-linux.sh`, `build.py` | Packages |
 

@@ -21,7 +21,7 @@ from runtime import (DISTRO, WINDOWS, Folders, SetupError, SetupSession, distro_
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
 FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py',
-         'upgrade_runner.py', 'wsl-gpu.ps1')
+         'upgrade_runner.py', 'wsl-gpu.ps1', 'upgrade_parallax.py')
 #: Linux keeps its certificates in different places, and a packaged app only knows its build machine's.
 CERTIFICATES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem', '/etc/ssl/ca-bundle.pem')
 SITE = 'https://scout.chatfieldrobotics.org/'
@@ -47,6 +47,13 @@ PROGRESS = {
 
 class MissingWSL(SetupError):
     pass
+
+
+def resource(name):
+    # In the package the Linux helpers sit together, even on Windows.
+    if name == 'upgrade_parallax.py' and not getattr(sys, 'frozen', False):
+        return Path(__file__).with_name(name)
+    return ROOT / name
 
 
 def form_bytes(values: dict[str, str], hosted: bool, insights_only=False) -> bytes:
@@ -238,7 +245,7 @@ def install(payload: bytes, progress, vendor: str, *, session=None, folders=Fold
 
 def upgrade_local(env, *, resume=False):
     """Run the packaged upgrader as the connected Linux user, never as WSL root."""
-    script = ROOT / 'upgrade_runner.py'
+    script = resource('upgrade_parallax.py')
     prefix = []
     if WINDOWS:
         distro = Folders.load().distro
@@ -256,7 +263,7 @@ def upgrade_local(env, *, resume=False):
     # Do not interrupt a service change. The helper bounds its own systemctl calls.
     result = run_hidden(prefix + ['/usr/bin/python3', '-I', str(script)], env, timeout=None)
     if result.returncode:
-        raise SetupError('Could not update the runner. Check free space and the user service, then retry.')
+        raise SetupError('Could not update the runner or Parallax. Check the connection, disk space and services under Help.')
     return result.stdout.decode().strip()
 
 
@@ -269,7 +276,8 @@ def upgrade_installed_runner(version):
             return 'missing'
         try:
             state = upgrade_local(environment())
-            if state not in ('current', 'updated', 'stopped', 'asleep', 'busy', 'newer', 'unmanaged', 'missing'):
+            if state not in ('current', 'updated', 'stopped', 'asleep', 'busy', 'newer', 'unmanaged', 'missing',
+                             'parallax-updated', 'parallax-busy', 'parallax-custom', 'parallax-setup', 'parallax-rollback'):
                 raise SetupError('The GPU runner didn’t confirm its update.')
         except (SetupError, OSError, ValueError, subprocess.SubprocessError):
             action(f'GPU runner update for Desktop {version} failed')

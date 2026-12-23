@@ -171,6 +171,8 @@ class Home(View):
         if not notice and app.pending and state.runner:
             if app.pending == 'failed':
                 notice = (app.runner_warning, 'warn')
+            elif app.pending == 'parallax-busy':
+                notice = ('Parallax update pending. Leave Desktop open until the event ends and the GPU runner is idle.', 'busy')
             elif state.doc is None:
                 notice = ('Desktop will check for a GPU runner update when it starts.', 'busy')
             elif state.doc.get('phase') == 'running':
@@ -1081,9 +1083,13 @@ class App:
 
         def done(result):
             state, warning = result
-            self.pending = state if state in ('busy', 'asleep') else False
-            self.upgrade_after = time.monotonic() + (10 if state == 'busy' else 0)
+            self.pending = state if state in ('busy', 'parallax-busy', 'asleep') else False
+            self.upgrade_after = time.monotonic() + (10 if state in ('busy', 'parallax-busy') else 0)
             text, tone = {'updated': ('The GPU runner was updated.', 'ok'),
+                          'parallax-updated': ('Parallax was updated and is ready.', 'ok'),
+                          'parallax-custom': ('Parallax has local changes or a custom checkout. Desktop left it alone.', 'warn'),
+                          'parallax-setup': ('Parallax needs a full setup update. Desktop kept the installed version.', 'warn'),
+                          'parallax-rollback': ('Parallax could not update. The previous version is running again.', 'warn'),
                           'stopped': ('The GPU runner was updated. Press Start to use it.', 'ok'),
                           'newer': ('This computer has a newer GPU runner than this app. Check for updates in Settings.', 'warn'),
                           'unmanaged': ('This GPU runner was set up by hand, so the app won’t update it.', 'warn')}.get(state, ('', 'ok'))
@@ -1093,7 +1099,7 @@ class App:
 
         def failed(message):
             self.pending, self.upgrade_after = 'failed', time.monotonic() + 60
-            self.runner_warning = 'The GPU runner couldn’t be updated. ' + message + ' Desktop will retry.'
+            self.runner_warning = message + ' Desktop will retry.'
             self.refresh()
 
         self.work(work, done, failed)

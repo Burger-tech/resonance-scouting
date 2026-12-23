@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from connect import FILES, ROOT, WINDOWS
+from connect import FILES, ROOT, WINDOWS, resource
 
 HERE = Path(__file__).resolve().parent
 DIST = HERE / 'dist'
@@ -51,7 +51,7 @@ def build():
         for f in FILES:
             # Windows checkouts can have CRLF. The same Bash script runs in WSL.
             copy = Path(work) / f
-            copy.write_bytes((ROOT / f).read_bytes().replace(b'\r\n', b'\n'))
+            copy.write_bytes(resource(f).read_bytes().replace(b'\r\n', b'\n'))
             resources.extend(['--add-data', f'{copy}:.'])
         if WINDOWS:
             info = Path(work) / 'version.txt'

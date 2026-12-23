@@ -104,11 +104,11 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(connect.upgrade_local({}), 'asleep')
             run.assert_not_called()
             keep.assert_not_called()
-            run.side_effect = [result(b'/mnt/c/Setup files/upgrade_runner.py\n'), result(b'updated\n')]
+            run.side_effect = [result(b'/mnt/c/Setup files/upgrade_parallax.py\n'), result(b'updated\n')]
             self.assertEqual(connect.upgrade_local({}, resume=True), 'updated')
             keep.assert_called_once_with({}, distro)
             self.assertEqual(run.call_args.args[0][1:], ['-d', distro, '--cd', '~', '-u', 'resonance', '--exec',
-                                                        '/usr/bin/python3', '-I', '/mnt/c/Setup files/upgrade_runner.py'])
+                                                        '/usr/bin/python3', '-I', '/mnt/c/Setup files/upgrade_parallax.py'])
 
     def test_cancel_before_start_never_runs_any_command(self):
         session = SetupSession()
