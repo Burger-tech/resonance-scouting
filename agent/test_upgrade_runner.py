@@ -101,6 +101,58 @@ class Upgrade(unittest.TestCase):
         app.write_bytes(old + b'# custom\n')
         self.assertEqual(self.run_update(), 'current')
 
+    def test_identical_release_advances_marker_without_interrupting_work(self):
+        self.assertEqual(self.run_update(), 'updated')
+        self.service.reset_mock()
+        self.snapshot.write_text(json.dumps(dict(self.idle, phase='running')))
+        (self.bundle / 'VERSION').write_text('1.3.1')
+        self.assertEqual(self.run_update(), 'current')
+        self.assertEqual((self.target / 'desktop-version').read_text().strip(), '1.3.1')
+        (self.bundle / 'VERSION').write_text('1.3.0')
+        self.assertEqual(self.run_update(), 'newer')
+        self.service.assert_not_called()
+
+    def test_live_reader_checked_for_both_new_and_already_installed_launcher(self):
+        app = self.make_app()
+        unit = self.unit.with_name('parallax-app.service')
+        unit.write_text('ExecStart=%h/.local/share/resonance-runner/run-parallax.sh\n')
+        with patch.object(update.subprocess, 'run') as run, patch.object(update, 'Path') as proc:
+            run.return_value.stdout = b'123\n'
+            env = proc.return_value.read_bytes
+            env.return_value = b'EXAMPLE=1\0'
+            self.assertTrue(update.reader_needs_restart(unit, app, None))
+            proc.assert_called_with('/proc/123/environ')
+            for value in (b'0', b'1'):
+                env.return_value = b'HF_DEACTIVATE_ASYNC_LOAD=' + value + b'\0'
+                self.assertFalse(update.reader_needs_restart(unit, app, None))
+            run.return_value.stdout = b'0\n'
+            self.assertFalse(update.reader_needs_restart(unit, app, b'new launcher'))
+            unit.write_text('ExecStart=/opt/custom')
+            run.reset_mock()
+            self.assertFalse(update.reader_needs_restart(unit, app, b'new launcher'))
+            run.assert_not_called()
+
+    def test_reload_reader_only_between_jobs_before_runner_resumes(self):
+        with patch.object(update, 'reader_needs_restart', return_value=True), \
+                patch.object(update.http.client, 'HTTPConnection') as http:
+            response = http.return_value.getresponse.return_value
+            response.status = 200
+            idle = b'{"job_id":null}'
+            for body in (b'{}', b'{"job_id":"match"}', OSError()):
+                response.read.side_effect = [body]
+                self.assertEqual(self.run_update(), 'busy')
+            self.assertTrue(all(c.args == ('is-active',) for c in self.service.call_args_list))
+            response.read.side_effect = [idle, b'{"job_id":"just started"}']
+            self.assertEqual(self.run_update(), 'busy')
+            self.assertEqual(self.service.call_args.args, ('start',))
+            self.assertFalse((self.target / 'desktop-version').exists())
+            self.service.reset_mock()
+            response.read.side_effect = [idle, idle]
+            self.assertEqual(self.run_update(), 'updated')
+            self.assertEqual([c.args for c in self.service.call_args_list], [
+                ('is-active',), ('stop',), ('try-restart', 'parallax-app.service'), ('start',),
+                ('is-active', 'parallax-app.service'), ('is-active',)])
+
     def test_defers_on_active_job_model_lost_connection_or_stale_status(self):
         for extra in [dict(phase='running'), dict(job={'match': 'qm2'}), dict(insights={'state': 'running'}),
                       dict(at=1), dict(reachable=False), dict(phase='stopping')]:

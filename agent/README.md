@@ -281,8 +281,9 @@ runner. The dashboard serves both scripts and gives the exact command under
 On AMD GPUs under WSL, Parallax loads the local bumper reader's weights one at
 a time (`HF_DEACTIVATE_ASYNC_LOAD=1`). Concurrent copies can crash the AMD
 bridge (`librocdxg`) during loading, leaving tracking running without bumper
-reads. Desktop updates the launcher when the runner is idle. After that update,
-use **Restart** in Desktop between runs to apply it to an already running Parallax.
+reads. Desktop updates the launcher when the runner is idle. If the managed
+Parallax service is running without the setting, Desktop checks for an active
+job before restarting it. It leaves a stopped runner stopped.
 This changes how the weights load, not how much GPU memory the model needs.
 
 ### Limits and safety
