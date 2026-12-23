@@ -102,11 +102,11 @@ def api(path):
 
 
 def idle(snapshot):
+    # On full installs insightsOnly can mean a hybrid assignment, not active work.
     try:
         doc = json.loads(snapshot.read_text())
         if not (-5 <= time.time() - doc['at'] / 1000 <= 45 and doc['phase'] in ('idle', 'error')
                 and doc.get('reachable') is True and not doc.get('step') and not doc.get('job')
-                and not doc.get('insightsOnly')
                 and doc['insights']['state'] not in (None, 'running')):
             return False
     except (OSError, KeyError, TypeError, ValueError):
@@ -173,21 +173,24 @@ def upgrade(home, snapshot, runner_state):
         if git(repo, 'remote', 'get-url', 'origin', check=False).stdout.strip() != ORIGIN.encode():
             return 'parallax-custom'
         old = git(repo, 'rev-parse', 'HEAD').stdout.decode().strip()
-        if old == REVISION:
+        # A fresh clone may already be ahead. A missing pin falls through to the idle-only fetch.
+        if old == REVISION or not git(repo, 'merge-base', '--is-ancestor', REVISION, old, check=False).returncode:
             return runner_state
-        if not service('is-active', RUNNER) or not service('is-active', APP) or not idle(snapshot):
+        if not service('is-active', RUNNER):
+            return runner_state  # Start and Restart check again; don't poll a stopped runner.
+        if not service('is-active', APP) or not idle(snapshot):
             return 'parallax-busy'
         if not clean_main(repo, old):
             return 'parallax-custom'
         if git(repo, 'cat-file', '-e', REVISION + '^{commit}', check=False).returncode:
             git(repo, 'fetch', '--no-tags', '--no-recurse-submodules', ORIGIN, REVISION)
         if git(repo, 'merge-base', '--is-ancestor', old, REVISION, check=False).returncode:
-            if not git(repo, 'merge-base', '--is-ancestor', REVISION, old, check=False).returncode:
-                return runner_state  # newer than this Desktop release: never downgrade
             return 'parallax-custom'
         if not code_only(repo, old):
             return 'parallax-setup'
-        if not (clean_main(repo, old) and service('is-active', RUNNER) and service('is-active', APP) and idle(snapshot)):
+        if not service('is-active', RUNNER):
+            return runner_state
+        if not (clean_main(repo, old) and service('is-active', APP) and idle(snapshot)):
             return 'parallax-busy'
         return apply(repo, old, snapshot)
 

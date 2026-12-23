@@ -284,6 +284,18 @@ class AppTests(unittest.TestCase):
         self.wait_for('The previous version is running again.')
         self.assertFalse(self.app.pending)
 
+    def test_parallax_manual_update_does_not_suggest_rerunning_setup(self):
+        self.patch(app, 'packaged', return_value=True)
+        self.patch(connect, 'upgrade_account_program', return_value='')
+        self.patch(connect, 'upgrade_installed_runner', return_value='parallax-setup')
+        self.patch(updates, 'install_launcher')
+        self.patch(updates, 'remove_old_copy')
+        self.patch(updates, 'clean_downloads')
+        self.see(runner=True, doc=self.doc)
+        self.app.upgrade()
+        self.wait_for('Update the Parallax folder manually')
+        self.assertFalse(self.app.pending)
+
     def test_pending_upgrade_recovers_from_sleep_and_transient_failure(self):
         self.patch(app, 'packaged', return_value=True)
         self.patch(connect, 'upgrade_account_program', return_value='')

@@ -151,6 +151,22 @@ class Parallax(unittest.TestCase):
         self.assertEqual(self.run_update(), 'current')
         self.assertFalse(self.actions)
 
+    def test_stopped_runner_waits_for_start_without_a_pending_update(self):
+        self.active.clear()
+        self.assertEqual(self.run_update(), 'current')
+        self.assertFalse(self.actions)
+        self.assertNotEqual(update.git(self.repo, 'cat-file', '-e', self.pin, check=False).returncode, 0)
+        self.active.update((update.APP, update.RUNNER))
+        self.assertEqual(self.run_update(), 'parallax-updated')
+
+    def test_hybrid_full_install_waits_only_for_active_work(self):
+        self.doc['insightsOnly'] = True
+        self.snapshot.write_text(json.dumps(dict(self.doc, insights={'state': 'running'})))
+        self.assertEqual(self.run_update(), 'parallax-busy')
+        self.assertFalse(self.actions)
+        self.snapshot.write_text(json.dumps(self.doc))
+        self.assertEqual(self.run_update(), 'parallax-updated')
+
     def test_busy_stale_or_malformed_activity_and_live_work_prevent_update(self):
         for fields in ({'phase': 'running'}, {'step': 'live'}, {'job': {'status': 'finalizing'}},
                        {'insights': {'state': 'running'}}, {'at': 0}, {'reachable': False}):
@@ -211,9 +227,14 @@ class Parallax(unittest.TestCase):
             self.commit('web/app.py', 'newer', self.repo)
             self.assertEqual(self.run_update(), 'current')
             self.assertEqual((self.repo / 'web/app.py').read_text(), 'newer')
+            self.snapshot.write_text(json.dumps(dict(self.doc, phase='running')))
+            self.assertEqual(self.run_update('updated'), 'updated')
+            self.snapshot.write_text(json.dumps(self.doc))
+            (self.repo / 'web/app.py').write_text('local edit')
+            self.assertEqual(self.run_update(), 'current')
         self.assertFalse(self.actions)
 
-    def test_dependency_or_model_changes_require_setup(self):
+    def test_dependency_or_model_changes_require_manual_update(self):
         self.patch(update, 'REVISION', self.commit('models/robot.pt', 'new model'))
         self.assertEqual(self.run_update(), 'parallax-setup')
         self.assertEqual((self.repo / 'models/robot.pt').read_text(), 'keep')

@@ -14,7 +14,7 @@ On a full match-video install the packaged app also checks Parallax when it chec
 
 Leave Desktop open during an event. The update waits for an idle runner, no match or queued work and no active calibration. It fetches the approved commit before pausing services, then checks again after stopping dispatch. The runner resumes only after the local Parallax API is ready on the new revision or after an attempted rollback. Check **Help → Logs → Desktop actions** for the result. A failed fetch is retried. After a rollback, reopen Desktop to try again.
 
-Only the Desktop-managed `main` checkout of `Burger-tech/frc-vision-scorer` is eligible. Local edits, conflicting untracked files, other branches or forks, and changes requiring new dependencies or models are left for manual setup. Desktop doesn't clean the checkout, replace credentials, update weights, or wake a stopped WSL distribution. Account-only and local-insights-only installations don't need Parallax.
+Only the Desktop-managed `main` checkout of `Burger-tech/frc-vision-scorer` is eligible. Local edits, conflicting untracked files, other branches or forks, and changes requiring new dependencies or models require a manual update to the Parallax folder. Running Set up again leaves an existing checkout in place. Desktop doesn't clean the checkout, replace credentials, update weights, or wake a stopped WSL distribution. Account-only and local-insights-only installations don't need Parallax.
 
 Maintainers: advance `REVISION` in `upgrade_parallax.py` to a full, merged fork commit after validating it with the bundled runner and installed environments. This is a code-only update path, not a dependency or database migration mechanism. Never pin an unmerged branch.
 

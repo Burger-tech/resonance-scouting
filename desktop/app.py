@@ -1088,7 +1088,7 @@ class App:
             text, tone = {'updated': ('The GPU runner was updated.', 'ok'),
                           'parallax-updated': ('Parallax was updated and is ready.', 'ok'),
                           'parallax-custom': ('Parallax has local changes or a custom checkout. Desktop left it alone.', 'warn'),
-                          'parallax-setup': ('Parallax needs a full setup update. Desktop kept the installed version.', 'warn'),
+                          'parallax-setup': ('Update the Parallax folder manually. Set up leaves an existing installation unchanged.', 'warn'),
                           'parallax-rollback': ('Parallax could not update. The previous version is running again.', 'warn'),
                           'stopped': ('The GPU runner was updated. Press Start to use it.', 'ok'),
                           'newer': ('This computer has a newer GPU runner than this app. Check for updates in Settings.', 'warn'),
