@@ -6,6 +6,8 @@ The **Local AI** install uses a separate GPU Python environment and the public Q
 
 The Windows installer checks for a connected GPU runner in `--resume`, even on silent installs. Opening the packaged app and pressing Start also check the runner against the bundled files. `upgrade_runner.py` runs as the normal desktop user in Linux or the selected WSL distribution. It stages and syntax-checks the modules, updates the Windows GPU sampler if present and restores the previous files if restart fails. A stopped WSL distribution stays stopped until requested. If the runner is busy, Home shows the pending update. End the event on the AI page and leave Desktop open: it retries once the runner is idle. Stopping WSL alone doesn’t end the event. See **Help → Logs → Desktop actions** for the update result.
 
+Leave Resonance Desktop open or minimized to keep the computer awake. On Windows and Linux (systemd), Desktop requests that the computer stay awake without keeping the display on or changing power settings. Close the window to release the request. The background services alone don’t prevent sleep. If the request fails, check **Help → Logs → Desktop actions**.
+
 ## Where things are
 
 | File | What |

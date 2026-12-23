@@ -25,6 +25,44 @@ def result(data=b'', code=0):
     return subprocess.CompletedProcess([], code, data, b'')
 
 
+class KeepAwakeTests(unittest.TestCase):
+    def test_windows_holds_system_only_and_restores_previous_state_on_error(self):
+        with patch.object(runtime, 'WINDOWS', True), patch('ctypes.windll', create=True) as dll:
+            state = dll.kernel32.SetThreadExecutionState
+            state.return_value = 0x80000002  # a preexisting display request
+            with self.assertRaisesRegex(RuntimeError, 'window closed'):
+                with runtime.keep_awake():
+                    state.assert_called_once_with(0x80000001)
+                    raise RuntimeError('window closed')
+            self.assertEqual(state.call_count, 2)
+            state.assert_called_with(0x80000002)
+
+    def test_linux_releases_sleep_inhibitor_by_closing_pipe(self):
+        with patch.object(runtime, 'WINDOWS', False), patch.object(subprocess, 'Popen') as start:
+            proc = start.return_value
+            proc.wait.return_value = 0
+            with runtime.keep_awake():
+                command = start.call_args.args[0]
+                self.assertEqual(command[0], 'systemd-inhibit')
+                self.assertIn('--what=sleep', command)
+                self.assertEqual(command[-1], 'cat')
+                self.assertEqual(start.call_args.kwargs['stdin'], subprocess.PIPE)
+                proc.stdin.close.assert_not_called()
+            proc.stdin.close.assert_called_once()
+            proc.wait.assert_called_once()
+
+    def test_missing_or_denied_inhibitor_does_not_block_startup(self):
+        with patch.object(runtime, 'WINDOWS', False), patch.object(subprocess, 'Popen') as start, patch.object(runtime, 'action') as log:
+            start.side_effect = FileNotFoundError()
+            with runtime.keep_awake():
+                log.assert_called_once()
+            start.side_effect = None
+            start.return_value.wait.return_value = 1
+            with runtime.keep_awake():
+                pass
+            self.assertEqual(log.call_count, 2)
+
+
 class RuntimeTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
