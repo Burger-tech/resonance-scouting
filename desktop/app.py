@@ -168,6 +168,15 @@ class Home(View):
             self.subtitle.configure(text='Checking this computer…')
             return
         notice = app.notice
+        if not notice and app.pending and state.runner:
+            if app.pending == 'failed':
+                notice = (app.runner_warning, 'warn')
+            elif state.doc is None:
+                notice = ('Desktop will check for a GPU runner update when it starts.', 'busy')
+            elif state.doc.get('phase') == 'running':
+                notice = ('GPU runner update pending. Leave Desktop open and end the event on the AI page when ready.', 'busy')
+            else:
+                notice = ('GPU runner update pending. Leave Desktop open until the runner is idle and updates.', 'busy')
         layout = (state.runner, state.account, bool(notice))
         if layout != self.layout:
             self.layout = layout
@@ -902,7 +911,9 @@ class App:
         self.redraw()
         # Often enough to follow a match, rarely enough not to notice when nobody is looking.
         self.interval = 4.0 if self.root.state() != 'iconic' else 30.0
-        if self.pending and not self.busy and not self.wizard.running and is_idle(state.doc) and time.monotonic() > self.upgrade_after:
+        if (self.pending and not self.busy and not self.action and not self.wizard.running and state.runner
+                and not state.unavailable and (self.pending == 'failed' or (self.pending == 'asleep' and state.doc) or is_idle(state.doc))
+                and time.monotonic() > self.upgrade_after):
             self.upgrade()
 
     def reconnecting(self, state):
@@ -1061,10 +1072,7 @@ class App:
                 updates.remove_old_copy()
                 updates.clean_downloads()
                 warning = connect.upgrade_account_program(self.version).strip()
-                if not services.runner_installed():
-                    return 'missing', warning
-                with services.wsl:
-                    state = connect.upgrade_local(environment())
+                state = connect.upgrade_installed_runner(self.version)
                 if state not in ('missing', 'unmanaged', 'newer'):
                     updates.install_launcher(self.version, environment())
                 return state, warning
@@ -1073,7 +1081,8 @@ class App:
 
         def done(result):
             state, warning = result
-            self.pending, self.upgrade_after = state == 'busy', time.monotonic() + 60
+            self.pending = state if state in ('busy', 'asleep') else False
+            self.upgrade_after = time.monotonic() + (10 if state == 'busy' else 0)
             text, tone = {'updated': ('The GPU runner was updated.', 'ok'),
                           'stopped': ('The GPU runner was updated. Press Start to use it.', 'ok'),
                           'newer': ('This computer has a newer GPU runner than this app. Check for updates in Settings.', 'warn'),
@@ -1081,7 +1090,13 @@ class App:
             if text or warning:
                 self.say(f'{text} {warning}'.strip(), 'warn' if warning else tone)
             self.refresh()
-        self.work(work, done, lambda message: self.say('The GPU runner couldn’t be updated. ' + message, 'warn'))
+
+        def failed(message):
+            self.pending, self.upgrade_after = 'failed', time.monotonic() + 60
+            self.runner_warning = 'The GPU runner couldn’t be updated. ' + message + ' Desktop will retry.'
+            self.refresh()
+
+        self.work(work, done, failed)
 
     # --- One window ----------------------------------------------------------
 

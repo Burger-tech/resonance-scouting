@@ -37,6 +37,31 @@ class Setup(unittest.TestCase):
                 upgrade.side_effect = error
                 self.assertIn('reopen this app', connect.upgrade_account_program('9.9.9'))
 
+    def test_installer_updates_existing_runner_even_if_window_never_opens(self):
+        import main
+        import services
+        with (patch.object(connect, 'upgrade_account_program', return_value='account warning') as account,
+              patch.object(services, 'runner_installed', return_value=True) as installed,
+              patch.object(connect, 'upgrade_local', return_value='updated') as upgrade,
+              patch.object(runtime, 'action') as log):
+            self.assertEqual(main.main(['--resume']), 1)  # independent of the account problem
+            account.assert_called_once()
+            upgrade.assert_called_once_with(connect.environment())  # never resume a stopped distro
+            self.assertIn('updated', log.call_args.args[0])
+            account.return_value = ''
+            for state in ('busy', 'asleep', 'current'):
+                upgrade.return_value = state
+                self.assertEqual(main.main(['--resume']), 0)
+                self.assertIn(state, log.call_args.args[0])
+            for error in ('', 'unexpected output', runtime.SetupError('could not update')):
+                upgrade.side_effect = [error]
+                self.assertEqual(main.main(['--resume']), 1)
+                self.assertIn('failed', log.call_args.args[0])
+            installed.return_value = False
+            upgrade.reset_mock()
+            self.assertEqual(main.main(['--resume']), 0)
+            upgrade.assert_not_called()
+
     def test_backend_protocol_and_no_cross_mode_credentials(self):
         script = (connect.ROOT / 'connect-gpu.sh').read_text(encoding='utf-8')
         fields = script.split('for field in ', 1)[1].split(';', 1)[0].split()

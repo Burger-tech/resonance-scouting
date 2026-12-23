@@ -1,4 +1,5 @@
 """Entry point of the packaged app. Run as a normal desktop user, never as root."""
+import subprocess
 import sys
 
 
@@ -32,7 +33,13 @@ def main(argv):
         background.pause()
         return 0
     if '--resume' in argv:
-        return 1 if connect.upgrade_account_program(version) else 0
+        # Inno Setup calls this even on silent installs and when the user skips opening Desktop.
+        warning = connect.upgrade_account_program(version)
+        try:
+            connect.upgrade_installed_runner(version)
+        except (connect.SetupError, OSError, ValueError, subprocess.SubprocessError):
+            return 1  # logged by the upgrade helper; the window retries independently
+        return 1 if warning else 0
     if '--uninstall' in argv:
         import services
         services.uninstall()
