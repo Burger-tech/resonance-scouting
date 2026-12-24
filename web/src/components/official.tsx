@@ -4,7 +4,7 @@
  */
 import { useMemo, useState, type FormEvent } from "react";
 import { scoutingAccuracy, type AllianceCheck } from "../lib/accuracy";
-import { formatEpa, type Epa } from "../lib/statbotics";
+import { formatEpa } from "../lib/statbotics";
 import { saveTbaKey, type TbaAccess } from "../lib/tba";
 import { officialEvent, useTbaAccess, useTbaMatches, type OutsideNumbers, type Remote } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
@@ -53,47 +53,6 @@ export function TbaNotice({ access, state }: { access: TbaAccess | null; state: 
         </>
       )}
     </div>
-  );
-}
-
-/** Statbotics and TBA facts for one team, beside our own numbers on its page. */
-export function OutsideCard({ team, outside }: { team: string; outside: OutsideNumbers }) {
-  const { event, access, epa, standings } = outside;
-  if (!event) return null;
-  const e: Epa | undefined = epa.status === "ok" ? epa.data.get(team) : undefined;
-  const s = standings.status === "ok" ? standings.data.get(team) : undefined;
-  const rank = s?.rank;
-  return (
-    <Card title="Statbotics and The Blue Alliance" subtitle={`Official numbers for ${team} at ${event}`}>
-      {epa.status === "loading" || standings.status === "loading" ? (
-        <div className="card-body">
-          <Skeleton height={64} />
-        </div>
-      ) : (
-        <div className="card-body">
-          <Tiles
-            items={[
-              {
-                label: "EPA",
-                value: epa.status === "ok" ? formatEpa(e?.total) : "—",
-                note: epa.status === "ok" ? (e ? "expected points added" : "not at this event yet") : "Statbotics unavailable",
-                accent: true,
-              },
-              { label: "Auto EPA", value: formatEpa(e?.auto), note: "Statbotics" },
-              { label: "Teleop EPA", value: formatEpa(e?.teleop), note: "Statbotics" },
-              { label: "Endgame EPA", value: formatEpa(e?.endgame), note: "Statbotics" },
-              { label: "OPR", value: one(s?.opr?.opr), note: s?.opr?.ccwm != null ? `CCWM ${one(s.opr.ccwm)}` : "The Blue Alliance" },
-              {
-                label: "Event rank",
-                value: rank ? `${rank.rank}` : "—",
-                note: rank ? `of ${rank.of}${rank.wins !== null ? ` · ${rank.wins}-${rank.losses ?? 0}-${rank.ties ?? 0}` : ""}` : "The Blue Alliance",
-              },
-            ]}
-          />
-        </div>
-      )}
-      <TbaNotice access={access} state={standings} />
-    </Card>
   );
 }
 

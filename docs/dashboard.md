@@ -84,14 +84,22 @@ Beside the composite, **EPA** (from Statbotics) and **OPR** (from The Blue
 Alliance) show what the official scores say. See
 [Official numbers](scores.md#official-numbers).
 
-A team's page has its ratings match by match as a chart (hover, or use the
-arrow keys), its match history, scout notes, issues, and its latest pit
-report, plus its EPA by period, OPR and official event rank. If your event has
-number questions, it also shows the team's average for each. With AI scouting it adds Parallax's stats, a map of every auto it ran
-(where each started and ended) with the auto routines it saw,
-where the robot spends its time (a heatmap), its paths from every analysed
-match on one field, and AI numbers for each match. Press **[** and **]** to step through the
-rankings.
+A team's page opens with a card about the team: its robot's photo, its place
+overall and in the official rankings, its latest pit report, the problems
+scouts reported and the answers to your event's own questions.
+
+- **Compared with the other teams** puts its ratings, EPA, OPR and AI cycles on
+  a strip each. Every line is a team here, further right is better, and this
+  team is the tall one. Hover a strip to see who is who. **More numbers** has
+  the composite, consistency and EPA by period.
+- **Match by match** lists every report, newest first: the ratings as blocks,
+  anything that went wrong and what the scout wrote. Read down a column to see
+  whether the team is steady. Select a match to open it.
+- **From match video** appears with [AI scouting](ai-scouting.md). Switch the
+  field between its **Autos**, **Where it drives** and **Typical paths**, and
+  open **AI match by match** for the numbers behind the averages.
+
+Press **[** and **]** to step through the rankings.
 
 See [Scores and rankings](scores.md) for what the numbers mean.
 

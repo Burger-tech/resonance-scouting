@@ -25,9 +25,9 @@ run Parallax yourself, any copy of it works.
   hover one) to see that auto alone, with arrows the way it drove and a dot
   every 5 seconds. **Replay** plays all of its autos at once, in match time.
   Under it are the distinct auto routines Parallax found.
-- **Where each robot drives.** A team's page shows a heatmap of where it spends
+- **Where each robot drives.** Under **Where it drives**, a team's page shows a heatmap of where it spends
   its time, how its time splits between its own zone, the middle and the far
-  zone, and its paths from every analysed match drawn on one field, so the
+  zone. **Typical paths** draws its paths from every analysed match on one field, so the
   routes it repeats stand out. Both are drawn from the team's own alliance
   wall (left), so its red and blue matches line up.
 - **Robot paths for each match.** A match's page draws where every robot

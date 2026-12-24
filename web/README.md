@@ -19,9 +19,10 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   (Strategy's match plan uses it too); the to-do list, leaders and trend line
   are in `src/lib/overview.ts`.
 - **Teams**: sortable rankings (rank, auto, teleop, composite, consistency,
-  flags) with filters. A team page has a ratings-by-match chart (hover or
-  arrow keys), match history, scout notes and issue counts; `[` / `]` step
-  through the rankings.
+  flags) with filters. A team page (`src/pages/Team.tsx`) is a
+  profile card beside strips that place the team among all the others
+  (`src/lib/standing.ts`), then every report, newest first, and what Parallax
+  saw; `[` / `]` step through the rankings.
 - **Scout**: report a match from the browser. Big match/team fields (known
   teams are suggested), 1–5 auto and teleop ratings, robot status, notes.
   `Ctrl Enter` / `⌘ Enter` saves; the form keeps the match number for the next
