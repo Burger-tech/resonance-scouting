@@ -637,6 +637,8 @@ class LocalGpu(unittest.TestCase):
         h.calibrate()
         knobs = json.loads(h.proc.argv[h.proc.argv.index("--config-json") + 1])
         self.assertIs(knobs["sam3_compile"], False)
+        self.assertEqual(h.proc.kw["env"]["RESONANCE_MATCH_PROFILE"], "1")
+        self.assertNotIn("analysis_batch", knobs)  # older apps reject unknown knobs
         nvidia = Harness(self, local=True)
         nvidia.command("start", event="2026cocc", hours=4)
         nvidia.calibrate()
@@ -1030,6 +1032,7 @@ class StartAndStop(unittest.TestCase):
         h.finish(0)
         argv = h.proc.argv
         self.assertEqual(json.loads(argv[argv.index("--config-json") + 1]), pr.JOB_KNOBS)
+        self.assertEqual(h.proc.kw["env"]["RESONANCE_MATCH_PROFILE"], "1")
         saved = json.loads((h.parallax / "deploy" / "runpod" / ".swarm" / "rs-2026cocc.json").read_text())
         self.assertEqual(saved["run"]["config"], {"sam3_track_fps": 8, **pr.JOB_KNOBS})
 
