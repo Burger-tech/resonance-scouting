@@ -1116,6 +1116,7 @@ table.pick-table .pick-team { width: 34%; max-width: 0; min-width: 160px; }
 .draft-entry input:focus { border-color: var(--accent); outline: none; }
 .draft-bar .btn { height: 44px; }
 .draft-status { flex: 1 1 200px; display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.draft-sync { flex: 1 1 100%; margin: 0; }
 .draft-count b { font-size: 24px; }
 .draft-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: 16px; align-items: start; }
 .draft-group h3 { margin: 0; padding: 10px 16px; background: var(--black-soft); border-bottom: 1px solid var(--line-soft); box-shadow: inset 4px 0 var(--group); }

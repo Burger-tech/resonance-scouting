@@ -241,8 +241,11 @@ your team's order, with the best one at the top.
 - **Don't pick** teams are listed at the bottom, so nobody suggests one by
   accident.
 - **Clear all** puts every team back, for example after a practice run.
-- Marking teams needs a connection to your database. Without one the page is
-  read-only, so keep a copy on paper too.
+- **No connection?** Keep marking. Marks are kept on this device, even if you
+  close the page, and sync by themselves when it's back and the dashboard is
+  open. The page shows how many are waiting. Until then nobody else sees them
+  and you don't see theirs, so have one person mark, or compare notes. If two
+  people marked the same team differently, the one that synced last counts.
 
 ### Compare and present
 
@@ -255,5 +258,6 @@ your team's order, with the best one at the top.
 Before losing connectivity, check **Settings → Works offline**, then save
 **Events → Download offline copy** on a trusted device. This saves all loaded
 events, including team reports, pit photos, paths and picks. Download again
-to refresh it. Offline picks are read-only. Live data replaces the snapshot
+to refresh it. Offline, you can [mark taken teams](#during-alliance-selection),
+but the rest of the pick list is read-only. Live data replaces the snapshot
 on reconnect. Use **Remove copy** before handing off a shared computer.

@@ -6,6 +6,7 @@ import { Card, EmptyStateCard, PageHeading, PrimaryButton, SecondaryButton, Sele
 import type { Write } from "../lib/events";
 import { summarizeAnswers } from "../lib/answers";
 import { DEFAULT_WEIGHTS, eventMeasures, overallRanks, type Overall } from "../lib/overall";
+import type { Marks } from "../lib/marks";
 import { GROUPS, groupOf, usePickEdits } from "../lib/picks";
 import { href, type StrategyTab } from "../lib/router";
 import { answerAverages, formatAverage, isFlagged, pluralize, reportComposite } from "../lib/stats";
@@ -445,10 +446,19 @@ function Compare({
 
 /* ---------- Page ---------- */
 
-export function Strategy({ feed: saved, write, team, tab }: { feed: ReportFeed; write?: Write; team: string; tab?: StrategyTab }) {
+interface StrategyProps {
+  feed: ReportFeed;
+  write?: Write;
+  /** "Taken" marks, which also work offline. Without them (practice), they're saved like other edits. */
+  marks?: Marks;
+  team: string;
+  tab?: StrategyTab;
+}
+
+export function Strategy({ feed: saved, write, marks, team, tab }: StrategyProps) {
   const [rating, setRating] = useState(STANDARD);
   const [compare, setCompare] = useState<string[]>([]);
-  const edits = usePickEdits(saved, write);
+  const edits = usePickEdits(saved, write, marks);
   const feed = edits.view;
   const { auto, teleop, epa: epaWeight, opr: oprWeight, recent } = rating;
   const scouted = useMemo(() => candidates(feed, recent, auto, teleop), [feed, recent, auto, teleop]);
@@ -473,7 +483,7 @@ export function Strategy({ feed: saved, write, team, tab }: { feed: ReportFeed; 
   const ranked = [...all].sort((a, b) => groupAt(a) - groupAt(b) || placed(a.team) - placed(b.team));
 
   const open = TABS.find((t) => t.tab === tab) ?? TABS[0]!;
-  const list = { team, ranked, overall, epa, standings, edits: write && edits };
+  const list = { team, ranked, overall, epa, standings, mark: write || marks ? edits.mark : undefined };
   const settings = <RankingSettings rating={rating} onChange={setRating} outside={outside} />;
   return (
     <div className="page strategy">
@@ -507,11 +517,12 @@ export function Strategy({ feed: saved, write, team, tab }: { feed: ReportFeed; 
       ) : tab === "compare" ? (
         <Compare all={ranked} team={team} overall={overall} epa={epa} standings={standings} teams={compare} onChange={setCompare} feed={feed} />
       ) : tab === "selection" ? (
-        <Selection {...list} />
+        <Selection {...list} offline={!write} queue={marks} />
       ) : (
         <PickList
           {...list}
           feed={feed}
+          edits={write && edits}
           compared={compare}
           onCompare={(t) => setCompare((teams) => [...teams, t])}
           tools={

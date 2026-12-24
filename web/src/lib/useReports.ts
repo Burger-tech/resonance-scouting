@@ -6,6 +6,22 @@ import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoReports 
 import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toGpuStatus, toPitReport, toRemovedReport, toTeamSettings, toUsbSync, type RemovedReport } from "./teamdocs";
 import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
 
+/** What's saved automatically for working offline: no reports, ratings or notes, since the device may be shared. */
+interface SavedPlan extends Pick<ReportFeed, "settings" | "plans"> {
+  /** Teams marked as taken at the active event. */
+  taken?: string[];
+}
+
+/** An offline copy's picks, with the teams known to be taken since. */
+export function withTaken(picks: PickEntry[] | undefined, event: string | undefined, taken: string[] | undefined) {
+  if (!taken || !event) return picks;
+  const here = (picks ?? []).filter((p) => p.event === event);
+  return [
+    ...(picks ?? []).map((p) => (p.event === event ? { ...p, selected: taken.includes(p.team) } : p)),
+    ...taken.filter((team) => !here.some((p) => p.team === team)).map((team): PickEntry => ({ type: "pick", team, event, selected: true })),
+  ];
+}
+
 export type FeedStatus = "unconfigured" | "connecting" | "live" | "reconnecting" | "error" | "demo";
 
 export interface ReportFeed {
@@ -134,7 +150,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
     const { signal } = controller;
     setFeed({ ...blank("connecting", false), scope });
     // Save just the active plan automatically. A full snapshot requires explicit opt-in.
-    void Promise.all([get<ReportFeed>("snapshot:" + scope), get<Partial<ReportFeed>>("plan:" + scope)])
+    void Promise.all([get<ReportFeed>("snapshot:" + scope), get<Partial<SavedPlan>>("plan:" + scope)])
       .then(([snapshot, plan]) => {
         if (signal.aborted || (!snapshot && !plan)) return;
         setFeed((prev) =>
@@ -146,7 +162,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
                 plans: [...(plan?.plans ?? []), ...(snapshot?.plans ?? []).filter((p) => !plan?.plans?.some((a) => a.event === p.event))],
                 reports: snapshot?.reports ?? [],
                 pits: snapshot?.pits ?? [],
-                picks: snapshot?.picks,
+                picks: withTaken(snapshot?.picks, plan?.settings?.activeEvent, plan?.taken),
                 ai: snapshot?.ai ?? [],
                 aiMatches: snapshot?.aiMatches ?? [],
                 aiInsights: snapshot?.aiInsights ?? [],
@@ -177,7 +193,12 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
           docs.apply(res.results);
           since = res.last_seq;
           const data = docs.snapshot();
-          const minimal = { settings: data.settings, plans: data.plans?.filter((p) => p.event === data.settings?.activeEvent) };
+          const active = data.settings?.activeEvent;
+          const minimal: SavedPlan = {
+            settings: data.settings,
+            plans: data.plans?.filter((p) => p.event === active),
+            taken: data.picks?.filter((p) => p.event === active && p.selected).map((p) => p.team),
+          };
           const key = JSON.stringify(minimal);
           if (key !== lastPlan) {
             lastPlan = key;

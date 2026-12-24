@@ -4,6 +4,7 @@
  */
 import { useMemo, useRef, useState } from "react";
 import type { Patch, PickEntry, Write } from "./events";
+import type { Marks } from "./marks";
 import type { ReportFeed } from "./useReports";
 
 export type Group = "first" | "second" | "undecided" | "avoid";
@@ -49,24 +50,26 @@ type Held = { id: number; team?: string; pick?: Partial<PickEntry>; order?: stri
 /**
  * Pick list changes show at once instead of after a round trip to the
  * database, and go back if saving fails. Changes to one document are sent in
- * turn, so a quick undo can't be overtaken by what it undoes.
+ * turn, so a quick undo can't be overtaken by what it undoes. "Taken" marks go
+ * through `marks` instead, which also works offline.
  */
-export function usePickEdits(feed: ReportFeed, write: Write | undefined) {
+export function usePickEdits(feed: ReportFeed, write: Write | undefined, marks?: Marks) {
   const [held, setHeld] = useState<Held[]>([]);
   const [error, setError] = useState("");
   const count = useRef(0);
   const sending = useRef(new Map<string, Promise<void>>());
 
   const view = useMemo<ReportFeed>(() => {
-    if (!held.length) return feed;
+    const marked: Omit<Held, "id">[] = (marks?.shown ?? []).filter((m) => m.event === (feed.event ?? "")).map((m) => ({ team: m.team, pick: { selected: m.selected } }));
+    if (!held.length && !marked.length) return feed;
     const picks = new Map(feed.picks?.map((p) => [p.team, p]));
     let order = feed.plan?.order;
-    for (const h of held) {
+    for (const h of [...marked, ...held]) {
       if (h.team) picks.set(h.team, { ...(picks.get(h.team) ?? { type: "pick", team: h.team, event: feed.event ?? "" }), ...h.pick });
       if (h.order) order = h.order;
     }
     return { ...feed, picks: [...picks.values()], plan: feed.plan && { ...feed.plan, order: order ?? [] } };
-  }, [feed, held]);
+  }, [feed, held, marks?.shown]);
 
   async function send(docId: string, patch: Patch, change: Omit<Held, "id">) {
     if (!write) return;
@@ -89,12 +92,17 @@ export function usePickEdits(feed: ReportFeed, write: Write | undefined) {
   const reorderEvent = (change: (event: Record<string, unknown> | null) => { order: string[] }) =>
     send("event-" + feed.event, change, { order: change(view.plan ?? null).order });
 
+  const patch = (team: string, pick: Partial<PickEntry>) =>
+    void send("pick-" + (feed.event || "unassigned") + "-" + team, { type: "pick", team, event: feed.event ?? "", ...pick }, { team, pick });
+
   return {
     view,
     error,
     /** Changes one team's entry. */
-    patch: (team: string, pick: Partial<PickEntry>) =>
-      void send("pick-" + (feed.event || "unassigned") + "-" + team, { type: "pick", team, event: feed.event ?? "", ...pick }, { team, pick }),
+    patch,
+    /** Marks a team taken, or puts it back. */
+    mark: (team: string, taken: boolean) =>
+      marks ? marks.mark(feed.event ?? "", team, taken, !!view.picks?.find((p) => p.team === team)?.selected) : patch(team, { selected: taken }),
     reorder: (change: (saved: string[]) => string[]) =>
       void reorderEvent((cur) => ({ order: change(Array.isArray(cur?.order) ? cur.order.filter((t): t is string => typeof t === "string") : []) })),
     /** The same for a change that has to check the event itself first. */
