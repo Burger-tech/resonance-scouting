@@ -30,7 +30,8 @@ export function Matches({ feed, teams = [], match, fresh, now, team }: Props) {
     return new Map(atEvent.map((m) => [m.match, m]));
   }, [feed.ai, feed.aiMatches]);
   const shared = { feed, fresh, now, team: ownTeam(feed, team), summaries, paths };
-  return match === undefined ? <Schedule {...shared} /> : <MatchPage {...shared} match={match} teams={teams} />;
+  // Keyed, so what you picked out on one match doesn't dim the next one.
+  return match === undefined ? <Schedule {...shared} /> : <MatchPage key={match} {...shared} match={match} teams={teams} />;
 }
 
 /** A match on the schedule: from the schedule, or only known from a report or Parallax. */
