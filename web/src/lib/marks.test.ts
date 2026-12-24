@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { PickEntry } from "./events";
-import { addMark, loadMarks, MARKS_KEY, type Mark } from "./marks";
+import { addMark, loadMarks, markTried, MARKS_KEY, type Mark } from "./marks";
 import { withTaken } from "./useReports";
 
 const mark = (team: string, selected: boolean, was = !selected, id = team + selected) => ({ id, target: "db", event: "2026test", team, selected, was });
@@ -45,4 +45,10 @@ it("updates an older offline copy with the teams taken since, at that event only
   ]);
   // Plans saved before this existed say nothing about it.
   expect(withTaken(copy, "2026test", undefined)).toBe(copy);
+});
+
+it("sends the undo when a mark is undone just as it goes out", () => {
+  const going: Mark = { ...mark("1", true), tried: false };
+  expect(markTried([], going)).toMatchObject([{ team: "1", selected: false, tried: true }]);
+  expect(markTried([going], going)).toEqual([{ ...going, tried: true }]);
 });

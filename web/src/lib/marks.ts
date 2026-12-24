@@ -18,7 +18,7 @@ const markSchema = z.object({
   selected: z.boolean(),
   /** What the team was before the marks waiting here. */
   was: z.boolean(),
-  /** Sending has started, so the database may already have this or the mark before it. */
+  /** A write went out for this or the mark before it, so the database may already have it. */
   tried: z.boolean(),
 });
 export type Mark = z.infer<typeof markSchema>;
@@ -51,6 +51,16 @@ export function addMark(marks: Mark[], mark: Omit<Mark, "tried">): Mark[] {
   const rest = marks.filter((m) => m !== old);
   const next = { ...mark, was: old?.was ?? mark.was, tried: old?.tried ?? false };
   return !next.tried && next.selected === next.was ? rest : [...rest, next];
+}
+
+/**
+ * Records that a write for `mark` is going out. If it was undone at that very
+ * moment the queue no longer has the team, so the undo is put back to follow it.
+ */
+export function markTried(marks: Mark[], mark: Mark): Mark[] {
+  return marks.some((m) => sameTeam(mark, m))
+    ? marks.map((m) => (sameTeam(mark, m) ? { ...m, tried: true } : m))
+    : [...marks, { ...mark, id: mark.id + "-undo", selected: mark.was, tried: true }];
 }
 
 const browserStore: KeyValueStore = {
@@ -126,18 +136,20 @@ export function useMarks(target: WriteTarget | null, live: boolean, store: KeyVa
           for (;;) {
             const t = targetRef.current;
             if (!t) break;
-            // Taken from the queue and marked as tried in one step, so an undo just before counts.
-            let m: Mark | undefined;
-            await update((all) => {
-              m = all.find((x) => x.target === t.key);
-              return all.map((x) => (x === m ? { ...x, tried: true } : x));
-            });
+            // Any mark just made is in the queue before it's read.
+            await update((all) => all);
+            const now = () => memory.current ?? loadMarks(store);
+            const m = now().find((x) => x.target === t.key);
             if (!m) break;
-            const { id } = m;
-            await sendMark(t, m);
-            const done = m;
-            setSent((s) => [...s.filter((x) => !sameTeam(done, x)), done]);
-            await update((all) => all.filter((x) => x.id !== id));
+            const sent = await sendMark(t, m, () => {
+              // Undone or replaced while the document was being read: nothing has gone out, so leave it.
+              if (!now().some((x) => x.id === m.id)) return false;
+              void update((all) => markTried(all, m));
+              return true;
+            });
+            if (!sent) continue;
+            setSent((s) => [...s.filter((x) => !sameTeam(m, x)), m]);
+            await update((all) => all.filter((x) => x.id !== m.id));
             setError(null);
           }
         }
@@ -178,9 +190,13 @@ export function useMarks(target: WriteTarget | null, live: boolean, store: KeyVa
   };
 }
 
-/** Sends one mark, giving up on a request that hangs. */
-async function sendMark(t: WriteTarget, m: Mark) {
+/**
+ * Sends one mark, giving up on a request that hangs. `start` is asked right
+ * before each write, and can call it off: then this answers false.
+ */
+async function sendMark(t: WriteTarget, m: Mark, start: () => boolean): Promise<boolean> {
   let stalled = false;
+  let off = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
@@ -193,10 +209,16 @@ async function sendMark(t: WriteTarget, m: Mark) {
       t.upsert(`pick-${m.event || "unassigned"}-${m.team}`, () => {
         // The hung request got going again after a newer mark may have been sent: it mustn't overwrite that.
         if (stalled) throw new Error("Replaced by a later try.");
+        off = !start();
+        if (off) throw new Error("Undone.");
         return { type: "pick", team: m.team, event: m.event, selected: m.selected };
       }),
       timeout,
     ]);
+    return true;
+  } catch (e) {
+    if (off) return false;
+    throw e;
   } finally {
     clearTimeout(timer);
   }

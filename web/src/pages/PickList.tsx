@@ -655,6 +655,21 @@ function PlaceInput({ team, place, max, onMove }: { team: string; place: number;
 /** Undecided teams listed before "Show all": by then you're picking from the top of your list. */
 const UNDECIDED_SHOWN = 8;
 
+/** Why taken marks haven't reached the rest of the team, if they haven't. */
+export function MarksStatus({ queue, offline }: { queue: Marks; offline: boolean }) {
+  if (!offline && !queue.error && !queue.unsaved) return null;
+  return (
+    <p className="draft-sync t-body-sm c-warning" role="status">
+      {queue.waiting > 0 && <b>{pluralize(queue.waiting, "mark")} waiting to sync. </b>}
+      {queue.unsaved
+        ? "This browser's storage is full or blocked, so keep this page open until they have."
+        : offline
+          ? "No connection. Marks are kept on this device and sync by themselves once it's back. Teammates' marks won't show here until then."
+          : queue.error}
+    </p>
+  );
+}
+
 export function Selection({
   team,
   ranked,
@@ -756,16 +771,7 @@ export function Selection({
         <div className="draft-count">
           <b>{others.length - taken.length}</b> <span className="c-muted">left of {others.length}</span>
         </div>
-        {queue && (offline || queue.error || queue.unsaved) && (
-          <p className="draft-sync t-body-sm c-warning" role="status">
-            {queue.waiting > 0 && <b>{pluralize(queue.waiting, "mark")} waiting to sync. </b>}
-            {queue.unsaved
-              ? "This browser's storage is full or blocked, so keep this page open until they have."
-              : offline
-                ? "No connection. Marks are kept on this device and sync by themselves once it's back. Teammates' marks won't show here until then."
-                : queue.error}
-          </p>
-        )}
+        {queue && <MarksStatus queue={queue} offline={offline} />}
       </Card>
       <div className="draft-grid">
         <Card className="draft-list" title="Still available" subtitle="In your team's order. The best one left is at the top.">

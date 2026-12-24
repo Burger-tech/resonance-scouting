@@ -451,6 +451,42 @@ describe("marking taken teams without a connection", () => {
     expect(kept()).toEqual([]);
   });
 
+  it("sends nothing for a mark undone before it could go out", async () => {
+    await go("strategy/selection");
+    offline();
+    await mark("2");
+    await settle();
+    expect(kept()).toMatchObject([{ team: "2", tried: false }]);
+    await mark("2");
+    await settle();
+    expect(kept()).toEqual([]);
+    // Undone while the team's document is being read, just before the write.
+    let read = () => {};
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).includes("pick-") && init?.method !== "PUT") await new Promise<void>((r) => (read = r));
+      return answer(url, init);
+    });
+    await mark("3");
+    await settle();
+    await mark("3");
+    await act(async () => read());
+    await settle();
+    await reconnect();
+    expect(writes).toEqual([]);
+    expect(taken("3")).toBe("false");
+  });
+
+  it("says on the pick list when putting a team back isn't saved", async () => {
+    await go("strategy/selection");
+    await mark("1");
+    await settle();
+    await go("strategy");
+    vi.mocked(fetch).mockImplementation(async (url, init) => (init?.method === "PUT" ? Response.json({ reason: "Not allowed" }, { status: 403 }) : answer(url, init)));
+    await act(async () => input('[aria-label="Put 1 back"]').click());
+    await settle();
+    expect(document.body.textContent).toContain("1 mark waiting to sync");
+  });
+
   it("still sends marks when the browser's storage is blocked", async () => {
     await go("strategy/selection");
     const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {

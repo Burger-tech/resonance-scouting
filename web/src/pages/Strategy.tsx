@@ -13,7 +13,7 @@ import { answerAverages, formatAverage, isFlagged, pluralize, reportComposite } 
 import { autoRisks, candidates, forecast, matchup, one, seenMatches, starts, type Candidate, type Forecast } from "../lib/strategy";
 import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
-import { AiPickList, PickList, Selection } from "./PickList";
+import { AiPickList, MarksStatus, PickList, Selection } from "./PickList";
 
 const TABS: { tab?: StrategyTab; label: string; /** For phones, so every tab fits. */ short?: string; about: string }[] = [
   { label: "Pick list", about: "Sort teams into first picks, second picks and teams to avoid. Everyone on the team shares this list." },
@@ -512,6 +512,8 @@ export function Strategy({ feed: saved, write, marks, team, tab }: StrategyProps
           {edits.error}
         </div>
       )}
+      {/* Alliance selection says it beside its count. Teams can be put back from the list too. */}
+      {tab !== "selection" && !!marks?.waiting && <MarksStatus queue={marks} offline={!write} />}
       {tab === "match" ? (
         <MatchPlan feed={feed} all={all} team={team} outside={outside} overall={overall} />
       ) : tab === "compare" ? (
