@@ -5,6 +5,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { OfflineCard } from "../components/offline";
 import { AuthShell, Shell } from "../components/Shell";
 import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoPlan, demoReports } from "../lib/demo";
+import { readPlan } from "../lib/events";
 import { eventGames, nextGame } from "../lib/games";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
@@ -241,10 +242,11 @@ describe("pages render", () => {
     expect(feed.reports).toEqual([]);
     expect(feed.pits).toEqual(raw.pits.filter((p) => p.event === paths.event));
     const list = render(<Matches feed={feed} fresh={none} now={NOW} />);
-    expect(list).toContain(`M${paths.match}`);
-    for (const text of ["M9999", "Has issues", "Avg auto", "no reports"]) expect(list).not.toContain(text);
+    expect(list).toContain(`>Q${paths.match}<`);
+    for (const text of ["Q9999", "Robot problems", "Missing reports", "of 6 scouted"]) expect(list).not.toContain(text);
     const detail = render(<Matches feed={feed} match={paths.match} fresh={none} now={NOW} />);
-    expect(detail).toContain("Robot paths");
+    expect(detail).toContain("Robot paths in match");
+    expect(detail).not.toContain(">Scout<");
     expect(detail).not.toContain("No reports for this match");
     const waiting = scopeFeed({ ...raw, ai: [], aiMatches: [] }, paths.event);
     expect(waiting.reports).toEqual([]);
@@ -253,7 +255,7 @@ describe("pages render", () => {
   });
 
   it("matches: list and detail", () => {
-    expect(render(<Matches feed={live} fresh={none} now={NOW} />)).toContain("M14");
+    expect(render(<Matches feed={live} fresh={none} now={NOW} />)).toContain(">Q14<");
     expect(render(<Matches feed={live} match="3" fresh={none} now={NOW} />)).toContain("Match 3");
     expect(render(<Matches feed={live} match="999" fresh={none} now={NOW} />)).toContain("No reports for this match");
   });
@@ -261,20 +263,25 @@ describe("pages render", () => {
   it("matches: Parallax's robot paths and where the teams usually drive", () => {
     const paths = live.aiMatches[0]!;
     const detail = render(<Matches feed={live} match={paths.match} fresh={none} now={NOW} />);
-    for (const s of ["Robot paths", "Whole match", "Their autos", "Where these teams usually drive", `Robot paths in match ${paths.match}`]) expect(detail).toContain(s);
-    expect(detail).toMatch(new RegExp(`${paths.robots[0]!.team}(&#x27;|')s autos in`));
+    // Its own paths first, with the way to the others.
+    for (const s of ["On the field", "This match", "Their autos", "Where they drive", `Robot paths in match ${paths.match}`]) expect(detail).toContain(s);
     for (const r of paths.robots) expect(detail).toContain(`>${r.team}</span>`);
-    // A match only Parallax analysed still gets a row and a page.
+    // A match nobody has paths for shows how its robots usually play: the latest auto of each, on one field.
+    const lineup = [...new Set(live.aiMatches.flatMap((m) => m.robots.map((r) => r.team)))].slice(0, 6);
+    const plan = readPlan({ _id: `event-${paths.event}`, type: "event", event: paths.event, roster: lineup, schedule: [{ match: "77", teams: lineup }] });
+    const others = render(<Matches feed={{ ...live, plan }} match="77" fresh={none} now={NOW} />);
+    expect(others).toContain("The latest auto of ");
+    expect(others).not.toContain("This match<");
+    // A match only Parallax analysed still gets a place and a page.
     const aiOnly = { ...live, reports: [] };
     const list = render(<Matches feed={aiOnly} fresh={none} now={NOW} />);
-    expect(list).toContain(`M${paths.match}`);
-    expect(list).toContain("no reports");
-    expect(list).toContain("robot paths");
+    expect(list).toContain(`>Q${paths.match}<`);
+    expect(list).toContain("Not scouted");
     const page = render(<Matches feed={aiOnly} match={paths.match} fresh={none} now={NOW} />);
     expect(page).toContain("No reports for this match");
-    expect(page).toContain("Robot paths");
+    expect(page).toContain("Robot paths in match");
     // Without Parallax there is nothing extra.
-    expect(render(<Matches feed={{ ...live, ai: [], aiMatches: [] }} match={paths.match} fresh={none} now={NOW} />)).not.toContain("Robot paths");
+    expect(render(<Matches feed={{ ...live, ai: [], aiMatches: [] }} match={paths.match} fresh={none} now={NOW} />)).not.toContain("On the field");
   });
 
   it("scout: form, match coverage, blocked and queued states", () => {

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Chevrons, FIELD_2026, FieldFrame, ReplayBar, RobotMarker, TimeTicks, Trail, drivenBy, poseAt, svgLine, timeline, useReplay, type Pt, type Timed } from "./field";
 import { matchName } from "../lib/teamdocs";
-import { formatReportTime } from "../lib/stats";
+import { formatReportTime, matchRank } from "../lib/stats";
 import type { AiMatchPaths, AiMatchRobot, AiStats, AiSummary, PitReport } from "../lib/types";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -407,6 +407,87 @@ export function teamPieces(paths: AiMatchPaths[], team: string): { match: string
     const turn = r.alliance === "red" ? ([x, y]: Pt) => [L - x, W - y] as Pt : (p: Pt) => p;
     return r.pieces.map((p) => ({ match: m.match, key: m.key, auto: p.auto, points: p.points.map(turn), ...(p.times ? { times: p.times } : {}) }));
   });
+}
+
+/**
+ * The autos a match's six robots usually run, together on the real field
+ * (blue wall on the left): each one's latest, or every auto of the robot you
+ * pick. `lineup` is red 1 to 3, then blue 1 to 3.
+ */
+export function AllianceAutos({ lineup, paths }: { lineup: string[]; paths: AiMatchPaths[] }) {
+  const [pick, setPick] = useState<string | null>(null);
+  const field = paths.find((m) => m.field)?.field ?? FIELD_2026;
+  const [L, W] = field;
+  const robots = useMemo(() => {
+    const ordered = [...paths].sort((a, b) => matchRank(a.match) - matchRank(b.match));
+    return lineup.map((team, seat) => {
+      const red = seat < 3;
+      const runs = new Map<string, Pt[][]>();
+      for (const p of teamPieces(ordered, team)) {
+        if (!p.auto || p.points.length < 2) continue;
+        // teamPieces turns every path to the team's own wall; red's is on the right.
+        runs.set(p.match, [...(runs.get(p.match) ?? []), red ? p.points.map(([x, y]): Pt => [L - x, W - y]) : p.points]);
+      }
+      return { team, color: ALLIANCE_COLOR[red ? "red" : "blue"], dash: STATION_DASH[seat % 3]!, runs: [...runs.values()] };
+    });
+  }, [lineup, paths, L, W]);
+  const picked = robots.find((r) => r.team === pick);
+  // Names sit between each start and its wall, spread out where robots start side by side.
+  const labels = new Map<string, number>();
+  for (const seats of [robots.slice(0, 3), robots.slice(3)]) {
+    let above = 0.4;
+    for (const { team, y } of seats.flatMap((r) => (r.runs.length ? [{ team: r.team, y: W - r.runs[r.runs.length - 1]![0]![0]![1] }] : [])).sort((a, b) => a.y - b.y)) {
+      above = Math.max(y, above + 0.6);
+      labels.set(team, above);
+    }
+  }
+  return (
+    <div className="match-paths">
+      <div className="match-paths-bar">
+        <div className="path-legend" role="group" aria-label="Show every auto of one robot">
+          {robots.map((r) => (
+            <button key={r.team} type="button" className="path-key" aria-pressed={pick === r.team} disabled={!r.runs.length} onClick={() => setPick((p) => (p === r.team ? null : r.team))}>
+              <svg width="22" height="8" aria-hidden="true">
+                <line x1="1" x2="21" y1="4" y2="4" stroke={r.color} strokeWidth="2.5" strokeDasharray={r.dash} />
+              </svg>
+              {r.team}
+            </button>
+          ))}
+        </div>
+      </div>
+      <FieldFrame field={field} label={picked ? `Every auto ${picked.team} has run at this event` : `The latest auto of ${robots.filter((r) => r.runs.length).map((r) => r.team).join(", ")}`}>
+        {(picked ? [picked] : robots).map((r) =>
+          (picked ? r.runs : r.runs.slice(-1)).map((parts, k) => {
+            const [x0, y0] = parts[0]![0]!;
+            const end = parts[parts.length - 1]!;
+            const [x1, y1] = end[end.length - 1]!;
+            return (
+              <g key={`${r.team}-${k}`}>
+                {parts.map((pts, i) => (
+                  <g key={i}>
+                    <Trail pts={pts} W={W} color={r.color} width={2.5} dash={r.dash} opacity={picked && r.runs.length > 3 ? 0.7 : 1} />
+                    {!picked && <Chevrons pts={pts} W={W} color={r.color} every={2.4} />}
+                  </g>
+                ))}
+                <circle cx={x0} cy={W - y0} r={0.24} fill="var(--card)" stroke={r.color} strokeWidth={2.5} vectorEffect="non-scaling-stroke" />
+                <circle cx={x1} cy={W - y1} r={0.15} fill={r.color} stroke="var(--black)" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                {!picked && (
+                  <text x={x0 + (x0 > L / 2 ? 0.4 : -0.4)} y={labels.get(r.team)! + 0.18} className="path-label" textAnchor={x0 > L / 2 ? "start" : "end"}>
+                    {r.team}
+                  </text>
+                )}
+              </g>
+            );
+          }),
+        )}
+      </FieldFrame>
+      <p className="t-body-sm c-muted match-paths-note">
+        {picked
+          ? `${picked.runs.length === 1 ? "The one auto" : `All ${picked.runs.length} autos`} Parallax has tracked for ${picked.team}. Pick it again to see everyone.`
+          : "The latest auto Parallax has of each robot, from the ring to the dot. Pick a robot to see all of its autos."}
+      </p>
+    </div>
+  );
 }
 
 /**

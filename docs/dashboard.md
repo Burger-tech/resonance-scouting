@@ -118,14 +118,33 @@ See [Scores and rankings](scores.md) for what the numbers mean.
 
 ### Matches
 
-Every scouted match, plus each match Parallax analysed. Once the schedule is
-imported, each match lists all six robots by alliance, and the ones nobody
-scouted are dimmed. Click a match to see each robot's report, or to scout one
-that's missing, and click a team to open its page. A warning shows when a report
-names a team that wasn't in the match. With AI scouting, a
-match's page also draws every robot's path in that match (pick a team to
-single it out, or show only auto or teleop), each of its teams' autos at the
-event, and where each of its teams usually drives.
+The whole event as a schedule, hour by hour. **Coming up** has start times and
+**Played** has scores, newest first, with the winner's in white. A red or blue
+dot marks each alliance, and your own matches have a box around them. Scores and
+up-to-date times come from The Blue Alliance once a
+[key is saved](scores.md#the-blue-alliance-key). Without an imported schedule,
+the page shows the matches someone scouted or Parallax analysed.
+
+A match that's missing reports says how many robots were scouted, with the ones
+nobody watched underlined. The flag counts robots that broke down, tipped over
+or lost connection. The buttons at the top narrow the page to your matches,
+missing reports or robot problems.
+
+Click a match for its page, where the six robots stand side by side:
+
+- **The score**, or the start time and each alliance's strength before it's
+  played.
+- **In this match:** what scouts gave each robot and who watched it. **Scout it**
+  opens the form for a robot nobody did.
+- **Over the whole event:** place on the team board, average ratings, cycles and
+  EPA. The best of the six is brighter on every line.
+- **On the field** (with AI scouting): every robot's path in this match, each
+  robot's latest auto together on one field, or where each one usually drives.
+  Pick a robot to see it alone, or all of its autos.
+- **Scout notes:** what scouts wrote and the problems they saw. It also warns you
+  when a report names a team that wasn't in the match.
+
+The arrows at the top go to the match before and after.
 
 ### Pit
 
