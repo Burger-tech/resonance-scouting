@@ -36,7 +36,8 @@ import {
 import { pitFormStarted } from "../lib/scout";
 import type { PitReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
-import { teamName, useOutsideNumbers } from "../lib/useOfficial";
+import type { TbaMatch } from "../lib/tba";
+import { teamName, useOutsideNumbers, useTbaResults, type OutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
 import { BigInput, UploadError, loadName, storeName, useWakeLock } from "./Scout";
 
@@ -61,8 +62,8 @@ interface Soon {
   teams: { team: string; withUs: boolean }[];
 }
 
-function soonFor(feed: ReportFeed, us: string): Soon | null {
-  const next = nextGame(eventGames(feed, null), us);
+function soonFor(feed: ReportFeed, official: TbaMatch[] | null, us: string): Soon | null {
+  const next = nextGame(eventGames(feed, official), us);
   const side = next && sideOf(next, us);
   if (!next || !side) return null;
   const teams = next.teams.map((team, i) => ({ team, withUs: (i < 3 ? "red" : "blue") === side })).filter((t) => t.team !== us);
@@ -78,15 +79,19 @@ export function Pit(props: Props) {
   const waiting = useMemo(() => new Set(pending.map((d) => d.team)), [pending]);
   const list = useMemo(() => pitChecklist(feed), [feed.gpus, feed.ai, feed.reports, feed.pits, feed.plan]);
 
-  const soon = useMemo(() => soonFor(feed, props.scoutingTeam), [feed, props.scoutingTeam]);
+  const outside = useOutsideNumbers(feed);
+  const results = useTbaResults(outside.access, outside.event);
+  // The official results say what's been played even when nobody scouted it, as on Overview.
+  const official = results.status === "ok" ? results.data : null;
+  const soon = useMemo(() => soonFor(feed, official, props.scoutingTeam), [feed, official, props.scoutingTeam]);
   // By number, which is how most events lay out the pits; the next match's teams come first.
   const order = useMemo(() => {
     const first = soon?.teams.map((t) => t.team).filter((t) => list.teams.includes(t)) ?? [];
     return [...first, ...list.teams.filter((t) => !first.includes(t)).sort((a, b) => Number(a) - Number(b))];
   }, [soon, list]);
 
-  if (props.team !== undefined) return <PitReportForm {...props} pits={pits} checklist={order} soon={soon} />;
-  return <PitList {...props} pits={pits} waiting={waiting} list={list} order={order} soon={soon} />;
+  if (props.team !== undefined) return <PitReportForm {...props} pits={pits} checklist={order} soon={soon} outside={outside} />;
+  return <PitList {...props} pits={pits} waiting={waiting} list={list} order={order} soon={soon} outside={outside} />;
 }
 
 function PitList({
@@ -98,8 +103,8 @@ function PitList({
   list,
   order,
   soon,
-}: Props & { pits: Map<string, PitReport>; waiting: Set<string>; list: ReturnType<typeof pitChecklist>; order: string[]; soon: Soon | null }) {
-  const outside = useOutsideNumbers(feed);
+  outside,
+}: Props & { pits: Map<string, PitReport>; waiting: Set<string>; list: ReturnType<typeof pitChecklist>; order: string[]; soon: Soon | null; outside: OutsideNumbers }) {
   const [query, setQuery] = useState("");
   const visited = list.teams.filter((t) => pits.has(t)).length;
   const extra = [...pits.keys()].filter((t) => !list.teams.includes(t)).sort((a, b) => Number(a) - Number(b));
@@ -248,8 +253,8 @@ function PitReportForm({
   pits,
   checklist,
   soon,
-}: Props & { pits: Map<string, PitReport>; checklist: string[]; soon: Soon | null }) {
-  const outside = useOutsideNumbers(feed);
+  outside,
+}: Props & { pits: Map<string, PitReport>; checklist: string[]; soon: Soon | null; outside: OutsideNumbers }) {
   const startTeam = routeTeam && routeTeam !== "new" ? routeTeam : "";
   const [form, setForm, draftError, replaceDraft, undo] = useDraft<PitForm>(
     feed,
@@ -324,7 +329,7 @@ function PitReportForm({
   );
 
   return (
-    <div className="page scout-page">
+    <div className={`page scout-page ${about ? "about-team" : ""}`}>
       <PageHeading
         title={team ? `Team ${team} pit report` : "Pit report"}
         crumbs={crumbs}
@@ -525,7 +530,11 @@ function PitReportForm({
           ) : (
             <>
               {ai && (
-                <Known title="AI match stats" more={href({ name: "teams", team })}>
+                <Known
+                  title="AI match stats"
+                  more={href({ name: "teams", team })}
+                  caution={ai.summary.lowData ? "Only a few matches were tracked well enough to count, so treat these numbers with care." : undefined}
+                >
                   {(
                     [
                       ["Teleop cycles a match", ai.summary.cyclesTeleop?.toFixed(1)],
@@ -556,13 +565,18 @@ function PitReportForm({
   );
 }
 
-function Known({ title, more, children }: { title: string; more?: string; children: ReactNode }) {
+function Known({ title, more, caution, children }: { title: string; more?: string; caution?: string; children: ReactNode }) {
   return (
     <section>
       <h3 className="t-label-lg">
         {title}
         {more && <TextAction href={more}>Team page</TextAction>}
       </h3>
+      {caution && (
+        <p className="known-caution" role="note">
+          {caution}
+        </p>
+      )}
       <dl>{children}</dl>
     </section>
   );

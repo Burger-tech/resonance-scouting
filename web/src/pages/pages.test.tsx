@@ -314,6 +314,9 @@ describe("pages render", () => {
     const form = render(<Pit {...props} team="9068" />);
     for (const s of ["Team 9068 pit report", "Drivetrain", "Swerve", "Auto starts", "Endgame", "Save pit report", "Last pit visit", "AI match stats", "Start from it"])
       expect(form).toContain(s);
+    expect(form).not.toContain("treat these numbers with care");
+    const thin = live.ai.map((a) => ({ ...a, summary: { ...a.summary, lowData: true } }));
+    expect(render(<Pit {...props} feed={{ ...live, ai: thin }} team="9068" />)).toContain("treat these numbers with care");
     // The page already says which team it's for; only a blank report asks.
     expect(form).not.toContain('id="pit-team"');
     const blank = render(<Pit {...props} team="new" />);

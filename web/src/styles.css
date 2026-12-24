@@ -1693,6 +1693,7 @@ table.data tbody tr.dim td { color: var(--muted); }
 .known dt { color: var(--muted); font-size: 13px; }
 .known dd { margin: 0; font-weight: 600; }
 .known .text-action { padding-right: 0; }
+.known .known-caution { margin-bottom: 10px; font-size: 13px; line-height: 18px; color: var(--warning); }
 .known .card-body { padding: 0 !important; }
 .known .kv { min-height: 0; padding: 8px 0; border-top: 1px solid var(--line-soft); border-bottom: 0; }
 .known .kv-label { font-size: 13px; }
@@ -1703,6 +1704,8 @@ table.data tbody tr.dim td { color: var(--muted); }
 }
 @media (max-width: 1023px) {
   .spec .scout-actions { margin: 0 -24px; padding: 12px 24px; }
+  /* Who they are to you matters most on the phone you're holding in their pit. */
+  .scout-page.about-team .page-subtitle { display: block; margin-top: 2px; }
 }
 @media (max-width: 640px) {
   .pit-page { gap: 22px; }
