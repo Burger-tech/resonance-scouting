@@ -1,7 +1,6 @@
 /** Matches as people see them on the field: two alliances of three, by the numbers on their bumpers. */
 import { useState, type ReactNode } from "react";
 import { formatStart, formatUntil, resultFor, sideOf, type Game, type Side } from "../lib/games";
-import { nth } from "../lib/overview";
 import { href } from "../lib/router";
 import { matchName } from "../lib/teamdocs";
 import { Card, SecondaryButton, TextAction } from "./ui";
@@ -18,8 +17,8 @@ export function Bumper({ team, side, own = false }: { team: string; side: Side; 
 /** What the sheet says about each robot. */
 export interface RobotLine {
   name?: string;
-  /** Place on the team board. */
-  place?: number;
+  /** Place on the team board and what it's by, like "3rd overall". */
+  place?: string;
   /** Its best-known numbers, like "3.5 cycles". */
   numbers: string[];
   /** Still to be visited in the pits. */
@@ -72,7 +71,7 @@ export function MatchSheet({
               <div className="sheet-about">
                 <div className="t-label-lg ellipsis">{r.name ?? `Team ${t}`}</div>
                 <div className="t-body-sm c-muted">
-                  {[r.place && `${nth(r.place)}\u00a0overall`, ...r.numbers].filter(Boolean).join(", ") || "No numbers yet"}
+                  {[r.place, ...r.numbers].filter(Boolean).join(", ") || "No numbers yet"}
                   {r.noPit && t !== team && !game.played && <span className="c-warning sheet-pit">No pit visit</span>}
                 </div>
               </div>

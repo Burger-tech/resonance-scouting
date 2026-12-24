@@ -104,6 +104,8 @@ function Event({ feed, teams, matches, fresh, now, mode = "both", team: known = 
   const peopleScores = useOverall(feed, teams, outside);
   const aiScores = useAiOverall(feed, ai, outside);
   const scores = byAi ? aiScores : peopleScores;
+  /** Ranked by the scouts' composite alone, as chosen on the Teams page. */
+  const byScouting = !byAi && rankBy === "scouting";
   const board = useMemo(() => {
     const place = (t: TeamRow) => (rankBy === "overall" ? (peopleScores.get(t.robotNumber)?.rank ?? t.rank) : t.rank);
     const rows: { team: string; people?: TeamRow; ai?: AiStats }[] = byAi
@@ -127,7 +129,7 @@ function Event({ feed, teams, matches, fresh, now, mode = "both", team: known = 
     const points = measures.epa?.get(t);
     return {
       name: teamName(outside, t),
-      place: r?.place,
+      place: r && `${nth(r.place)}\u00a0${byScouting ? "by\u00a0scouting" : "overall"}`,
       numbers: [
         ...(!byAi && r?.people ? [`${formatAverage(r.people.avgAuto)}\u00a0auto`, `${formatAverage(r.people.avgTeleop)}\u00a0teleop`] : c?.cycles != null ? [`${one(c.cycles)}\u00a0cycles`] : []),
         ...(points !== undefined ? [`${formatEpa(points)}\u00a0EPA`] : []),
@@ -166,7 +168,10 @@ function Event({ feed, teams, matches, fresh, now, mode = "both", team: known = 
     if (played.length) out.push({ label: "Record", value: `${count("Won")}–${count("Lost")}${count("Tied") ? `–${count("Tied")}` : ""}`, note: count("Tied") ? "won, lost, tied" : "won, lost" });
     else if (rank?.wins != null) out.push({ label: "Record", value: `${rank.wins}–${rank.losses ?? 0}`, note: "won, lost" });
     const mine = rowOf(team);
-    if (mine && scores.get(team)?.score != null) out.push({ label: "Overall", value: formatOverall(scores.get(team)), note: `${nth(scores.get(team)!.rank)} of ${board.length}` });
+    // By the same ranking as the board and the match sheet, so one team never has two places.
+    const place = mine && `${nth(mine.place)} of ${board.length}`;
+    if (byScouting && mine?.people) out.push({ label: "Composite", value: formatScore(mine.people.totalPerformance), note: place });
+    else if (scores.get(team)?.score != null) out.push({ label: "Overall", value: formatOverall(scores.get(team)), note: place });
     if (mine?.people) {
       out.push({ label: "Auto rating", value: formatAverage(mine.people.avgAuto), note: of(new Map(teams.map((t) => [t.robotNumber, t.avgAuto]))) });
       out.push({ label: "Teleop rating", value: formatAverage(mine.people.avgTeleop), note: of(new Map(teams.map((t) => [t.robotNumber, t.avgTeleop]))) });
@@ -193,7 +198,7 @@ function Event({ feed, teams, matches, fresh, now, mode = "both", team: known = 
             <TopTeams
               rows={board}
               scores={scores}
-              byScouting={!byAi && rankBy === "scouting"}
+              byScouting={byScouting}
               byAi={byAi}
               team={team}
               name={(t) => teamName(outside, t)}

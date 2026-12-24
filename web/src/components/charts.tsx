@@ -383,8 +383,11 @@ export function niceTicks(lo: number, hi: number, count = 5): number[] {
   return out;
 }
 
-/** Ticks as whole numbers when they all are. */
-const tick = (ticks: number[]) => (v: number) => v.toFixed(ticks.every(Number.isInteger) ? 0 : 1);
+/** Every tick with as many decimals as the finest one needs, so a gridline is never labelled with a rounded value. */
+export function tickLabel(ticks: number[]): (v: number) => string {
+  const places = Math.max(0, ...ticks.map((t) => (String(t).split(".")[1] ?? "").length));
+  return (v) => v.toFixed(places);
+}
 
 type Box = [x0: number, y0: number, x1: number, y1: number];
 const overlaps = (a: Box, b: Box) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -527,13 +530,13 @@ export function TeamScatter({
           <g key={t}>
             <line x1={SM.left} x2={SM.left + plotW} y1={y(t)} y2={y(t)} stroke="var(--line-soft)" strokeWidth={1} />
             <text x={SM.left - 10} y={y(t)} dy="0.35em" textAnchor="end">
-              {tick(yTicks)(t)}
+              {tickLabel(yTicks)(t)}
             </text>
           </g>
         ))}
         {xTicks.map((t) => (
           <text key={t} x={x(t)} y={SM.top + plotH + 18} textAnchor="middle">
-            {tick(xTicks)(t)}
+            {tickLabel(xTicks)(t)}
           </text>
         ))}
         <text x={SM.left + plotW} y={height - 6} textAnchor="end" className="axis-name">

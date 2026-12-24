@@ -38,8 +38,9 @@ The event at a glance, and what to do next. From the top:
   compare. Each robot shows its place on the Teams page, its best-known numbers
   and whether it still needs a pit visit. **Plan this match** opens it in
   Strategy. Once every match is done, this shows your last one.
-- **Your team**: event rank, record, ratings, cycles, EPA and OPR, and where
-  each places you at the event.
+- **Your team**: event rank, record, Overall score (or composite, with
+  **Scouting only**), ratings, cycles, EPA and OPR, and where each places you
+  at the event.
 - **To do**: what someone could go and do now, most pressing first. For example,
   visiting the pits of the robots in your next match, filling in robots your
   scouts missed, getting Parallax back online or starting your pick list.
