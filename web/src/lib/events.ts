@@ -121,17 +121,26 @@ function stationFor(plan: Plan | undefined, match: string, name: string, row?: L
   };
 }
 
-/** Pick an uncovered robot, not just a match with no reports at all. */
+/**
+ * The match to scout next. With a shift or a team it's the first one whose
+ * robot has no report. Otherwise it's the first with a robot uncovered (the one
+ * in this device's seat, if it has one) from the latest match anyone has
+ * reported, so joining in the afternoon doesn't start at match 1.
+ */
 export function suggestedMatch(
   plan: Plan | undefined,
   reports: readonly { matchNumber: string; robotNumber: string }[],
   name: string,
   team?: string,
+  seat?: string,
 ): string {
   if (!plan) return "";
   const covered = new Set(reports.map((r) => `${r.matchNumber}:${r.robotNumber}`));
-  let fallback = "";
-  for (const row of plan.schedule) {
+  const reported = new Set(reports.map((r) => r.matchNumber));
+  const latest = plan.schedule.map((row) => reported.has(row.match)).lastIndexOf(true);
+  let earlier = "";
+  let current = "";
+  for (const [i, row] of plan.schedule.entries()) {
     const missing = (robot: string) => !covered.has(`${row.match}:${robot}`);
     if (team) {
       if (row.teams.includes(team) && missing(team)) return row.match;
@@ -140,11 +149,14 @@ export function suggestedMatch(
     const station = stationFor(plan, row.match, name, row);
     if (station.team) {
       if (missing(station.team)) return row.match;
-    } else if (!station.onBreak && !fallback && row.teams.some(missing)) {
-      fallback = row.match;
+      continue;
     }
+    const mine = seat ? row.teams[seats.indexOf(seat)] : undefined;
+    if (station.onBreak || !(mine ? missing(mine) : row.teams.some(missing))) continue;
+    if (i >= latest) current ||= row.match;
+    else earlier ||= row.match;
   }
-  return fallback;
+  return current || earlier;
 }
 
 // Filter only the read model. Sync, backups and mode changes need the original reports.

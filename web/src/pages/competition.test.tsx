@@ -1034,9 +1034,36 @@ it("includes queued robot coverage when opening a fresh scouting form", async ()
   expect(document.body.textContent).toContain("Manual override");
 });
 
+it("picks a robot from the match, and keeps its seat for every match", async () => {
+  localStorage.setItem("resonance.scoutName", "Bo");
+  await go("scout");
+  const picked = () => document.querySelector('.robots [aria-pressed="true"]')?.getAttribute("data-team");
+  const seat = () => document.querySelector<HTMLInputElement>(".seat-pin input");
+  expect(input("#scout-matchNumber").value).toBe("1");
+  expect(picked()).toBeUndefined();
+  expect(seat()).toBeNull();
+  await act(async () => input('.robots [data-team="4"]').click());
+  expect(input("#scout-robotNumber").value).toBe("4");
+  expect(document.querySelector(".seat-pin")?.textContent).toBe("Always scout Blue 1");
+  await act(async () => seat()!.click());
+  expect(localStorage.getItem("resonance.seat")).toBe("B1");
+  // The arrows follow the schedule, and stop at either end of it.
+  expect(input('[aria-label="Previous match"]').disabled).toBe(true);
+  await act(async () => input('[aria-label="Next match"]').click());
+  expect(input("#scout-matchNumber").value).toBe("2");
+  expect(picked()).toBe("3");
+  expect(input('[aria-label="Next match"]').disabled).toBe(true);
+  // A name on this browser is one line until someone changes it.
+  expect(document.querySelector("#scout-scouterName")).toBeNull();
+  await click("Change");
+  await click("Ana");
+  expect(document.querySelector(".scout-as")?.textContent).toContain("Scouting as Ana");
+  expect(picked()).toBe("9068");
+});
+
 it("undoes a clear, persists the restored match draft and expires undo on edit", async () => {
   await go("scout");
-  await click("B3 · 9068");
+  await act(async () => input('.robots [data-team="9068"]').click());
   await act(async () => input("#scout-auto").click());
   await click("Clear");
   expect(input("#scout-auto").checked).toBe(false);

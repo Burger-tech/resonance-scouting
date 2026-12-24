@@ -251,4 +251,10 @@ it("suggests uncovered assignments across breaks, partial matches and team links
   const complete = teams.map((robotNumber) => ({ matchNumber: "1", robotNumber }));
   expect(suggestedMatch(eventPlan, complete, "Kai")).toBe("2");
   expect(suggestedMatch(eventPlan, complete, "New scout")).toBe("2");
+  // Someone joining late starts where everyone is, not at the first gap.
+  const later = [{ matchNumber: "1", robotNumber: "7" }, { matchNumber: "3", robotNumber: "7" }];
+  expect(suggestedMatch(eventPlan, later, "New scout")).toBe("3");
+  expect(suggestedMatch(eventPlan, later, "New scout", undefined, "R1")).toBe("sf2m1");
+  expect(suggestedMatch(eventPlan, later, "New scout", undefined, "B3")).toBe("3");
+  expect(suggestedMatch(eventPlan, ["1", "2", "3", "sf2m1"].map((matchNumber) => ({ matchNumber, robotNumber: "7" })), "New scout", undefined, "R1")).toBe("");
 });

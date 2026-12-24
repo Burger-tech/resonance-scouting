@@ -4,10 +4,11 @@ import { assigned, roster, seats, shiftNames, suggestedMatch } from "../lib/even
 import { Questions, useDraft } from "../components/Questions";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Icon } from "../components/icons";
-import { Card, PrimaryButton, PageHeading, SecondaryButton, StatusPill, TextAction } from "../components/ui";
+import { PrimaryButton, PageHeading, SecondaryButton, StatusPill, TextAction } from "../components/ui";
 import { href } from "../lib/router";
 import { blankForm, buildDoc, formStarted, matchId, nextMatch, RATING_HINTS, STATUS_OPTIONS, joinProblems, problemsOf, validate, type FormErrors, type MatchDoc, type ScoutForm } from "../lib/scout";
-import { formatReportTime, isFlagged, pluralize } from "../lib/stats";
+import { formatReportTime, pluralize } from "../lib/stats";
+import { matchName } from "../lib/teamdocs";
 import { NORMAL_STATUS, type MatchReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
 import type { ReportFeed } from "../lib/useReports";
@@ -47,6 +48,9 @@ const storeSeat = (seat: string) => {
     /* private mode */
   }
 };
+
+/** "R2" is "Red 2". */
+const seatName = (seat: string) => `${seat.startsWith("R") ? "Red" : "Blue"} ${seat.slice(1)}`;
 
 /** Keeps the screen on while a form is open: scouts watch the field, not the phone. */
 export function useWakeLock() {
@@ -135,7 +139,7 @@ export function Scout({
       const name = feed.scope === "practice" ? "Practice scout" : loadName() || accountName || "";
       // Without a schedule, carry on with the match this scout reported last.
       const last = prefill.team || feed.plan?.schedule.length ? undefined : reports.find((r) => r.scouterName === name)?.matchNumber;
-      const match = prefill.match ?? (suggestedMatch(feed.plan, reports, name, prefill.team) || last || "");
+      const match = prefill.match ?? (suggestedMatch(feed.plan, reports, name, prefill.team, loadSeat()) || last || "");
       return { ...blankForm(name, match), robotNumber: prefill.team ?? assigned(feed.plan, match, name).team ?? "" };
     },
     formStarted,
@@ -147,6 +151,8 @@ export function Scout({
   const teamInput = useRef<HTMLInputElement>(null);
   const matchInput = useRef<HTMLInputElement>(null);
   const [seat, setSeat] = useState(loadSeat);
+  // Once you've said who you are, it's one line until you change it.
+  const [naming, setNaming] = useState(!form.scouterName.trim());
   useWakeLock();
 
   const [saveError, setError] = useState("");
@@ -166,12 +172,40 @@ export function Scout({
   const seatTeam = (id: string) =>
     seat && !assigned(feed.plan, id, name).onBreak ? feed.plan?.schedule.find((row) => row.match === id)?.teams[seats.indexOf(seat)] : undefined;
   const autoTeam = assignment.team ?? seatTeam(match);
+  // Fills in a blank team, or one filled in for whoever was scouting before; never one someone picked.
+  const filled = useRef(autoTeam);
   useEffect(() => {
-    if (autoTeam && !prefill.team) setForm((f) => (f.auto || f.teleop || f.text || f.robotNumber ? f : { ...f, robotNumber: autoTeam }));
+    const before = filled.current;
+    filled.current = autoTeam;
+    if (autoTeam && !prefill.team)
+      setForm((f) => (f.auto || f.teleop || f.text || (f.robotNumber && f.robotNumber !== before) ? f : { ...f, robotNumber: autoTeam }));
   }, [match, autoTeam, prefill.team, setForm]);
   const names = useMemo(() => shiftNames(feed.plan), [feed.plan]);
   const offShifts = names.length > 0 && !!name && !names.some((n) => n.toLowerCase() === name.toLowerCase());
   const mine: (MatchReport & { waiting?: boolean })[] = reports.filter((r) => r.scouterName === name).slice(0, 8);
+  const goTo = (value: string) => {
+    const id = matchId(value);
+    const scheduled = feed.plan?.schedule.some((row) => row.match === id);
+    const nextTeam = assigned(feed.plan, id, name).team ?? seatTeam(id);
+    setForm((f) => ({
+      ...f,
+      matchNumber: scheduled ? value.toLowerCase() : value,
+      // A seat only clears the team it filled in, never a typed one.
+      robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat || (seat && f.robotNumber === seatTeam(matchId(f.matchNumber))) ? "" : f.robotNumber)),
+    }));
+  };
+  /** The match before or after this one: on the schedule, or by number without one. */
+  const beside = (step: 1 | -1) => {
+    const schedule = feed.plan?.schedule ?? [];
+    const index = schedule.findIndex((row) => row.match === match);
+    if (index >= 0) return schedule[index + step]?.match;
+    const n = /^\d+$/.test(match) ? Number(match) + step : 0;
+    return !schedule.length && n > 0 ? String(n) : undefined;
+  };
+  const pinSeat = (value: string) => {
+    setSeat(value);
+    storeSeat(value);
+  };
   const following = (number: string) => {
     const schedule = feed.plan?.schedule ?? [];
     const index = schedule.findIndex((row) => row.match === number);
@@ -199,6 +233,7 @@ export function Scout({
       setSaved(doc);
       navigator.vibrate?.(45);
       setShowErrors(false);
+      setNaming(false);
       // With a seat, from a shift or picked here, move on to the next match like the tablets do.
       const next = assignment.team || seat ? following(doc.matchNumber) : doc.matchNumber;
       setForm((f) => ({ ...blankForm(f.scouterName, next), robotNumber: assigned(feed.plan, next, name).team ?? seatTeam(next) ?? "" }));
@@ -255,14 +290,14 @@ export function Scout({
 
       <UploadError outbox={outbox} />
 
-      <div className="scout-grid">
-        <form className="card scout-form" onSubmit={submit} onKeyDown={onKeyDown} noValidate aria-label="Match report">
+      <form className="card flush scout-form console" onSubmit={submit} onKeyDown={onKeyDown} noValidate aria-label="Match report">
+        <div className="console-who">
           {saved && (
             <div className={`scout-saved ${uploaded ? "saved" : "queued"}`} role="status">
               <Icon name={uploaded ? "check" : "cloudOff"} size={18} />
               <div className="list-main">
                 <div className="t-label-lg">
-                  {uploaded ? "Saved" : "Saved in this browser"} · Team {saved.robotNumber} in M{saved.matchNumber}
+                  {uploaded ? "Saved" : "Saved in this browser"}: {saved.robotNumber} in {matchName(saved.matchNumber)}
                 </div>
                 <div className="t-body-sm c-muted">
                   {uploaded
@@ -281,42 +316,68 @@ export function Scout({
                     focusIfKeyboard(teamInput.current);
                   }}
                 >
-                  Next match →
+                  Next match
                 </TextAction>
               )}
             </div>
           )}
 
-          <div className="scout-ids">
+          <div className="match-step">
+            <StepButton label="Previous match" to={beside(-1)} go={goTo} back />
             <BigInput
               id="scout-matchNumber"
               label="Match"
               value={form.matchNumber}
-              onChange={(v) => {
-                const id = matchId(v);
-                const scheduled = feed.plan?.schedule.some((row) => row.match === id);
-                const nextTeam = assigned(feed.plan, id, name).team ?? seatTeam(id);
-                setForm((f) => ({
-                  ...f,
-                  matchNumber: scheduled ? v.toLowerCase() : v,
-                  // A seat only clears the team it filled in, never a typed one.
-                  robotNumber: prefill.team && f.robotNumber === prefill.team ? f.robotNumber : (nextTeam ?? (assignment.seat || (seat && f.robotNumber === seatTeam(matchId(f.matchNumber))) ? "" : f.robotNumber)),
-                }));
-              }}
+              onChange={goTo}
               error={errors.matchNumber}
               placeholder="Match #"
               inputRef={matchInput}
               inputMode={feed.plan?.schedule.some((row) => /[a-z]/.test(row.match)) ? "text" : "numeric"}
               list="scout-schedule"
             />
+            <StepButton label="Next match" to={beside(1)} go={goTo} />
             <datalist id="scout-schedule">
               {feed.plan?.schedule.map(({ match }) => (
                 <option key={match} value={match} />
               ))}
             </datalist>
+          </div>
+
+          {lineup && (
+            <div className="robots" role="group" aria-label="Which robot are you watching?">
+              {(["Red", "Blue"] as const).map((side, half) => (
+                <div key={side}>
+                  <div className="robots-side">
+                    <span className={`alliance-dot ${side.toLowerCase()}`} aria-hidden="true" />
+                    {side}
+                  </div>
+                  {lineup.teams.slice(half * 3, half * 3 + 3).map((t, i) => {
+                    const by = inMatch.filter((x) => x.robotNumber === t).map((x) => x.scouterName || "someone");
+                    const mySeat = (assignment.seat ?? seat) === seats[half * 3 + i];
+                    return (
+                      <button key={t} type="button" data-team={t} aria-pressed={robot === t} onClick={() => set("robotNumber", t)}>
+                        <b>{t}</b>
+                        {by.length ? (
+                          <span title={`Done by ${by.join(", ")}`}>
+                            <Icon name="check" size={13} />
+                            <span className="sr-only">Done by </span>
+                            {by.join(", ")}
+                          </span>
+                        ) : (
+                          <span>{mySeat ? "Your seat" : `${side} ${i + 1}`}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className={lineup ? "team-typed" : ""}>
             <BigInput
               id="scout-robotNumber"
-              label="Team"
+              label={lineup ? "Or type a team" : "Team"}
               value={form.robotNumber}
               onChange={(v) => set("robotNumber", v.replace(/\D/g, ""))}
               error={errors.robotNumber}
@@ -331,61 +392,82 @@ export function Scout({
               ))}
             </datalist>
           </div>
-          {lineup && (
-            <div className="work work-row">
-              {lineup.teams.map((t, i) => (
-                <button key={t} type="button" aria-pressed={robot === t} onClick={() => set("robotNumber", t)}>
-                  {i < 3 ? "R" : "B"}
-                  {(i % 3) + 1} · {t}
-                </button>
-              ))}
-            </div>
-          )}
-          {!assignment.seat && !assignment.onBreak && (
-            <fieldset className="scout-block">
-              <legend className="scout-label">
-                Your seat <span className="scout-hint">{feed.plan?.schedule.length ? "Fills in the team from the schedule" : "Remembered on this device"}</span>
-              </legend>
-              <div className="seat-options" role="radiogroup" aria-label="Your seat">
-                {seats.map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    role="radio"
-                    aria-checked={seat === s}
-                    className={`seat-option ${s.startsWith("R") ? "red" : "blue"}`}
-                    onClick={() => {
-                      const value = seat === s ? "" : s;
-                      setSeat(value);
-                      storeSeat(value);
-                      const team = value ? feed.plan?.schedule.find((row) => row.match === match)?.teams[seats.indexOf(value)] : undefined;
-                      if (team) set("robotNumber", team);
-                    }}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
+
+          {!lineup && inMatch.length > 0 && (
+            <p className="scout-aside">
+              Already scouted in {matchName(match)}: {inMatch.map((r) => `${r.robotNumber} (${r.scouterName || "someone"})`).join(", ")}
+            </p>
           )}
           {assignment.team && (
-            <div className="scout-note">
-              Assigned {assignment.seat} · Team {assignment.team}
-              {assignment.team !== robot ? " · Manual override" : ""}
-            </div>
+            <p className="scout-aside">
+              Your shift: {seatName(assignment.seat!)}, team {assignment.team}
+              {assignment.team !== robot ? ". Manual override: you picked another robot." : ""}
+            </p>
           )}
-          {assignment.onBreak && <div className="scout-note">You are on break this match.</div>}
+          {assignment.onBreak && <p className="scout-aside">You are on break this match.</p>}
+          {!assignment.seat && !assignment.onBreak && (!lineup || lineup.teams.includes(robot)) && (
+            <SeatPin seat={seat} here={lineup && seats[lineup.teams.indexOf(robot)]} onPick={pinSeat} />
+          )}
           {duplicate.length > 0 && (
             <div className="scout-note" role="note">
               <Icon name="info" size={16} />
               <span>
-                Team {robot} in M{match} already has {pluralize(duplicate.length, "report")} ({duplicate.map((r) => r.scouterName).join(", ")}). Saving
+                Team {robot} in {matchName(match)} already has {pluralize(duplicate.length, "report")} ({duplicate.map((r) => r.scouterName).join(", ")}). Saving
                 adds a second opinion.
               </span>
             </div>
           )}
 
-          <p className="scout-scale">1 is poor, 3 is typical at this event, 5 is elite. Tap a rating again to clear it.</p>
+          {naming || errors.scouterName ? (
+            <div className="field scout-name">
+              {names.length > 0 && (
+                <div className="scout-names" role="radiogroup" aria-label="Who's scouting?">
+                  {names.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      role="radio"
+                      aria-checked={n.toLowerCase() === name.toLowerCase()}
+                      onClick={() => {
+                        set("scouterName", n);
+                        setNaming(false);
+                      }}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <label>
+                {names.length ? "Or type a name" : "Your name"}
+                <input
+                  id="scout-scouterName"
+                  value={form.scouterName}
+                  onChange={(e) => {
+                    // Fixing a missing name mustn't close the field after one letter.
+                    setNaming(true);
+                    set("scouterName", e.target.value);
+                  }}
+                  onBlur={() => name && setNaming(false)}
+                  autoComplete="name"
+                  aria-invalid={!!errors.scouterName}
+                  placeholder="Scout name"
+                />
+              </label>
+              {errors.scouterName && <div className="field-error">{errors.scouterName}</div>}
+            </div>
+          ) : (
+            <div className="scout-as">
+              <span>
+                Scouting as <b>{name}</b>
+              </span>
+              <TextAction onClick={() => setNaming(true)}>Change</TextAction>
+            </div>
+          )}
+          {offShifts && <p className="scout-aside">{name} isn&apos;t on this event&apos;s shifts, so no seat is assigned. Pick your name from the shifts if it&apos;s there.</p>}
+        </div>
+
+        <div className="console-saw">
           <Rating
             id="scout-auto"
             label="Autonomous"
@@ -402,11 +484,14 @@ export function Scout({
             onChange={(v) => set("teleop", v)}
             error={errors.teleop}
           />
+          <p className="scout-scale">3 is a typical robot at this event. Tap a rating again to clear it.</p>
 
           <Questions feed={feed} form="match" answers={form.answers} change={(a) => set("answers", a)} />
 
           <fieldset className="scout-block">
-            <legend className="scout-label">Robot status</legend>
+            <legend className="scout-label">
+              Robot status <span className="scout-hint">Pick everything that happened</span>
+            </legend>
             <div className="status-options">
               {STATUS_OPTIONS.map((s, i) => {
                 const problems = problemsOf(form.special);
@@ -420,11 +505,11 @@ export function Scout({
                   </label>
                 );
               })}
+              <label className="status-option normal">
+                <input type="checkbox" checked={!!form.defense} onChange={(e) => set("defense", e.target.checked)} />
+                <span>Played heavy defense</span>
+              </label>
             </div>
-            <label className="status-option normal status-defense">
-              <input type="checkbox" checked={!!form.defense} onChange={(e) => set("defense", e.target.checked)} />
-              <span>Played heavy defense</span>
-            </label>
           </fieldset>
 
           <label className="scout-block" htmlFor="scout-text">
@@ -440,116 +525,105 @@ export function Scout({
           </label>
 
           {(saveError || draftError) && <p role="alert">{saveError || draftError}</p>}
-          <div className="scout-foot">
-            <div className="field scout-name">
-              {names.length > 0 && (
-                <div className="scout-names" role="radiogroup" aria-label="Who's scouting?">
-                  {names.map((n) => (
-                    <button key={n} type="button" role="radio" aria-checked={n.toLowerCase() === name.toLowerCase()} onClick={() => set("scouterName", n)}>
-                      {n}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <label>
-                {names.length ? "Or type a name" : "Your name"}
-                <input
-                  id="scout-scouterName"
-                  value={form.scouterName}
-                  onChange={(e) => set("scouterName", e.target.value)}
-                  autoComplete="name"
-                  aria-invalid={!!errors.scouterName}
-                  placeholder="Scout name"
-                />
-              </label>
-              {errors.scouterName && <div className="field-error">{errors.scouterName}</div>}
-              {offShifts && <div className="field-hint">Not on this event's shifts, so no seat is assigned. Pick your name above if it's there.</div>}
-            </div>
-            <div className="scout-actions">
-              <SecondaryButton
-                disabled={saving}
-                onClick={
-                  undo ??
-                  (() => {
-                    setSaved(null);
-                    setShowErrors(false);
-                    setError("");
-                    replaceDraft({ ...blankForm(form.scouterName, form.matchNumber), robotNumber: autoTeam ?? "" });
-                  })
-                }
-              >
-                {undo ? "Undo" : "Clear"}
-              </SecondaryButton>
-              <PrimaryButton type="submit" disabled={!canSave || saving}>
-                {saving ? "Saving…" : "Save report"}
-              </PrimaryButton>
-            </div>
-          </div>
-        </form>
+        </div>
 
-        <div className="scout-side">
-          <Card
-            title={match ? `Match ${match}` : "This match"}
-            subtitle={
-              match ? (inMatch.length ? `${pluralize(inMatch.length, "report")} so far` : "No reports yet") : "Enter a match number to see who's covered"
+        <div className="scout-actions">
+          <SecondaryButton
+            disabled={saving}
+            onClick={
+              undo ??
+              (() => {
+                setSaved(null);
+                setShowErrors(false);
+                setError("");
+                replaceDraft({ ...blankForm(form.scouterName, form.matchNumber), robotNumber: autoTeam ?? "" });
+              })
             }
-            action={match && inMatch.length > 0 ? <TextAction href={href({ name: "matches", match })}>Open →</TextAction> : undefined}
           >
-            {inMatch.length > 0 &&
-              inMatch.map((r) => (
-                <div key={r.id} className={`list-row ${r.robotNumber === robot ? "is-current" : ""}`}>
-                  <div className="list-main">
-                    <div className="t-label-lg">
-                      {r.robotNumber}
-                      {"waiting" in r && " · Queued"}
-                    </div>
-                    <div className="t-body-sm c-muted ellipsis">
-                      Auto {r.autoPerformance} · Teleop {r.pointScoring} · {r.scouterName}
-                    </div>
-                  </div>
-                  {isFlagged(r) && <Icon name="flag" size={14} />}
-                </div>
-              ))}
-          </Card>
+            {undo ? "Undo" : "Clear"}
+          </SecondaryButton>
+          <PrimaryButton type="submit" disabled={!canSave || saving}>
+            {saving ? "Saving…" : "Save report"}
+          </PrimaryButton>
+        </div>
+      </form>
 
-          <Card
-            title="Your reports"
-            subtitle={name ? `Newest from ${name}${fix ? ". Fix a mistake for 30 minutes after saving." : ""}` : "Add your name to see your reports"}
-          >
-            {mine.length === 0 ? (
-              <div className="empty-note">Nothing yet. Your saved reports show up here.</div>
-            ) : (
-              mine.map((r) =>
-                fixing === r.id && fix ? (
-                  <FixReport key={r.id} report={r} by={name} fix={fix} onDone={() => setFixing("")} />
+      {mine.length > 0 && (
+        <section className="mine" aria-label="Your reports">
+          <h2 className="t-title">Your reports</h2>
+          {fix && <p className="t-body-sm c-muted">You can fix a mistake for 30 minutes after saving.</p>}
+          <ul>
+            {mine.map((r) => (
+              <li key={r.id} className={fixing === r.id ? "fixing" : undefined}>
+                {fixing === r.id && fix ? (
+                  <div>
+                    <h3 className="t-title">Fix {matchName(r.matchNumber)}</h3>
+                    <FixReport report={r} by={name} fix={fix} onDone={() => setFixing("")} />
+                  </div>
                 ) : (
-                  <div key={r.id} className="list-row">
-                    <a className="list-main" href={href({ name: "teams", team: r.robotNumber })}>
-                      <div className="t-label-lg">
-                        {r.robotNumber} <span className="c-muted t-label-sm">· M{r.matchNumber}</span>
-                      </div>
-                      <div className="t-body-sm c-muted ellipsis">
-                        Auto {r.autoPerformance} · Teleop {r.pointScoring}
-                      </div>
+                  <>
+                    <a href={href({ name: "matches", match: r.matchNumber })}>
+                      <b>{matchName(r.matchNumber)}</b> {r.robotNumber}
+                      <span className="t-body-sm c-muted">
+                        Auto {r.autoPerformance}, teleop {r.pointScoring}
+                      </span>
                     </a>
                     {r.waiting ? (
                       <StatusPill text="Waiting" color="var(--warning)" />
                     ) : (
                       <>
+                        <span className="t-body-sm c-muted">{formatReportTime(r.timestamp, now)}</span>
                         {fix && canFix(r, now) && <TextAction onClick={() => setFixing(r.id)}>Fix</TextAction>}
-                        <span className="t-body-sm c-muted" style={{ whiteSpace: "nowrap" }}>
-                          {formatReportTime(r.timestamp, now)}
-                        </span>
                       </>
                     )}
-                  </div>
-                ),
-              )
-            )}
-          </Card>
-        </div>
-      </div>
+                  </>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
+  );
+}
+
+function StepButton({ label, to, go, back }: { label: string; to?: string; go: (match: string) => void; back?: boolean }) {
+  return (
+    <button type="button" className="step" aria-label={label} title={label} disabled={!to} onClick={() => to && go(to)}>
+      <Icon name={back ? "chevronLeft" : "chevronRight"} size={24} />
+    </button>
+  );
+}
+
+/**
+ * The seat this device scouts every match. With a lineup it's one box to tick
+ * for the robot picked above; without one, the six seats to choose from.
+ */
+function SeatPin({ seat, here, onPick }: { seat: string; here?: string; onPick: (seat: string) => void }) {
+  if (here)
+    return (
+      <label className="check seat-pin">
+        <input type="checkbox" checked={seat === here} onChange={(e) => onPick(e.target.checked ? here : "")} />
+        <span>
+          Always scout {seatName(here)}
+          {seat && seat !== here && <span className="c-muted"> instead of {seatName(seat)}</span>}
+        </span>
+      </label>
+    );
+  return (
+    <fieldset className="scout-block">
+      <legend className="scout-label">
+        Your seat <span className="scout-hint">Picks your robot once there&apos;s a schedule</span>
+      </legend>
+      <div className="seat-options" role="radiogroup" aria-label="Your seat">
+        {seats.map((s) => (
+          <button key={s} type="button" role="radio" aria-checked={seat === s} aria-label={seatName(s)} className="seat-option" onClick={() => onPick(seat === s ? "" : s)}>
+            <span className={`alliance-dot ${s.startsWith("R") ? "red" : "blue"}`} aria-hidden="true" />
+            {s.slice(1)}
+          </button>
+        ))}
+      </div>
+    </fieldset>
   );
 }
 

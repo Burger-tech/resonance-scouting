@@ -106,27 +106,33 @@ The dashboard's **Scout** page works on a laptop or phone, for scouts without a
 tablet.
 
 - A fresh form suggests the first match where your assigned robot still needs
-  a report. Without an assignment, it looks for an incomplete lineup. Opening
+  a report. Without an assignment, it starts from the latest match anyone has
+  reported and suggests the first one with a robot still to scout. Opening
   **Scout** from a team page limits suggestions to that team's matches. With
   no schedule imported, it starts at the last match you reported.
 - Leaving the page keeps a form once you've rated or noted something. A form
   with only a match, team or name isn't kept, so next time you get a fresh
   suggestion.
-- Pick a scheduled match or type its number or playoff ID (such as `sf2m1`,
-  in capitals or not).
-  Known teams are suggested as you type the team number.
+- Use the arrows to step through the schedule, or type a match number or
+  playoff ID (such as `sf2m1`, in capitals or not).
+- Tap the robot you're watching. The six robots of the match are listed under
+  **Red** and **Blue**. A ✓ and a name means that scout already reported it.
+  For any other robot, or with no schedule, type the team number. Known teams
+  are suggested as you type.
 - If you tap **Clear** by mistake, tap **Undo** before editing or leaving the form.
 - **Ctrl + Enter** (**⌘ + Enter** on a Mac) saves.
-- Without a shift assignment, pick **Your seat** (R1 to B3) and the team fills
-  in from the schedule. This device remembers the seat.
+- Without a shift assignment, pick a robot and tick **Always scout Blue 2** (or
+  whichever seat it's in). The team then fills in for every match, and this
+  device remembers the seat. With no schedule, choose it under **Your seat**.
 - With a shift assignment or a seat, saving advances to the next match.
   Otherwise the form keeps the match number for the next robot.
-- When the event has scout shifts, tap your name above **Your name** so your
-  seat matches the shift list. Playoff matches keep the last shift's seats.
+- Your name shows as **Scouting as**. Tap **Change** if someone else takes
+  over. When the event has scout shifts, pick your name from the list so your
+  seat matches the shifts. Playoff matches keep the last shift's seats.
 - Tap a chosen rating again to clear it. The screen stays on while the form is
   open, in browsers that allow it.
-- The side panel shows who has already scouted that match, and **Your reports**
-  lists what you've saved.
+- **Your reports**, under the form, lists what you've saved. Tap **Fix** within
+  30 minutes of saving to correct a mistake.
 - Saving in the browser frees the form for your next report while the upload
   runs. Queued reports count toward match coverage on this device and trigger
   the same duplicate warning as uploaded reports.

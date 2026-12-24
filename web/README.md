@@ -23,10 +23,11 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   profile card beside strips that place the team among all the others
   (`src/lib/standing.ts`), then every report, newest first, and what Parallax
   saw; `[` / `]` step through the rankings.
-- **Scout**: report a match from the browser. Big match/team fields (known
-  teams are suggested), 1–5 auto and teleop ratings, robot status, notes.
-  `Ctrl Enter` / `⌘ Enter` saves; the form keeps the match number for the next
-  robot. The side panel shows who has already scouted that match. Reports that
+- **Scout**: report a match from the browser. On the left, step to a match and
+  pick one of its six robots, which show who has already scouted them; *Always
+  scout Blue 2* keeps that seat for every match. On the right, 1–5 auto and
+  teleop ratings, robot status and notes. `Ctrl Enter` / `⌘ Enter` saves.
+  Reports that
   can't upload (offline, signed out) wait in this browser and retry every 20
   seconds and when the connection returns. "Scout" buttons on team and match
   pages open it prefilled.
