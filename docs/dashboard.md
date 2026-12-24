@@ -16,8 +16,8 @@ reload. The dot next to your team number shows the connection:
 | **Connecting…** / **Reconnecting…** | Getting (back) in touch with the database. It tries every 5 seconds, and at once when the device comes back online. |
 | **Offline** | Can't reach the database. What's already loaded stays on screen. |
 
-On a phone the dot has a word beside it, and **N waiting** when reports saved
-on this device haven't uploaded yet.
+On a phone the dot has a word beside it, and **N waiting** when reports or
+taken marks saved on this device haven't uploaded yet.
 
 ## Events and strategy
 
@@ -215,9 +215,13 @@ dashboard), the browser keeps a copy of the dashboard, so it opens and the
   Closing the tab or the browser doesn't lose them.
 - They upload by themselves once the connection is back. Signed-in scouts sign
   back in by themselves too.
-- The active event plan is cached automatically. To keep rankings, pit reports,
-  AI paths and pick lists, choose **Events → Download offline copy** on a
-  trusted device before going offline. The timestamp shows how old the copy is.
+- **Strategy → Alliance selection** also works: teams you mark as taken wait in
+  the browser and sync the same way. See
+  [During alliance selection](events.md#during-alliance-selection).
+- The active event plan, and which teams are taken, are cached automatically.
+  To keep rankings, pit reports, AI paths and pick lists, choose
+  **Events → Download offline copy** on a trusted device before going offline.
+  The timestamp shows how old the copy is.
 - Team admin pages (members, invites, cloud GPUs) need a connection.
 
 **Settings → Works offline** shows whether this device is ready. Open the

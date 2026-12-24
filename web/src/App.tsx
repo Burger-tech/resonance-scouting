@@ -18,6 +18,7 @@ import { pluralize, summarizeMatches, teamRows } from "./lib/stats";
 import { useHostedAuth } from "./lib/useAuth";
 import { useCloud } from "./lib/useCloud";
 import { useFresh } from "./lib/useFresh";
+import { useMarks } from "./lib/marks";
 import { useNow } from "./lib/useNow";
 import { useOffline } from "./lib/offline";
 import { useOutbox, type WriteTarget } from "./lib/useOutbox";
@@ -130,6 +131,7 @@ export function App({ config }: { config: AppConfig }) {
   }, [writeUrl, writeDb, writeUser, writePass, writeToken, hosted]);
   const queue = useOutbox(demo ? null : writeTarget);
   const outbox = practice.data ? practice.outbox : { ...queue, pending: queue.pending.filter((d) => (d.event ?? "") === event) };
+  const marks = useMarks(demo ? null : writeTarget, raw.status === "live");
   const canSave = !!practice.data || (!archive && !demo && !!writeTarget && feed.loaded && ![401, 403].includes(feed.errorStatus ?? 0));
   const write: Write | undefined = practice.data
     ? async (id, change) => {
@@ -438,8 +440,8 @@ export function App({ config }: { config: AppConfig }) {
       <Shell
         route={route}
         status={feed.status}
-        // Every event's waiting reports: a scout switching events still has these to upload.
-        pending={practice.data ? outbox.pending.length : queue.pending.length}
+        // Every event's waiting reports, and taken marks while offline: whoever switches events still has these to upload.
+        pending={practice.data ? outbox.pending.length : queue.pending.length + (raw.status === "live" ? 0 : marks.waiting)}
         lastSync={feed.lastSync}
         now={now}
         team={team}
@@ -488,7 +490,7 @@ export function App({ config }: { config: AppConfig }) {
               correct={!archive && !practice.data && (!hosted || admin) ? write : undefined}
             />
           )}
-          {route.name === "strategy" && <Strategy key={scope} tab={route.tab} feed={feed} team={team ?? ""} write={archive ? undefined : write} />}
+          {route.name === "strategy" && <Strategy key={scope} tab={route.tab} feed={feed} team={team ?? ""} write={archive ? undefined : write} marks={canSave && !practice.data ? marks : undefined} />}
           {(route.name === "overview" ||
             route.name === "login" ||
             route.name === "signup" ||
@@ -692,7 +694,7 @@ function bannerFor(o: {
   if (o.offline && !o.demo) {
     return {
       title: "You're offline",
-      body: "Scouting still works: reports are saved in this browser and upload by themselves once you're back online.",
+      body: "Scouting and marking taken teams still work: they're saved in this browser and upload by themselves once you're back online.",
       action: null,
     };
   }

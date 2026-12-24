@@ -7,6 +7,7 @@ import { InsightsCredit, insightsHint } from "../components/insights";
 import { Card, Chip, EmptyStateCard, Filter, Meter, PrimaryButton, SecondaryButton, TextAction } from "../components/ui";
 import { download } from "../lib/events";
 import { formatOverall, type Overall } from "../lib/overall";
+import type { Marks } from "../lib/marks";
 import { GROUPS, groupOf, groupPatch, moveInOrder, type Group, type PickEdits } from "../lib/picks";
 import { href } from "../lib/router";
 import { formatEpa, type Epa } from "../lib/statbotics";
@@ -25,6 +26,8 @@ interface PickProps {
   standings: Standings | null;
   /** Undefined while the list is read-only. */
   edits?: PickEdits;
+  /** Marks a team taken or puts it back. Works offline, when `edits` doesn't. */
+  mark?: PickEdits["mark"];
 }
 
 /** The groups with their teams in order. You can't pick yourself, so your own team isn't in any. */
@@ -317,6 +320,7 @@ export function PickList({
   epa,
   standings,
   edits,
+  mark,
   tools,
   compared,
   onCompare,
@@ -507,7 +511,9 @@ export function PickList({
         title="Your team's list"
         subtitle={
           !edits
-            ? "Read only right now."
+            ? mark
+              ? "Read only without a connection. You can still mark taken teams under Alliance selection."
+              : "Read only right now."
             : !feed.plan
               ? "Sort teams into groups. Set up an event to also put them in your own order."
               : order.length
@@ -583,8 +589,8 @@ export function PickList({
               {taken.map((c) => (
                 <span className="pick-gone" key={c.team}>
                   <a href={href({ name: "teams", team: c.team })}>{c.team}</a>
-                  {edits && (
-                    <button type="button" aria-label={"Put " + c.team + " back"} title="Put back on the list" onClick={() => edits.patch(c.team, { selected: false })}>
+                  {mark && (
+                    <button type="button" aria-label={"Put " + c.team + " back"} title="Put back on the list" onClick={() => mark(c.team, false)}>
                       <Icon name="close" size={14} />
                     </button>
                   )}
@@ -649,7 +655,36 @@ function PlaceInput({ team, place, max, onMove }: { team: string; place: number;
 /** Undecided teams listed before "Show all": by then you're picking from the top of your list. */
 const UNDECIDED_SHOWN = 8;
 
-export function Selection({ team, ranked, overall, epa, standings, edits }: Omit<PickProps, "feed">) {
+/** Why taken marks haven't reached the rest of the team, if they haven't. */
+export function MarksStatus({ queue, offline }: { queue: Marks; offline: boolean }) {
+  if (!offline && !queue.error && !queue.unsaved) return null;
+  return (
+    <p className="draft-sync t-body-sm c-warning" role="status">
+      {queue.waiting > 0 && <b>{pluralize(queue.waiting, "mark")} waiting to sync. </b>}
+      {queue.unsaved
+        ? "This browser's storage is full or blocked, so keep this page open until they have."
+        : offline
+          ? "No connection. Marks are kept on this device and sync by themselves once it's back. Teammates' marks won't show here until then."
+          : queue.error}
+    </p>
+  );
+}
+
+export function Selection({
+  team,
+  ranked,
+  overall,
+  epa,
+  standings,
+  mark: save,
+  offline,
+  queue,
+}: Omit<PickProps, "feed" | "edits"> & {
+  /** The database can't be reached, so marks wait on this device. */
+  offline: boolean;
+  /** Marks on their way to the database. Practice has none. */
+  queue?: Marks;
+}) {
   const [entry, setEntry] = useState("");
   const [wrong, setWrong] = useState("");
   const [all, setAll] = useState(false);
@@ -668,7 +703,7 @@ export function Selection({ team, ranked, overall, epa, standings, edits }: Omit
   const last = marks.at(-1);
 
   function mark(t: string, on: boolean) {
-    edits?.patch(t, { selected: on });
+    save?.(t, on);
     setMarks((m) => [...m, { team: t, taken: on }]);
     setEntry("");
     setWrong("");
@@ -699,19 +734,19 @@ export function Selection({ team, ranked, overall, epa, standings, edits }: Omit
               enterKeyHint="done"
               placeholder="Team number"
               value={entry}
-              disabled={!edits}
+              disabled={!save}
               onChange={(e) => {
                 setEntry(e.target.value);
                 setWrong("");
               }}
             />
           </label>
-          <PrimaryButton type="submit" disabled={!edits || !entry.trim()}>
+          <PrimaryButton type="submit" disabled={!save || !entry.trim()}>
             Mark taken
           </PrimaryButton>
         </form>
         <div className="draft-status" role="status">
-          {!edits ? (
+          {!save ? (
             <span className="c-warning">Read only right now, so taken teams can't be marked.</span>
           ) : wrong ? (
             <span className="c-warning">{wrong}</span>
@@ -722,7 +757,7 @@ export function Selection({ team, ranked, overall, epa, standings, edits }: Omit
               </span>
               <TextAction
                 onClick={() => {
-                  edits.patch(last.team, { selected: !last.taken });
+                  save(last.team, !last.taken);
                   setMarks((m) => m.slice(0, -1));
                 }}
               >
@@ -736,6 +771,7 @@ export function Selection({ team, ranked, overall, epa, standings, edits }: Omit
         <div className="draft-count">
           <b>{others.length - taken.length}</b> <span className="c-muted">left of {others.length}</span>
         </div>
+        {queue && <MarksStatus queue={queue} offline={offline} />}
       </Card>
       <div className="draft-grid">
         <Card className="draft-list" title="Still available" subtitle="In your team's order. The best one left is at the top.">
@@ -785,7 +821,7 @@ export function Selection({ team, ranked, overall, epa, standings, edits }: Omit
                         type="button"
                         className="btn btn-secondary"
                         aria-label={"Mark " + c.team + " taken"}
-                        disabled={!edits}
+                        disabled={!save}
                         onClick={(e) => {
                           // The next team slides under your finger, so a double tap would take it too.
                           if (e.timeStamp - tapped.current < 500) return;
@@ -818,7 +854,7 @@ export function Selection({ team, ranked, overall, epa, standings, edits }: Omit
             {[...others]
               .sort((a, b) => +a.team - +b.team)
               .map((c) => (
-                <button key={c.team} type="button" className={`draft-tile ${groupOf(c.pick)}`} aria-pressed={!!c.pick?.selected} disabled={!edits} onClick={() => mark(c.team, !c.pick?.selected)}>
+                <button key={c.team} type="button" className={`draft-tile ${groupOf(c.pick)}`} aria-pressed={!!c.pick?.selected} disabled={!save} onClick={() => mark(c.team, !c.pick?.selected)}>
                   {c.team}
                 </button>
               ))}
@@ -827,11 +863,11 @@ export function Selection({ team, ranked, overall, epa, standings, edits }: Omit
             <span className="first">First pick</span>
             <span className="second">Second pick</span>
             <span className="avoid">Don't pick</span>
-            {edits && taken.length > 0 && (
+            {save && taken.length > 0 && (
               <TextAction
                 onClick={async () => {
                   if (!(await confirmAction(`Put all ${taken.length} taken teams back on the list? This changes it for everyone.`, { confirm: "Put them back" }))) return;
-                  for (const c of taken) edits.patch(c.team, { selected: false });
+                  for (const c of taken) save(c.team, false);
                   setMarks([]);
                 }}
               >

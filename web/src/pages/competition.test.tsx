@@ -2,7 +2,7 @@
 import "fake-indexeddb/auto";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { App } from "../App";
 import { get, clear } from "idb-keyval";
 import { saveTbaKey } from "../lib/tba";
@@ -361,6 +361,146 @@ it("saves a scoped offline copy and restores it without connectivity", async () 
   await act(async () => input('[aria-label="Notes and details for 1"]').click());
   expect(input('[aria-label="Notes 1"]').value).toBe("Reliable");
   expect(input('[aria-label="Notes 1"]').readOnly).toBe(true);
+});
+
+describe("marking taken teams without a connection", () => {
+  const tile = (team: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(".draft-tile")).find((b) => b.textContent === team)!;
+  const mark = (team: string) => act(async () => tile(team).click());
+  const taken = (team: string) => tile(team).getAttribute("aria-pressed");
+  const settle = () => act(async () => new Promise((r) => setTimeout(r, 30)));
+  const kept = () => JSON.parse(localStorage.getItem("resonance.marks") ?? "[]") as { team: string }[];
+  let answer: typeof fetch;
+  const offline = () => vi.mocked(fetch).mockRejectedValue(new TypeError("Failed to fetch"));
+  async function reload() {
+    await act(async () => root.unmount());
+    root = createRoot(document.getElementById("app")!);
+    await act(async () => root.render(<App config={config} />));
+    await settle();
+  }
+  async function reconnect() {
+    vi.mocked(fetch).mockImplementation(answer);
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await settle();
+  }
+  beforeEach(() => {
+    answer = vi.mocked(fetch).getMockImplementation()!;
+  });
+
+  it("keeps marks through a reload and sends them once it's back", async () => {
+    await go("strategy/selection");
+    offline();
+    // The feed hasn't noticed yet, as when Wi-Fi has just dropped.
+    await mark("1");
+    await settle();
+    expect(taken("1")).toBe("true");
+    expect(document.body.textContent).toContain("1 mark waiting to sync");
+    await reload();
+    await go("strategy/selection");
+    expect(taken("1")).toBe("true");
+    expect(document.body.textContent).toContain("No connection. Marks are kept on this device");
+    await mark("3");
+    await settle();
+    expect(document.body.textContent).toContain("2 marks waiting to sync");
+    expect(writes).toEqual([]);
+    // The rest of the list stays read-only.
+    await go("strategy");
+    expect(document.querySelector(".pick-grip")).toBeNull();
+    await go("strategy/selection");
+    await reconnect();
+    // The mark is one field: what the team wrote about the robot stays.
+    expect(writes).toEqual([
+      expect.objectContaining({ _id: "pick-2026test-1", selected: true, favorite: true, note: "Reliable" }),
+      expect.objectContaining({ _id: "pick-2026test-3", type: "pick", event: "2026test", team: "3", selected: true }),
+    ]);
+    expect(kept()).toEqual([]);
+    expect(taken("1")).toBe("true");
+  });
+
+  it("remembers teams that were already taken, but nothing else about them, after a reload", async () => {
+    vi.mocked(fetch).mockImplementation(async (url, init) =>
+      String(url).includes("_changes") && !String(url).includes("feed=longpoll")
+        ? Response.json({ last_seq: 5, results: docs.map((d, i) => ({ id: d._id, seq: i, doc: d.type === "pick" ? { ...d, selected: true } : d })) })
+        : answer(url, init),
+    );
+    await reload();
+    offline();
+    await reload();
+    await go("strategy/selection");
+    expect(taken("1")).toBe("true");
+    expect(taken("2")).toBe("false");
+    const scope = JSON.stringify(["couch", "/couchdb", "test", "", ""]);
+    expect(await get("plan:" + scope)).toMatchObject({ taken: ["1"] });
+    expect(JSON.stringify(await get("plan:" + scope))).not.toContain("Reliable");
+  });
+
+  it("sends the last of several marks, and marks made while one is on its way", async () => {
+    await go("strategy/selection");
+    let land = () => {};
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (init?.method === "PUT") await new Promise<void>((r) => (land = r));
+      return answer(url, init);
+    });
+    await mark("2");
+    await mark("2");
+    expect(taken("2")).toBe("false");
+    await act(async () => land());
+    await settle();
+    await act(async () => land());
+    await settle();
+    expect(writes.map((w) => w.selected)).toEqual([true, false]);
+    expect(kept()).toEqual([]);
+  });
+
+  it("sends nothing for a mark undone before it could go out", async () => {
+    await go("strategy/selection");
+    offline();
+    await mark("2");
+    await settle();
+    expect(kept()).toMatchObject([{ team: "2", tried: false }]);
+    await mark("2");
+    await settle();
+    expect(kept()).toEqual([]);
+    // Undone while the team's document is being read, just before the write.
+    let read = () => {};
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).includes("pick-") && init?.method !== "PUT") await new Promise<void>((r) => (read = r));
+      return answer(url, init);
+    });
+    await mark("3");
+    await settle();
+    await mark("3");
+    await act(async () => read());
+    await settle();
+    await reconnect();
+    expect(writes).toEqual([]);
+    expect(taken("3")).toBe("false");
+  });
+
+  it("says on the pick list when putting a team back isn't saved", async () => {
+    await go("strategy/selection");
+    await mark("1");
+    await settle();
+    await go("strategy");
+    vi.mocked(fetch).mockImplementation(async (url, init) => (init?.method === "PUT" ? Response.json({ reason: "Not allowed" }, { status: 403 }) : answer(url, init)));
+    await act(async () => input('[aria-label="Put 1 back"]').click());
+    await settle();
+    expect(document.body.textContent).toContain("1 mark waiting to sync");
+  });
+
+  it("still sends marks when the browser's storage is blocked", async () => {
+    await go("strategy/selection");
+    const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    offline();
+    await mark("1");
+    await settle();
+    expect(document.body.textContent).toContain("keep this page open");
+    await reconnect();
+    set.mockRestore();
+    expect(writes).toEqual([expect.objectContaining({ _id: "pick-2026test-1", selected: true })]);
+    expect(document.body.textContent).not.toContain("keep this page open");
+  });
 });
 
 it("stores the old report and revision when an admin corrects it", async () => {
