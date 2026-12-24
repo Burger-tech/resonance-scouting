@@ -6,6 +6,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { scoutingAccuracy, type AllianceCheck } from "../lib/accuracy";
 import { formatEpa } from "../lib/statbotics";
 import { saveTbaKey, type TbaAccess } from "../lib/tba";
+import { matchName } from "../lib/teamdocs";
 import { officialEvent, useTbaAccess, useTbaMatches, type OutsideNumbers, type Remote } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
 import { Card, Field, PrimaryButton, Skeleton, TextAction, Tiles } from "./ui";
@@ -198,7 +199,7 @@ export function ScoutingAccuracy({ feed }: { feed: ReportFeed }) {
                       {i === 0 && (
                         <td rowSpan={2}>
                           <a className="t-label-lg" href={`#/matches/${encodeURIComponent(m.label)}`}>
-                            M{m.label}
+                            {matchName(m.label)}
                           </a>
                         </td>
                       )}

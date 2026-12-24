@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Card } from "../components/ui";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ReportFeed } from "../lib/useReports";
 import type { Outbox } from "../lib/useOutbox";
 import { joinProblems, problemsOf, STATUS_OPTIONS, type OutboxDoc } from "../lib/scout";
 import { Assembly, LiveAssembly, decodeReport, frames } from "../lib/transfer";
 import type { MatchReport, PitReport } from "../lib/types";
-import { removal, restoration } from "../lib/teamdocs";
+import { formatReportTime, pluralize } from "../lib/stats";
+import { matchName, removal, restoration } from "../lib/teamdocs";
 import type { Write } from "../lib/events";
 
 type Props = {
@@ -15,6 +15,9 @@ type Props = {
   team: string;
   correct?: Write;
   transferable: boolean;
+  now: number;
+  /** Buttons beside the heading. */
+  action?: ReactNode;
   run: (job: () => Promise<unknown>, message?: string) => void;
 };
 /** How long each code stays up while playing: long enough for a camera to catch it. */
@@ -114,7 +117,7 @@ function QueuedReport({ doc }: { doc: OutboxDoc }) {
   return (
     <details onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {doc.type === "pit" ? "Pit · " + doc.team : "M" + doc.matchNumber + " · " + doc.robotNumber} · {doc.scouterName}
+        {doc.type === "pit" ? "Pit · " + doc.team : matchName(doc.matchNumber) + " · " + doc.robotNumber} · {doc.scouterName}
       </summary>
       <div className="work-row">
         <button onClick={download}>Download report file</button>
@@ -163,8 +166,8 @@ function Transfer({ outbox, team, feed, run }: Props) {
     setPending(undefined);
   };
   return (
-    <Card>
-      <h2>Transfer reports</h2>
+    <details className="event-more" open={outbox.pending.length > 0 || undefined}>
+      <summary>Move reports without a connection</summary>
       {outbox.pending.length > 0 && (
         <>
           <div className="work-row">
@@ -204,7 +207,7 @@ function Transfer({ outbox, team, feed, run }: Props) {
         <div className="work-row">
           <span>
             Read {scanned.length === 1 ? "1 report" : `${scanned.length} reports`}:{" "}
-            {scanned.map((d) => (d.type === "pit" ? "Pit " + d.team : "M" + d.matchNumber + " · " + d.robotNumber) + " (" + d.scouterName + ")").join(", ")}
+            {scanned.map((d) => (d.type === "pit" ? "Pit " + d.team : matchName(d.matchNumber) + " · " + d.robotNumber) + " (" + d.scouterName + ")").join(", ")}
           </span>
           <button
             disabled={busy}
@@ -292,7 +295,7 @@ function Transfer({ outbox, team, feed, run }: Props) {
             }
           >
             Import {pending.scouterName} ·{" "}
-            {pending.type === "pit" ? "Pit " + pending.team : "M" + pending.matchNumber + " · " + pending.robotNumber}
+            {pending.type === "pit" ? "Pit " + pending.team : matchName(pending.matchNumber) + " · " + pending.robotNumber}
           </button>
         )}
         {(value || pending) && (
@@ -301,12 +304,29 @@ function Transfer({ outbox, team, feed, run }: Props) {
           </button>
         )}
       </div>
-    </Card>
+    </details>
   );
 }
 const reportTitle = (r: MatchReport | PitReport) =>
-  ("robotNumber" in r ? "M" + r.matchNumber + " · " + r.robotNumber : "Pit · " + r.team) + " · " + r.scouterName;
-function Editor({ report, correct, by, run }: { report: MatchReport | PitReport } & Pick<Props, "correct" | "by" | "run">) {
+  ("robotNumber" in r ? matchName(r.matchNumber) + " · " + r.robotNumber : "Pit · " + r.team) + " · " + r.scouterName;
+/** What the forms call each field. */
+const FIELD_NAMES: Record<string, string> = {
+  matchNumber: "Match",
+  robotNumber: "Team",
+  autoPerformance: "Auto, 1 to 5",
+  pointScoring: "Teleop, 1 to 5",
+  text: "Notes",
+  scouterName: "Scout",
+  team: "Team",
+  drivetrain: "Drivetrain",
+  weightLb: "Weight, lb",
+  autoStarts: "Auto starts, separated by commas",
+  autoRoutines: "Auto routines",
+  scoring: "Scoring",
+  endgame: "Endgame",
+  notes: "Notes",
+};
+function Editor({ report, correct, by, run, now }: { report: MatchReport | PitReport } & Pick<Props, "correct" | "by" | "run" | "now">) {
   const [open, setOpen] = useState(false);
   const match = "robotNumber" in report;
   const fields = match
@@ -316,7 +336,10 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
   return (
     <details onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>
-        {reportTitle(report)} · {report.history?.length ?? 0} corrections
+        <strong>{match ? `${matchName(Reflect.get(report, "matchNumber"))} · ${Reflect.get(report, "robotNumber")}` : `Pit · ${Reflect.get(report, "team")}`}</strong>
+        <span className="c-muted">{report.scouterName}</span>
+        {!!report.history?.length && <span className="c-muted">{pluralize(report.history.length, "correction")}</span>}
+        <time className="c-muted">{formatReportTime(report.timestamp, now)}</time>
       </summary>
       {open && (
         <>
@@ -356,10 +379,10 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
             }}
           >
             <fieldset disabled={!correct} className="work-grid">
-              {fields.map((k) =>
+              {[...fields.filter((k) => k !== "special"), ...fields.filter((k) => k === "special")].map((k) =>
                 k === "special" ? (
                   <fieldset key={k} className="fix-status">
-                    <legend>problems</legend>
+                    <legend>Problems</legend>
                     {[...new Set([...STATUS_OPTIONS.slice(1), ...problemsOf(String(values[k] ?? ""))])].map((p) => (
                       <label key={p}>
                         <input type="checkbox" name="problem" value={p} defaultChecked={problemsOf(String(values[k] ?? "")).includes(p)} /> {p}
@@ -368,14 +391,14 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
                   </fieldset>
                 ) : (
                   <label key={k}>
-                    {k.replace(/[A-Z]/g, (c) => " " + c.toLowerCase())}
+                    {FIELD_NAMES[k]}
                     <input name={k} maxLength={k === "matchNumber" ? 12 : undefined} defaultValue={values[k] ?? ""} />
                   </label>
                 ),
               )}
               {match && (
                 <label>
-                  <input type="checkbox" name="defense" defaultChecked={!!Reflect.get(report, "defense")} /> played heavy defense
+                  <input type="checkbox" name="defense" defaultChecked={!!Reflect.get(report, "defense")} /> Played heavy defense
                 </label>
               )}
               {Object.entries(report.answers ?? {}).map(([k, v], i) => (
@@ -410,8 +433,8 @@ function Editor({ report, correct, by, run }: { report: MatchReport | PitReport 
 function Removed({ feed, correct, run }: Props) {
   if (!feed.removed?.length) return null;
   return (
-    <Card>
-      <h2>Removed reports</h2>
+    <details className="event-more">
+      <summary>Removed reports ({feed.removed.length})</summary>
       <p>These don't count anywhere. Restoring one puts it back as it was.</p>
       {[...feed.removed]
         .sort((a, b) => b.removed.at - a.removed.at)
@@ -422,24 +445,28 @@ function Removed({ feed, correct, run }: Props) {
             {correct && <button onClick={() => run(() => correct(r.id, restoration(r)), "Report restored.")}>Restore</button>}
           </div>
         ))}
-    </Card>
+    </details>
   );
 }
+const SHOWN = 30;
 export function ReportTools(props: Props) {
   const [query, setQuery] = useState("");
+  const [all, setAll] = useState(false);
   const term = query.trim().toLowerCase();
   const reports = [...props.feed.reports, ...props.feed.pits]
     .filter((r) =>
-      [r.scouterName, "matchNumber" in r ? "M" + r.matchNumber + " " + r.robotNumber : "Pit " + r.team].some((field) =>
+      [r.scouterName, ...("matchNumber" in r ? [matchName(r.matchNumber) + " " + r.robotNumber, "M" + r.matchNumber, r.robotNumber] : ["Pit " + r.team, r.team])].some((field) =>
         field.toLowerCase().includes(term),
       ),
     )
     .sort((a, b) => b.timestamp - a.timestamp);
   return (
     <>
-      {props.transferable && <Transfer {...props} />}
-      <Card>
-        <h2>Report history</h2>
+      <section>
+        <div className="event-part">
+          <h3>Report history</h3>
+          {props.action}
+        </div>
         <input
           type="search"
           aria-label="Search report history"
@@ -448,10 +475,14 @@ export function ReportTools(props: Props) {
           onChange={(e) => setQuery(e.target.value)}
         />
         {!reports.length && <p role="status">{term ? "No matching reports." : "No synced reports for this event yet."}</p>}
-        {reports.map((r) => (
-          <Editor key={r.id + r.rev} report={r} {...props} />
-        ))}
-      </Card>
+        <div className="report-list">
+          {(all ? reports : reports.slice(0, SHOWN)).map((r) => (
+            <Editor key={r.id + r.rev} report={r} {...props} />
+          ))}
+        </div>
+        {reports.length > SHOWN && !all && <button onClick={() => setAll(true)}>Show all {reports.length} reports</button>}
+      </section>
+      {props.transferable && <Transfer {...props} />}
       <Removed {...props} />
     </>
   );

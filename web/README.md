@@ -39,8 +39,9 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   routines, scoring, endgame and notes. It can start from the last visit, and
   after saving it offers the next team on the list. Pit reports go through the
   same retrying outbox as match reports.
-- **Events**: the active event, with its schedule and roster from The Blue
-  Alliance; scout shifts and custom questions; coverage and tablet readiness;
+- **Events**: every event in a list beside the one in view, with its schedule and
+  roster from The Blue Alliance; coverage by match and seat, and tablet readiness;
+  scout shifts and custom questions;
   scouting accuracy; report corrections and removal, CSV export and QR or file transfer;
   a practice mode and offline copies.
 - **Strategy**: the pick list in groups with adjustable weights, a live view of

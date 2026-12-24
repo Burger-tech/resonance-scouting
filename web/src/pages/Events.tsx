@@ -1,21 +1,26 @@
-import { useMemo, useState } from "react";
-import { Card, PageHeading } from "../components/ui";
+import { useEffect, useMemo, useState } from "react";
 import { ScoutingAccuracy } from "../components/official";
-import { visibleReports, download, type Write, eventKey, fieldSchema, QUESTION_KINDS, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftFor, shiftSchema, type Plan } from "../lib/events";
+import { visibleReports, download, type Write, eventKey, fieldSchema, QUESTION_KINDS, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftFor, shiftSchema, type Plan, type Tablet } from "../lib/events";
+import { eventGames } from "../lib/games";
+import { href, type EventsTab } from "../lib/router";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
-
-import { distinctMatchCount, formatReportTime, processRobotStats } from "../lib/stats";
+import { distinctMatchCount, formatReportTime, pluralize, processRobotStats } from "../lib/stats";
 import { reviewIndex } from "../lib/strategy";
 import { isFrcEventKey } from "../lib/statbotics";
 import type { TbaAccess } from "../lib/tba";
+import { latestPits, matchName } from "../lib/teamdocs";
 import { useTbaAccess } from "../lib/useOfficial";
 import type { Outbox } from "../lib/useOutbox";
 import { ReportTools } from "./ReportTools";
 
+/** "Red 1", for seats written "R1" on tablets. */
+const seatName = (seat: string) => (/^[RB][1-3]$/.test(seat) ? `${seat[0] === "R" ? "Red" : "Blue"} ${seat[1]}` : seat);
+
 /** Runs a job and shows how it went: the text it returns, or `message`. */
 type Run = (job: () => Promise<unknown>, message?: string) => void;
-function Setup({ raw, write, run, saved }: { raw: ReportFeed; write: Write; run: Run; saved: TbaAccess | null }) {
-  const [key, setKey] = useState(raw.settings?.activeEvent ?? "");
+/** Imports an event and makes it the team's. */
+function AddEvent({ raw, write, run, saved }: { raw: ReportFeed; write: Write; run: Run; saved: TbaAccess | null }) {
+  const [key, setKey] = useState("");
   const [token, setToken] = useState("");
   const [title, setTitle] = useState("");
   const [manual, setManual] = useState("");
@@ -58,75 +63,101 @@ function Setup({ raw, write, run, saved }: { raw: ReportFeed; write: Write; run:
       setTitle("");
       return summary + " Tablets will update on their next sync.";
     });
+  const hasKey = !!saved && saved.kind !== "none";
+  const tbaKey = (
+    <label>
+      Blue Alliance read key
+      <input
+        type="password"
+        autoComplete="off"
+        value={token}
+        onChange={(e) => setToken(e.target.value)}
+        placeholder={hasKey ? "Blank: the saved key" : "Used for this import only"}
+      />
+    </label>
+  );
   return (
-    <Card>
-      <h2>Set active event</h2>
-      <p>Import from The Blue Alliance, or save a key of your own without importing. Importing the same event again updates its schedule and keeps reports and assignments.</p>
-      <div className="work-row">
-        <label>
-          TBA read key
-          <input
-            type="password"
-            autoComplete="off"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder={saved?.kind === "auth" ? "Blank: the team's saved key" : saved?.kind === "direct" ? "Blank: the key saved here" : "Used for this import only"}
-          />
-        </label>
-        <label>
-          Season
-          <input type="number" min="2000" max="2099" value={year} onChange={(e) => setYear(+e.target.value)} />
-        </label>
-        <button
-          disabled={!access}
-          onClick={() =>
-            run(async () => {
-              setOptions(await seasonEvents(year, access!));
-            }, "Choose an event below.")
-          }
-        >
-          Find events
-        </button>
-      </div>
-      {options.length > 0 && (
-        <select
-          aria-label="TBA events"
-          value={key}
-          onChange={(e) => {
-            setKey(e.target.value);
-            setTitle("");
-          }}
-        >
-          <option value="">Choose event</option>
-          {options.map((o) => (
-            <option key={o.key} value={o.key}>
-              {o.name} · {o.key}
-            </option>
-          ))}
-        </select>
-      )}
-      <div className="work-row">
-        <label>
-          Event key
-          <input value={key} onChange={(e) => setKey(e.target.value.trim().toLowerCase())} placeholder="2026cocc" />
-        </label>
+    <section className="add-event">
+      <h2>Add an event</h2>
+      <p>
+        Its teams and schedule come from The Blue Alliance. The whole team moves to it, and tablets follow on their next sync. Adding the same event
+        again updates it and keeps its reports, shifts and questions.
+      </p>
+      {!hasKey && tbaKey}
+      <ol>
+        <li>
+          <h3>Choose the event</h3>
+          <div className="add-choices">
+            <div className="work-row">
+              <label>
+                Season
+                <input type="number" min="2000" max="2099" value={year} onChange={(e) => setYear(+e.target.value)} />
+              </label>
+              <button
+                disabled={!access}
+                onClick={() =>
+                  run(async () => {
+                    setOptions(await seasonEvents(year, access!));
+                  }, "Choose an event from the list.")
+                }
+              >
+                Find events
+              </button>
+            </div>
+            <span className="c-muted">or</span>
+            <label>
+              Event key
+              <input value={key} onChange={(e) => setKey(e.target.value.trim().toLowerCase())} placeholder="2026cocc" />
+            </label>
+          </div>
+          {options.length > 0 && (
+            <select
+              aria-label="TBA events"
+              value={key}
+              onChange={(e) => {
+                setKey(e.target.value);
+                setTitle("");
+              }}
+            >
+              <option value="">Choose event</option>
+              {options.map((o) => (
+                <option key={o.key} value={o.key}>
+                  {o.name} · {o.key}
+                </option>
+              ))}
+            </select>
+          )}
+        </li>
+        <li>
+          <h3>Make it your team's event</h3>
+          <button className="primary" disabled={!key || !access || !!manual.trim()} onClick={() => save(access)}>
+            Import and activate
+          </button>
+        </li>
+      </ol>
+      <details className="event-more">
+        <summary>Not on The Blue Alliance, or no internet?</summary>
+        <p>Type an event key of your own above, such as 2026practice1. Then add the schedule here, or leave it empty.</p>
         <label>
           Display name
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Optional" />
         </label>
-        <button disabled={!key || !access || !!manual.trim()} onClick={() => save(access)}>
-          Import and activate
-        </button>
+        <label>
+          Schedule
+          <textarea rows={4} placeholder="1,9068,254,1619,2102,111,222" value={manual} onChange={(e) => setManual(e.target.value)} />
+        </label>
+        <p>One line per match: the match number, then red 1 to 3 and blue 1 to 3. This replaces the event's schedule.</p>
         <button disabled={!key} onClick={() => save(null)}>
           Save without importing
         </button>
-      </div>
-      <details>
-        <summary>Enter schedule manually</summary>
-        <p>One line per match, in order M, R1, R2, R3, B1, B2, B3. This replaces the schedule. Then choose Save without importing.</p>
-        <textarea rows={4} placeholder="1,9068,254,1619,2102,111,222" value={manual} onChange={(e) => setManual(e.target.value)} />
       </details>
-    </Card>
+      {hasKey && (
+        <details className="event-more">
+          <summary>Use another Blue Alliance key this once</summary>
+          {tbaKey}
+        </details>
+      )}
+    </section>
   );
 }
 function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Run; raw: ReportFeed }) {
@@ -141,25 +172,46 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
   return (
     <>
       {plan && (
-        <Card>
-          <h2>Scout rotations</h2>
-          <p>
-            Assign each qualification range once. Use scout names as entered on the tablets. Leave seats blank for open shifts. Scouts omitted
-            from a shift have a break.
-          </p>
-          {plan.shifts.map((s) => (
-            <div className="work-row" key={s.from}>
-              <strong>
-                M{s.from}–{s.to}
-              </strong>
-              {s.names.map((n, i) => (
-                <span key={i}>
-                  {seats[i]} · {n || "Open"}
-                </span>
-              ))}
-              <button onClick={() => run(() => save((cur) => ({ shifts: cur.shifts.filter((x) => x.from !== s.from || x.to !== s.to) })))}>Remove</button>
+        <section>
+          <h3>Scout shifts</h3>
+          <p>Who watches which robot, by match range. A scout on another range but not this one has a break. Names have to match the ones on the tablets.</p>
+          {plan.shifts.length > 0 && (
+            <div className="table-wrap">
+              <table className="data shift-table">
+                <thead>
+                  <tr>
+                    <th>Matches</th>
+                    {seats.map((s) => (
+                      <th key={s}>{seatName(s)}</th>
+                    ))}
+                    <th>
+                      <span className="sr-only">Remove</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {plan.shifts.map((s) => (
+                    <tr key={s.from}>
+                      <th scope="row">
+                        {s.from}–{s.to}
+                      </th>
+                      {s.names.map((n, i) => (
+                        <td key={i}>{n || <span className="c-muted">Open</span>}</td>
+                      ))}
+                      <td>
+                        <button
+                          aria-label={`Remove the shift for matches ${s.from} to ${s.to}`}
+                          onClick={() => run(() => save((cur) => ({ shifts: cur.shifts.filter((x) => x.from !== s.from || x.to !== s.to) })))}
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          ))}
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -182,10 +234,10 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
               });
             }}
           >
-            <div className="work-grid">
+            <div className="shift-form">
               {["from", "to", ...seats].map((s, i) => (
                 <label key={s}>
-                  {i === 0 ? "From match" : i === 1 ? "To match" : s}
+                  {i === 0 ? "From match" : i === 1 ? "To match" : seatName(s)}
                   {i < 2 ? <input name={s} type="number" min="1" required /> : <input name={s} list="scout-names" autoComplete="off" />}
                 </label>
               ))}
@@ -197,12 +249,12 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
             </datalist>
             <button>Add shift</button>
           </form>
-        </Card>
+        </section>
       )}
       {plan && (
-        <Card>
-          <h2>Season form builder</h2>
-          <p>Add event questions to the standard match and pit forms. Removing a question preserves recorded answers.</p>
+        <section>
+          <h3>Your own questions</h3>
+          <p>Extra questions on the match or pit form at this event. Removing one keeps the answers scouts already gave.</p>
           {raw.plans?.some((p) => p.event !== plan.event && p.fields.length > 0) && (
             <label>
               Copy questions from another event
@@ -226,11 +278,13 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
             </label>
           )}
           {plan.fields.map((q) => (
-            <div key={q.label} className="work-row">
+            <div key={q.label} className="question-row">
               <strong>{q.label}</strong>
-              {q.form} · {KIND_LABELS[q.kind]}
-              {q.options?.length ? ` (${q.options.join(", ")})` : ""}
-              <button onClick={() => run(() => save((cur) => ({ fields: cur.fields.filter((x) => x.label !== q.label) })))}>Remove</button>
+              <span className="c-muted">
+                {q.form === "pit" ? "Pit form" : "Match form"}, {KIND_LABELS[q.kind].toLowerCase()}
+                {q.options?.length ? `: ${q.options.join(", ")}` : ""}
+              </span>
+              <button aria-label={`Remove ${q.label}`} onClick={() => run(() => save((cur) => ({ fields: cur.fields.filter((x) => x.label !== q.label) })))}>Remove</button>
             </div>
           ))}
           <form
@@ -249,8 +303,8 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
           >
             <input name="label" aria-label="Question" placeholder="Fuel scored" maxLength={50} required />
             <select name="form" aria-label="Form">
-              <option>match</option>
-              <option>pit</option>
+              <option value="match">Match form</option>
+              <option value="pit">Pit form</option>
             </select>
             <select name="kind" aria-label="Answer type">
               {QUESTION_KINDS.map((k) => (
@@ -262,10 +316,10 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
             <input name="options" aria-label="Choices, separated by commas" placeholder="Choices: Left, Center, Right" maxLength={250} />
             <button>Add question</button>
           </form>
-        </Card>
+        </section>
       )}
-      <Card>
-        <h2>Team branding</h2>
+      <section>
+        <h3>Team name and color</h3>
         <form
           className="work-row"
           onSubmit={(e) => {
@@ -284,13 +338,28 @@ function Builder({ plan, write, run, raw }: { plan?: Plan; write: Write; run: Ru
           </label>
           <button>Save branding</button>
         </form>
-      </Card>
+      </section>
     </>
   );
 }
+/** What's keeping a tablet from being ready, in words. */
+function tabletProblems(t: Tablet, event: string, now: number): string[] {
+  if (now - t.at >= 150_000) return [`Last seen ${formatReportTime(t.at, now)}`];
+  return [
+    t.event !== event && "On another event",
+    !t.ready && "Needs a schedule, scout or seat",
+    t.battery < 25 && "Low battery",
+    t.pending > 0 && `${t.pending} waiting to upload`,
+  ].filter((p): p is string => !!p);
+}
+
+type Show = "gaps" | "coming" | "all";
+
+/** Who's on which robot, and what's been missed: one line a match, one column a seat. */
 function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
   const review = useMemo(() => reviewIndex(feed), [feed]);
-  const [only, toggle] = useState(false);
+  const [picked, setPicked] = useState<Show | null>(null);
+  const aiOnly = feed.settings?.matchScouting === "ai";
   const games = feed.plan?.schedule ?? [];
   const [through, mark] = useState(-1);
   const last = Math.max(
@@ -304,84 +373,125 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
       )
       .lastIndexOf(true),
   );
+  const scouts = useMemo(() => new Map(feed.reports.map((r) => [`${r.matchNumber}/${r.robotNumber}`, r.scouterName])), [feed.reports]);
+  const rows = games.map((m, i) => ({
+    match: m.match,
+    played: i <= last,
+    shift: shiftFor(feed.plan, m.match),
+    cells: m.teams.map((team) => (i <= last ? review(m.match, team) : { team, done: false, review: "" })),
+  }));
+  // Parallax catches up by itself, so waiting for it isn't something to act on.
+  const waiting = (review: string) => review === "Awaiting AI";
+  const gaps = rows.filter((r) => r.played && r.cells.some((c) => !c.done || (c.review && !waiting(c.review))));
+  const lists: Record<Show, typeof rows> = { gaps: [...gaps].reverse(), coming: rows.filter((r) => !r.played), all: rows };
+  const show = picked ?? (gaps.length ? "gaps" : lists.coming.length ? "coming" : "all");
+  const labels: Record<Show, string> = { gaps: "Needs a look", coming: "Coming up", all: "All matches" };
+  const missed = rows.reduce((n, r) => n + (r.played ? r.cells.filter((c) => !c.done).length : 0), 0);
   return (
     <>
-      <Card>
-        <h2>Tablet readiness</h2>
-        <p>Tablets report after syncing. Check the active event, schedule, scout, charge and pending uploads before the first match.</p>
-        {!feed.tablets?.length && <p>No tablet has checked in yet.</p>}
-        {feed.tablets?.map((t) => {
-          const live = now - t.at < 150000;
-          const good = live && t.ready && t.battery >= 25 && !t.pending && t.event === (feed.event ?? "");
-          return (
-            <div className="work-row" key={t._id}>
-              <strong className={good ? "c-success" : "c-warning"}>{good ? "Ready" : live ? "Check" : "Offline"}</strong>
-              {t.scout || "Unnamed"} · {t._id.slice(-5)} · {t.seat || "No seat"} · {t.event || "Unassigned"} · {t.battery}% · {t.pending} pending
-              · {formatReportTime(t.at, now)}
-            </div>
-          );
-        })}
-      </Card>
-      <Card>
-        <h2>Match coverage</h2>
-        <p>
-          {feed.settings?.matchScouting === "ai"
-            ? "Coverage is based on Parallax tracking."
-            : "Choose an uncovered robot to scout it. AI review compares strong and weak ratings against opposite event quartiles of tracked cycles."}
-        </p>
-        {games.length > 0 && (
-          <label>
-            Played through
-            <select value={through} onChange={(e) => mark(+e.target.value)}>
-              <option value="-1">Detect from reports</option>
-              {games.map((m, i) => (
-                <option key={m.match} value={i}>
-                  M{m.match}
-                </option>
-              ))}
-            </select>
-          </label>
+      <section>
+        <h3>Tablets</h3>
+        {!feed.tablets?.length ? (
+          <p>None has checked in yet. Tablets show up here when they sync.</p>
+        ) : (
+          <ul className="tablets">
+            {feed.tablets.map((t) => {
+              const problems = tabletProblems(t, feed.event ?? "", now);
+              return (
+                <li key={t._id}>
+                  <strong>{t.scout || `Tablet ${t._id.slice(-5)}`}</strong>
+                  <span className="c-muted">
+                    {t.seat ? seatName(t.seat) : "No seat"}, {t.battery}%
+                  </span>
+                  <span className={problems.length ? "c-warning" : "c-success"}>{problems.join(", ") || "Ready"}</span>
+                </li>
+              );
+            })}
+          </ul>
         )}
-        <button aria-pressed={only} onClick={() => toggle(!only)}>
-          Only gaps and reviews
-        </button>
-        {!games.length && <p>Import a schedule to check coverage.</p>}
-        <div className="table-wrap">
-          <table className="data">
-            <thead>
-              <tr>
-                <th>Match</th>
-                {seats.map((s) => (
-                  <th key={s}>{s}</th>
+      </section>
+      <section>
+        <div className="event-part">
+          <h3>{aiOnly ? "Tracked robots" : "Scouted robots"}</h3>
+          {games.length > 0 && (
+            <label className="played-through">
+              Played through
+              <select value={through} onChange={(e) => mark(+e.target.value)}>
+                <option value="-1">Detect from reports</option>
+                {games.map((m, i) => (
+                  <option key={m.match} value={i}>
+                    {matchName(m.match)}
+                  </option>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
-              {games.map((m, i) => {
-                const cells = m.teams.map((team) => (i <= last ? review(m.match, team) : { team, done: false, review: "" }));
-                if (only && (i > last || cells.every((c) => c.done && !c.review))) return null;
-                const shift = shiftFor(feed.plan, m.match);
-                return (
-                  <tr key={m.match}>
-                    <td>
-                      <a href={"#/matches/" + m.match}>M{m.match}</a>
-                    </td>
-                    {cells.map((c, j) => (
-                      <td key={c.team}>
-                        <a href={"#/scout?match=" + m.match + "&team=" + c.team}>{c.team}</a>
-                        <br />
-                        {shift?.names[j]}
-                        <div className={c.done ? "c-success" : "c-muted"}>{c.done ? "Covered" : i <= last ? "Missing" : "Upcoming"}</div>
-                        <small className="c-warning">{c.review}</small>
-                      </td>
-                    ))}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+              </select>
+            </label>
+          )}
         </div>
-      </Card>
+        {!games.length ? (
+          <p>Import the event's schedule to see who's on which robot, and what's been missed.</p>
+        ) : (
+          <>
+            <p>
+              {last < 0
+                ? "Nothing's been played yet."
+                : missed
+                  ? `${pluralize(missed, "robot")} missed in ${pluralize(last + 1, "played match", "played matches")}. Pick one to ${aiOnly ? "scout it by hand" : "scout it from a recording"}.`
+                  : `Every robot covered in ${pluralize(last + 1, "played match", "played matches")}.`}
+            </p>
+            <div className="seg" role="group" aria-label="Which matches">
+              {(["gaps", "coming", "all"] as const).map((s) => (
+                <button key={s} type="button" aria-pressed={show === s} onClick={() => setPicked(s)}>
+                  {labels[s]} ({lists[s].length})
+                </button>
+              ))}
+            </div>
+            {!lists[show].length ? (
+              <p>{show === "gaps" ? "No gaps." : "No matches left to play."}</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="coverage">
+                  <thead>
+                    <tr>
+                      <th>Match</th>
+                      {seats.map((s) => (
+                        <th key={s}>{seatName(s)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lists[show].map((r) => (
+                      <tr key={r.match}>
+                        <th scope="row">
+                          <a href={href({ name: "matches", match: r.match })}>{matchName(r.match)}</a>
+                        </th>
+                        {r.cells.map((c, j) => (
+                          <td key={c.team} className={!r.played ? "" : c.done ? "done" : "missing"}>
+                            <a href={href({ name: "scout", match: r.match, team: c.team })}>
+                              <b>{c.team}</b>
+                              <span>
+                                {c.done ? (
+                                  scouts.get(`${r.match}/${c.team}`) || "Covered"
+                                ) : r.played ? (
+                                  <>
+                                    Missing{r.shift?.names[j] && <i>, {r.shift.names[j]}</i>}
+                                  </>
+                                ) : (
+                                  r.shift?.names[j]
+                                )}
+                              </span>
+                              {c.review && <small className={waiting(c.review) ? "c-muted" : "c-warning"}>{c.review}</small>}
+                            </a>
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </section>
     </>
   );
 }
@@ -409,7 +519,9 @@ export function Events({
   by,
   correct,
   team,
+  tab,
 }: {
+  tab?: EventsTab;
   raw: ReportFeed;
   feed: ReportFeed;
   write?: Write;
@@ -423,9 +535,9 @@ export function Events({
   correct?: Write;
   team: string;
 }) {
-  const [tab, setTab] = useState("Events"),
-    [message, setMessage] = useState(""),
+  const [message, setMessage] = useState(""),
     [robot, setRobot] = useState("");
+  useEffect(() => setMessage(""), [tab]);
   const run: Run = async (job, msg = "Saved") => {
     setMessage("Working…");
     try {
@@ -437,177 +549,210 @@ export function Events({
   };
   const reports = visibleReports(raw);
   const active = raw.settings?.activeEvent ?? "";
+  const viewing = feed.event ?? "";
+  const aiOnly = feed.settings?.matchScouting === "ai";
+  const canEdit = admin && write && !practice;
+  const tba = useTbaAccess();
+  const planFor = (k: string) => raw.plans?.find((p) => p.event === k);
+  const loose = [...reports, ...raw.pits].some((r) => !r.event);
   const keys = [
     ...new Set([
       active,
-      "",
+      viewing,
       ...(raw.plans ?? []).map((p) => p.event),
       ...reports.map((r) => r.event ?? ""),
       ...raw.pits.map((p) => p.event ?? ""),
       ...raw.ai.map((a) => a.event),
     ]),
+  ]
+    // Reports from before events existed. Without any there's nothing to look at.
+    .filter((k) => k || loose)
+    .sort((a, b) => Number(!!planFor(a)?.archived) - Number(!!planFor(b)?.archived));
+  const plan = feed.plan;
+  const games = useMemo(() => eventGames(feed, null), [feed]);
+  const nameOf = (k: string) => planFor(k)?.title || k || "Unassigned reports";
+  /** Nothing to show until there's an event, so the form comes first. */
+  const adding = canEdit && (tab === "add" || (!viewing && !loose));
+  const facts = [
+    plan?.roster.length && pluralize(plan.roster.length, "team"),
+    games.length && pluralize(games.length, "match", "matches"),
+    games.length && `${games.filter((g) => g.played).length} played`,
+    aiOnly ? feed.aiMatches.length && `${feed.aiMatches.length} analysed` : pluralize(feed.reports.length, "match report"),
+    feed.pits.length && pluralize(latestPits(feed.pits).size, "pit visit"),
+  ].filter(Boolean);
+  const tabs: [EventsTab | undefined, string][] = [
+    [undefined, "Coverage"],
+    ["shifts", "Shifts and questions"],
+    ["reports", "Reports"],
+    ...(aiOnly ? [] : ([["accuracy", "Accuracy"]] as [EventsTab, string][])),
   ];
-  const canEdit = admin && write && !practice;
-  const tba = useTbaAccess();
+  const exports = (aiOnly ? ["pit"] : ["match", "pit"]).map((type) => (
+    <button
+      key={type}
+      onClick={() => {
+        const rows = type === "match" ? feed.reports : feed.pits;
+        const records = rows.map((r) =>
+          Object.fromEntries([
+            ...Object.entries(r).filter(([k]) => !["answers", "history", "rev", "photo"].includes(k)),
+            ...Object.entries(r.answers ?? {}).map(([k, v]) => ["Custom · " + k, v]),
+          ]),
+        );
+        const headers = [...new Set(records.flatMap(Object.keys))];
+        download(type + "-" + (feed.event || "legacy"), [headers, ...records.map((r) => headers.map((h) => r[h]))]);
+      }}
+    >
+      Export {type} CSV
+    </button>
+  ));
   return (
-    <div className="page work">
-      <PageHeading
-        title="Events"
-        subtitle={practice ? "Local simulation · reports disappear when you exit" : feed.plan?.title || feed.event || "Unassigned reports"}
-        trailing={<button onClick={toggle}>{practice ? "End practice" : "Start practice"}</button>}
-      />
-      <div className="work-row">
-        {["Events", "Coordinator", "Forms & shifts", "Reports", ...(feed.settings?.matchScouting === "ai" ? [] : ["Accuracy"])].map((t) => (
-          <button
-            key={t}
-            aria-pressed={tab === t}
-            onClick={() => {
-              setTab(t);
-              setMessage("");
-            }}
-          >
-            {t}
-          </button>
-        ))}
-      </div>
-      {message && (
-        <div role="status" className="work-message">
-          {message}
-        </div>
-      )}
-      {tab === "Events" && (
-        <>
-          {!practice && (
-            <Card>
-              <h2>Event history</h2>
-              {keys.map((k) => {
-                const p = raw.plans?.find((x) => x.event === k);
-                const stats = processRobotStats(reports.filter((r) => (r.event ?? "") === k && r.robotNumber === robot))[0];
-                const ai = raw.ai.find((a) => a.event === k && a.team === robot);
-                return (
-                  <div className="work-row" key={k}>
-                    <strong>{p?.title || k || "Unassigned"}</strong>
-                    {p?.title && p.title !== k ? k : ""} {k === active ? "Active" : p?.archived ? "Archived" : ""}
-                    {robot ? (
-                      <span>
-                        {stats
-                          ? distinctMatchCount(stats.matches) + " matches · " + stats.totalPerformance.toFixed(2) + " composite"
-                          : "No ratings"}
-                        {ai ? " · " + ai.summary.cyclesTeleop + " cycles" : ""}
-                      </span>
-                    ) : (
-                      <small>
-                        {raw.settings?.matchScouting === "ai"
-                          ? `${raw.aiMatches.filter((m) => m.event === k).length} AI matches`
-                          : `${reports.filter((r) => (r.event ?? "") === k).length} reports`} · {p?.schedule.length ?? 0} scheduled
-                      </small>
-                    )}
-                    <button aria-pressed={k === (feed.event ?? "")} onClick={() => view(k === active ? undefined : k)}>
-                      View
-                    </button>
-                    {canEdit && k === active && isFrcEventKey(k) && tba && tba.kind !== "none" && (
+    <div className="page work events-page">
+      <header className="events-list">
+        <h1>Events</h1>
+        {practice ? (
+          <p>You're on made-up data. Nothing here is saved.</p>
+        ) : (
+          <nav aria-label="Events">
+            {keys.map((k) => {
+              const stats = robot ? processRobotStats(reports.filter((r) => (r.event ?? "") === k && r.robotNumber === robot))[0] : undefined;
+              const ai = robot ? raw.ai.find((a) => a.event === k && a.team === robot) : undefined;
+              const count = aiOnly ? raw.aiMatches.filter((m) => m.event === k).length : reports.filter((r) => (r.event ?? "") === k).length;
+              return (
+                <button key={k} data-event={k} aria-pressed={!adding && k === viewing} onClick={() => { view(k === active ? undefined : k); if (tab === "add") window.location.hash = href({ name: "events" }); }}>
+                  <b>{nameOf(k)}</b>
+                  <span>
+                    {robot
+                      ? [stats && `${distinctMatchCount(stats.matches)} matches, ${stats.totalPerformance.toFixed(2)} composite`, ai && `${ai.summary.cyclesTeleop} cycles`]
+                          .filter(Boolean)
+                          .join(", ") || `No ${robot} here`
+                      : pluralize(count, aiOnly ? "AI match" : "report", aiOnly ? "AI matches" : "reports")}
+                  </span>
+                  {k === active && k && <em>Active</em>}
+                  {planFor(k)?.archived && <span>Archived</span>}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+        {canEdit && (
+          <a className="add-link" href={href({ name: "events", tab: "add" })} aria-current={adding ? "page" : undefined}>
+            + Add an event
+          </a>
+        )}
+      </header>
+      <div className="event-detail">
+        {message && (
+          <div role="status" className="work-message">
+            {message}
+          </div>
+        )}
+        {adding ? (
+          <AddEvent raw={raw} write={write} run={run} saved={tba} />
+        ) : (
+          <>
+            <div className="event-title">
+              <div>
+                <h2>{plan?.title || nameOf(viewing)}</h2>
+                <p>
+                  {viewing && viewing !== nameOf(viewing) && !practice ? `${viewing}. ` : ""}
+                  {facts.join(", ")}
+                  {facts.length > 0 && "."}
+                </p>
+              </div>
+              <div className="event-actions">
+                {canEdit && viewing === active && isFrcEventKey(viewing) && tba && tba.kind !== "none" && (
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        const { patch, summary } = await importEvent(viewing, tba);
+                        await write("event-" + viewing, { type: "event", event: viewing, ...patch });
+                        return summary;
+                      })
+                    }
+                  >
+                    Update from TBA
+                  </button>
+                )}
+                {canEdit && planFor(viewing) && viewing !== active && (
+                  <>
+                    {!planFor(viewing)!.archived && (
                       <button
                         onClick={() =>
                           run(async () => {
-                            const { patch, summary } = await importEvent(k, tba);
-                            await write("event-" + k, { type: "event", event: k, ...patch });
-                            return summary;
+                            await write("team-settings", { activeEvent: viewing });
+                            view();
                           })
                         }
                       >
-                        Update from TBA
+                        Make this the active event
                       </button>
                     )}
-                    {canEdit && p && k !== active && (
-                      <>
-                        <button onClick={() => run(() => write("event-" + k, { archived: !p.archived }))}>
-                          {p.archived ? "Restore" : "Archive"}
-                        </button>
-                        {!p.archived && (
-                          <button
-                            onClick={() =>
-                              run(async () => {
-                                await write("team-settings", { activeEvent: k });
-                                view();
-                              })
-                            }
-                          >
-                            Activate
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-              <label>
-                Compare across events
-                <input placeholder="Team number" value={robot} onChange={(e) => setRobot(e.target.value)} />
-              </label>
-            </Card>
-          )}
-          {canEdit && <Setup raw={raw} write={write} run={run} saved={tba} />}
-          {!practice && !canEdit && <p>Connect as an administrator to import schedules or activate events.</p>}
-          {!practice && raw.scope && raw.status !== "demo" && (
-            <Card>
-              <h2>Offline strategy</h2>
-              <p>Save all loaded events, reports, pick lists and paths on this device. Refresh before going offline. Use a trusted device.</p>
-              <div className="work-row">
-                <button disabled={raw.status !== "live"} onClick={() => run(() => downloadSnapshot(raw), "Offline copy saved.")}>
-                  Download offline copy
-                </button>
-                <button onClick={() => run(() => removeSnapshot(raw.scope!), "Offline copy removed. Reload to clear the current view.")}>
-                  Remove copy
-                </button>
+                    <button onClick={() => run(() => write("event-" + viewing, { archived: !planFor(viewing)!.archived }))}>
+                      {planFor(viewing)!.archived ? "Restore" : "Archive"}
+                    </button>
+                  </>
+                )}
               </div>
-            </Card>
-          )}
-        </>
-      )}
-      {tab === "Forms & shifts" &&
-        (canEdit && active===(feed.event??"") ? (
-          <>
-            <Builder raw={raw} plan={feed.plan} write={write} run={run} />
-            {!feed.plan && <p>Create an event first to configure shifts and questions.</p>}
+            </div>
+            <nav className="page-tabs" aria-label="This event">
+              {tabs.map(([t, label]) => (
+                <a key={label} href={href({ name: "events", tab: t })} aria-current={tab === t || (!t && tab === "add") ? "page" : undefined}>
+                  {label}
+                </a>
+              ))}
+            </nav>
+            {(!tab || tab === "add") && <Coverage feed={feed} now={now} />}
+            {tab === "shifts" &&
+              (canEdit && active === viewing ? (
+                <>
+                  <Builder raw={raw} plan={plan} write={write} run={run} />
+                  {!plan && <p>Add an event first to set up shifts and questions.</p>}
+                </>
+              ) : (
+                <p>{canEdit ? "Shifts and questions can only be changed on the active event." : "Only an admin can change shifts and questions, on the active event."}</p>
+              ))}
+            {tab === "accuracy" && <ScoutingAccuracy feed={feed} />}
+            {tab === "reports" && (
+              <ReportTools
+                feed={feed}
+                outbox={outbox}
+                correct={correct}
+                by={by}
+                team={team}
+                run={run}
+                now={now}
+                action={<div className="event-actions">{exports}</div>}
+                transferable={!practice && raw.status !== "demo" && viewing === active}
+              />
+            )}
           </>
-        ) : (
-          <p>Connect as an administrator and view the active event to change these settings.</p>
-        ))}
-      {tab === "Coordinator" && <Coverage feed={feed} now={now} />}
-      {tab === "Accuracy" && <ScoutingAccuracy feed={feed} />}
-      {tab === "Reports" && (
-        <>
-          <div className="work-row">
-            {(feed.settings?.matchScouting === "ai" ? ["pit"] : ["match", "pit"]).map((type) => (
-              <button
-                key={type}
-                onClick={() => {
-                  const rows = type === "match" ? feed.reports : feed.pits;
-                  const records = rows.map((r) =>
-                    Object.fromEntries([
-                      ...Object.entries(r).filter(([k]) => !["answers", "history", "rev", "photo"].includes(k)),
-                      ...Object.entries(r.answers ?? {}).map(([k, v]) => ["Custom · " + k, v]),
-                    ]),
-                  );
-                  const headers = [...new Set(records.flatMap(Object.keys))];
-                  download(type + "-" + (feed.event || "legacy"), [headers, ...records.map((r) => headers.map((h) => r[h]))]);
-                }}
-              >
-                Export {type} CSV
+        )}
+      </div>
+      <aside className="events-more" aria-label="More">
+        {!practice && keys.length > 1 && (
+          <label>
+            Look a team up at every event
+            <input placeholder="Team number" inputMode="numeric" value={robot} onChange={(e) => setRobot(e.target.value.trim())} />
+          </label>
+        )}
+        <div>
+          <button onClick={toggle}>{practice ? "End practice" : "Start practice"}</button>
+          {!practice && <p>Try scouting and strategy on made-up data.</p>}
+        </div>
+        {!practice && raw.scope && raw.status !== "demo" && (
+          <details>
+            <summary>Offline copy</summary>
+            <p>Keeps every event, report, pick list and path on this device, for when there's no internet. Save it again before you go. Use a device you trust.</p>
+            <div className="event-actions">
+              <button disabled={raw.status !== "live"} onClick={() => run(() => downloadSnapshot(raw), "Offline copy saved.")}>
+                Download offline copy
               </button>
-            ))}
-          </div>
-          <ReportTools
-            feed={feed}
-            outbox={outbox}
-            correct={correct}
-            by={by}
-            team={team}
-            run={run}
-            transferable={!practice && raw.status !== "demo" && (feed.event ?? "") === active}
-          />
-        </>
-      )}
+              <button onClick={() => run(() => removeSnapshot(raw.scope!), "Offline copy removed. Reload to clear the current view.")}>
+                Remove copy
+              </button>
+            </div>
+          </details>
+        )}
+      </aside>
     </div>
   );
 }

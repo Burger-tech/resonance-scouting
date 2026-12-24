@@ -17,6 +17,8 @@ describe("router", () => {
       { name: "scout" },
       { name: "scout", match: "12", team: "9068" },
       { name: "pit" },
+      { name: "events" },
+      { name: "events", tab: "reports" },
       { name: "strategy" },
       { name: "strategy", tab: "match" },
       { name: "strategy", tab: "selection" },

@@ -476,6 +476,7 @@ export function App({ config }: { config: AppConfig }) {
           {route.name === "events" && (
             <Events
               key={scope}
+              tab={route.tab}
               raw={raw}
               feed={feed}
               write={write}
