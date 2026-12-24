@@ -2,7 +2,7 @@ import { get, set, del } from "idb-keyval";
 import { readPlan, readPick, readTablet, type Plan, type PickEntry, type Tablet } from "./events";
 import { useEffect, useRef, useState } from "react";
 import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
-import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoReports } from "./demo";
+import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoPlan, demoReports } from "./demo";
 import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toGpuStatus, toPitReport, toRemovedReport, toTeamSettings, toUsbSync, type RemovedReport } from "./teamdocs";
 import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
 
@@ -130,6 +130,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
       setFeed({
         scope,
         ...blank("demo", true),
+        plan: demoPlan(now),
         reports: demoReports(now),
         pits: demoPits(now),
         ai: demoAi(now),

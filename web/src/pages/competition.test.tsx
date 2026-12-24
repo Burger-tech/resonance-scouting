@@ -319,7 +319,6 @@ it("ranks Overview's top teams the way the Teams page does", async () => {
   expect(overall[0]).toBe("2");
   await go("overview");
   expect(top()).toEqual(overall);
-  expect(document.body.textContent).toContain("Leader · 2");
   await go("teams");
   await click("Scouting only");
   expect(board()[0]).toBe("1");

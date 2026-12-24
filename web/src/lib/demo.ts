@@ -1,3 +1,4 @@
+import { planSchema, type Plan } from "./events";
 import type { AiInsights } from "./teamdocs";
 import { NORMAL_STATUS, type AiHeatmap, type AiMatchPaths, type AiStats, type GpuStatus, type MatchReport, type PitReport } from "./types";
 
@@ -67,6 +68,22 @@ export function demoReports(now = Date.now()): MatchReport[] {
 }
 
 const DEMO_EVENT = "2026demo";
+
+/** A day of matches around the demo reports, with the same alliances as the demo robot paths. */
+export function demoPlan(now = Date.now()): Plan {
+  const rand = rng(48);
+  const reports = demoReports(now);
+  const roster = [...TEAMS, "4146", "5726", "6814", "7660"];
+  const schedule = Array.from({ length: 48 }, (_, i) => {
+    const match = String(i + 1);
+    const seen = reports.filter((r) => r.matchNumber === match).map((r) => r.robotNumber);
+    const rest = [...roster].sort(() => rand() - 0.5).filter((t) => !seen.includes(t));
+    const side = (odd: number) => seen.filter((_, k) => k % 2 === odd);
+    const [red, blue] = [side(1), side(0)].map((s) => [...s, ...rest.splice(0, 3 - s.length)]);
+    return { match, teams: [...red!, ...blue!], time: Math.floor((now + (i - 13.4) * 9 * 60_000) / 1000) };
+  });
+  return planSchema.parse({ type: "event", event: DEMO_EVENT, title: "Demo Regional", roster: roster.sort((a, b) => Number(a) - Number(b)), schedule });
+}
 
 /** Pit visits for most demo teams, so the Pit page has a checklist to show. */
 export function demoPits(now = Date.now()): PitReport[] {

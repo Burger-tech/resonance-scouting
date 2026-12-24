@@ -45,6 +45,15 @@ describe("TBA parsing", () => {
     expect(playoff!.label).toBe("sf1m2");
   });
 
+  it("takes the time a match was played, then the prediction, then the schedule", () => {
+    const m = tbaMatch(1, [["1", "2", "3"], -1, null], [["4", "5", "6"], -1, null]);
+    const time = (times: object) => parseMatches([{ ...m, ...times }])[0]!.time;
+    expect(time({ time: 100, predicted_time: 160, actual_time: 175 })).toBe(175);
+    expect(time({ time: 100, predicted_time: 160, actual_time: null })).toBe(160);
+    expect(time({ time: 100, predicted_time: null })).toBe(100);
+    expect(time({})).toBeUndefined();
+  });
+
   it("reads the older foul_points name and skips malformed rows", () => {
     const old = { ...tbaMatch(1, [["1", "2", "3"], 30, null], [["4", "5", "6"], 20, null]), score_breakdown: { red: { foul_points: 6 }, blue: {} } };
     const out = parseMatches([old, { key: 5 }, null, "x"]);
@@ -77,6 +86,7 @@ describe("TBA parsing", () => {
 
   it("allows only the paths the auth service passes through", () => {
     expect(isAllowedTbaPath("event/2026cocc/matches")).toBe(true);
+    expect(isAllowedTbaPath("event/2026cocc/matches/simple")).toBe(true);
     expect(isAllowedTbaPath("event/2026cocc/rankings")).toBe(true);
     expect(isAllowedTbaPath("event/2026cocc/coprs")).toBe(true);
     expect(isAllowedTbaPath("team/frc254")).toBe(false);

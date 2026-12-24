@@ -11,9 +11,13 @@ feed with long-polling, so a tablet sync shows up within a second or two.
 
 ## Using it
 
-- **Overview**: totals, top teams by composite, a live feed of incoming
-  reports, flagged issues, and reports per scout. New reports pop a toast and
-  highlight briefly.
+- **Overview**: event progress, your next match with both alliances, your
+  team's standing and matches, a to-do list, the top teams, a chart of teams
+  against their EPA, the best at each thing, and the latest reports, robot
+  problems and scouts. New reports pop a toast and highlight briefly. The
+  schedule and The Blue Alliance's results are joined in `src/lib/games.ts`
+  (Strategy's match plan uses it too); the to-do list, leaders and trend line
+  are in `src/lib/overview.ts`.
 - **Teams**: sortable rankings (rank, auto, teleop, composite, consistency,
   flags) with filters. A team page has a ratings-by-match chart (hover or
   arrow keys), match history, scout notes and issue counts; `[` / `]` step
@@ -56,8 +60,8 @@ feed with long-polling, so a tablet sync shows up within a second or two.
 - **AI results**: when Parallax results arrive, the team board gets a
   *People* / *AI* toggle (AI first when the team's match scouting is set to
   AI), and team pages add AI match stats, auto routine paths and match-by-match
-  AI numbers. Overview gets an event-day row (Parallax and pit progress) and
-  the AI leaders.
+  AI numbers. Overview adds Parallax's progress and cycle numbers, and in AI
+  mode ranks teams by them.
 - **Match scouting**: Settings sets whether people, AI or both scout matches.
   The tablets follow it. On the hosted site Settings also holds
   the Parallax agent keys (only when GPUs is set to the team's own computer)
@@ -243,8 +247,8 @@ it gains `removed` (`{ by, at }`), so everything that looks for `match` or `pit`
 skips it; restoring reverses both. It isn't deleted, because a tablet would
 upload its copy again. Design docs and
 documents without `matchNumber`/`robotNumber` aren't match reports. The composite is
-`(avg auto × 0.75 + avg teleop) ÷ 2`. Tablets and the dashboard's Overview rank
-by it. The Teams page ranks by Overall (composite, EPA and OPR,
+`(avg auto × 0.75 + avg teleop) ÷ 2`. Tablets rank by it. The dashboard's Teams
+and Overview pages rank by Overall (composite, EPA and OPR,
 `src/lib/overall.ts`) unless **Rank by** is set to *Scouting only*; Strategy
 uses Overall with its own weights.
 

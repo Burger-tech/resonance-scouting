@@ -7,7 +7,7 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore } 
 import { loadConfig, type AppConfig } from "./config";
 import type { Session } from "./session";
 import { fetchEpa, isFrcEventKey, type Epa } from "./statbotics";
-import { fetchMatches, fetchStandings, loadTbaKey, onTbaKeyChange, TbaError, type TbaAccess, type TbaMatch, type TbaOpr, type TbaRank } from "./tba";
+import { fetchMatches, fetchResults, fetchStandings, loadTbaKey, onTbaKeyChange, TbaError, type TbaAccess, type TbaMatch, type TbaOpr, type TbaRank } from "./tba";
 import type { ReportFeed } from "./useReports";
 
 export type Remote<T> =
@@ -110,6 +110,12 @@ const accessKey = (a: TbaAccess | null) =>
 export function useTbaMatches(access: TbaAccess | null, event: string | null): Remote<TbaMatch[]> {
   const k = accessKey(access);
   return useRemote(k && event ? `matches:${k}:${event}` : null, () => fetchMatches(access!, event!));
+}
+
+/** Who's playing when, and the final scores, without each match's breakdown. */
+export function useTbaResults(access: TbaAccess | null, event: string | null): Remote<TbaMatch[]> {
+  const k = accessKey(access);
+  return useRemote(k && event ? `results:${k}:${event}` : null, () => fetchResults(access!, event!));
 }
 
 export type Standings = Map<string, { opr: TbaOpr | null; rank: TbaRank | null }>;

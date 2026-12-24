@@ -6,12 +6,13 @@ import { Card, EmptyStateCard, PageHeading, PrimaryButton, SecondaryButton, Sele
 import type { Write } from "../lib/events";
 import { summarizeAnswers } from "../lib/answers";
 import { DEFAULT_WEIGHTS, eventMeasures, overallRanks, type Overall } from "../lib/overall";
+import { eventGames, nextGame } from "../lib/games";
 import type { Marks } from "../lib/marks";
 import { GROUPS, groupOf, usePickEdits } from "../lib/picks";
 import { href, type StrategyTab } from "../lib/router";
 import { answerAverages, formatAverage, isFlagged, pluralize, reportComposite } from "../lib/stats";
 import { autoRisks, candidates, forecast, matchup, one, seenMatches, starts, type Candidate, type Forecast } from "../lib/strategy";
-import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
+import { outsideStatus, useOutsideNumbers, useTbaResults, type OutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
 import { AiPickList, MarksStatus, PickList, Selection } from "./PickList";
 
@@ -231,10 +232,9 @@ function Alliance({
 
 function MatchPlan({ feed, all, team, outside, overall }: { feed: ReportFeed; all: Candidate[]; team: string; outside: OutsideNumbers; overall: Map<string, Overall> }) {
   const [match, setMatch] = useState("");
-  const games = feed.plan?.schedule ?? [];
-  const played = new Set([...feed.reports.map((r) => r.matchNumber), ...feed.aiMatches.map((m) => m.match), ...feed.ai.flatMap((a) => a.matches.map((m) => m.match))]);
-  const pending = games.slice(games.map((m) => played.has(m.match)).lastIndexOf(true) + 1);
-  const next = pending.find((m) => m.teams.includes(team)) ?? pending[0];
+  const results = useTbaResults(outside.access, outside.event);
+  const games = useMemo(() => eventGames(feed, results.status === "ok" ? results.data : null), [feed, results]);
+  const next = nextGame(games, team);
   const current = games.find((m) => m.match === match) ?? next ?? games.at(-1);
   if (!current)
     return (
@@ -268,7 +268,7 @@ function MatchPlan({ feed, all, team, outside, overall }: { feed: ReportFeed; al
           onChange={setMatch}
           options={games.map((m) => ({
             value: m.match,
-            label: [`Match ${m.match}`, m.time && new Date(m.time * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), m.teams.includes(team) && "you play", played.has(m.match) && "played"]
+            label: [`Match ${m.match}`, m.time && new Date(m.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), m.teams.includes(team) && "you play", m.played && "played"]
               .filter(Boolean)
               .join(" · "),
           }))}

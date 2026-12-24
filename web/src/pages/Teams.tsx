@@ -25,10 +25,9 @@ import type { AiMatchPaths, AiStats, MatchScoutingMode, PitReport } from "../lib
 import type { ReportFeed } from "../lib/useReports";
 import { formatEpa } from "../lib/statbotics";
 import { outsideStatus, teamName, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
-import { roster } from "../lib/events";
 import { summarizeAnswers } from "../lib/answers";
-import { eventMeasures, formatOverall, overallRanks, useRankBy, type Overall, type RankBy } from "../lib/overall";
-import { useOverall } from "../lib/useOverall";
+import { formatOverall, useRankBy, type Overall, type RankBy } from "../lib/overall";
+import { useAiOverall, useOverall } from "../lib/useOverall";
 
 export function Teams({
   feed,
@@ -378,10 +377,7 @@ function AiBoard({
   const epa = outside.epa.status === "ok" ? outside.epa.data : null;
   const standings = outside.standings.status === "ok" ? outside.standings.data : null;
   // Overall here weighs Parallax's teleop cycles (in place of people's ratings) with EPA and OPR.
-  const overall = useMemo(() => {
-    const m = eventMeasures(epa, standings, roster(feed));
-    return overallRanks(ai.map((a) => ({ team: a.team, scouting: aiValue(a, "cyclesTeleop") })), m.epa, m.opr);
-  }, [feed, ai, epa, standings]);
+  const overall = useAiOverall(feed, ai, outside);
   const rows = useMemo(() => {
     const q = query.trim();
     const value = (a: AiStats) => {

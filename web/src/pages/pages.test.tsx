@@ -5,7 +5,8 @@ import { CommandPalette } from "../components/CommandPalette";
 import { OfflineCard } from "../components/offline";
 import { RatingChart } from "../components/charts";
 import { AuthShell, Shell } from "../components/Shell";
-import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoReports } from "../lib/demo";
+import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoPlan, demoReports } from "../lib/demo";
+import { eventGames, nextGame } from "../lib/games";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
 import { scopeFeed } from "../lib/events";
@@ -72,12 +73,36 @@ const leader = teams[0]!.robotNumber;
 const none = new Set<string>();
 
 describe("pages render", () => {
-  it("overview: tiles, top teams, feed, issues, scouts", () => {
-    const html = render(<Overview feed={live} teams={teams} fresh={none} now={NOW} hosted={false} />);
-    for (const s of ["Overview", "Reports", "Top teams", "Recent reports", "Needs attention", "Scouts", leader, "Match performance", "Match range", "Connect database"]) expect(html).toContain(s);
-    const connected = render(<Overview feed={{ ...live, status: "live" }} teams={teams} fresh={none} now={NOW} hosted={false} />);
-    expect(connected).toContain("Live feed");
-    expect(connected).not.toContain("Connect database");
+  const overview = (props: Partial<ComponentProps<typeof Overview>> = {}) => render(<Overview feed={live} teams={teams} fresh={none} now={NOW} hosted={false} {...props} />);
+  const planned = { ...live, plan: demoPlan(NOW) };
+
+  it("overview: progress, top teams, reports, problems, scouts", () => {
+    const html = overview();
+    for (const s of ["Robot problems", "Latest reports", "Top teams", "Scouts", "To do", "Best at the event", "Suggested partners", "Auto and teleop", leader, "Connect database"]) expect(html).toContain(s);
+    // No schedule: reports are counted instead of robots, and there's no match to show.
+    expect(html).toContain("Match reports");
+    for (const s of ["Matches played", "Your next match", "9068's matches"]) expect(html).not.toContain(s);
+    expect(overview({ feed: { ...live, status: "live" } })).not.toContain("Connect database");
+  });
+
+  it("overview: the next match, who's in it, and the team's own numbers", () => {
+    const html = overview({ feed: planned, team: "9068" });
+    const next = nextGame(eventGames(planned, null), "9068")!;
+    for (const s of ["Your next match", `Q${next.match}</a>`, "Red alliance", "Blue alliance", "(yours)", "Plan this match", "9068&#x27;s matches", "still to play", "Matches played", "of 48", "Robots scouted"]) expect(html).toContain(s);
+    for (const t of next.teams) expect(html).toMatch(new RegExp(`class="bumper (red|blue) ${t === "9068" ? "own" : ""}" href="#/teams/${t}"`));
+    // A team that isn't here: the event's next match, and nothing about its own.
+    const visitor = overview({ feed: planned, team: "254" });
+    expect(visitor).toContain(">Next match<");
+    expect(visitor).not.toContain("(yours)");
+    expect(visitor).not.toContain("254&#x27;s matches");
+  });
+
+  it("overview: the last match once every match is done", () => {
+    const plan = demoPlan(NOW);
+    const over = { ...planned, plan: { ...plan, schedule: plan.schedule.slice(0, 14) } };
+    const html = overview({ feed: over, team: "9068" });
+    for (const s of ["Your last match", "See the match", "Every match is done", "not visited"]) expect(html).toContain(s);
+    expect(html).not.toContain("Plan this match");
   });
 
   it("overview: loading and empty states", () => {
@@ -89,14 +114,18 @@ describe("pages render", () => {
   });
 
   it("overview: Parallax and pit progress, and the AI-only event", () => {
-    const html = render(<Overview feed={live} teams={teams} fresh={none} now={NOW} hosted={false} />);
-    for (const s of ["Parallax", "Q15 · 43%", "14 / 72", "Pit scouting", "8 of 16 teams visited", 'href="#/pit/4146"']) expect(html).toContain(s);
-    // People-only with nothing from Parallax or the pits: no event-day row.
-    const people = render(<Overview feed={{ ...live, gpus: [], pits: [] }} teams={teams} fresh={none} now={NOW} hosted={false} mode="people" />);
-    expect(people).not.toContain("Checklist →");
-    const aiOnly = render(<Overview feed={{ ...live, reports: [] }} teams={[]} fresh={none} now={NOW} hosted={false} mode="ai" />);
-    for (const s of ["Parallax scouts the matches", "Teleop scoring cycles per match", "Checklist →"]) expect(aiOnly).toContain(s);
-    expect(aiOnly).not.toContain("No reports yet");
+    const html = overview();
+    for (const s of ["Analysed by Parallax", "Working on Q15, 43%", "Pits visited", '<b>8</b><span>of 16</span>', 'href="#/pit"']) expect(html).toContain(s);
+    // People-only with nothing from Parallax or the pits: neither is brought up.
+    const people = overview({ feed: { ...live, gpus: [], pits: [] }, mode: "people" });
+    for (const s of ["Pits visited", "Analysed by Parallax"]) expect(people).not.toContain(s);
+    const aiOnly = overview({ feed: { ...planned, reports: [] }, teams: [], mode: "ai", team: "9068" });
+    for (const s of ["Your next match", "from Parallax&#x27;s cycles", "Teleop cycles per match", "Quickest cycle", "Scout pits"]) expect(aiOnly).toContain(s);
+    for (const s of ["No reports yet", "Latest reports", "Robots scouted", "Auto rating"]) expect(aiOnly).not.toContain(s);
+    // Nothing analysed yet: the page still says what's next and what to do.
+    const waiting = overview({ feed: { ...planned, status: "live", event: "2026demo", reports: [], ai: [], aiMatches: [], aiInsights: [], gpus: [] }, teams: [], mode: "ai", team: "9068" });
+    for (const s of ["Connect a GPU for Parallax", "No GPU machine connected", "No numbers yet"]) expect(waiting).toContain(s);
+    expect(waiting).not.toContain("Top teams");
   });
 
   it("teams: sortable table and team detail", () => {
