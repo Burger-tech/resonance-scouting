@@ -1061,6 +1061,36 @@ it("picks a robot from the match, and keeps its seat for every match", async () 
   expect(picked()).toBe("9068");
 });
 
+it("switches to the next scout's robot while their name is typed, but never drops a picked one", async () => {
+  const shifts = [{ from: 1, to: 2, names: ["Ana", "Bo", "", "", "", ""] }];
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).includes("_changes") && !String(url).includes("feed=longpoll")
+      ? Response.json({ last_seq: 5, results: docs.map((doc, i) => ({ id: doc._id, seq: i, doc: doc._id === "event-2026test" ? { ...doc, shifts } : doc })) })
+      : answer(url, init),
+  );
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  const type = async (name: string) => {
+    for (let n = 0; n <= name.length; n++)
+      await act(async () => {
+        const field = input("#scout-scouterName");
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, name.slice(0, n));
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+  };
+  await go("scout");
+  expect(input("#scout-robotNumber").value).toBe("1");
+  await click("Change");
+  await type("Bo");
+  expect(input("#scout-robotNumber").value).toBe("2");
+  expect(document.body.textContent).not.toContain("Manual override");
+  await act(async () => input('.robots [data-team="4"]').click());
+  await type("Ana");
+  expect(input("#scout-robotNumber").value).toBe("4");
+});
+
 it("undoes a clear, persists the restored match draft and expires undo on edit", async () => {
   await go("scout");
   await act(async () => input('.robots [data-team="9068"]').click());

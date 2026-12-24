@@ -173,10 +173,11 @@ export function Scout({
     seat && !assigned(feed.plan, id, name).onBreak ? feed.plan?.schedule.find((row) => row.match === id)?.teams[seats.indexOf(seat)] : undefined;
   const autoTeam = assignment.team ?? seatTeam(match);
   // Fills in a blank team, or one filled in for whoever was scouting before; never one someone picked.
-  const filled = useRef(autoTeam);
+  const filled = useRef({ match, team: autoTeam });
   useEffect(() => {
-    const before = filled.current;
-    filled.current = autoTeam;
+    const before = filled.current.match === match ? filled.current.team : undefined;
+    // A half-typed name has no robot. Remember the one still on the form until the whole name matches.
+    if (autoTeam || filled.current.match !== match) filled.current = { match, team: autoTeam };
     if (autoTeam && !prefill.team)
       setForm((f) => (f.auto || f.teleop || f.text || (f.robotNumber && f.robotNumber !== before) ? f : { ...f, robotNumber: autoTeam }));
   }, [match, autoTeam, prefill.team, setForm]);
