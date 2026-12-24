@@ -54,8 +54,8 @@ match** or **Only 2 matches**: treat its numbers as a first guess.
 
 - **Early in an event, look at Reports.** A team with one great match can top
   the board until more data comes in.
-- **Two strong numbers can hide different robots.** A team page's chart shows
-  whether a team is steady or swings between great and poor.
+- **Two strong numbers can hide different robots.** **Match by match** on a
+  team page shows whether a team is steady or swings between great and poor.
 - **Read the notes.** The scout notes and pit report say *why* a number is
   what it is.
 
@@ -66,8 +66,8 @@ about each team at the event:
 
 | Number | Where from | What it is |
 | --- | --- | --- |
-| **EPA** | [Statbotics](https://www.statbotics.io) | Expected points added: about how many points the robot adds to its alliance's score. Team pages split it into auto, teleop and endgame. |
-| **OPR** | The Blue Alliance | Offensive power rating, worked out from the alliances' official scores. A team page also shows CCWM. |
+| **EPA** | [Statbotics](https://www.statbotics.io) | Expected points added: about how many points the robot adds to its alliance's score. **More numbers** on a team page splits it into auto, teleop and endgame. |
+| **OPR** | The Blue Alliance | Offensive power rating, worked out from the alliances' official scores. **More numbers** also shows CCWM. |
 | **Event rank** | The Blue Alliance | The official qualification ranking and win-loss-tie record. |
 
 EPA and OPR are in points, and the composite is a rating out of 4.38, so

@@ -190,11 +190,9 @@ it("updates the active event from The Blue Alliance with the key saved in this b
   await act(async () => saveTbaKey(""));
 });
 it("averages the event's number questions on a team's page", async () => {
-  // The ratings chart measures itself, which jsdom can't do.
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   await go("teams/7");
-  const card = Array.from(document.querySelectorAll(".list-row")).find((r) => r.textContent?.startsWith("Fuel"));
-  expect(card?.textContent).toBe("Fuel1 match12.0");
+  const card = Array.from(document.querySelectorAll(".team-card dl > div")).find((r) => r.textContent?.startsWith("Fuel"));
+  expect(card?.textContent).toBe("Fuel Average of 1 match12.0");
 });
 it("compares the pick list's top teams", async () => {
   await click("Start practice");
@@ -256,7 +254,8 @@ it("names teams, finds them by name and sorts without column headings", async ()
   expect(board()).toEqual(["1"]);
   expect(document.querySelector("tbody .team-name")?.textContent).toBe("The Juggernauts");
   await go("teams/1");
-  expect(document.body.textContent).toContain("The Juggernauts · 1 report");
+  expect(document.querySelector(".team-card h1")?.textContent).toBe("Team 1");
+  expect(document.querySelector(".team-card")?.textContent).toContain("The Juggernauts");
   await go("pit");
   await type("Find a team", "tigers");
   expect(Array.from(document.querySelectorAll(".pit-row .team-num"), (e) => e.textContent)).toEqual(["2"]);

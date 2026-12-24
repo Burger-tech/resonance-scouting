@@ -3,14 +3,13 @@ import { renderToString as rts } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { CommandPalette } from "../components/CommandPalette";
 import { OfflineCard } from "../components/offline";
-import { RatingChart } from "../components/charts";
 import { AuthShell, Shell } from "../components/Shell";
 import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoPlan, demoReports } from "../lib/demo";
 import { eventGames, nextGame } from "../lib/games";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
 import { scopeFeed } from "../lib/events";
-import { toTeamSettings, blankPitForm, buildPitDoc, toGpuStatus } from "../lib/teamdocs";
+import { toTeamSettings, blankPitForm, buildPitDoc, matchName, toGpuStatus } from "../lib/teamdocs";
 import type { ReportFeed } from "../lib/useReports";
 import { Account } from "./Account";
 import { InsightsSettings } from "./InsightsSettings";
@@ -135,10 +134,19 @@ describe("pages render", () => {
     expect(table).toContain("Composite");
     expect(table).toContain('aria-sort="ascending"');
     const detail = render(<Teams feed={live} teams={teams} team={leader} now={NOW} />);
-    for (const s of [`Team ${leader}`, "Rank 1 of", "Ratings by match", "Match history", "Scout notes"]) expect(detail).toContain(s);
+    for (const s of [`Team </span>${leader}</h1>`, `<b>1st</b> of ${teams.length} overall`, "Compared with the other teams", "Match by match", "What the scout saw", "Problems"]) expect(detail).toContain(s);
+    // Newest match first, by the name everyone calls it.
+    const row = teams.find((t) => t.robotNumber === leader)!;
+    expect(detail.match(/href="#\/matches\/[^"]+">([^<]+)</)![1]).toBe(matchName(row.lastMatch));
+    // One line per team on each strip, this team's picked out once.
+    const strip = detail.split('<li class="strip-row">')[1]!;
+    expect(strip.split("<i ")).toHaveLength(teams.length + 1);
+    expect(strip.split('class="own"')).toHaveLength(2);
     expect(render(<Teams feed={live} teams={teams} team="00000" now={NOW} />)).toContain("No reports for this team");
-    expect(detail).toContain("Pit report");
+    expect(detail).toContain("The robot");
     expect(detail).toContain("AI match stats");
+    // Seen in the pits or by Parallax, but not by a scout yet.
+    expect(render(<Teams feed={{ ...live, reports: [] }} teams={teams.filter((t) => t.robotNumber !== leader)} team={leader} now={NOW} />)).toContain("No match reports from scouts yet");
   });
 
   it("shows AI rank beside Overall on both boards and credits the analysis on team pages", () => {
@@ -215,7 +223,7 @@ describe("pages render", () => {
     expect(render(<Teams feed={aiOnly} teams={[]} now={NOW} />)).toContain("from Parallax");
     const team = render(<Teams feed={aiOnly} teams={[]} team="9068" now={NOW} mode="ai" />);
     expect(team).not.toContain("No match reports from scouts yet");
-    for (const s of ["AI match stats", "Auto routines", "AI match by match", "Pit report", "Where it drives", "Typical paths", "Own zone 62%", "Every auto it ran", "autos overlaid"]) expect(team).toContain(s);
+    for (const s of ["AI match stats", "Auto routines", "AI match by match", "The robot", "Where it drives", "Typical paths", "Own zone 62%", "autos overlaid", "of 12 overall"]) expect(team).toContain(s);
     const played = live.aiMatches.filter((m) => m.robots.some((r) => r.team === "9068")).length;
     expect(team).toContain(`${played} matches overlaid`);
     // No Parallax data: no toggle.
@@ -849,9 +857,6 @@ describe("pages render", () => {
     );
     expect(aiShell).not.toContain('href="#/scout"');
     for (const page of ["pit", "ai"]) expect(aiShell.split(`href="#/${page}"`)).toHaveLength(3); // sidebar and phone tab bar
-    const chart = render(<RatingChart title="t" points={[{ key: "a", label: "M1", auto: 3, teleop: 4 }, { key: "b", label: "M2", auto: null, teleop: 2 }]} />);
-    expect(chart).toContain("<svg");
-    expect(chart).toContain("Teleop");
     const palette = render(<CommandPalette open onClose={() => {}} teams={teams} matches={summarizeMatches(reports)} />);
     expect(palette).toContain(`Team ${leader}`);
     expect(palette).toContain('href="docs/"');

@@ -36,7 +36,7 @@ export const aiValue = (ai: AiStats, key: keyof AiSummary): number | null => {
 };
 
 /** Parallax's per-team numbers with their event ranks. */
-export function AiFacts({ ai }: { ai: AiStats }) {
+export function AiFacts({ ai, skip = [] }: { ai: AiStats; skip?: readonly (keyof AiSummary)[] }) {
   const matches = aiValue(ai, "matches");
   const counted = aiValue(ai, "counted");
   return (
@@ -47,7 +47,7 @@ export function AiFacts({ ai }: { ai: AiStats }) {
         </div>
       )}
       {AI_METRICS.map((m) => {
-        const v = aiValue(ai, m.key);
+        const v = skip.includes(m.key) ? null : aiValue(ai, m.key);
         if (v === null) return null;
         const r = m.rank ? ai.ranks[m.rank] : undefined;
         return (
@@ -163,8 +163,8 @@ export function AiMatchTable({ ai }: { ai: AiStats }) {
 
 const fmt = (v: number | null | undefined, digits: number) => (v == null ? "—" : v.toFixed(digits));
 
-/** What a pit visit found, as key/value rows. */
-export function PitFacts({ pit, now }: { pit: PitReport; now: number }) {
+/** What a pit visit found, as key/value rows. `photo` is off where the page already shows it. */
+export function PitFacts({ pit, now, photo = true }: { pit: PitReport; now: number; photo?: boolean }) {
   const rows: [string, string][] = [
     ...Object.entries(pit.answers??{}),
     ["Drivetrain", pit.drivetrain || "—"],
@@ -181,7 +181,7 @@ export function PitFacts({ pit, now }: { pit: PitReport; now: number }) {
           <span className="kv-value">{v}</span>
         </div>
       ))}
-      {pit.photo&&<img className="robot-photo" src={pit.photo} alt={"Robot "+pit.team}/>}
+      {photo&&pit.photo&&<img className="robot-photo" src={pit.photo} alt={"Robot "+pit.team}/>}
       {pit.scoring && (
         <div className="kv" style={{ alignItems: "flex-start" }}>
           <span className="kv-label">Scoring</span>

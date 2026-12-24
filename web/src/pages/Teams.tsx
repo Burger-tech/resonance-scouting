@@ -1,33 +1,28 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AI_METRICS, AiFacts, AiMatchTable, aiValue, AutoMap, AutoRoutines, DriveHeatmap, PitFacts, TypicalPaths, type AiMetric } from "../components/ai";
-import { InsightsCredit, insightsHint } from "../components/insights";
-import { RatingChart } from "../components/charts";
+import { useMemo, useState, type ReactNode } from "react";
+import { AI_METRICS, aiValue, type AiMetric } from "../components/ai";
+import { insightsHint } from "../components/insights";
 import { Icon } from "../components/icons";
 import { ColumnHelp } from "../components/columnHelp";
-import { OutsideCard } from "../components/official";
-import { ReportsTable, SeriesKey } from "../components/tables";
-import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, SecondaryButton, Skeleton, StatusPill, TextAction, Tiles } from "../components/ui";
+import { SeriesKey } from "../components/tables";
+import { Card, Chip, EmptyStateCard, Filter, Meter, PageHeading, Skeleton } from "../components/ui";
 import { href, navigate } from "../lib/router";
 import {
-  answerAverages,
   formatAverage,
   formatScore,
-  issueBreakdown,
-  perMatch,
   MAX_COMPOSITE,
   pluralize,
   sortTeamRows,
   type TeamRow,
   type TeamSortKey,
 } from "../lib/stats";
-import { currentAi, latestPits, pitSummary } from "../lib/teamdocs";
-import type { AiMatchPaths, AiStats, MatchScoutingMode, PitReport } from "../lib/types";
+import { currentAi } from "../lib/teamdocs";
+import type { AiStats, MatchScoutingMode } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
 import { formatEpa } from "../lib/statbotics";
 import { outsideStatus, teamName, useOutsideNumbers, type OutsideNumbers } from "../lib/useOfficial";
-import { summarizeAnswers } from "../lib/answers";
-import { formatOverall, useRankBy, type Overall, type RankBy } from "../lib/overall";
+import { formatOverall, useRankBy, type RankBy } from "../lib/overall";
 import { useAiOverall, useOverall } from "../lib/useOverall";
+import { overallTitle, Team } from "./Team";
 
 export function Teams({
   feed,
@@ -43,7 +38,7 @@ export function Teams({
   mode?: MatchScoutingMode;
 }) {
   const outside = useOutsideNumbers(feed);
-  if (team !== undefined) return <TeamDetail feed={feed} teams={teams} team={team} now={now} mode={mode} outside={outside} />;
+  if (team !== undefined) return <Team feed={feed} teams={teams} team={team} now={now} mode={mode} outside={outside} />;
   return <TeamTable feed={feed} teams={teams} mode={mode} outside={outside} />;
 }
 
@@ -335,10 +330,6 @@ function outsideNote(outside: OutsideNumbers): string {
   return "neither is available yet, so it's your scouting alone";
 }
 
-const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}`);
-const overallTitle = (o: Overall | undefined) =>
-  o ? `Scouting ${pct(o.parts.scouting)} · EPA ${pct(o.parts.epa)} · OPR ${pct(o.parts.opr)} (percentiles at this event)` : undefined;
-
 function RankByToggle({ value, onChange }: { value: RankBy; onChange: (r: RankBy) => void }) {
   return (
     <div className="seg" role="group" aria-label="Rank by">
@@ -506,301 +497,3 @@ function AiBoard({
     </div>
   );
 }
-
-/** Parallax's view of one team: numbers, auto paths, where it drives and each analysed match. */
-function AiSection({ ai, paths }: { ai: AiStats; paths: AiMatchPaths[] }) {
-  return (
-    <>
-      <div className="grid-2-even">
-        <Card title="AI match stats" subtitle={`From Parallax at ${ai.event}`}>
-          <AiFacts ai={ai} />
-        </Card>
-        <Card title="Autos" subtitle="From the team's own alliance wall (left)">
-          {paths.some((m) => m.robots.some((r) => r.team === ai.team && r.pieces.some((p) => p.auto))) && (
-            <>
-              <div className="t-overline card-section-label">Every auto it ran</div>
-              <AutoMap team={ai.team} paths={paths} field={ai.field} />
-              <div className="t-overline card-section-label">Auto routines</div>
-            </>
-          )}
-          <AutoRoutines ai={ai} />
-        </Card>
-      </div>
-      {(ai.heatmap || paths.length > 0) && (
-        <div className="grid-2-even">
-          <Card title="Where it drives" subtitle="Time on the field over all its matches, from its own alliance wall (left)">
-            <DriveHeatmap ai={ai} />
-          </Card>
-          <Card title="Typical paths" subtitle="Every analysed match, overlaid">
-            <TypicalPaths ai={ai} paths={paths} />
-          </Card>
-        </div>
-      )}
-      <Card title="AI match by match" subtitle="Greyed rows had too little tracking to count toward averages">
-        <AiMatchTable ai={ai} />
-      </Card>
-    </>
-  );
-}
-
-function PitCard({ pit, team, now }: { pit: PitReport | undefined; team: string; now: number }) {
-  return (
-    <Card
-      title="Pit report"
-      subtitle={pit ? pitSummary(pit) || undefined : undefined}
-      action={<TextAction href={href({ name: "pit", team })}>{pit ? "Update →" : "Scout →"}</TextAction>}
-    >
-      {pit ? <PitFacts pit={pit} now={now} /> : <div className="empty-note">Nobody has visited this team's pit yet.</div>}
-    </Card>
-  );
-}
-
-function AnalysisCard({ feed, team }: { feed: ReportFeed; team: string }) {
-  const data = feed.aiInsights[0];
-  const entry = data?.rankings.find((r) => r.team === team);
-  if (!data && !feed.settings?.aiInsights) return null;
-  return (
-    <Card title="AI analysis">
-      {data && entry ? (
-        <div className="card-body stack" style={{ gap: 6, overflowWrap: "anywhere" }}>
-          <div><strong>AI rank #{entry.rank}</strong> · Baseline rank #{entry.baselineRank}</div>
-          <div>{entry.reason || "No reason supplied."}</div>
-          <InsightsCredit data={data} />
-        </div>
-      ) : (
-        <div className="empty-note">{data ? "No AI rank for this team yet." : insightsHint(feed)}</div>
-      )}
-    </Card>
-  );
-}
-
-function TeamDetail({
-  feed,
-  teams,
-  team,
-  now,
-  mode,
-  outside,
-}: {
-  feed: ReportFeed;
-  teams: TeamRow[];
-  team: string;
-  now: number;
-  mode: MatchScoutingMode;
-  outside: OutsideNumbers;
-}) {
-  const ai = useMemo(() => currentAi(feed.ai).byTeam.get(team), [feed.ai, team]);
-  const paths = useMemo(
-    () => (ai ? feed.aiMatches.filter((m) => m.event === ai.event && m.robots.some((r) => r.team === team)) : []),
-    [feed.aiMatches, ai, team],
-  );
-  const pit = useMemo(() => latestPits(feed.pits).get(team), [feed.pits, team]);
-  const [rankBy] = useRankBy();
-  const overall = useOverall(feed, teams, outside);
-  // Stepping through teams follows the ranking the board shows.
-  const ranked = useMemo(
-    () => (rankBy === "overall" ? [...teams].sort((a, b) => (overall.get(a.robotNumber)?.rank ?? a.rank) - (overall.get(b.robotNumber)?.rank ?? b.rank)) : teams),
-    [teams, overall, rankBy],
-  );
-  const idx = ranked.findIndex((t) => t.robotNumber === team);
-  const t = ranked[idx];
-  const prev = idx > 0 ? ranked[idx - 1] : undefined;
-  const next = idx >= 0 && idx < ranked.length - 1 ? ranked[idx + 1] : undefined;
-  const mine = overall.get(team);
-  const name = teamName(outside, team);
-
-  // [ and ] (or ← →) step through the rankings.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null;
-      // Alt+← and ⌘+[ are the browser's Back. Many keyboards type brackets with AltGr or Option, so those still count.
-      if (e.metaKey || ((e.altKey || e.ctrlKey || e.shiftKey) && e.key.startsWith("Arrow"))) return;
-      if (el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.closest("svg"))) return;
-      if ((e.key === "[" || e.key === "ArrowLeft") && prev) navigate({ name: "teams", team: prev.robotNumber });
-      if ((e.key === "]" || e.key === "ArrowRight") && next) navigate({ name: "teams", team: next.robotNumber });
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [prev, next]);
-
-  const crumbs = (
-    <>
-      <a href={href({ name: "teams" })}>Teams</a>
-      <Icon name="chevronRight" size={14} />
-      <span>{team}</span>
-    </>
-  );
-
-  if (!t) {
-    const known = !!ai || !!pit || feed.aiInsights[0]?.rankings.some((r) => r.team === team);
-    return (
-      <div className="page">
-        <PageHeading
-          title={`Team ${team}`}
-          crumbs={crumbs}
-          subtitle={[name, known && mode !== "ai" && "No match reports from scouts yet."].filter(Boolean).join(" · ") || undefined}
-          trailing={
-            <SecondaryButton small href={href({ name: "pit", team })}>
-              <Icon name="build" size={14} /> Pit report
-            </SecondaryButton>
-          }
-        />
-        {!feed.loaded ? (
-          <Skeleton height={300} />
-        ) : !known ? (
-          <EmptyStateCard title="No reports for this team" body="Nobody has scouted this robot yet." />
-        ) : (
-          <>
-            <AnalysisCard feed={feed} team={team} />
-            {ai && <AiSection ai={ai} paths={paths} />}
-            <OutsideCard team={team} outside={outside} />
-            <PitCard pit={pit} team={team} now={now} />
-          </>
-        )}
-      </div>
-    );
-  }
-
-  const issues = issueBreakdown(t.matches);
-  const notes = [...t.matches].filter((m) => m.text.trim()).reverse();
-  const scouts = new Set(t.matches.map((m) => m.scouterName)).size;
-  const averages = answerAverages(t.matches, feed.plan?.fields ?? []);
-  const answered = summarizeAnswers(t.matches, feed.plan?.fields ?? []);
-
-  return (
-    <div className="page">
-      <PageHeading
-        title={`Team ${t.robotNumber}`}
-        crumbs={crumbs}
-        subtitle={`${name ? name + " · " : ""}${pluralize(t.matches.length, "report")} across ${pluralize(t.games,"match","matches")} from ${pluralize(scouts, "scout")} · last seen in M${t.lastMatch}`}
-        trailing={
-          <>
-            <StatusPill
-              text={rankBy === "overall" && mine ? `Overall #${mine.rank} of ${teams.length} · ${formatOverall(mine)}` : `Rank ${t.rank} of ${teams.length}`}
-              color="var(--accent)"
-            />
-            {rankBy === "overall" && mine && <span className="t-body-sm c-muted" title={overallTitle(mine)}>Scouting #{t.rank}</span>}
-            <SecondaryButton small href={href({ name: "scout", team: t.robotNumber })}>
-              <Icon name="scout" size={14} /> Scout
-            </SecondaryButton>
-            <button
-              type="button"
-              className="icon-btn"
-              disabled={!prev}
-              title={prev ? `Previous: ${prev.robotNumber}  [` : undefined}
-              aria-label="Previous team"
-              onClick={() => prev && navigate({ name: "teams", team: prev.robotNumber })}
-            >
-              <Icon name="chevronLeft" />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              disabled={!next}
-              title={next ? `Next: ${next.robotNumber}  ]` : undefined}
-              aria-label="Next team"
-              onClick={() => next && navigate({ name: "teams", team: next.robotNumber })}
-            >
-              <Icon name="chevronRight" />
-            </button>
-          </>
-        }
-      />
-
-      <Tiles
-        items={[
-          { label: "Composite", value: formatScore(t.totalPerformance), note: `of ${formatScore(MAX_COMPOSITE)} possible`, accent: true },
-          { label: "Avg auto", value: formatAverage(t.avgAuto), note: "1–5 rating" },
-          { label: "Avg teleop", value: formatAverage(t.avgTeleop), note: "1–5 rating" },
-          {
-            label: "Consistency",
-            value: t.games > 1 ? `±${t.spread.toFixed(2)}` : "—",
-            note: t.games > 1 ? "spread of match composites" : "needs 2+ matches",
-          },
-          { label: "Issues", value: String(t.flagged), note: t.flagged ? `in ${pluralize(t.matches.length, "report")}` : "none reported" },
-        ]}
-      />
-
-      <OutsideCard team={t.robotNumber} outside={outside} />
-      <AnalysisCard feed={feed} team={team} />
-
-      {ai && mode === "ai" && <AiSection ai={ai} paths={paths} />}
-
-      <Card title="Ratings by match" subtitle="Hover or focus the chart and use ← → to read each match.">
-        <div className="card-body">
-          <RatingChart
-            title={`Team ${t.robotNumber} auto and teleop ratings by match`}
-            points={perMatch(t.matches).map((m) => ({
-              key: m.id,
-              label: `M${m.matchNumber}`,
-              auto: Number.isNaN(Number.parseFloat(m.autoPerformance)) ? null : Number.parseFloat(m.autoPerformance),
-              teleop: Number.isNaN(Number.parseFloat(m.pointScoring)) ? null : Number.parseFloat(m.pointScoring),
-              meta: m.scouterName,
-            }))}
-          />
-        </div>
-      </Card>
-
-      {averages.length + answered.length > 0 && (
-        <Card title="Your questions" subtitle="This event's own questions: averages per match, how often, the usual choice and the latest text">
-          {averages.map((a) => (
-            <div className="list-row" key={a.label}>
-              <span className="list-main">{a.label}</span>
-              <span className="t-body-sm c-muted tabular">
-                {pluralize(a.games, "match", "matches")}
-                {a.games > 1 && ` · ${formatAverage(a.min)} to ${formatAverage(a.max)}`}
-              </span>
-              <span className="t-label-lg tabular">{formatAverage(a.average)}</span>
-            </div>
-          ))}
-          {answered.map((a) => (
-            <div className="list-row" key={a.label}>
-              <span className="list-main">{a.label}</span>
-              <span className="t-body-sm c-muted">{a.detail}</span>
-              <span className="t-label-lg">{a.value}</span>
-            </div>
-          ))}
-        </Card>
-      )}
-
-      <div className="grid-2">
-        <Card title="Match history" subtitle="Every synced report for this robot">
-          <ReportsTable reports={t.matches} lead="match" now={now} />
-        </Card>
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <PitCard pit={pit} team={t.robotNumber} now={now} />
-          <Card title="Scout notes" subtitle={notes.length ? `${pluralize(notes.length, "note")}, newest first` : undefined}>
-            {notes.length === 0 ? (
-              <div className="empty-note">No notes yet.</div>
-            ) : (
-              notes.map((m) => (
-                <div className="note" key={m.id}>
-                  <div className="note-text">{m.text}</div>
-                  <div className="note-meta">
-                    M{m.matchNumber} · {m.scouterName}
-                  </div>
-                </div>
-              ))
-            )}
-          </Card>
-          <Card title="Issues" subtitle="Breakdowns, disconnects and tips">
-            {issues.length === 0 ? (
-              <div className="empty-note">No issues reported.</div>
-            ) : (
-              issues.map((i) => (
-                <div className="list-row" key={i.label}>
-                  <Icon name="flag" size={14} />
-                  <span className="list-main">{i.label}</span>
-                  <span className="t-label-lg tabular">{i.count}</span>
-                </div>
-              ))
-            )}
-          </Card>
-        </div>
-      </div>
-
-      {ai && mode !== "ai" && <AiSection ai={ai} paths={paths} />}
-    </div>
-  );
-}
-
