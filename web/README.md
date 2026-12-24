@@ -36,7 +36,8 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   Alliance; scout shifts and custom questions; coverage and tablet readiness;
   scouting accuracy; report corrections and removal, CSV export and QR or file transfer;
   a practice mode and offline copies.
-- **Strategy**: the pick list with adjustable weights, a match briefing with
+- **Strategy**: the pick list in groups with adjustable weights, a live view of
+  it for alliance selection, a match briefing with
   robot paths, team comparison and the AI's suggested partners.
 - **AI**: one section per GPU machine running the
   [Resonance agent](../agent/README.md): online status and running cost; GPU
@@ -255,8 +256,8 @@ The same database holds a few other kinds of document:
 | `ai-<event>-<team>` | `ai` | [agent](../agent/README.md) | Parallax's per-team summary, ranks, auto routine paths and per-match numbers |
 | `ai-match-<event>-<match>` | `ai-match` | agent | Every robot's path in one match, for the briefing and replays |
 | `ai-insights-<event>` | `ai-insights` | agent, cloud runner | Ranked teams and suggested partners, with the model and time |
-| `event-<key>` | `event` | dashboard (admins set it up; any member orders the pick list) | An event: `event` (its key), `title`, `roster`, `schedule [{ match, teams[6], time? }]`, `shifts [{ from, to, names[6] }]`, `fields [{ label, form, kind, options? }]` (custom questions; kind is counter, choice, rating, number, text or check, and options lists a choice question's choices), `order` (pick list), `archived` |
-| `pick-<event>-<team>` | `pick` | dashboard | A team's place on the pick list: `favorite`, `selected`, `preference`, `note` |
+| `event-<key>` | `event` | dashboard (admins set it up; any member orders the pick list) | An event: `event` (its key), `title`, `roster`, `schedule [{ match, teams[6], time? }]`, `shifts [{ from, to, names[6] }]`, `fields [{ label, form, kind, options? }]` (custom questions; kind is counter, choice, rating, number, text or check, and options lists a choice question's choices), `order` (pick list: the teams placed by hand, across all groups; the rest follow the ranking), `archived` |
+| `pick-<event>-<team>` | `pick` | dashboard | A team's entry on the pick list: `favorite`, `selected` (taken), `preference` (`First`, `Second` or `Any`), `avoid` (don't pick; `preference` is `Any` then), `note` |
 | `tablet-<uuid>` | `tablet` | tablets | A check-in: `scout`, `event`, `at`, `battery`, `pending`, `ready`, `seat` |
 | `usb-sync` | `usb` | self-hosted [USB sync](../selfhost/README.md) | The tablets plugged into the server computer |
 | `gpu-<machine>` | `gpu` | agent | GPU machine status and 30 minutes of readings, replaced every 15 s |

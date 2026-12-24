@@ -48,6 +48,8 @@ const pickSchema = z.object({
   favorite: z.boolean().optional(),
   selected: z.boolean().optional(),
   preference: z.enum(["First", "Second", "Any"]).optional(),
+  /** "Don't pick" this team. */
+  avoid: z.boolean().optional(),
   note: z.string().optional(),
 });
 export type PickEntry = z.infer<typeof pickSchema>;

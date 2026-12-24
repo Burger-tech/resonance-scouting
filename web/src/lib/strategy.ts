@@ -53,7 +53,7 @@ export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWe
         : ai?.summary.cyclesTeleop;
       const trackedCount = recent ? tracked.length : (ai?.summary.counted ?? tracked.length);
       const issues = new Set(included.filter(isFlagged).map((r) => r.matchNumber)).size;
-      const defense = included.some((r) => r.defense || r.special === "Played Heavy Defense");
+      const defended = new Set(included.filter((r) => r.defense || r.special === "Played Heavy Defense").map((r) => r.matchNumber)).size;
       const pick = feed.picks?.find((p) => p.team === team);
       const score =
         stats && autoWeight + teleWeight > 0 ? (stats.avgAuto * autoWeight + stats.avgTeleop * teleWeight) / (autoWeight + teleWeight) : null;
@@ -65,7 +65,9 @@ export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWe
         cycles,
         trackedCount,
         issues,
-        defense,
+        /** Matches it played defense in, by its scouts. */
+        defended,
+        defense: defended > 0,
         stats,
         games,
         score,
@@ -75,6 +77,10 @@ export function candidates(feed: ReportFeed, recent = 0, autoWeight = 75, teleWe
     .sort((a, b) => (b.score ?? -1) - (a.score ?? -1) || (b.cycles ?? -1) - (a.cycles ?? -1));
 }
 export type Candidate = ReturnType<typeof candidates>[number];
+
+export const seenMatches = (c: Candidate) => c.games.length || c.trackedCount;
+/** One decimal, or a dash. */
+export const one = (n: number | null | undefined) => (n == null ? "—" : n.toFixed(1));
 
 export interface Forecast {
   value: number;

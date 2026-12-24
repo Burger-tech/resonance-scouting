@@ -196,24 +196,56 @@ Confirm actual routes and starts with the other drivers.
 
 ## Alliance selection
 
-**Strategy → Pick list** has every team but yours, best **Overall** first, and
-the whole team shares it.
+Build the list in **Strategy → Pick list** during the event, then use
+**Strategy → Alliance selection** while teams are being picked. The whole team
+shares both, and everyone sees changes as they're made.
 
-- Star favorites, mark teams as a first or second pick, and add notes. Notes
-  save when you leave the field.
-- Drag teams (with a mouse), use the arrow buttons, or tap a team's place
-  number and type where it should go, to put them in your own order. **Back to
-  automatic** ranks by Overall again, for everyone.
+### Build the list
+
+Every team but yours is in one of four groups: **First picks**, **Second
+picks**, **Undecided** and **Don't pick**. Teams start in Undecided, best
+**Overall** first.
+
+- Press **1st**, **2nd** or **No** on a team to put it in a group. Press it
+  again to put the team back in Undecided.
+- Drag a team by the dots at the start of its row, with a mouse or a finger, to
+  change its place or move it to another group. You can also tap its place
+  number and type a new one, or press the up and down arrow keys on the dots.
+- Teams you place by hand stay put. Everyone below them in the group keeps
+  following the ranking as new reports come in. **Back to automatic** forgets
+  the places set by hand, for everyone, and keeps the groups.
+- The arrow at the end of a row opens your team's note, the last five matches,
+  problems, what scouts wrote and the pit report. Notes save when you leave the
+  field, and show under the team number.
+- Star favorites to find them quickly. **No** clears a team's star, so it no
+  longer sends [pick-list alerts](dashboard.md#alerts-in-discord-slack-or-email).
+- Filter by favorites, strong auto or teleop, or defense. **No problems** needs
+  at least three matches seen and none with an issue. **Export CSV** downloads
+  the teams shown, with their groups.
 - **What the columns mean**, above the list, explains each number; the Teams
   page has the same.
-- Press **Taken** as robots are picked. They move to **Already taken** under the
-  list; the × there puts one back.
-- Filter by favorites, first or second picks, strong auto or teleop, or defense.
-  **No problems** needs at least three matches seen and none with an issue.
-  **Export CSV** downloads the teams shown.
 - **How teams are ranked** sets how much auto, teleop, EPA and OPR count, and
   whether to use every match or only the last three or five. This only changes
   what you see on this page. The Teams page keeps its usual formula.
+
+### During alliance selection
+
+**Strategy → Alliance selection** (**Selection** on a phone) shows who's left in
+your team's order, with the best one at the top.
+
+- Type a team's number and press Enter as it's announced, tap its tile under
+  **Every team**, or press **Taken** beside it. Mark captains too. **Undo** takes
+  back your last mark.
+- Tiles are underlined in the color of the team's group. Tap a taken team again
+  to put it back.
+- **Don't pick** teams are listed at the bottom, so nobody suggests one by
+  accident.
+- **Clear all** puts every team back, for example after a practice run.
+- Marking teams needs a connection to your database. Without one the page is
+  read-only, so keep a copy on paper too.
+
+### Compare and present
+
 - **Compare** puts teams side by side, with the best number in each row
   highlighted.
 - **Present** hides navigation and enlarges the dashboard. Use **Exit
