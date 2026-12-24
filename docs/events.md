@@ -173,8 +173,9 @@ find matches worth a second look on video.
 
 ## Plan a match
 
-Open **Strategy → Match plan**. It starts on your next match: the first one
-without reports that your team plays in. Use the arrows or the list to look at
+Open **Strategy → Match plan**. It starts on your next match, the same one
+Overview shows. A match counts as played once it has a report, AI results or an
+official score, or a later match does. Use the arrows or the list to look at
 another. Your alliance comes first, then your opponents, with each robot's
 ratings, endgame, problems and latest scout note. **Auto paths** shows where it
 has driven in auto.

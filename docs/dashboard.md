@@ -30,15 +30,41 @@ report corrections, offline copies, match plans and alliance selection.
 
 ### Overview
 
-The event at a glance: report totals, the top teams (in the same order as the
-Teams page, by **Overall** or **Scouting only**, whichever you chose there), a live
-feed of incoming reports, **Needs attention** (breakdowns, disconnects, and tips), and how many reports each scout has made. With pit or AI
-scouting it also shows pit progress, Parallax's progress, and the AI leaders.
+The event at a glance, and what to do next. From the top:
 
-Select **Flagged reports** to jump to the issues. **Show all** expands the
-full list. The **Match performance** chart shows the average auto and teleop
-ratings for each match. Choose a range to focus on recent matches, then tap a
-point or use the arrow keys to read its values.
+- **Progress**: matches played, robots scouted, matches Parallax has analysed
+  and pits visited, out of how many. Select one to open its page.
+- **Your next match**: when it starts, who's in it, and how the alliances
+  compare. Each robot shows its place on the Teams page, its best-known numbers
+  and whether it still needs a pit visit. **Plan this match** opens it in
+  Strategy. Once every match is done, this shows your last one.
+- **Your team**: event rank, record, Overall score (or composite, with
+  **Scouting only**), ratings, cycles, EPA and OPR, and where each places you
+  at the event.
+- **To do**: what someone could go and do now, most pressing first. For example,
+  visiting the pits of the robots in your next match, filling in robots your
+  scouts missed, getting Parallax back online or starting your pick list.
+- **Your matches**: results so far and who's in the rest. The color behind each
+  match number is the bumpers to put on.
+- **Top teams**: the first ten, in the same order as the Teams page (by
+  **Overall** or **Scouting only**, whichever you chose there), with your own
+  team below them if it isn't one of the ten.
+- **Better than their EPA**: every team as a dot, with your scouts' composite (or
+  Parallax's cycles in AI mode) against its EPA. Teams above the line do better
+  at this event than others with the same EPA, so look at them before alliance
+  selection. Point at a dot, or use the arrow keys, to read it. Select it or
+  press Enter to open the team; on a touchscreen, tap it twice. Without EPA, or
+  before there are enough teams to compare, the chart shows auto against teleop.
+- **Best at the event**: the top three teams for each rating, cycle count and
+  specialty.
+- **Suggested partners**: the first few picks from
+  [AI insights](ai-scouting.md#ai-insights), when they're on.
+- **Latest reports**, **Robot problems** (breakdowns, disconnects and tips) and
+  **Scouts** (how many reports each has sent in), when people scout matches.
+
+Sections appear as there's something to put in them. The next match needs
+[the event's schedule](events.md#set-up-the-event), and scores, event ranks,
+OPR and EPA come from the [official numbers](scores.md#official-numbers).
 
 ### Scout
 

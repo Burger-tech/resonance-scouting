@@ -498,7 +498,7 @@ export function App({ config }: { config: AppConfig }) {
             route.name === "callback" ||
             route.name === "setup" ||
             route.name === "invite") && (
-            <Overview feed={feed} teams={teams} matches={matches} fresh={fresh} now={now} hosted={hosted} mode={mode} />
+            <Overview feed={feed} teams={teams} matches={matches} fresh={fresh} now={now} hosted={hosted} mode={mode} team={team ?? ""} />
           )}
           {route.name === "teams" && <Teams feed={feed} teams={teams} team={route.team} now={now} mode={mode} />}
           {route.name === "matches" && <Matches feed={feed} match={route.match} fresh={fresh} now={now} />}

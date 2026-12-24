@@ -105,6 +105,8 @@ export interface TbaMatch {
   label: string;
   red: TbaAlliance;
   blue: TbaAlliance;
+  /** Epoch seconds: when it was played, else TBA's prediction, else the schedule. */
+  time?: number;
 }
 
 const alliance = (raw: unknown, breakdown: unknown): TbaAlliance => {
@@ -133,6 +135,7 @@ export function parseMatches(raw: unknown): TbaMatch[] {
     const set = z.number().int().safeParse(m.set_number);
     const alliances = obj(m.alliances);
     const breakdown = obj(m.score_breakdown);
+    const time = [m.actual_time, m.predicted_time, m.time].map((t) => num.safeParse(t).data).find((t) => t);
     out.push({
       key: key.data,
       compLevel: level.data,
@@ -141,6 +144,7 @@ export function parseMatches(raw: unknown): TbaMatch[] {
       label: level.data === "qm" ? String(number.data) : (key.data.split("_").pop() ?? key.data),
       red: alliance(alliances.red, breakdown.red),
       blue: alliance(alliances.blue, breakdown.blue),
+      ...(time && { time }),
     });
   }
   return out;
@@ -212,6 +216,10 @@ type Opts = { cache?: Partial<CacheOptions>; fetch?: typeof fetch };
 
 export const fetchMatches = (access: TbaAccess, event: string, o: Opts = {}) =>
   load(access, `event/${event}/matches`, parseMatches, o.cache, o.fetch);
+
+/** Lineups, times and final scores only: a tenth the size of the full match list, for pages that stay open. */
+export const fetchResults = (access: TbaAccess, event: string, o: Opts = {}) =>
+  load(access, `event/${event}/matches/simple`, parseMatches, o.cache, o.fetch);
 
 /** OPR and rankings as plain arrays (they go through localStorage), joined by team. */
 export async function fetchStandings(access: TbaAccess, event: string, o: Opts = {}): Promise<Map<string, { opr: TbaOpr | null; rank: TbaRank | null }>> {

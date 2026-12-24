@@ -49,7 +49,7 @@ happened, since a robot can tip over and then lose connection in the same match:
 - Tipped Over
 
 Choosing **Normal** clears the problems. Breakdowns, disconnects and tips count
-as flags under **Needs attention**.
+as flags under **Robot problems**.
 
 **Played heavy defense** is a separate switch, because defense isn't a problem
 and a robot can play defense and still break down. It appears in Strategy and

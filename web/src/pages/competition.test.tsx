@@ -298,9 +298,9 @@ it("ranks Overview's top teams the way the Teams page does", async () => {
   // The chart measures itself, which jsdom can't do.
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   const report = (team: string, rating: string) => ({ ...docs[2]!, _id: "m-1-" + team, robotNumber: team, matchNumber: "1", autoPerformance: rating, pointScoring: rating });
-  // Scouts like team 1 best, EPA puts it last.
-  const all = [...docs, report("1", "5"), report("2", "4"), report("3", "1")];
-  const epa = { "1": 5, "2": 60, "3": 30, "7": 40 };
+  // Scouts like team 1 best, EPA puts it near the end. EPA costs your own team a place too.
+  const all = [...docs, report("1", "5"), report("2", "4"), report("3", "1"), { ...report("9068", "3"), pointScoring: "4" }];
+  const epa = { "1": 5, "2": 60, "3": 30, "7": 40, "9068": 1 };
   const answer = vi.mocked(fetch).getMockImplementation()!;
   vi.mocked(fetch).mockImplementation(async (url, init) =>
     String(url).includes("team_events")
@@ -314,17 +314,27 @@ it("ranks Overview's top teams the way the Teams page does", async () => {
   await act(async () => root.render(<App config={config} />));
   const board = () => Array.from(document.querySelectorAll("tbody .team-num")).map((a) => a.textContent);
   const top = () => Array.from(document.querySelectorAll(".leaders .team-num")).map((a) => a.textContent);
+  // Your team's place next to its bumper, and in its own numbers below.
+  const places = () => [
+    document.querySelector(".bumper.own")!.closest(".sheet-robot")!.textContent!.replaceAll("\u00a0", " "),
+    document.querySelector(".standing")!.textContent!,
+  ];
   await go("teams");
   const overall = board();
   expect(overall[0]).toBe("2");
   await go("overview");
   expect(top()).toEqual(overall);
-  expect(document.body.textContent).toContain("Leader · 2");
+  expect(overall.indexOf("9068")).toBe(3);
+  expect(places()[0]).toContain("4th overall");
+  expect(places()[1]).toMatch(/Overall\d+4th of 5/);
   await go("teams");
   await click("Scouting only");
   expect(board()[0]).toBe("1");
   await go("overview");
-  expect(top()).toEqual(["1", "2", "7", "3"]);
+  expect(top()).toEqual(["1", "2", "9068", "7", "3"]);
+  expect(places()[0]).toContain("3rd by scouting");
+  expect(places()[1]).toMatch(/Composite[\d.]+3rd of 5/);
+  for (const text of places()) expect(text.toLowerCase()).not.toContain("overall");
 });
 it("compare leaves problems and defense blank for a robot no one has scouted", async () => {
   // Team 2 has been seen by the AI only.
