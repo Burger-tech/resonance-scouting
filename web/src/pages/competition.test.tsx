@@ -207,6 +207,60 @@ it("compares the pick list's top teams", async () => {
   await click("Top 3 available");
   expect(Array.from(document.querySelectorAll(".compare-table thead .team-num")).map((a) => a.textContent)).toEqual(top);
 });
+it("names teams, finds them by name and sorts without column headings", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const report = (team: string, rating: string) => ({ ...docs[2]!, _id: "m-1-" + team, robotNumber: team, matchNumber: "1", autoPerformance: rating, pointScoring: rating });
+  const all = [...docs, report("1", "5"), report("2", "1")];
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).includes("team_events")
+      ? Response.json([{ team: 1, team_name: "The Juggernauts", epa: { total_points: 9 } }, { team: 2, team_name: "Tigers", epa: { total_points: 60 } }])
+      : String(url).includes("_changes") && !String(url).includes("feed=longpoll")
+        ? Response.json({ last_seq: 5, results: all.map((doc, i) => ({ id: doc._id, seq: i, doc })) })
+        : answer(url, init),
+  );
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  const board = () => Array.from(document.querySelectorAll("tbody .team-num")).map((a) => a.textContent);
+  const type = (placeholder: string, text: string) =>
+    act(async () => {
+      const box = input(`[placeholder="${placeholder}"]`);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, text);
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await go("teams");
+  const sort = document.querySelector<HTMLSelectElement>(".board-sort select")!;
+  await act(async () => {
+    sort.value = "epa";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(board()).toEqual(["2", "1", "7"]);
+  await act(async () => document.querySelector<HTMLButtonElement>(".board-sort button")!.click());
+  // Lowest first now, with the team that has none still last.
+  expect(board()).toEqual(["1", "2", "7"]);
+  // Composite is sorted by its rank underneath, but the button describes the scores shown.
+  await act(async () => {
+    sort.value = "rank";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const flip = () => document.querySelector<HTMLButtonElement>(".board-sort button")!;
+  const composite = () => Array.from(document.querySelectorAll("tbody .board-composite"), (e) => Number(e.textContent));
+  expect(flip().getAttribute("aria-label")).toContain("Highest first");
+  expect(document.querySelector("th[aria-sort]")?.getAttribute("aria-sort")).toBe("descending");
+  expect(composite()).toEqual([...composite()].sort((a, b) => b - a));
+  await act(async () => flip().click());
+  expect(flip().getAttribute("aria-label")).toContain("Lowest first");
+  expect(composite()).toEqual([...composite()].sort((a, b) => a - b));
+  await type("Filter by team number or name", "jugger");
+  expect(board()).toEqual(["1"]);
+  expect(document.querySelector("tbody .team-name")?.textContent).toBe("The Juggernauts");
+  await go("teams/1");
+  expect(document.body.textContent).toContain("The Juggernauts · 1 report");
+  await go("pit");
+  await type("Find a team", "tigers");
+  expect(Array.from(document.querySelectorAll(".pit-row .team-num"), (e) => e.textContent)).toEqual(["2"]);
+});
 it("shows a match's whole lineup, and who nobody scouted", async () => {
   const report = (match: string, team: string) => ({ ...docs[2]!, _id: `m-${match}-${team}`, matchNumber: match, robotNumber: team });
   const all = [...docs, report("1", "1"), report("1", "5"), report("1", "77")];

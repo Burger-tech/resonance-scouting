@@ -47,9 +47,11 @@ Report a match from the browser. See
 
 ### Teams
 
-Teams start in [Overall](scores.md#overall-ranking) order. Sort by a column
-or filter by team number. Both boards show **AI rank** when your own GPU or
-RunPod generates [AI insights](ai-scouting.md#ai-insights). Hover for the
+Teams start in [Overall](scores.md#overall-ranking) order. Sort by a column,
+or with **Sort by** above the list on smaller screens, and filter by team number
+or name.
+Names come from Statbotics. Both boards show **AI rank** once your own GPU or
+RunPod has generated [AI insights](ai-scouting.md#ai-insights). Hover for the
 reason or open a team's **AI analysis** to compare its rank with the baseline.
 
 Beside the composite, **EPA** (from Statbotics) and **OPR** (from The Blue

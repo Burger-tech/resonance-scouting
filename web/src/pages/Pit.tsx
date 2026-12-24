@@ -37,6 +37,7 @@ import {
 import { pitFormStarted } from "../lib/scout";
 import type { PitReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
+import { teamName, useOutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
 import { BigInput, UploadError, loadName, storeName, useWakeLock } from "./Scout";
 
@@ -77,12 +78,13 @@ function PitList({
   waiting,
   list,
 }: Props & { pits: Map<string, PitReport>; waiting: Set<string>; list: ReturnType<typeof pitChecklist> }) {
+  const outside = useOutsideNumbers(feed);
   const [query, setQuery] = useState("");
   const [show, setShow] = useState<Show>("todo");
   const visited = list.teams.filter((t) => pits.has(t)).length;
   const extra = [...pits.keys()].filter((t) => !list.teams.includes(t)).length;
   const q = query.trim();
-  const rows = list.teams.filter((t) => (!q || t.includes(q)) && (show === "all" || (show === "done") === pits.has(t)));
+  const rows = list.teams.filter((t) => (!q || t.includes(q) || !!teamName(outside, t)?.toLowerCase().includes(q.toLowerCase())) && (show === "all" || (show === "done") === pits.has(t)));
   // Typing a team that isn't on the list offers to scout it anyway.
   const offerNew = /^\d{1,5}$/.test(q) && !list.teams.includes(q);
 
@@ -172,6 +174,7 @@ function PitList({
                     <span className="team-num">{t}</span>
                   </span>
                   <span className="list-main">
+                    {teamName(outside, t) && <span className="t-label-lg ellipsis" style={{ display: "block" }}>{teamName(outside, t)}</span>}
                     {p ? (
                       <>
                         <span className="t-body-sm c-silver ellipsis" style={{ display: "block" }}>
