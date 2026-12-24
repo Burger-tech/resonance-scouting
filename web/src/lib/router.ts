@@ -4,6 +4,10 @@ const strategyTabs = ["selection", "match", "compare"] as const;
 /** Strategy opens on the pick list; these are its other tabs. */
 export type StrategyTab = (typeof strategyTabs)[number];
 
+const eventsTabs = ["shifts", "reports", "accuracy", "add"] as const;
+/** Events opens on the event's coverage; these are its other tabs, and the form that adds an event. */
+export type EventsTab = (typeof eventsTabs)[number];
+
 /** The pages of Settings, as in #/settings/members. Which ones someone sees is in settingsPages.ts. */
 const settingsPages = ["team", "members", "alerts", "match-scouting", "ai-insights", "blue-alliance", "tablets", "usb", "offline", "profile", "database"] as const;
 export type SettingsPage = (typeof settingsPages)[number];
@@ -11,6 +15,7 @@ export type SettingsPage = (typeof settingsPages)[number];
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
  * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report),
+ * #/events (an event's coverage), #/events/shifts, #/events/reports, #/events/accuracy, #/events/add,
  * #/strategy (the pick list), #/strategy/selection, #/strategy/match, #/strategy/compare, #/ai (was #/gpu), #/settings, #/settings/members (a page
  * of Settings; ?discord=linked after adding the Discord bot opens Alerts), #/setup, #/setup/tablets (the new-team
  * setup guide), #/invite/<token> (an email invite), #/login, #/signup, #/forgot (ask for a password
@@ -20,7 +25,7 @@ export type SettingsPage = (typeof settingsPages)[number];
  */
 export type Route =
   | { name: "overview" }
-  | { name: "events" }
+  | { name: "events"; tab?: EventsTab }
   | { name: "strategy"; tab?: StrategyTab }
   | { name: "teams"; team?: string }
   | { name: "matches"; match?: string }
@@ -81,6 +86,7 @@ export function parseHash(hash: string): Route {
     case "strategy":
       return { name: "strategy", tab: strategyTabs.find((t) => t === param) };
     case "events":
+      return { name: "events", tab: eventsTabs.find((t) => t === param) };
     case "ai":
     case "login":
     case "signup":
@@ -108,6 +114,8 @@ export function href(route: Route): string {
       return route.team ? `#/pit/${encodeURIComponent(route.team)}` : "#/pit";
     case "setup":
       return route.step ? `#/setup/${encodeURIComponent(route.step)}` : "#/setup";
+    case "events":
+      return route.tab ? `#/events/${route.tab}` : "#/events";
     case "strategy":
       return route.tab ? `#/strategy/${route.tab}` : "#/strategy";
     case "invite":

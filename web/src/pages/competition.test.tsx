@@ -189,6 +189,53 @@ it("updates the active event from The Blue Alliance with the key saved in this b
   expect(writes[0]).toMatchObject({ _id: "event-2026test", schedule: [{ match: "3" }], shifts: docs[1]!.shifts });
   await act(async () => saveTbaKey(""));
 });
+it("opens the event that was just added, and says what was left out", async () => {
+  await act(async () => saveTbaKey("test-key"));
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  const alliances = { red: { team_keys: ["frc1", "frc2", "frc3"] }, blue: { team_keys: ["frc4", "frc5", "frc9068"] } };
+  const game = { comp_level: "qm", set_number: 1, alliances };
+  // The next long poll brings back what was written, as CouchDB would.
+  let arrive = () => {};
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const path = String(url);
+    if (path.includes("matches/simple"))
+      return Response.json([
+        { ...game, key: "2026new_qm1", match_number: 1 },
+        { ...game, key: "2026new_qm2", match_number: 2, alliances: { ...alliances, red: { team_keys: ["frc1", "frc2", "frc3B"] } } },
+      ]);
+    if (path.includes("teams/simple")) return Response.json(teams.map((t) => ({ key: "frc" + t })));
+    if (path.includes("feed=longpoll") && !path.includes("since=6"))
+      return new Promise((resolve) => {
+        arrive = () => resolve(Response.json({ last_seq: 6, results: writes.map((doc) => ({ id: doc._id, seq: 6, doc })) }));
+      });
+    return answer(url, init);
+  });
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  await go("events/add");
+  const key = input('.add-event input[placeholder="2026cocc"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(key, "2026new");
+    key.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Import and activate");
+  await act(async () => new Promise((r) => setTimeout(r, 30)));
+  expect(writes.map((w) => w._id)).toEqual(["event-2026new", "team-settings"]);
+  await act(async () => arrive());
+  await act(async () => new Promise((r) => setTimeout(r, 30)));
+  expect(location.hash).toBe("#/events");
+  expect(document.querySelector(".add-event")).toBeNull();
+  expect(document.querySelector(".event-title h2")?.textContent).toBe("2026new");
+  expect(document.querySelector('[role="status"].work-message')?.textContent).toBe(
+    "Event activated. 6 teams and 1 match imported. 1 match left out: the lineup isn't six plain team numbers. Tablets will update on their next sync.",
+  );
+  // It's news once.
+  await go("teams");
+  await go("events");
+  expect(document.querySelector(".work-message")).toBeNull();
+  await act(async () => saveTbaKey(""));
+});
 it("averages the event's number questions on a team's page", async () => {
   await go("teams/7");
   const card = Array.from(document.querySelectorAll(".team-card dl > div")).find((r) => r.textContent?.startsWith("Fuel"));
@@ -641,8 +688,8 @@ describe("marking taken teams without a connection", () => {
 });
 
 it("stores the old report and revision when an admin corrects it", async () => {
-  await click("Reports");
-  const summary = Array.from(document.querySelectorAll("summary")).find((s) => s.textContent?.includes("M10"));
+  await go("events/reports");
+  const summary = Array.from(document.querySelectorAll("summary")).find((s) => s.textContent?.includes("Q10"));
   await act(async () => {
     summary!.click();
     await new Promise((r) => setTimeout(r, 5));
@@ -657,8 +704,8 @@ it("stores the old report and revision when an admin corrects it", async () => {
   });
 });
 it("removes a report without deleting it, and restores one", async () => {
-  await click("Reports");
-  const summary = Array.from(document.querySelectorAll("summary")).find((s) => s.textContent?.includes("M10"));
+  await go("events/reports");
+  const summary = Array.from(document.querySelectorAll("summary")).find((s) => s.textContent?.includes("Q10"));
   await act(async () => {
     summary!.click();
     await new Promise((r) => setTimeout(r, 5));
@@ -666,14 +713,14 @@ it("removes a report without deleting it, and restores one", async () => {
   await click("Remove report");
   expect(writes[0]).toMatchObject({ _id: "m-10-7-1000-ab", _rev: "1-a", type: "removed-match", removed: { at: expect.any(Number) }, robotNumber: "7", autoPerformance: "2" });
   // The one already removed isn't in the history above, only in the list to restore from.
-  expect(Array.from(document.querySelectorAll("summary")).some((s) => s.textContent?.includes("M11"))).toBe(false);
-  expect(document.body.textContent).toContain("M11 · 5 · JokeRemoved by Kim");
+  expect(Array.from(document.querySelectorAll("summary")).some((s) => s.textContent?.includes("Q11"))).toBe(false);
+  expect(document.body.textContent).toContain("Q11 · 5 · JokeRemoved by Kim");
   await click("Restore");
   expect(writes[1]).toMatchObject({ _id: "m-11-5-900-cd", _rev: "2-b", type: "match", scouterName: "Joke" });
   expect(writes[1]).not.toHaveProperty("removed");
 });
 it("writes shifts without overwriting the schedule, and reports missing coverage", async () => {
-  await click("Forms & shifts");
+  await go("events/shifts");
   // Ana is on a shift and has scouted, but is suggested once.
   expect(input("[name=B1]").getAttribute("list")).toBe("scout-names");
   expect(Array.from(document.querySelectorAll("#scout-names option"), (o) => o.getAttribute("value"))).toEqual(["Ana"]);
@@ -685,24 +732,44 @@ it("writes shifts without overwriting the schedule, and reports missing coverage
     schedule: docs[1]!.schedule,
     shifts: [expect.anything(), { from: 3, to: 12, names: ["", "", "", "Kai", "", ""] }],
   });
-  await click("Coordinator");
+  await go("events");
+  expect(document.body.textContent).toContain("Nothing's been played yet.");
+  // Both matches are still to come, with who's on them.
+  expect(document.querySelectorAll(".coverage tbody tr")).toHaveLength(2);
+  expect(document.querySelector(".coverage td")?.textContent).toBe("1Ana");
   await act(async () => {
     const select = document.querySelector("select")!;
     select.value = "0";
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await click("Only gaps and reviews");
-  expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
-  expect(document.body.textContent).toContain("Missing");
+  expect(document.querySelectorAll(".coverage tbody tr")).toHaveLength(1);
+  expect(document.body.textContent).toContain("6 robots missed in 1 played match.");
+  expect(document.querySelector(".coverage td.missing")?.textContent).toBe("1Missing, Ana");
+  await click("All matches (2)");
+  expect(document.querySelectorAll(".coverage tbody tr")).toHaveLength(2);
 });
 it("history browsing never changes the active event or enables new reports", async () => {
-  const old = Array.from(document.querySelectorAll(".work-row")).find((el) => el.textContent?.includes("2025old"));
-  await act(async () => old!.querySelector("button")!.click());
+  await act(async () => input('[data-event="2025old"]').click());
+  expect(document.querySelector(".event-title h2")?.textContent).toBe("2025old");
+  expect(document.querySelector(".event-actions")?.textContent).toBe("Make this the active eventArchive");
   await go("scout");
   expect(input("button[type=submit]").disabled).toBe(true);
   expect(writes).toEqual([]);
 });
 
+it("asks for an event first, and hides the key box once one is saved", async () => {
+  await go("events/add");
+  const box = () => input('.add-event input[type="password"]');
+  expect(document.querySelector(".add-event h2")?.textContent).toBe("Add an event");
+  // Nothing saved yet, so the key comes first.
+  expect(box().closest("details")).toBeNull();
+  await act(async () => saveTbaKey("saved"));
+  expect(box().closest("details")).not.toBeNull();
+  await act(async () => saveTbaKey(""));
+  // An address nobody knows opens the event.
+  await go("events/coordinator");
+  expect(document.querySelector(".event-title h2")?.textContent).toBe("2026test");
+});
 it("uses the imported pit roster and preserves team preference order", async () => {
   await go("pit");
   expect(document.body.textContent).toContain("imported event roster");
@@ -865,7 +932,7 @@ it("keeps a draft and the original queue when browser storage is damaged", async
 });
 
 it("reviews a report file before importing it and keeps its original ID", async () => {
-  await click("Reports");
+  await go("events/reports");
   const report = { ...docs[2], _id: "m-10-7-1000-new", source: "android", scoutingTeam: "9068", text: "Fast", special: "None" };
   const picker = input('input[accept*="json"]');
   Object.defineProperty(picker, "files", { value: [{ size: 512, text: async () => JSON.stringify(report) }] });
@@ -873,7 +940,7 @@ it("reviews a report file before importing it and keeps its original ID", async 
     picker.dispatchEvent(new Event("change", { bubbles: true }));
   });
   expect(writes).toHaveLength(0);
-  await click("Import Ana · M10 · 7");
+  await click("Import Ana · Q10 · 7");
   expect(writes[0]).toMatchObject({ _id: report._id, text: "Fast" });
   expect(writes[0]).not.toHaveProperty("_rev");
 });

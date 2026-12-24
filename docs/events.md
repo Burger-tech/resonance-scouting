@@ -1,6 +1,8 @@
 # Running an event
 
 Use **Events** to set up a competition, coordinate scouts and check reports.
+Your events are listed on the left (along the top on a phone). Pick one to see
+its coverage, shifts, reports and accuracy; the active one opens first.
 Open **Strategy** to plan a match or run alliance selection. On a phone,
 Strategy is in the tab bar and Events is under **More**.
 
@@ -8,7 +10,7 @@ Strategy is in the tab bar and Events is under **More**.
 
 Choose **Events → Start practice**. The simulated regional has 14 matches of
 sample reports and a schedule through match 24. On **Scout** you're assigned
-Red 1 as Practice scout. Save a report, check **Coordinator**, then try
+Red 1 as Practice scout. Save a report, check **Coverage**, then try
 drafting teams under **Strategy**. Practice reports and picks live only in
 this tab. Ending practice or reloading discards them. Real reports already
 waiting to upload continue to sync.
@@ -19,22 +21,23 @@ waiting to upload continue to sync.
    upload reports, but their reports go into **Unassigned**.
 2. On the hosted dashboard sign in as a team admin. On a self-hosted server
    use a connection with write access.
-3. In **Events**, pick a season and choose **Find events**. Select the
-   competition or type its key, such as `2026cocc`, then **Import and
-   activate**. This uses the Blue Alliance key saved under
+3. In **Events**, choose **Add an event**. Pick a season and choose **Find
+   events** to select the competition, or type its key, such as `2026cocc`, then
+   **Import and activate**. This uses the Blue Alliance key saved under
    [**Settings → The Blue Alliance**](scores.md#official-numbers): the team's on
    the hosted site, this browser's on a self-hosted server. Without a saved key,
-   paste a [read key](https://www.thebluealliance.com/account) into **TBA read
-   key**. It's sent to The Blue Alliance for this import only and isn't saved.
+   paste a [read key](https://www.thebluealliance.com/account) into **Blue
+   Alliance read key**. It's sent to The Blue Alliance for this import only and isn't saved.
+   The event opens once it's active, with what was imported at the top.
 4. If the qualification schedule isn't published yet, import the roster now.
    When matches are published, changed or added for playoffs, press **Update
-   from TBA** beside the active event (it needs a saved key), or import it
+   from TBA** at the top of the active event (it needs a saved key), or add it
    again. Reports, assignments and questions stay. An empty schedule never
    replaces the one you have. A match with anything but six plain team numbers
    (an off-season `9999B` robot, say) is left out, and the message says how many.
-5. Without TBA, give the event a unique lowercase key and use **Enter schedule
-   manually**. Paste one row per match with the match number followed by
-   Red 1–3 and Blue 1–3. For example, `1,9068,254,1619,2102,111,222`.
+5. Without TBA, give the event a unique lowercase key and open **Not on The Blue
+   Alliance, or no internet?** Paste one row per match under **Schedule**, with
+   the match number followed by Red 1–3 and Blue 1–3. For example, `1,9068,254,1619,2102,111,222`.
    Pasting replaces that event's schedule. Then choose **Save without
    importing**. You can also start without a schedule.
 6. For AI, use the same event key when starting Parallax. Activating an event
@@ -44,16 +47,18 @@ The active event applies to the whole team. Check each device has synced
 before leaving Wi-Fi. A report saved offline retains its event when it uploads.
 A tablet still on yesterday's schedule will keep reporting to yesterday's event.
 
-Use **View** to browse another competition on this dashboard. Scouting and
+Pick another event from the list to browse it on this dashboard. Scouting and
 pick edits are disabled while browsing history. **Return to active** brings
-you back. **Archive** marks an inactive event as finished. **Restore** makes it
-available for activation again. To compare a robot across events, enter its
-number under **Event history**. Old reports without an event key remain under
-**Unassigned**. They aren't automatically attributed to a competition.
+you back. **Make this the active event** moves the whole team to it. **Archive**
+marks an inactive event as finished, and **Restore** makes it available again. To
+compare a robot across events, enter its number under **Look a team up at every
+event**, and the list shows how it did at each. Old reports without an event key
+are under **Unassigned reports**. They aren't automatically attributed to a
+competition.
 
 ## Assign scouts and customize forms
 
-Under **Events → Forms & shifts**, enter a qualification range and a different
+Under **Events → Shifts and questions**, enter a qualification range and a different
 scout name for each staffed seat. As you type, the box suggests everyone who has
 scouted, checked in on a tablet or been on a shift before. Pick a suggestion so
 the name matches the one on their device. Case doesn't matter. Add consecutive ranges to rotate scouts. A scout assigned in another
@@ -73,26 +78,31 @@ averages for counters, ratings and numbers, how often for yes or no, the usual
 choice, and the latest text. See
 [Your own questions](scores.md#your-own-questions).
 
-Team branding changes
-the name in the dashboard event bar and the accent color.
+**Team name and color** changes the name in the dashboard event bar and the accent
+color.
 
 ## Check coverage
 
-Open **Events → Coordinator** on a laptop. Android tablets report a device
-identifier, scout, seat, event, battery level, pending uploads and readiness
-on sync. **Ready** requires the correct event, a schedule, a named scout with
-a seat or shift, at least 25% battery and no pending uploads. After 150 seconds
-without an update the tablet shows offline. Battery and pending counts are
-from the last check-in. A tablet that has never connected won't appear.
+Open **Events** on a laptop; it starts on **Coverage**. Under **Tablets** is each
+one's scout, seat and battery as of its last sync, and either **Ready** or what's
+in the way: low battery (under 25%), reports waiting to upload, another event, or
+no schedule, scout or seat. A tablet that hasn't synced for 150 seconds shows
+when it was last seen. One that has never connected won't appear.
 
-Each row shows all six stations. **Played through** lets you mark how far the
-event has progressed on this screen if an entire match was missed. **Only gaps
-and reviews** narrows the list. Select a team number to prefill Scout.
+**Scouted robots** has a line for each match and a column for each seat, with who
+scouted each robot, or who's on it next. Robots nobody scouted are filled in
+amber. **Needs a look** lists played matches with a gap or something to check,
+**Coming up** shows who's on what next, and **All matches** is everything.
+**Played through** lets you mark how far the event has progressed on this screen
+if an entire match was missed. Select a robot to prefill Scout.
 
 - **Missing** means no human report has arrived for this robot. Check for
-  offline tablets before sending a second scout.
+  offline tablets before sending a second scout. When only AI scouts, it means
+  the AI couldn't cover the robot, so scout it by hand.
 - **AI failed** and **Low tracking** point to matches for human review.
-  **Awaiting AI** can also mean the video is still processing.
+  **Awaiting AI** only means Parallax hasn't finished the match, so it doesn't
+  put a match under **Needs a look**. When only AI scouts your matches, those
+  robots aren't counted as missing either.
 - **Ratings differ** flags a human teleop rating of 4–5 with cycles below
   the event's lower quartile, or 1–2 with cycles above the upper quartile.
   This check needs at least six counted robot observations. Read the notes
@@ -110,7 +120,7 @@ To take out a report that should never have counted (a joke, a test, the wrong
 event), expand it and choose **Remove report**. It leaves the rankings, coverage,
 exports, AI insights and Discord's answers, and its robot can be suggested to
 scouts again. Nothing is erased: it moves to **Removed reports** at the bottom of
-the page, with who removed it and when, and **Restore** puts it back. Sending the
+the tab, with who removed it and when, and **Restore** puts it back. Sending the
 same report again from a tablet or QR code doesn't bring it back; use **Restore**.
 
 Tablets drop a removed report on their next sync, including the tablet that
@@ -127,10 +137,11 @@ Use **Export match CSV** and **Export pit CSV** for spreadsheets. These
 include custom answers. Photos and correction history stay in the dashboard.
 
 When a scouting device can't reach the network, open **Settings → QR transfer**
-in Android, or **Events → Reports** for a browser's queued reports. Android
+in Android, or **Events → Reports → Move reports without a connection** for a
+browser's queued reports. Android
 lists only reports that haven't uploaded yet unless you untick that. Tap
 **Play all codes** to show every code of every report in turn. On a second
-device in the same event, choose **Events → Reports → Scan with camera** and
+device in the same event, open the same section, choose **Scan with camera** and
 point it at the playing codes: each finished report is listed, and **Import
 all** queues them. You can also tap **Scan code** and photograph each code in
 a set by hand. Confirm the scout and robot before importing. The receiving
@@ -139,7 +150,8 @@ from counting a report twice.
 
 For a browser-to-browser transfer, expand a queued report and select
 **Download report file**. Move that file to the receiving device and open
-**Events → Reports → Choose report file** to review and import it. This saves
+**Events → Reports → Move reports without a connection**, then **Choose report
+file** to review and import it. This saves
 scanning multiple codes for photos. The file includes the scout’s name, notes
 and any robot photo, so share it only with your team.
 
