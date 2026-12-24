@@ -236,6 +236,23 @@ it("opens the event that was just added, and says what was left out", async () =
   expect(document.querySelector(".work-message")).toBeNull();
   await act(async () => saveTbaKey(""));
 });
+it("puts the next unplayed match's teams first in the pits, going by the official results", async () => {
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  const alliances = { red: { team_keys: ["frc1", "frc2", "frc3"], score: 40 }, blue: { team_keys: ["frc4", "frc5", "frc9068"], score: 50 } };
+  // Nobody scouted match 1, but it has a score.
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).startsWith("https://www.thebluealliance.com/")
+      ? Response.json(String(url).includes("/matches") ? [{ key: "2026test_qm1", comp_level: "qm", match_number: 1, alliances }] : null)
+      : real(url, init),
+  );
+  await go("pit");
+  const soon = () => document.querySelector(".pit-page section")!;
+  expect(soon().textContent).toContain("Before your next match, Q1");
+  await act(async () => saveTbaKey("saved"));
+  await vi.waitFor(() => act(async () => expect(soon().textContent).toContain("Before your next match, Q2")));
+  expect(Array.from(soon().querySelectorAll(".pit-side"), (e) => e.textContent)).toEqual(["With you", "With you", "Against you", "Against you", "Against you"]);
+  await act(async () => saveTbaKey(""));
+});
 it("averages the event's number questions on a team's page", async () => {
   await go("teams/7");
   const card = Array.from(document.querySelectorAll(".team-card dl > div")).find((r) => r.textContent?.startsWith("Fuel"));
@@ -305,7 +322,7 @@ it("names teams, finds them by name and sorts without column headings", async ()
   expect(document.querySelector(".team-card")?.textContent).toContain("The Juggernauts");
   await go("pit");
   await type("Find a team", "tigers");
-  expect(Array.from(document.querySelectorAll(".pit-row .team-num"), (e) => e.textContent)).toEqual(["2"]);
+  expect(Array.from(document.querySelectorAll(".pit-page .team-num"), (e) => e.textContent)).toEqual(["2"]);
 });
 it("shows a match's whole lineup, and who nobody scouted", async () => {
   const report = (match: string, team: string) => ({ ...docs[2]!, _id: `m-${match}-${team}`, matchNumber: match, robotNumber: team });

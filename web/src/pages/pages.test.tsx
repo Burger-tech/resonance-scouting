@@ -306,22 +306,51 @@ describe("pages render", () => {
     const idle: Outbox = { pending: [], sending: false, error: null, submit: async () => "saved", retry: () => {} };
     const props = { feed: live, outbox: idle, canSave: true, destination: "team 9068's database", scoutingTeam: "9068", teams, now: NOW };
     const list = render(<Pit {...props} />);
-    for (const s of ["Pit scouting", "8 of 16 teams visited", "To visit", "Not visited yet", "Team list from Parallax"]) expect(list).toContain(s);
+    for (const s of ["Pit scouting", "<b>8</b> of 16 teams visited", "To visit <span>8</span>", "Visited <span>8</span>", "Swerve · 120 lb · 3+ autos · Park", "Team list from Parallax"]) expect(list).toContain(s);
     expect(list).toContain('href="#/pit/4146"');
+    // Nobody's next match is known, so there's nobody to see first.
+    expect(list).not.toContain("Before your next match");
 
     const form = render(<Pit {...props} team="9068" />);
-    for (const s of ["Team 9068 pit report", "Drivetrain", "Swerve", "Auto start positions", "Endgame", "Save pit report", "Last pit visit", "AI match stats", "Start from it"])
+    for (const s of ["Team 9068 pit report", "Drivetrain", "Swerve", "Auto starts", "Endgame", "Save pit report", "Last pit visit", "AI match stats", "Start from it"])
       expect(form).toContain(s);
-    expect(render(<Pit {...props} team="new" />)).toContain("Enter a team number");
+    expect(form).not.toContain("treat these numbers with care");
+    const thin = live.ai.map((a) => ({ ...a, summary: { ...a.summary, lowData: true } }));
+    expect(render(<Pit {...props} feed={{ ...live, ai: thin }} team="9068" />)).toContain("treat these numbers with care");
+    // The page already says which team it's for; only a blank report asks.
+    expect(form).not.toContain('id="pit-team"');
+    const blank = render(<Pit {...props} team="new" />);
+    for (const s of ['id="pit-team"', "Enter a team number"]) expect(blank).toContain(s);
 
     const doc = buildPitDoc({ ...blankPitForm("4146", "Ada"), drivetrain: "Tank" }, "9068", NOW, "abcdef");
     const queued = render(<Pit {...props} outbox={{ ...idle, pending: [doc] }} />);
-    expect(queued).toContain("9 of 16 teams visited");
+    expect(queued).toContain("<b>9</b> of 16 teams visited");
     expect(queued).toContain("1 waiting to upload");
+    expect(queued).toContain("Waiting to upload");
 
     expect(render(<Pit {...props} feed={empty} />)).toContain("No team list yet");
     const blocked = render(<Pit {...props} team="9068" canSave={false} blocked={<span>Connect first</span>} />);
     expect(blocked).toContain("Connect first");
+  });
+
+  it("pit: the next match's teams come first, partners before opponents", () => {
+    const outbox: Outbox = { pending: [], sending: false, error: null, submit: async () => "saved", retry: () => {} };
+    const feed = { ...live, pits: [], plan: demoPlan(NOW) };
+    const props = { feed, outbox, canSave: true, destination: "", scoutingTeam: "9068", teams, now: NOW };
+    const next = nextGame(eventGames(feed, null), "9068")!;
+    const red = next.teams.indexOf("9068") < 3;
+    const partners = next.teams.filter((t, i) => t !== "9068" && i < 3 === red);
+    const opponents = next.teams.filter((_, i) => i < 3 !== red);
+
+    const [, first = "", rest = ""] = render(<Pit {...props} />).split("<section");
+    expect(first).toContain(`Before your next match, ${matchName(next.match)}`);
+    expect(Array.from(first.matchAll(/team-num">(\d+)/g), (m) => m[1])).toEqual([...partners, ...opponents]);
+    expect(first.split("With you")).toHaveLength(3);
+    expect(first.split("Against you")).toHaveLength(4);
+    expect(rest).toContain("To visit");
+    for (const t of next.teams.filter((t) => t !== "9068")) expect(rest).not.toContain(`href="#/pit/${t}"`);
+    // Its form says so too.
+    expect(render(<Pit {...props} team={opponents[0]!} />)).toContain(`against you in ${matchName(next.match)}, your next match`);
   });
 
   it("gpu: says when local AI has taken over from an account that can't rank", () => {
