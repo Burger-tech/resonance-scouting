@@ -374,6 +374,9 @@ class AppTests(unittest.TestCase):
         ask = self.patch(connect, 'bumper_reader', side_effect=lambda choice='status': answers[choice])
         self.settings()
         self.wait_for('this card is too small')  # 16 GB, full size
+        self.doc['metrics']['gpus'][0]['memTotalMb'] = 20464  # what a 20 GB card reports
+        self.app.settings.show_reader(answers['status'])
+        self.wait_for('Names robots more often.')
         switch = next(b for b in widgets(self.app.root, ttk.Checkbutton) if b.cget('text') == name)
         switch.invoke()
         self.assertEqual(self.app.busy, 'the bumper reader')

@@ -481,7 +481,12 @@ if [ -z "$JEV" ]; then
     case "$reader" in
       on|off) READER_ENV="$READER_ENV RESONANCE_BUMPER_READER=$reader" ;;
       *) reader=on
-         if [ "$VENDOR" = amd ] && [ "$VRAM_GB" -gt 0 ] && [ "$VRAM_GB" -lt 20 ]; then
+         # rocm-smi doesn't work in WSL, so ask PyTorch. A "20 GB" card reports a little less, which rounds down to 19.
+         if [ "$VENDOR" = amd ] && [ "$VRAM_GB" = 0 ]; then
+           VRAM_GB="$("$PY" -c 'import torch; print(torch.cuda.get_device_properties(0).total_memory // 2**30)' 2>/dev/null | tail -1 || true)"
+           [[ "$VRAM_GB" =~ ^[0-9]+$ ]] || VRAM_GB=0
+         fi
+         if [ "$VENDOR" = amd ] && [ "$VRAM_GB" -gt 0 ] && [ "$VRAM_GB" -lt 19 ]; then
            reader=off
            note "The bumper reader stays off: it needs a card with 20 GB or more. Robots are still named, less often."
          fi ;;

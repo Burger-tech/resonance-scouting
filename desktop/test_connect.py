@@ -296,17 +296,29 @@ exit 0
         block = source[start:source.index('\n  else\n', start)]
         import bumper_reader
         with tempfile.TemporaryDirectory() as tmp:
-            for vendor, memory, before, on in [
-                    ('amd', 16, None, False), ('amd', 24, None, True), ('amd', 0, None, True), ('nvidia', 16, None, True),
-                    ('amd', 16, 'on', True), ('amd', 24, 'off', False), ('amd', 16, '', False)]:
+            python = Path(tmp) / 'python'
+            # What the cards report: a little under 16, 20 and 24 GB.
+            gb16, gb20, gb24 = 17163091968, 20464 << 20, 24560 << 20
+            for vendor, memory, torch, before, on in [
+                    ('amd', 15, None, None, False), ('amd', 19, None, None, True), ('amd', 23, None, None, True), ('nvidia', 15, None, None, True),
+                    ('amd', 0, gb16, None, False), ('amd', 0, gb20, None, True), ('amd', 0, gb24, None, True),  # WSL
+                    ('amd', 0, None, None, True), ('nvidia', 0, gb16, None, True),
+                    ('amd', 15, None, 'on', True), ('amd', 0, gb16, 'on', True), ('amd', 23, None, 'off', False), ('amd', 15, None, '', False)]:
+                # A stand-in torch module, run by the command the script really uses.
+                fake = '' if torch is None else f'def get_device_properties(i): return type("Card", (), dict(total_memory={torch}))\n'
+                (Path(tmp) / 'torch').mkdir(exist_ok=True)
+                (Path(tmp) / 'torch/__init__.py').write_text('from . import cuda\n')
+                (Path(tmp) / 'torch/cuda.py').write_text(fake)
+                python.write_text(f'#!/bin/sh\nPYTHONDONTWRITEBYTECODE=1 PYTHONPATH="{tmp}" exec "{sys.executable}" "$@"\n')
+                python.chmod(0o755)
                 config = Path(tmp) / 'env'
                 config.unlink(missing_ok=True)
                 if before is not None:
                     config.write_text(f'KEY=x\n{bumper_reader.CHOICE}{before}\n' if before else 'KEY=x\n')
                 script = 'set -euo pipefail\nnote() { :; }\nREADER_ENV="' + bumper_reader.LOCAL + '"\n' + block + '\nprintf "%s\\n" $READER_ENV'
                 lines = subprocess.check_output(['/bin/bash', '-c', script], text=True,
-                                                env=dict(CONFIG_DIR=tmp, VENDOR=vendor, VRAM_GB=str(memory))).splitlines()
-                with self.subTest(vendor=vendor, memory=memory, before=before):
+                                                env=dict(CONFIG_DIR=tmp, VENDOR=vendor, VRAM_GB=str(memory), PY=str(python), PATH=os.environ['PATH'])).splitlines()
+                with self.subTest(vendor=vendor, memory=memory, torch=torch, before=before):
                     self.assertEqual(bumper_reader.OFF not in lines, on)
                     self.assertIn(bumper_reader.LOCAL, lines)
                     self.assertEqual(bumper_reader.CHOICE + str(before) in lines, bool(before))

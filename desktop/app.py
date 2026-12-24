@@ -641,7 +641,7 @@ class Settings(View):
             self.reader_on.set(on)
             cards = ((self.app.state.doc or {}).get('metrics') or {}).get('gpus') or []
             memory = max((card.get('memTotalMb') or 0 for card in cards), default=0)
-            tight = on and not found.get('small') and 0 < memory < 20 * 1024
+            tight = on and not found.get('small') and 0 < memory < 19 * 1024  # a 20 GB card reports a little less
             text = ('It needs about 15 GB of GPU memory, and this card is too small for that: it can crash, slow matches down or lose them. Turn it off.' if tight
                     else 'Names robots more often. Turn it off if matches run out of memory.' if on
                     else 'Off. Parallax still names robots with its small digit reader, but more of each match has no team number.')
