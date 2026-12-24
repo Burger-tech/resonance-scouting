@@ -45,7 +45,8 @@ run Parallax yourself, any copy of it works.
   then every match of the event as a small frame: filled once it's analysed,
   red while it's being analysed, dashed when it's been played and is waiting,
   and crossed out in yellow if its video failed. Click a filled frame to open
-  the match. **Latest videos** lists what finished last and how long it took.
+  the match (while the dashboard is showing that event). **Latest videos** lists
+  what finished last and how long it took.
 - **Each computer**, below that: its event run, what it costs so far, and
   gauges for its GPU, memory and disk. **Last 30 minutes** opens the charts. A
   computer that has gone offline shows no gauges. A standalone agent excludes long gaps between

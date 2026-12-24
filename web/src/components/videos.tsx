@@ -16,7 +16,20 @@ const STATES: [VideoState, string][] = [
 const SAYS = new Map(STATES);
 
 /** Every match of the event as a small frame, with what Parallax is on right now above them. */
-export function Videos({ board, title, idle, now }: { board: VideoBoard; title?: string; idle: { title: string; detail?: ReactNode }; now: number }) {
+export function Videos({
+  board,
+  title,
+  idle,
+  now,
+  linked,
+}: {
+  board: VideoBoard;
+  title?: string;
+  idle: { title: string; detail?: ReactNode };
+  now: number;
+  /** Whether the match pages are showing this event. They'd open another event's match otherwise. */
+  linked: boolean;
+}) {
   const { cells, jobs, counts, done, of, each, behind, latest, sent } = board;
   const pace = [
     each !== null && `${duration(each)} a match`,
@@ -77,7 +90,7 @@ export function Videos({ board, title, idle, now }: { board: VideoBoard; title?:
               const label = `${matchName(match)}, ${SAYS.get(state)}`;
               return (
                 <li key={match}>
-                  {state === "done" ? (
+                  {state === "done" && linked ? (
                     <a className="frame done" href={href({ name: "matches", match })} aria-label={label}>
                       {matchName(match)}
                     </a>
@@ -127,7 +140,7 @@ export function Videos({ board, title, idle, now }: { board: VideoBoard; title?:
                 {latest.map((r) => (
                   <tr key={`${r.match}-${r.machine}-${r.at}`}>
                     <td className="t-label-lg">{matchName(r.match)}</td>
-                    <td className={r.failed ? "c-warning" : "c-silver"}>{r.failed ? "Failed" : /^(complete|completed|done|finished)$/i.test(r.status) ? "Analysed" : r.status || "—"}</td>
+                    <td className={r.result === "failed" ? "c-warning" : "c-silver"}>{r.result === "failed" ? "Failed" : r.result === "done" ? "Analysed" : r.status || "—"}</td>
                     <td className="num">{r.ms !== null ? duration(r.ms) : "—"}</td>
                     <td className="num c-muted">{r.at ? ago(r.at, now) : "—"}</td>
                   </tr>

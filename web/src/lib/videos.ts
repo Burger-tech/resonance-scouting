@@ -30,17 +30,23 @@ export interface VideoBoard {
   /** Time to get through the videos of every match played so far, in ms. */
   behind: number | null;
   /** The newest videos, latest first. */
-  latest: { match: string; failed: boolean; status: string; ms: number | null; at: number | null; machine: string }[];
+  latest: { match: string; result: "done" | "failed" | null; status: string; ms: number | null; at: number | null; machine: string }[];
   sent: { at: number; teams?: number; error: string | null } | null;
 }
 
 /** "2026code_qm12" is "12" in a schedule, and "2026code_sf2m1" is "sf2m1". */
 export const matchOf = (key: string) => key.slice(key.lastIndexOf("_") + 1).replace(/^qm(?=\d+$)/, "");
 
-const FAILED = /error|fail/i;
+/** How a video ended, in the words Parallax uses. Null while it's queued or being worked on, or if it was called off. */
+const resultOf = (status: string | null): "done" | "failed" | null =>
+  /^(complete|completed|done|finished)$/i.test(status ?? "") ? "done" : /error|fail/i.test(status ?? "") ? "failed" : null;
 
-/** `feed` and `games` are one event's. Null when there's nothing to say about its videos. */
-export function videoBoard(feed: Pick<ReportFeed, "ai" | "aiMatches" | "gpus">, games: Game[], now: number): VideoBoard | null {
+/**
+ * `feed` and `games` are one event's. A run isn't: it can be on another event,
+ * so its matches only count when it's on `feed.event`. Null when there's nothing
+ * to say about the event's videos.
+ */
+export function videoBoard(feed: Pick<ReportFeed, "event" | "ai" | "aiMatches" | "gpus">, games: Game[], now: number): VideoBoard | null {
   const machines = feed.gpus.filter((g) => g.parallax || g.runner).sort((a, b) => b.updatedAt - a.updatedAt);
   const online = machines.filter((g) => gpuOnline(g, now));
   const analysed = analysedMatches(feed);
@@ -66,7 +72,7 @@ export function videoBoard(feed: Pick<ReportFeed, "ai" | "aiMatches" | "gpus">, 
   }
   // A run lists what each rented GPU is on, even before that GPU reports for itself.
   for (const g of online)
-    for (const p of g.runner?.endedAt === null ? g.runner.pods : []) {
+    for (const p of g.runner?.endedAt === null && (!g.runner.event || !feed.event || g.runner.event === feed.event) ? g.runner.pods : []) {
       if (!p.match || jobs.some((j) => j.match === matchOf(p.match!))) continue;
       jobs.push({ match: matchOf(p.match), progress: null, message: null, machine: g.name, left: null });
     }
@@ -75,7 +81,7 @@ export function videoBoard(feed: Pick<ReportFeed, "ai" | "aiMatches" | "gpus">, 
     .flatMap((g) =>
       (g.parallax?.recent ?? []).flatMap((r) =>
         r.match
-          ? [{ match: matchOf(r.match), failed: FAILED.test(r.status ?? ""), status: r.status ?? "", ms: r.seconds === null ? null : r.seconds * 1000, at: r.at, machine: g.name }]
+          ? [{ match: matchOf(r.match), result: resultOf(r.status), status: r.status ?? "", ms: r.seconds === null ? null : r.seconds * 1000, at: r.at, machine: g.name }]
           : [],
       ),
     )
@@ -90,11 +96,12 @@ export function videoBoard(feed: Pick<ReportFeed, "ai" | "aiMatches" | "gpus">, 
     const recent = last.get(match);
     const state: VideoState = working.has(match)
       ? "working"
-      : analysed.has(match) || (recent && !recent.failed)
+      : analysed.has(match) || recent?.result === "done"
         ? "done"
-        : recent
+        : recent?.result === "failed"
           ? "failed"
-          : played.get(match)
+          : // A video in the queue means the match has been played.
+            recent || played.get(match)
             ? "waiting"
             : "upcoming";
     return { match, state };

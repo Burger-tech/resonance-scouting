@@ -41,7 +41,23 @@ describe("match videos", () => {
     ];
     const board = videoBoard({ ai: ai("1"), aiMatches: [], gpus: [gpu({ recent })] }, games, NOW)!;
     expect(states(board)).toMatchObject({ 1: "done", 2: "done", 3: "waiting" });
-    expect(board.latest.map((r) => r.failed)).toEqual([false, true, true]);
+    expect(board.latest.map((r) => r.result)).toEqual(["done", "failed", "failed"]);
+  });
+
+  it("only counts a video as analysed once it's finished", () => {
+    const recent = ["queued", "processing", "cancelled", null, "finished"].map((status, i) => ({ match: `${EV}_qm${i + 1}`, status, seconds: null, at: NOW - i * 1000 }));
+    const board = videoBoard({ ai: [], aiMatches: [], gpus: [gpu({ recent })] }, games, NOW)!;
+    expect(states(board)).toEqual({ 1: "waiting", 2: "waiting", 3: "waiting", 4: "waiting", 5: "done" });
+    expect(board).toMatchObject({ done: 1, of: 5 });
+  });
+
+  it("leaves out what a run on another event is working on", () => {
+    const run = (event: string) =>
+      gpu(null, { runner: { id: "home", state: "running", event, endedAt: null, limits: {}, pods: [{ id: "a", status: "ready", match: `${event}_qm4` }, { id: "b", status: "ready", match: `${event}_qm88` }] } });
+    const board = videoBoard({ event: EV, ai: ai("1"), aiMatches: [], gpus: [run("2026other")] }, games, NOW)!;
+    expect(board.jobs).toEqual([]);
+    expect(states(board)).toEqual({ 1: "done", 2: "waiting", 3: "waiting", 4: "waiting", 5: "upcoming" });
+    expect(videoBoard({ event: EV, ai: ai("1"), aiMatches: [], gpus: [run(EV)] }, games, NOW)!.jobs.map((j) => j.match)).toEqual(["4", "88"]);
   });
 
   it("counts a match once when a run and its rented GPU both report it", () => {

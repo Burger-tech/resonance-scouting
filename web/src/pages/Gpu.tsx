@@ -119,9 +119,12 @@ export function Gpu({
   hosted,
   control,
   cloud,
+  viewing = feed.settings?.activeEvent ?? "",
   now: fixedNow,
 }: {
   feed: ReportFeed;
+  /** The event the other pages show: the active one, unless they're looking at another. */
+  viewing?: string;
   hosted: boolean;
   control?: RunnerControl;
   /** Cloud GPUs (hosted site): the shared runner's status, and Start/Stop for this team. */
@@ -184,7 +187,7 @@ export function Gpu({
       }
     />
     {feed.loaded && showBoard && (
-      <Videos board={board} title={board.title} idle={idleNow(board, runs, machines, now)} now={now} />
+      <Videos board={board} title={board.title} idle={idleNow(board, runs, machines, now)} now={now} linked={feed.status === "demo" || board.event === viewing} />
     )}
     {feed.loaded && apiKey && <ApiStatus feed={feed} now={now} />}
     </>
@@ -325,26 +328,31 @@ export function Gpu({
 }
 
 /** The videos of the event being analysed: the one a GPU is on now, else the active event. */
-function useVideos(raw: ReportFeed, now: number): (VideoBoard & { title?: string }) | null {
+function useVideos(raw: ReportFeed, now: number): (VideoBoard & { event: string; title?: string }) | null {
   const busy = raw.gpus.filter((g) => gpuOnline(g, now) && g.parallax?.event).sort((a, b) => Number(!!b.parallax!.job) - Number(!!a.parallax!.job));
-  const event = busy.find((g) => g.parallax!.job)?.parallax!.event ?? (raw.settings?.activeEvent || busy[0]?.parallax!.event || "");
+  // A run knows its rented GPUs' matches before they report for themselves.
+  const run = raw.gpus.find((g) => gpuOnline(g, now) && g.runner?.endedAt === null && g.runner.event && g.runner.pods.some((p) => p.match));
+  const event = busy.find((g) => g.parallax!.job)?.parallax!.event ?? run?.runner!.event ?? (raw.settings?.activeEvent || busy[0]?.parallax!.event || "");
   const access = useTbaAccess();
   const results = useTbaResults(access, raw.status !== "demo" && isFrcEventKey(event) ? event : null);
   const official = results.status === "ok" ? results.data : null;
   return useMemo(() => {
     const feed = scopeFeed(raw, event);
     const board = videoBoard({ ...feed, gpus: feed.gpus.filter((g) => !gpuGone(g, now)) }, eventGames(feed, official), now);
-    return board && { ...board, title: feed.plan?.title || feed.gpus.find((g) => g.parallax?.eventName)?.parallax!.eventName || event || undefined };
+    return board && { ...board, event, title: feed.plan?.title || feed.gpus.find((g) => g.parallax?.eventName)?.parallax!.eventName || event || undefined };
   }, [raw, event, official, now]);
 }
 
 /** What to say when no video is being analysed: whether that's fine, or something needs turning on. */
 function idleNow(board: VideoBoard, runs: GpuStatus[], machines: GpuStatus[], now: number): { title: string; detail?: string } {
-  const live = runs.map((g) => runNow(g.runner!, gpuOnline(g, now)).kind);
+  // Nothing's rented on a computer of their own, so there's nothing to be billed for after a run.
+  const live = runs.map((g) => runNow(g.runner!, gpuOnline(g, now)).kind).filter((kind, i) => kind !== "leftover" || runs[i]!.runner!.mode !== "local");
   const watching = machines.filter((g) => !g.runner && gpuOnline(g, now) && g.parallax);
   if (live.includes("starting")) return { title: "Starting up", detail: "The first video starts once a GPU is ready." };
   if (live.includes("running") || watching.some((g) => g.parallax!.reachable))
     return { title: "Waiting for the next video", detail: "Parallax starts on each match once its video is posted." };
+  if (live.includes("stopping")) return { title: "Stopping", detail: "Collecting the last results." };
+  if (live.includes("leftover")) return { title: "GPUs may still be billing", detail: "The run ended, but RunPod hasn't confirmed it took them back. Check RunPod's console." };
   if (live.includes("unknown")) return { title: "No word from the run", detail: "Its last status is below." };
   if (watching.length) return { title: "Can't reach Parallax", detail: "The computer is on, but Parallax isn't answering." };
   if (board.of !== null && board.done >= board.of) return { title: "Every match is analysed" };

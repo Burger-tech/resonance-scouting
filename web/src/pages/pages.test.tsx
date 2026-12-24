@@ -384,6 +384,44 @@ describe("pages render", () => {
     expect(render(<Gpu feed={loading} hosted now={NOW} />)).not.toContain("No GPU machine connected");
   });
 
+  it("ai: the videos say what a run is doing, and only link to the event being shown", () => {
+    const EV = "2026cocc";
+    const runner = (over: object) =>
+      toGpuStatus({
+        _id: "gpu-home",
+        type: "gpu",
+        name: "Home server",
+        role: "coordinator",
+        updatedAt: NOW - 5_000,
+        intervalS: 15,
+        gpus: [],
+        runner: { id: "home", event: EV, startedAt: NOW - 3_600_000, endedAt: null, limits: { gpus: ["default"], maxPods: 1, maxHours: 6 }, pods: [], ...over },
+      })!;
+    const team = { ...live.ai[0]!, event: EV };
+    const page = (gpu: ReturnType<typeof runner>, viewing?: string) => {
+      const settings = toTeamSettings({ _id: "team-settings", activeEvent: EV });
+      const html = render(<Gpu feed={{ ...live, status: "live", settings, ai: [team], aiMatches: [], gpus: [gpu] }} viewing={viewing} hosted now={NOW} />);
+      return html.slice(html.indexOf('class="videos-top"'), html.indexOf('class="frames-key'));
+    };
+    for (const state of ["stopping", "finishing"]) {
+      const html = page(runner({ state }));
+      expect(html).toContain("Collecting the last results.");
+      expect(html).not.toContain("Nothing running");
+    }
+    const pods = [{ id: "a", status: "ready", costPerHour: 1 }];
+    const leftover = page(runner({ state: "idle", endedAt: NOW - 60_000, pods }));
+    expect(leftover).toContain("GPUs may still be billing");
+    expect(leftover).not.toContain("Nothing running");
+    expect(page(runner({ state: "idle", mode: "local", endedAt: NOW - 60_000, pods }))).toContain("Nothing running");
+
+    const done = team.matches[0]!.match;
+    expect(page(runner({ state: "idle" }))).toContain(`href="#/matches/${done}"`);
+    // The match pages would open this number at the event being looked back at.
+    const elsewhere = page(runner({ state: "idle" }), "2025old");
+    expect(elsewhere).toContain(`${matchName(done)}, analysed`);
+    expect(elsewhere).not.toContain("#/matches/");
+  });
+
   it("gpu: a runner starts and stops RunPod GPUs for an event", () => {
     const runnerDoc = (runner: Record<string, unknown>, over: Record<string, unknown> = {}) =>
       toGpuStatus({
