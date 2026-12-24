@@ -41,8 +41,15 @@ run Parallax yourself, any copy of it works.
   robot. Both work before a match is played, which helps when planning it.
   Matches only Parallax analysed are listed on **Matches** too.
 - **The event's team list** for the [pit checklist](pit-scouting.md).
-- **The AI page:** how hard the GPUs are working, what they cost so far, and
-  what Parallax is working on. A standalone agent excludes long gaps between
+- **The AI page:** the match Parallax is watching and how long it has left,
+  then every match of the event as a small frame: filled once it's analysed,
+  red while it's being analysed, dashed when it's been played and is waiting,
+  and crossed out in yellow if its video failed. Click a filled frame to open
+  the match (while the dashboard is showing that event). **Latest videos** lists
+  what finished last and how long it took.
+- **Each computer**, below that: its event run, what it costs so far, and
+  gauges for its GPU, memory and disk. **Last 30 minutes** opens the charts. A
+  computer that has gone offline shows no gauges. A standalone agent excludes long gaps between
   updates from its session time and estimated cost. For RunPod, time counts
   while at least one GPU is rented, and costs add up across all rented GPUs.
   Stopped GPUs don't count toward compute costs, but storage may still cost

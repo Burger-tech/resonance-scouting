@@ -175,15 +175,20 @@ export function lineupFor(feed: Pick<ReportFeed, "plan">, match: string, paths?:
   return red!.length === 3 && blue!.length === 3 ? [...red!, ...blue!] : undefined;
 }
 
+/** The event whose AI results show while looking at `event`: the newest one until a coordinator selects an event. */
+export function aiEvent(raw: ReportFeed, event: string): string | undefined {
+  if (event || raw.settings?.activeEvent) return event || undefined;
+  return (
+    [...raw.ai, ...raw.aiMatches].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.event ??
+    [...raw.aiInsights].sort((a, b) => b.generatedAt - a.generatedAt)[0]?.event
+  );
+}
+
 export function scopeFeed(raw: ReportFeed, event: string): ReportFeed {
   const reports = visibleReports(raw);
   if (raw.status === "demo") return { ...raw, reports };
   const active = raw.settings?.activeEvent;
-  // Keep the existing newest-AI-event behavior until a coordinator selects an event.
-  const latest = event || (!active ? (
-    [...raw.ai, ...raw.aiMatches].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.event ??
-    [...raw.aiInsights].sort((a, b) => b.generatedAt - a.generatedAt)[0]?.event
-  ) : undefined);
+  const latest = aiEvent(raw, event);
   const keepAi = (a: { event: string }) => (latest ? a.event === latest : !active);
   return {
     ...raw,

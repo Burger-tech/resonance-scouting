@@ -136,8 +136,9 @@ that they entered your team number, not another one.
 
 ### The AI view is empty
 
-- Check the **AI** page: is a run going, and is Parallax working through
-  matches?
+- Check the **AI** page: the top says whether a video is being analysed, and
+  why not if none is. Dashed matches have been played and are waiting. A match
+  crossed out in yellow failed.
 - Results arrive as matches finish, a few minutes after each match's video is
   posted on The Blue Alliance.
 - Check the event key matches the event you're at.

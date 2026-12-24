@@ -370,14 +370,71 @@ describe("pages render", () => {
 
   it("gpu: live machine, Parallax progress, charts and readings", () => {
     const html = render(<Gpu feed={live} hosted now={NOW} />);
-    for (const s of ["Vast RTX 5090", "Online", "GPU load", "VRAM in use", "Temperature", "Power draw", "Parallax", "Q15", "14 / 72", "Rest of the schedule", "Readings table", "Vast.ai"])
+    for (const s of ["Vast RTX 5090", "Online", "GPU load", "GPU memory in use", "Temperature", "Power draw", "Q15", "Tracking robots", "43%, about 3 min left", "of 72 matches", "1 being analysed", "$2.46 so far", "Readings table", "Vast.ai"])
       expect(html).toContain(s);
-    for (const s of ["Analysing Q15", "Running · 1 GPU"]) expect(html).toContain(s);
+    expect(html).toMatch(/class="frame done"[^>]*aria-label="Q14, analysed"/);
+    expect(html).toMatch(/class="frame working"[^>]*title="Q15, being analysed"/);
     expect(render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />)).toContain("Offline · last seen 10 min ago");
-    expect(render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />)).toContain("Nothing running");
+    const quiet = render(<Gpu feed={live} hosted now={NOW + 10 * 60_000} />);
+    for (const s of ["Nothing running", "Vast RTX 5090 went offline 10 min ago."]) expect(quiet).toContain(s);
+    // Readings from before it went quiet aren't what it's doing now.
+    for (const s of ["being analysed", "Tracking robots", 'class="gauges"']) expect(quiet).not.toContain(s);
     expect(render(<Gpu feed={live} hosted now={NOW + 3 * 86_400_000} />)).toContain("No GPU machine connected");
     expect(render(<Gpu feed={empty} hosted now={NOW} />)).toContain("No GPU machine connected");
     expect(render(<Gpu feed={loading} hosted now={NOW} />)).not.toContain("No GPU machine connected");
+  });
+
+  it("ai: the videos say what a run is doing, and only link to the event being shown", () => {
+    const EV = "2026cocc";
+    const runner = (over: object) =>
+      toGpuStatus({
+        _id: "gpu-home",
+        type: "gpu",
+        name: "Home server",
+        role: "coordinator",
+        updatedAt: NOW - 5_000,
+        intervalS: 15,
+        gpus: [],
+        runner: { id: "home", event: EV, startedAt: NOW - 3_600_000, endedAt: null, limits: { gpus: ["default"], maxPods: 1, maxHours: 6 }, pods: [], ...over },
+      })!;
+    const team = { ...live.ai[0]!, event: EV };
+    // A rented GPU keeps reporting until it's given back.
+    const rented = toGpuStatus({
+      _id: "gpu-home-a",
+      type: "gpu",
+      name: "RTX 5090",
+      role: "rented",
+      rentedBy: "home",
+      updatedAt: NOW - 5_000,
+      intervalS: 15,
+      gpus: [],
+      parallax: { url: "runpod:a", reachable: true, event: EV },
+    })!;
+    const page = (gpu: ReturnType<typeof runner>, viewing?: string, activeEvent = EV) => {
+      const settings = toTeamSettings({ _id: "team-settings", activeEvent });
+      const html = render(<Gpu feed={{ ...live, status: "live", settings, ai: [team], aiMatches: [], gpus: [gpu, rented] }} viewing={viewing} hosted now={NOW} />);
+      return html.slice(html.indexOf('class="videos-top"'), html.indexOf('class="frames-key'));
+    };
+    expect(page(runner({ state: "running" }))).toContain("Waiting for the next video");
+    for (const state of ["stopping", "finishing"]) {
+      const html = page(runner({ state }));
+      expect(html).toContain("Collecting the last results.");
+      expect(html).not.toContain("Nothing running");
+    }
+    const pods = [{ id: "a", status: "ready", costPerHour: 1 }];
+    const leftover = page(runner({ state: "idle", endedAt: NOW - 60_000, pods }));
+    expect(leftover).toContain("GPUs may still be billing");
+    expect(leftover).not.toContain("Nothing running");
+    expect(page(runner({ state: "idle", mode: "local", endedAt: NOW - 60_000, pods }))).toContain("Nothing running");
+
+    const done = team.matches[0]!.match;
+    expect(page(runner({ state: "idle" }))).toContain(`href="#/matches/${done}"`);
+    // The match pages would open this number at the event being looked back at.
+    const elsewhere = page(runner({ state: "idle" }), "2025old");
+    expect(elsewhere).toContain(`${matchName(done)}, analysed`);
+    expect(elsewhere).not.toContain("#/matches/");
+    // Until there's an active event, both go by the newest one with AI results.
+    expect(page(runner({ state: "idle" }), "", "")).toContain(`href="#/matches/${done}"`);
   });
 
   it("gpu: a runner starts and stops RunPod GPUs for an event", () => {
@@ -405,9 +462,9 @@ describe("pages render", () => {
     const feed = (...gpus: ReturnType<typeof runnerDoc>[]) => ({ ...live, gpus });
 
     const idle = render(<Gpu feed={feed(runnerDoc({}))} hosted now={NOW} control={admin} />);
-    for (const s of ["Home server", "Runner · rents GPUs on RunPod", "Event run", "Idle", "Event key", "2026cocc", "48 GB card (Parallax picks)", "RTX PRO 4500 Blackwell", "3 GPUs", "Start", "Results on this machine"])
+    for (const s of ["Home server", "Runner · rents GPUs on RunPod", "Start an event run", "Event key", "2026cocc", "48 GB card (Parallax picks)", "RTX PRO 4500 Blackwell", "3 GPUs", "Start"])
       expect(idle).toContain(s);
-    expect(idle).not.toContain("Working on");
+    expect(idle).not.toContain("being analysed");
     for (const s of ["Not running", "No GPUs rented, nothing billing.", "Nothing running"]) expect(idle).toContain(s);
 
     const running = runnerDoc({
@@ -441,10 +498,10 @@ describe("pages render", () => {
       gpus: [],
     })!;
     const busy = render(<Gpu feed={feed(pod, running)} hosted now={NOW} control={admin} />);
-    for (const s of ["Running", "2 of 2 × RTX 5090", "1 h 30 min", "$2.67", "$1.78/h now", "pod-a1b2", "Q7", "Stop and give the GPUs back", "Started by Ada.", "Parallax output", "rented by home-server", "Setting up (bootstrapping)", "Rented for"])
+    for (const s of ["Running", "2 of 2 × RTX 5090", "1 h 30 min", "$2.67", "$1.78/h now", "pod-a1b2", "Q7", "Stop and give the GPUs back", "Started by Ada.", "Parallax output", "rented by home-server", "Setting up (bootstrapping)", "so far, 1 h 30 min at $0.89/h"])
       expect(busy).toContain(s);
     expect(busy.indexOf("Home server")).toBeLessThan(busy.indexOf("RTX 5090 · pod-b"));
-    for (const s of ["Running now", "2 GPUs rented · analysing Q7 · $1.78/h", "Running · 2 GPUs"]) expect(busy).toContain(s);
+    for (const s of ["Running now", "2 GPUs rented · analysing Q7 · $1.78/h", "Q7, being analysed"]) expect(busy).toContain(s);
     expect(busy).not.toContain("Nothing running");
     expect(busy).not.toContain("Event key");
 
@@ -466,7 +523,7 @@ describe("pages render", () => {
     const failed = render(
       <Gpu feed={feed(runnerDoc({ state: "error", event: "2026cocc", startedAt: NOW - 600_000, endedAt: NOW - 300_000, message: "No GPU came up." }))} hosted now={NOW} control={admin} />,
     );
-    for (const s of ["Needs a look", "No GPU came up.", "Ran for", "Event key", "Not running"]) expect(failed).toContain(s);
+    for (const s of ["No GPU came up.", "Ran for", "Event key", "Not running"]) expect(failed).toContain(s);
 
     // Ended, but a GPU was never confirmed given back: say so, and don't call the run current.
     const leftover = render(
@@ -482,7 +539,7 @@ describe("pages render", () => {
     expect(leftover).not.toContain("/h now");
 
     const finished = render(<Gpu feed={feed(runnerDoc({ state: "idle", event: "2026cocc", startedAt: NOW - 4 * 3_600_000, endedAt: NOW - 3_600_000, runtimeMs: 3 * 3_600_000, cost: 3.65 }))} hosted now={NOW} control={admin} />);
-    for (const s of ["Not running", "2026cocc · 3 h · $3.65", "ended 1 h ago"]) expect(finished).toContain(s);
+    for (const s of ["Not running", "2026cocc, 3 h, $3.65", "ended 1 h ago"]) expect(finished).toContain(s);
   });
 
   it("gpu: a team's own computer runs events without renting", () => {
@@ -512,7 +569,7 @@ describe("pages render", () => {
     const hybrid = { ...own, gpuSource: "cloud" as const, aiInsightsSetup: "hybrid" as const, aiInsights: true, activeEvent: "2026cocc" };
     const ranking = { ...pc, insights: { ...pc.insights!, state: "running" as const } };
     const split = render(<Gpu feed={{ ...live, settings: hybrid, gpus: [ranking] }} hosted now={NOW} control={admin} cloud={{ info, control: admin }} />);
-    for (const label of ["Cloud GPUs", "Local AI running", "Local AI insights", "Team PC", "2026cocc", "RX 7800 XT"]) expect(split).toContain(label);
+    for (const label of ["Cloud GPUs", "Local AI running", "Local AI insights", "Team PC", "ranking teams now", "RX 7800 XT"]) expect(split).toContain(label);
     expect(split).not.toContain("AI insights on this run");
     expect(split).not.toContain("analyses them on this computer");
     expect(split.match(/>Start</g)).toHaveLength(1);
@@ -524,13 +581,13 @@ describe("pages render", () => {
     }
     const offline = render(<Gpu feed={{ ...live, settings: hybrid, gpus: [{ ...ranking, updatedAt: NOW - 600_000 }] }} now={NOW} hosted />);
     expect(offline).toContain("Local AI offline");
-    expect(offline).not.toContain("AI insights · running");
+    expect(offline).not.toContain("ranking teams now");
     const noEvent = render(<Gpu feed={{ ...live, settings: { ...hybrid, activeEvent: "" }, gpus: [pc] }} now={NOW} hosted />);
     expect(noEvent).toContain('href="#/events"');
     expect(noEvent).not.toContain("ranked</a>");
     const idle = render(<Gpu feed={{ ...live, settings: own, gpus: [pc] }} hosted now={NOW} control={admin} cloud={{ info, control: admin }} />);
-    for (const text of ["AI insights · ok", "12 ranked", "Qwen · cuda · 2 min ago"]) expect(idle).toContain(text);
-    for (const s of ["Team PC", "Runner · runs Parallax on this computer&#x27;s GPU", "Event run", "Event key", "Start", "analyses them on this computer", "RX 7800 XT", "10.0 GB"])
+    for (const text of ["AI insights: up to date.", "12 ranked", "Qwen on cuda, 2 min ago"]) expect(idle).toContain(text);
+    for (const s of ["Team PC", "Runner · runs Parallax on this computer&#x27;s GPU", "Event key", "Start", "analyses them on this computer", "RX 7800 XT", "10.0 GB"])
       expect(idle).toContain(s);
     for (const s of ["How many", "RunPod", "Connect your computer", "Cloud GPUs", "AI insights on this run"]) expect(idle).not.toContain(s);
 
@@ -549,7 +606,7 @@ describe("pages render", () => {
     const info = { online: true, gpus: ["default", "NVIDIA GeForce RTX 5090"], maxPods: 2, maxHours: 10 };
     const admin = { blocked: null, send: async () => "c1" };
     const first = render(<Gpu feed={empty} hosted now={NOW} cloud={{ info, control: admin }} />);
-    for (const s of ["Cloud GPUs", "Rented on your team&#x27;s RunPod account", "Runner online", "Event run", "Start", "48 GB card (Parallax picks)", "RTX 5090", "2 GPUs", "Or run Parallax on a GPU of your own"])
+    for (const s of ["Cloud GPUs", "Rented on your team&#x27;s RunPod account", "Runner online", "Start an event run", "48 GB card (Parallax picks)", "RTX 5090", "2 GPUs", "Or run Parallax on a GPU of your own"])
       expect(first).toContain(s);
     expect(first).not.toContain("No GPU machine connected");
     expect(first).toMatch(/<input[^>]*aria-label="AI insights on this run"[^>]*disabled/);
@@ -631,12 +688,12 @@ describe("pages render", () => {
       },
     })!;
     const running = render(<Gpu feed={{ ...live, gpus: [doc, ...live.gpus] }} hosted now={NOW} cloud={{ info, control: admin }} />);
-    for (const s of ["Cloud GPUs", "Running", "1 of 1 × A40", "Stop and give the GPUs back", "Results", "4", "Vast RTX 5090"]) expect(running).toContain(s);
-    expect(running).toContain("AI insights · waiting");
+    for (const s of ["Cloud GPUs", "Running", "1 of 1 × A40", "Stop and give the GPUs back", "Q3, being analysed", "Vast RTX 5090"]) expect(running).toContain(s);
+    expect(running).toContain("AI insights: waiting.");
     expect(running).toContain("Waiting for an idle pod");
     expect(running).not.toContain("AI insights on this run");
-    expect(running.indexOf("Cloud GPUs")).toBeLessThan(running.indexOf("Vast RTX 5090"));
-    expect(running.match(/Event run/g)).toHaveLength(1);
+    expect(running.indexOf('aria-label="Cloud GPUs"')).toBeLessThan(running.indexOf('aria-label="Vast RTX 5090"'));
+    expect(running.match(/Running now/g)).toHaveLength(1);
 
     const stale = render(<Gpu feed={{ ...empty, gpus: [doc] }} hosted now={NOW + 3_600_000} cloud={{ info, control: admin }} />);
     expect(stale).toContain("10 min");
