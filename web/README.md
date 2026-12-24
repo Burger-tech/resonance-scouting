@@ -49,13 +49,14 @@ feed with long-polling, so a tablet sync shows up within a second or two.
 - **Strategy**: the pick list in groups with adjustable weights, a live view of
   it for alliance selection, a match briefing with
   robot paths, team comparison and the AI's suggested partners.
-- **AI**: one section per GPU machine running the
+- **AI**: what Parallax is analysing now and how far along the event is, with a
+  frame per match (`src/lib/videos.ts` works out each one's state across every
+  GPU). Below it, one panel per GPU machine running the
   [Resonance agent](../agent/README.md): online status and running cost; GPU
-  load, VRAM, temperature and power as numbers and 30-minute charts; CPU,
-  memory and disk; and Parallax's progress (current match, time per match,
-  matches analysed, recent results). A
+  load, memory, temperature and power, CPU, memory and disk as gauges; and
+  30-minute charts, folded away. A
   [Parallax runner](../agent/README.md#runner-runpod-gpus-from-the-ai-page)
-  gets a card at the top with **Start** (event key, GPU type, how many, how
+  comes first, with **Start** (event key, GPU type, how many, how
   long) and **Stop**, the GPUs it rented with their cost, and Parallax's
   output; each rented GPU then shows up as its own machine until it's given
   back. On the hosted site only team admins can press Start or Stop. The

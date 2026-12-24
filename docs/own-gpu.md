@@ -111,7 +111,7 @@ The full local Parallax install takes 20 to 40 minutes and downloads about 20 GB
   setup leaves it off there. See [Bumper reader](#bumper-reader).
 
 When it finishes, the computer shows up on the **AI** page within a minute,
-with its GPU readings. Only a video runner gets an **Event run** card. On Windows with an AMD card,
+with its GPU readings. Only a video runner gets **Start an event run**. On Windows with an AMD card,
 the readings come from Windows: GPU load and memory, but no temperature or
 power.
 

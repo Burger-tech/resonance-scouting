@@ -613,19 +613,6 @@ a.list-row:hover { background: var(--card-hover); }
 }
 .banner-main { flex: 1; min-width: 220px; }
 
-/* A run's state right now: running, stopping, not running. */
-.now-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin: 8px 0 6px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--now) 35%, transparent);
-  background: color-mix(in srgb, var(--now) 8%, var(--card));
-}
-.now-line .dot { margin-top: 7px; }
-
 .skeleton { border-radius: 6px; background: var(--card-hover); animation: pulse-fade 1.4s ease-in-out infinite; }
 @keyframes pulse-fade { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 
@@ -1266,6 +1253,112 @@ details.readings > summary { cursor: pointer; padding: 14px 16px; color: var(--s
 details.readings > summary:hover { color: var(--text); }
 details.readings[open] > summary { border-bottom: 1px solid var(--line); }
 details.readings .table-wrap { max-height: 360px; overflow-y: auto; }
+
+/* ---------- AI ---------- */
+/* What Parallax is watching now, then the whole event as a strip of small frames. */
+.videos-top { display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: center; padding: 22px 24px 20px; }
+.videos-now { flex: 1 1 380px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 18px 32px; }
+.video-job { display: flex; align-items: center; gap: 20px; min-width: 0; }
+.video-match { font-family: var(--display); font-size: 64px; line-height: 60px; font-weight: 700; white-space: nowrap; }
+.video-job-main { flex: 1; min-width: 0; display: grid; gap: 7px; max-width: 420px; }
+.video-job .meter-track { flex: none; }
+.video-job .meter-fill { background: var(--brand); }
+.videos-idle > div { font-family: var(--display); font-size: 34px; line-height: 38px; font-weight: 700; }
+.videos-idle p { margin: 2px 0 0; }
+.videos-total { display: grid; gap: 2px; color: var(--silver); }
+.videos-total b { font-family: var(--display); font-size: 34px; line-height: 36px; color: var(--text); margin-right: 2px; }
+.videos-frames { padding: 0 24px 18px; }
+.frames { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(46px, 1fr)); gap: 4px; }
+.frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+.frame.done { background: color-mix(in srgb, var(--silver) 20%, var(--card)); color: var(--text); }
+a.frame.done:hover { background: color-mix(in srgb, var(--silver) 32%, var(--card)); }
+.frame.working { background: var(--brand); color: #fff; }
+.frame.failed { border-color: var(--warning); color: var(--warning); text-decoration: line-through; }
+.frame.waiting { border: 1px dashed var(--control-line); color: var(--silver); }
+.frame.upcoming { border-color: var(--line-soft); color: var(--muted); }
+.frames-key { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 14px; color: var(--silver); }
+.frames-key > span { display: inline-flex; align-items: center; gap: 7px; }
+.frames-key .frame { width: 16px; height: 12px; border-radius: 2px; }
+.frames-key .frame.failed { background: linear-gradient(to bottom, transparent 4px, var(--warning) 4px 5px, transparent 5px); }
+:is(.videos, .run-side, .readings .readings) table.data :is(th, td):first-child { padding-left: 24px; }
+:is(.videos, .run-side, .readings .readings) table.data :is(th, td):last-child { padding-right: 24px; }
+.videos-problem { padding: 0 24px 16px; overflow-wrap: anywhere; }
+.videos > .readings, .machine > .readings { border-top: 1px solid var(--line); }
+.machine > .card-head + .readings { border-top: 0; }
+.videos > .readings > summary, .machine > .readings > summary { padding-inline: 24px; }
+
+.rankings { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 32px; padding: 14px 24px; }
+.rankings h2 { margin: 0; }
+.rankings > div:first-child { flex: 0 1 300px; }
+.rankings-status { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
+.rankings-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+/* One panel per computer: its run, then its hardware. */
+.machine > .card-head { padding: 14px 24px; }
+.machine-line { margin: 0; padding: 12px 24px 0; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.machine > .machine-line:last-child { padding-bottom: 16px; }
+.gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 18px 24px; margin: 0; padding: 18px 24px 20px; }
+.gauges > div { display: grid; align-content: start; gap: 2px; min-width: 0; }
+.gauges dt { font-size: 12px; line-height: 16px; color: var(--muted); }
+.gauges dd { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; font-size: 12px; color: var(--muted); }
+.gauges b { font-family: var(--display); font-size: 24px; line-height: 28px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.gauges .meter-track { flex: none; height: 4px; margin-top: 4px; }
+.reading-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap: 20px 32px; padding: 18px 24px; }
+.reading-charts figure { margin: 0; min-width: 0; }
+.reading-charts figcaption { margin-bottom: 8px; }
+.readings .readings { border-top: 1px solid var(--line); }
+.readings .readings > summary { padding-inline: 24px; }
+
+.run { display: grid; border-bottom: 1px solid var(--line-soft); }
+.run:last-child { border-bottom: 0; }
+.run-now { display: grid; align-content: start; gap: 14px; padding: 20px 24px; min-width: 0; }
+.run-state { display: flex; align-items: center; gap: 12px; font-family: var(--display); font-size: 26px; line-height: 32px; font-weight: 700; }
+.run-state .dot { width: 9px; height: 9px; }
+.run-facts { margin: 0; }
+.run-facts > div { display: flex; gap: 12px; justify-content: space-between; padding: 7px 0; }
+.run-facts > div + div { border-top: 1px solid var(--line-soft); }
+.run-facts dt { color: var(--muted); font-size: 13px; }
+.run-facts dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.run:not(.split) .run-facts { display: flex; flex-wrap: wrap; gap: 10px 48px; }
+.run:not(.split) .run-facts > div { flex-direction: column; gap: 1px; padding: 0; border: 0; }
+.run:not(.split) .run-facts dd { text-align: left; }
+.run-side { min-width: 0; border-top: 1px solid var(--line-soft); }
+.run-side > form { padding: 20px 24px; }
+.run-side h3 { margin: 0; }
+@media (min-width: 1200px) {
+  .run.split { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .run-side { border-top: 0; border-left: 1px solid var(--line-soft); }
+}
+@media (max-width: 599px) {
+  .videos-top { padding: 16px; gap: 16px; }
+  .video-match { font-size: 48px; line-height: 46px; }
+  .video-job { gap: 14px; }
+  .videos-idle > div { font-size: 28px; line-height: 32px; }
+  .videos-frames { padding: 0 16px 16px; }
+  .frames { grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); }
+  .frame { font-size: 14px; }
+  .videos-problem { padding-inline: 16px; }
+  :is(.videos, .run-side, .readings .readings) table.data :is(th, td):first-child { padding-left: 16px; }
+  :is(.videos, .run-side, .readings .readings) table.data :is(th, td):last-child { padding-right: 16px; }
+  .rankings, .run-now, .run-side > form, .machine > .card-head { padding-inline: 16px; }
+  .machine-line, .gauges, .reading-charts { padding-inline: 16px; }
+  .gauges { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 16px; }
+  .machine .readings > summary, .videos > .readings > summary { padding-inline: 16px; }
+  .machine > .card-head .section-heading { flex-direction: column; }
+  .machine > .card-head .section-heading > :last-child { flex-flow: row-reverse wrap; justify-content: flex-end; }
+}
 
 /* ---------- Strategy ---------- */
 .strategy p { margin: 0; }

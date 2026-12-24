@@ -48,8 +48,8 @@ On the **AI** page, under **Cloud GPUs**, fill in **Start an event run**:
 | **Follow the event for (hours)** | How long Parallax keeps watching for new match videos. |
 | **AI insights on this run** | Optional. Use an idle rented GPU for rankings and pick suggestions. [What the runner sends and what it costs](#ai-insights-on-runpod). |
 
-After you confirm, the GPUs start, Parallax sets itself up on them, and the
-card shows the run's progress, each GPU, what it has cost so far, and when it
+After you confirm, the GPUs start, Parallax sets itself up on them, and
+**Cloud GPUs** shows the run's progress, each GPU, what it has cost so far, and when it
 will give the GPUs back. Results reach the team board as matches finish.
 
 Matches already on the team board are skipped, including ones
