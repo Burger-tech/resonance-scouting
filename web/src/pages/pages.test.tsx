@@ -398,11 +398,24 @@ describe("pages render", () => {
         runner: { id: "home", event: EV, startedAt: NOW - 3_600_000, endedAt: null, limits: { gpus: ["default"], maxPods: 1, maxHours: 6 }, pods: [], ...over },
       })!;
     const team = { ...live.ai[0]!, event: EV };
-    const page = (gpu: ReturnType<typeof runner>, viewing?: string) => {
-      const settings = toTeamSettings({ _id: "team-settings", activeEvent: EV });
-      const html = render(<Gpu feed={{ ...live, status: "live", settings, ai: [team], aiMatches: [], gpus: [gpu] }} viewing={viewing} hosted now={NOW} />);
+    // A rented GPU keeps reporting until it's given back.
+    const rented = toGpuStatus({
+      _id: "gpu-home-a",
+      type: "gpu",
+      name: "RTX 5090",
+      role: "rented",
+      rentedBy: "home",
+      updatedAt: NOW - 5_000,
+      intervalS: 15,
+      gpus: [],
+      parallax: { url: "runpod:a", reachable: true, event: EV },
+    })!;
+    const page = (gpu: ReturnType<typeof runner>, viewing?: string, activeEvent = EV) => {
+      const settings = toTeamSettings({ _id: "team-settings", activeEvent });
+      const html = render(<Gpu feed={{ ...live, status: "live", settings, ai: [team], aiMatches: [], gpus: [gpu, rented] }} viewing={viewing} hosted now={NOW} />);
       return html.slice(html.indexOf('class="videos-top"'), html.indexOf('class="frames-key'));
     };
+    expect(page(runner({ state: "running" }))).toContain("Waiting for the next video");
     for (const state of ["stopping", "finishing"]) {
       const html = page(runner({ state }));
       expect(html).toContain("Collecting the last results.");
@@ -420,6 +433,8 @@ describe("pages render", () => {
     const elsewhere = page(runner({ state: "idle" }), "2025old");
     expect(elsewhere).toContain(`${matchName(done)}, analysed`);
     expect(elsewhere).not.toContain("#/matches/");
+    // Until there's an active event, both go by the newest one with AI results.
+    expect(page(runner({ state: "idle" }), "", "")).toContain(`href="#/matches/${done}"`);
   });
 
   it("gpu: a runner starts and stops RunPod GPUs for an event", () => {

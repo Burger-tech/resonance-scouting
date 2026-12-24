@@ -14,7 +14,7 @@ import {
 } from "../components/ui";
 import { Videos } from "../components/videos";
 import { ago, duration } from "../lib/duration";
-import { scopeFeed } from "../lib/events";
+import { aiEvent, scopeFeed } from "../lib/events";
 import { eventGames } from "../lib/games";
 import { isFrcEventKey } from "../lib/statbotics";
 import { useTbaAccess, useTbaResults } from "../lib/useOfficial";
@@ -187,7 +187,7 @@ export function Gpu({
       }
     />
     {feed.loaded && showBoard && (
-      <Videos board={board} title={board.title} idle={idleNow(board, runs, machines, now)} now={now} linked={feed.status === "demo" || board.event === viewing} />
+      <Videos board={board} title={board.title} idle={idleNow(board, runs, machines, now)} now={now} linked={feed.status === "demo" || aiEvent(feed, board.event) === aiEvent(feed, viewing)} />
     )}
     {feed.loaded && apiKey && <ApiStatus feed={feed} now={now} />}
     </>
@@ -347,12 +347,14 @@ function useVideos(raw: ReportFeed, now: number): (VideoBoard & { event: string;
 function idleNow(board: VideoBoard, runs: GpuStatus[], machines: GpuStatus[], now: number): { title: string; detail?: string } {
   // Nothing's rented on a computer of their own, so there's nothing to be billed for after a run.
   const live = runs.map((g) => runNow(g.runner!, gpuOnline(g, now)).kind).filter((kind, i) => kind !== "leftover" || runs[i]!.runner!.mode !== "local");
-  const watching = machines.filter((g) => !g.runner && gpuOnline(g, now) && g.parallax);
+  // A rented GPU does what its run says, even while it's still reporting for itself.
+  const watching = machines.filter((g) => !g.runner && g.role !== "rented" && gpuOnline(g, now) && g.parallax);
   if (live.includes("starting")) return { title: "Starting up", detail: "The first video starts once a GPU is ready." };
-  if (live.includes("running") || watching.some((g) => g.parallax!.reachable))
-    return { title: "Waiting for the next video", detail: "Parallax starts on each match once its video is posted." };
+  const waiting = { title: "Waiting for the next video", detail: "Parallax starts on each match once its video is posted." };
+  if (live.includes("running")) return waiting;
   if (live.includes("stopping")) return { title: "Stopping", detail: "Collecting the last results." };
   if (live.includes("leftover")) return { title: "GPUs may still be billing", detail: "The run ended, but RunPod hasn't confirmed it took them back. Check RunPod's console." };
+  if (watching.some((g) => g.parallax!.reachable)) return waiting;
   if (live.includes("unknown")) return { title: "No word from the run", detail: "Its last status is below." };
   if (watching.length) return { title: "Can't reach Parallax", detail: "The computer is on, but Parallax isn't answering." };
   if (board.of !== null && board.done >= board.of) return { title: "Every match is analysed" };
