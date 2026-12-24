@@ -305,7 +305,7 @@ it("names teams, finds them by name and sorts without column headings", async ()
   expect(document.querySelector(".team-card")?.textContent).toContain("The Juggernauts");
   await go("pit");
   await type("Find a team", "tigers");
-  expect(Array.from(document.querySelectorAll(".pit-row .team-num"), (e) => e.textContent)).toEqual(["2"]);
+  expect(Array.from(document.querySelectorAll(".pit-page .team-num"), (e) => e.textContent)).toEqual(["2"]);
 });
 it("shows a match's whole lineup, and who nobody scouted", async () => {
   const report = (match: string, team: string) => ({ ...docs[2]!, _id: `m-${match}-${team}`, matchNumber: match, robotNumber: team });

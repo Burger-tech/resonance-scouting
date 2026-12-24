@@ -11,13 +11,17 @@ event. An imported event roster takes priority. Otherwise the list comes from Pa
 [AI scouting](ai-scouting.md), and otherwise from the match schedule and the
 reports so far.
 
-- Teams you've visited get a check, with who visited and when.
-- A progress bar tracks visits. Use **To visit** or **Visited** to filter the list.
+- A progress bar tracks how many teams have been visited, and each visited team
+  shows who went and when.
+- The dashboard lists the teams still to visit by number, with visited teams
+  below them. When the event has a schedule, **Before your next match** puts
+  the teams you're about to play with and against first.
+- In the app, use **To visit** or **Visited** to filter the list.
 - On Android, returning to **Checklist** without saving keeps your search,
   filter and scroll position. Tap **All** if a filter hides the team you need.
 - A team that isn't on the list yet can still be scouted: search for its number
-  and choose **Not on the list. Scout it anyway** on the dashboard, or tap
-  **New report** in the app.
+  and choose **Not on the list. Scout it anyway** on the dashboard (or select
+  **Team not listed**), or tap **New report** in the app.
 
 Everyone on the team sees everyone's pit reports, so split the list between
 scouts instead of visiting the same pit twice.
@@ -26,18 +30,21 @@ scouts instead of visiting the same pit twice.
 
 | Field | What to ask |
 | --- | --- |
-| **Team** | Their team number. |
-| **Weight (lb)** | The robot's weight. |
+| **Team** | Their team number. The dashboard only asks when you start from **Team not listed**. |
+| **Weight** | The robot's weight. |
 | **Drivetrain** | Swerve, Tank, Mecanum or Other. |
-| **Auto start positions** | Left, Center, Right: pick every one they can start from. |
+| **Auto starts** (**Auto start positions** in the app) | Left, Center, Right: pick every one they can start from. |
 | **Auto routines** | How many autos are ready to run: None, 1, 2 or 3+. |
 | **Scoring** | What it scores, from where, and how fast. |
 | **Endgame** | None, Park, Low climb, Mid climb or High climb. |
 | **Notes** | Repairs, driver experience, anything the drive team should know. |
-| **Scout** | Your name. |
+| **Your name** (**Scout** in the app) | Who visited. |
 
 You can add a robot photo and answer event-specific questions. Drafts are
 kept on the device. In the Android app reopen the same team to resume a draft.
+
+On the dashboard, **What we already know** beside the form shows the team's AI
+match stats, match ratings and last pit visit, so you can ask about the gaps.
 
 ## Visiting a team again
 
@@ -50,7 +57,8 @@ including the photo. Use it before editing, saving, or leaving the form.
 
 ## After saving
 
-The form offers the next team on the list, so you can walk the pits in order.
+The form offers the next team to visit, so you can walk the pits in order. The
+dashboard starts with the teams in your next match.
 On a tablet the report is kept on the device and uploads with the next sync.
 
 > [!TIP]

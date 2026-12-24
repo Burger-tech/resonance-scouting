@@ -34,11 +34,12 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   filters for your own, missing reports and robot problems. A match's page puts
   its six robots side by side, then their paths on the field and scouts' notes.
 - **Pit**: the event's teams as a checklist (from Parallax's roster, or the
-  match schedule and reports), with a progress bar and *To visit* / *Visited*
-  filters. A team's form takes drivetrain, weight, auto start positions and
-  routines, scoring, endgame and notes. It can start from the last visit, and
-  after saving it offers the next team on the list. Pit reports go through the
-  same retrying outbox as match reports.
+  match schedule and reports). Teams in your next match come first, then the
+  rest to visit by number, then the visited ones with what was found. A team's
+  form takes drivetrain, weight, auto starts and routines, scoring, endgame,
+  notes and a photo, beside what's already known about the team. It can start
+  from the last visit, and after saving it offers the next team to visit. Pit
+  reports go through the same retrying outbox as match reports.
 - **Events**: every event in a list beside the one in view, with its schedule and
   roster from The Blue Alliance; coverage by match and seat, and tablet readiness;
   scout shifts and custom questions;

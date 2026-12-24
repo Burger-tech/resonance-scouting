@@ -130,17 +130,10 @@ export function Photo({
 }) {
   const [error, setError] = useState("");
   return (
-    <div className="work">
-      {value && (
-        <>
-          <img src={value} className="robot-photo" alt="Robot" />
-          <button type="button" disabled={processing} onClick={() => change()}>
-            Remove photo
-          </button>
-        </>
-      )}
-      <label>
-        Robot photo
+    <div className="photo">
+      {value && <img src={value} className="robot-photo" alt="Robot" />}
+      <label className="btn btn-secondary">
+        {value ? "Change photo" : "Add a robot photo"}
         <input
           type="file"
           disabled={processing}
@@ -170,7 +163,16 @@ export function Photo({
           }}
         />
       </label>
-      {error && <p role="alert">{error}</p>}
+      {value && (
+        <button type="button" className="text-action" disabled={processing} onClick={() => change()}>
+          Remove photo
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="c-warning">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

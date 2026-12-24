@@ -1614,17 +1614,113 @@ table.data tbody tr.dim td { color: var(--muted); }
 .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ---------- Pit scouting ---------- */
-.pit-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line-soft); }
-.pit-row:last-child { border-bottom: none; }
-a.pit-row:hover { background: var(--card-hover); }
-.pit-row .team-num { font-family: var(--display); font-size: 22px; letter-spacing: 0.3px; }
-.pit-check { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line); color: transparent; flex: none; }
-.pit-check.done { border-color: var(--success); color: var(--success); }
-.pit-check.waiting { border-color: var(--warning); color: var(--warning); }
-.pit-num-cell { display: flex; align-items: center; gap: 10px; }
-.pit-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.weight-input input { width: 100%; height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); color: var(--text); font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; outline: none; }
+/* A wall of team numbers, like the pit map: find the number, walk to it. */
+.pit-page { gap: 26px; }
+.pit-page h2 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; font: 700 24px/28px var(--display); }
+.pit-page h2 span { font: 400 14px/20px var(--font); color: var(--muted); }
+.pit-page ul { list-style: none; margin: 0; padding: 0; }
+.pit-page .team-num { font-family: var(--display); font-weight: 700; letter-spacing: 0.3px; }
+.pit-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 32px; }
+.pit-bar .filter { height: 44px; flex: 0 1 300px; }
+.pit-count { flex: 1 1 260px; max-width: 460px; color: var(--silver); }
+.pit-count b { font: 700 40px/40px var(--display); color: var(--text); margin-right: 2px; }
+.pit-count .meter-track { margin-top: 8px; }
+.pit-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; }
+.pit-wall li { display: grid; }
+.pit-tile { display: flex; flex-direction: column; gap: 2px; min-height: 84px; padding: 10px 14px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
+.pit-tile:hover { background: var(--card-hover); border-color: var(--control-line); }
+.pit-tile .team-num { font-size: 30px; line-height: 34px; }
+.pit-name { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 16px; color: var(--muted); }
+.pit-wall.soon { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.pit-wall.soon .pit-tile { padding: 14px 18px 16px; border-color: var(--control-line); }
+.pit-wall.soon .team-num { font-size: 44px; line-height: 46px; }
+.pit-side { margin-top: auto; padding-top: 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+.pit-done { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 0 32px; }
+.pit-done a { display: flex; align-items: center; gap: 14px; min-height: 58px; border-bottom: 1px solid var(--line-soft); }
+.pit-done a:hover { background: var(--card); }
+.pit-done .team-num { min-width: 58px; font-size: 24px; color: var(--silver); }
+.pit-done .list-main > span { display: block; font-size: 13px; line-height: 18px; }
+.pit-new { display: flex; align-items: center; gap: 16px; padding: 14px 18px; border-radius: 8px; border: 1px dashed var(--control-line); }
+.pit-new:hover { background: var(--card); }
+.pit-new .team-num { font-size: 30px; line-height: 34px; }
+.pit-new svg { margin-left: auto; color: var(--muted); }
+
+/* One pit's report: a spec sheet, a question to a line. */
+.pit-sheet { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 32px; align-items: start; }
+.scout-form.spec { gap: 0; padding: 8px 24px 0; }
+.spec > .scout-saved, .spec > .scout-note { margin: 12px 0; }
+.spec-row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px 24px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line-soft); }
+/* Inputs and custom questions shared with Scout, laid out as rows here. */
+.spec-row > .big-input { display: contents; }
+.spec-row > .big-input .field-error { grid-column: 2; margin-top: 0; }
+.spec-row > .big-input input { max-width: 200px; height: 56px; }
+.spec :is(.status-option, .weight-input input, .scout-textarea, .big-input input) { border-color: var(--control-line); }
+.spec .status-option:hover { border-color: var(--silver); }
+.spec .status-option:has(input:checked) { border-color: var(--brand); }
+.spec .weight-input input:focus, .spec .scout-textarea:focus, .spec .big-input input:focus { border-color: var(--silver); }
+.spec .scout-label { margin: 0; font: inherit; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text); }
+.spec-row:has(textarea, .robot-photo) { align-items: start; }
+.spec-row .scout-textarea { min-height: 68px; }
+.spec-label { font-weight: 600; }
+.spec-label span { display: block; font-size: 12px; line-height: 17px; font-weight: 400; color: var(--muted); }
+.weight-input { display: inline-flex; align-items: center; gap: 10px; color: var(--silver); }
+.weight-input input { width: 110px; height: 44px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--black-soft); color: var(--text); font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; outline: none; }
 .weight-input input:focus { border-color: var(--silver); box-shadow: 0 0 0 3px rgb(191 195 199 / 0.18); }
+.spec .questions { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.spec .question, .spec .question label { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 8px 24px; align-items: center; }
+.spec .question { padding: 14px 0; border-bottom: 1px solid var(--line-soft); }
+.spec .question label { grid-column: 1 / -1; }
+.spec .question label:has(> input[type="checkbox"]) { display: flex; gap: 10px; font-weight: 600; }
+.spec .question input:not([type="checkbox"]) { max-width: 340px; }
+.spec .counter { grid-template-columns: 48px 64px 48px; }
+.spec .counter button { height: 44px; }
+.spec .question-options { gap: 8px; }
+.spec .question-options.rating { max-width: 340px; }
+.spec .question-options.choice button { min-height: 40px; border-radius: 20px; font-size: 13px; }
+.spec .field input { max-width: 340px; }
+.spec .scout-actions { justify-content: flex-end; padding: 18px 0 20px; }
+.photo { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.photo .robot-photo { flex-basis: auto; max-height: 200px; }
+.photo label { position: relative; overflow: hidden; cursor: pointer; }
+.photo label input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.photo label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.photo label:has(input:disabled) { opacity: 0.55; }
+.photo p { flex-basis: 100%; margin: 0; }
+.known { position: sticky; top: 24px; display: grid; gap: 22px; padding-top: 8px; }
+.known h2, .known h3, .known p, .known dl { margin: 0; }
+.known h3 { display: flex; align-items: center; justify-content: space-between; min-height: 30px; }
+.known dl > div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line-soft); }
+.known dt { color: var(--muted); font-size: 13px; }
+.known dd { margin: 0; font-weight: 600; }
+.known .text-action { padding-right: 0; }
+.known .card-body { padding: 0 !important; }
+.known .kv { min-height: 0; padding: 8px 0; border-top: 1px solid var(--line-soft); border-bottom: 0; }
+.known .kv-label { font-size: 13px; }
+.known .robot-photo { margin: 8px 0; }
+@media (max-width: 1179px) {
+  .pit-sheet { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .known { position: static; }
+}
+@media (max-width: 1023px) {
+  .spec .scout-actions { margin: 0 -24px; padding: 12px 24px; }
+}
+@media (max-width: 640px) {
+  .pit-page { gap: 22px; }
+  .pit-wall { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+  .pit-tile { min-height: 78px; padding: 8px 10px 10px; }
+  .pit-tile .team-num { font-size: 27px; line-height: 30px; }
+  .pit-wall.soon { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }
+  .pit-wall.soon .pit-tile { padding: 10px 12px 12px; }
+  .pit-wall.soon .team-num { font-size: 34px; line-height: 38px; }
+  .pit-bar .filter { flex: 1 1 100%; }
+  .scout-form.spec { padding: 4px 16px 0; }
+  .spec-row { grid-template-columns: minmax(0, 1fr); padding: 14px 0 16px; }
+  .spec-label span { display: inline; margin-left: 6px; }
+  .spec .question, .spec .question label { grid-template-columns: minmax(0, 1fr); }
+  .spec-row > .big-input .field-error { grid-column: 1; }
+  .spec .field input, .spec .question input:not([type="checkbox"]), .spec .question-options.rating { max-width: none; }
+  .spec .scout-actions { margin: 0 -16px; padding: 12px 16px; }
+}
 
 /* ---------- Settings: match scouting mode, agent commands ---------- */
 .mode-options { display: flex; flex-direction: column; gap: 8px; }
