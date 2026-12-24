@@ -1218,6 +1218,8 @@ table.pick-table .pick-team { width: 34%; max-width: 0; min-width: 160px; }
   .board td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; line-height: 15px; font-weight: 400; color: var(--muted); }
   /* A line break: the numbers always start the second line. */
   .board tr::after { content: ""; order: 1; flex: 0 0 100%; }
+  table.data.board tbody tr.clickable:hover td { background: none; }
+  .board tr.clickable:hover { background: var(--card-hover); }
   .board .meter-track { display: none; }
   .board .meter { min-width: 0; }
   .board .meter-value { min-width: 0; text-align: left; }
