@@ -230,6 +230,25 @@ it("compare leaves problems and defense blank for a robot no one has scouted", a
   expect(row("Matches with problems")).toEqual(["0", "—"]);
   expect(row("Plays defense")).toEqual(["Not seen", "—"]);
 });
+it("opens every page from the phone's tab bar or its More sheet", async () => {
+  HTMLDialogElement.prototype.showModal ??= function () {};
+  HTMLDialogElement.prototype.close ??= function () {};
+  await go("strategy");
+  const links = (of: string) => Array.from(document.querySelectorAll(`${of} a[href^="#/"]`)).map((a) => a.getAttribute("href"));
+  await act(async () => input(".bottom-nav button").click());
+  expect([...links(".bottom-nav"), ...links(".more-sheet")].sort()).toEqual([...new Set([...links(".sidebar .nav"), "#/settings"])].sort());
+  expect(input(".bottom-nav button").className).toBe("");
+  await act(async () => input('.more-sheet a[href="#/events"]').click());
+  expect(document.querySelector(".more-sheet")).toBeNull();
+  await go("events");
+  // The page is under More, so that's the tab that lights up.
+  expect(input(".bottom-nav button").className).toBe("active");
+  await act(async () => input(".bottom-nav button").click());
+  await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>(".more-sheet button")).find((b) => b.textContent === "Present")!.click());
+  expect(document.querySelector(".more-sheet")).toBeNull();
+  await click("Exit presentation");
+  expect(document.body.classList.contains("projector")).toBe(false);
+});
 it("finds Settings pages by name in search", async () => {
   // jsdom has no modal dialogs or scrolling.
   HTMLDialogElement.prototype.showModal ??= function () {};

@@ -2,8 +2,9 @@
 
 The dashboard at [scout.chatfieldrobotics.org](https://scout.chatfieldrobotics.org/)
 shows everything your scouts have reported, live. It's built for a laptop or a
-projector in the stands; on a phone the menu becomes a tab bar along the
-bottom, with **Scout** in the middle. If your team is set to **AI does
+projector in the stands. On a phone or tablet the menu becomes a tab bar along
+the bottom with the pages you use most, **Scout** highlighted. **More** has the
+rest: Matches, Events, AI, Settings, these docs, high contrast and **Present**. If your team is set to **AI does
 matches**, [the menu hides Scout](scouting-modes.md#what-changes-with-ai).
 
 New reports appear within a second or two of a tablet syncing, with no need to
@@ -126,8 +127,7 @@ without one are listed.
 
 Each page has its own link, and Ctrl/⌘K finds them by name.
 
-**High contrast**, in the main menu (and at the bottom of the Settings menu on a
-phone), darkens the background and brightens text and edges for bright venues.
+**High contrast**, in the main menu (under **More** on a phone), darkens the background and brightens text and edges for bright venues.
 This device remembers it. Actions that are hard to undo, like revoking a key or
 renting GPUs, ask in a box that names what happens before they go ahead.
 
