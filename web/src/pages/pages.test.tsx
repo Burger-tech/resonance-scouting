@@ -124,8 +124,13 @@ describe("pages render", () => {
         expect(detail).toContain(text);
     }
     const noData = render(<Teams feed={{ ...live, aiInsights: [] }} teams={teams} now={NOW} />);
-    expect(noData).toContain("AI insights are off");
-    expect(noData).toContain('<td class="num">—</td>');
+    // Off: no empty column, card or reminder. On but not run yet: it says what to wait for.
+    expect(noData).not.toContain("AI rank</");
+    expect(noData).not.toContain("AI insights");
+    expect(render(<Teams feed={{ ...live, aiInsights: [] }} teams={teams} team={entry.team} now={NOW} />)).not.toContain("AI analysis");
+    const on = { ...live, aiInsights: [], settings: { ...live.settings!, aiInsights: true } };
+    expect(render(<Teams feed={on} teams={teams} now={NOW} />)).toContain("AI insights appear after");
+    expect(render(<Teams feed={on} teams={teams} team={entry.team} now={NOW} />)).toContain("AI insights appear after");
     const baseline = render(<Teams feed={{ ...live, aiInsights: [{ ...data, source: "baseline" }] }} teams={teams} team={entry.team} now={NOW} />);
     expect(baseline).toContain("Computed baseline");
     expect(baseline).not.toContain("AI-written");
