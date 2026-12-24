@@ -368,6 +368,28 @@ class AppTests(unittest.TestCase):
         self.click('Disconnect')
         self.wait_for('The GPU runner is disconnected.')
 
+    def test_bumper_reader_switch(self):
+        name = '  Read bumper numbers with the large model on this GPU'
+        answers = {'status': dict(reader='on', pending=False, small=False), 'off': dict(reader='off', pending=True, small=False)}
+        ask = self.patch(connect, 'bumper_reader', side_effect=lambda choice='status': answers[choice])
+        self.settings()
+        self.wait_for('this card is too small')  # 16 GB, full size
+        switch = next(b for b in widgets(self.app.root, ttk.Checkbutton) if b.cget('text') == name)
+        switch.invoke()
+        self.assertEqual(self.app.busy, 'the bumper reader')
+        self.wait_for('Off. Parallax still names robots')
+        self.assertIn('press Restart on Home', self.shown())
+        self.assertEqual((ask.call_args.args, self.app.busy), (('off',), ''))
+        ask.side_effect = runtime.SetupError('Try again.')
+        switch.invoke()
+        self.wait(lambda: not self.app.busy)
+        self.assertFalse(self.app.settings.reader_on.get())  # it's still off
+        ask.side_effect = None
+        ask.return_value = dict(reader=None, pending=False, small=False)  # a Jev token
+        self.app.show('home')
+        self.app.show('settings')
+        self.wait(lambda: name not in self.shown())
+
     def test_moving_the_disk_asks_and_blocks_closing(self):
         disk, target = self.tmp / 'C', self.tmp / 'D' / 'Resonance' / 'WSL'
         disk.mkdir()

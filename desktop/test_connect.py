@@ -290,6 +290,28 @@ exit 0
                 (checkout / '.venv/bin/python').symlink_to(fake)
 
     @unittest.skipUnless(sys.platform == 'linux', 'Bash installer')
+    def test_reader_stays_off_where_it_does_not_fit_and_keeps_a_choice(self):
+        source = (connect.ROOT / 'connect-gpu.sh').read_text()
+        start = source.index('    # On or off, as chosen in Resonance Desktop')
+        block = source[start:source.index('\n  else\n', start)]
+        import bumper_reader
+        with tempfile.TemporaryDirectory() as tmp:
+            for vendor, memory, before, on in [
+                    ('amd', 16, None, False), ('amd', 24, None, True), ('amd', 0, None, True), ('nvidia', 16, None, True),
+                    ('amd', 16, 'on', True), ('amd', 24, 'off', False), ('amd', 16, '', False)]:
+                config = Path(tmp) / 'env'
+                config.unlink(missing_ok=True)
+                if before is not None:
+                    config.write_text(f'KEY=x\n{bumper_reader.CHOICE}{before}\n' if before else 'KEY=x\n')
+                script = 'set -euo pipefail\nnote() { :; }\nREADER_ENV="' + bumper_reader.LOCAL + '"\n' + block + '\nprintf "%s\\n" $READER_ENV'
+                lines = subprocess.check_output(['/bin/bash', '-c', script], text=True,
+                                                env=dict(CONFIG_DIR=tmp, VENDOR=vendor, VRAM_GB=str(memory))).splitlines()
+                with self.subTest(vendor=vendor, memory=memory, before=before):
+                    self.assertEqual(bumper_reader.OFF not in lines, on)
+                    self.assertIn(bumper_reader.LOCAL, lines)
+                    self.assertEqual(bumper_reader.CHOICE + str(before) in lines, bool(before))
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Bash installer')
     def test_wsl_restarts_lost_user_services(self):
         source = (connect.ROOT / 'connect-gpu.sh').read_text()
         functions = source[source.index('\nsay() {'):source.index('# A question that can be skipped')]

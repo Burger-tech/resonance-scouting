@@ -21,7 +21,7 @@ from runtime import (DISTRO, WINDOWS, Folders, SetupError, SetupSession, distro_
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
 FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py',
-         'upgrade_runner.py', 'wsl-gpu.ps1', 'upgrade_parallax.py')
+         'upgrade_runner.py', 'wsl-gpu.ps1', 'upgrade_parallax.py', 'bumper_reader.py')
 #: Linux keeps its certificates in different places, and a packaged app only knows its build machine's.
 CERTIFICATES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem', '/etc/ssl/ca-bundle.pem')
 SITE = 'https://scout.chatfieldrobotics.org/'
@@ -51,7 +51,7 @@ class MissingWSL(SetupError):
 
 def resource(name):
     # In the package the Linux helpers sit together, even on Windows.
-    if name == 'upgrade_parallax.py' and not getattr(sys, 'frozen', False):
+    if name in ('upgrade_parallax.py', 'bumper_reader.py') and not getattr(sys, 'frozen', False):
         return Path(__file__).with_name(name)
     return ROOT / name
 
@@ -243,10 +243,20 @@ def install(payload: bytes, progress, vendor: str, *, session=None, folders=Fold
                 return 'Connected, but the app couldn’t be added to your applications menu.'
 
 
-def upgrade_local(env, *, resume=False):
-    """Run the packaged upgrader as the connected Linux user, never as WSL root."""
-    script = resource('upgrade_parallax.py')
+def linux_helper(name, env):
+    """The command for one of our packaged Linux scripts, as the connected Linux user and never as WSL root."""
+    script = resource(name)
     prefix = []
+    if WINDOWS:
+        prefix = [str(windows_dir() / 'wsl.exe'), '-d', Folders.load().distro, '--cd', '~', '-u', 'resonance', '--exec']
+        path = run_hidden(prefix + ['wslpath', '-a', '-u', str(script)], env, timeout=30)
+        if path.returncode or not path.stdout.strip().startswith(b'/'):
+            raise SetupError('WSL could not open one of the app’s files. Try a local Windows folder.')
+        script = path.stdout.decode().strip()
+    return prefix + ['/usr/bin/python3', '-I', str(script)]
+
+
+def upgrade_local(env, *, resume=False):
     if WINDOWS:
         distro = Folders.load().distro
         if not installed_distro_dir(distro):
@@ -255,13 +265,8 @@ def upgrade_local(env, *, resume=False):
             keep_wsl(env, distro)
         elif distro.casefold() not in running_distros(env):
             return 'asleep'
-        prefix = [str(windows_dir() / 'wsl.exe'), '-d', distro, '--cd', '~', '-u', 'resonance', '--exec']
-        path = run_hidden(prefix + ['wslpath', '-a', '-u', str(script)], env, timeout=30)
-        if path.returncode or not path.stdout.strip().startswith(b'/'):
-            raise SetupError('WSL could not open the update. Try a local Windows folder.')
-        script = path.stdout.decode().strip()
     # Do not interrupt a service change. The helper bounds its own systemctl calls.
-    result = run_hidden(prefix + ['/usr/bin/python3', '-I', str(script)], env, timeout=None)
+    result = run_hidden(linux_helper('upgrade_parallax.py', env), env, timeout=None)
     if result.returncode:
         raise SetupError('Could not update the runner or Parallax. Check the connection, disk space and services under Help.')
     return result.stdout.decode().strip()
@@ -284,6 +289,25 @@ def upgrade_installed_runner(version):
             raise
         action(f'GPU runner update for Desktop {version}: {state}')
         return state
+
+
+def bumper_reader(choice='status'):
+    """Read or change whether Parallax loads its own bumper reader. None if there's nothing to ask: no runner,
+    or a stopped WSL distribution, which looking must not start."""
+    import services
+    from runtime import action
+    with services.wsl:
+        if not services.runner_installed() or not services.distro_running():
+            return None
+        if choice != 'status':
+            action(f'Bumper reader {choice}')
+        env = environment()
+        # A change can restart Parallax, which bounds its own wait.
+        result = run_hidden(linux_helper('bumper_reader.py', env) + [choice], env, timeout=30 if choice == 'status' else None)
+    if result.returncode:
+        raise SetupError('Could not change the bumper reader. If the runner is updating, try again when it finishes.' if choice != 'status'
+                         else 'Could not read the bumper reader setting.')
+    return json.loads(result.stdout)
 
 
 def upgrade_account_program(version):

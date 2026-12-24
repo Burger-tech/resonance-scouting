@@ -30,6 +30,7 @@ Maintainers: advance `REVISION` in `upgrade_parallax.py` to a full, merged fork 
 | `connect.py`, `runtime.py` | Installing and upgrading the runner; WSL, folders, startup |
 | `background.py`, `accounts.py` | The account's background program |
 | `upgrade_parallax.py` | Linux/WSL helper for pinned Parallax updates and rollback |
+| `bumper_reader.py` | Linux/WSL helper behind **Settings → Bumper reader**. Writes the same lines as `connect-gpu.sh` |
 | `updates.py` | Checking for, downloading and handing over to a new version |
 | `installer.iss`, `package-linux.sh`, `build.py` | Packages |
 
