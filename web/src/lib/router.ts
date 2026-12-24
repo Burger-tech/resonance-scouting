@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-const strategyTabs = ["match", "compare"] as const;
+const strategyTabs = ["selection", "match", "compare"] as const;
 /** Strategy opens on the pick list; these are its other tabs. */
 export type StrategyTab = (typeof strategyTabs)[number];
 
@@ -11,7 +11,7 @@ export type SettingsPage = (typeof settingsPages)[number];
 /**
  * Tiny hash router: #/overview, #/teams, #/teams/9068, #/matches, #/matches/12,
  * #/scout (optionally ?match=12&team=9068 to prefill), #/pit, #/pit/9068 (a pit report),
- * #/strategy (the pick list), #/strategy/match, #/strategy/compare, #/ai (was #/gpu), #/settings, #/settings/members (a page
+ * #/strategy (the pick list), #/strategy/selection, #/strategy/match, #/strategy/compare, #/ai (was #/gpu), #/settings, #/settings/members (a page
  * of Settings; ?discord=linked after adding the Discord bot opens Alerts), #/setup, #/setup/tablets (the new-team
  * setup guide), #/invite/<token> (an email invite), #/login, #/signup, #/forgot (ask for a password
  * reset email), #/reset/<token> (the link in it), #/auth/callback?code=… (where the

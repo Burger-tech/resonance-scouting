@@ -67,10 +67,13 @@ See [Scores and rankings](scores.md) for what the numbers mean.
 
 ### Strategy
 
-- **Pick list:** your team's shared list for alliance selection. See
-  [Alliance selection](events.md#alliance-selection). Open **AI pick list** to
+- **Pick list:** teams sorted into first picks, second picks and ones to avoid,
+  shared with your whole team. See
+  [Build the list](events.md#build-the-list). Open **AI pick list** to
   see suggested partners for your robot; **Use this order** copies them to the
-  shared list.
+  shared list, and **1st**, **2nd** and **No** put a suggestion in a group.
+- **Alliance selection:** who's left while teams are being picked. See
+  [During alliance selection](events.md#during-alliance-selection).
 - **Match plan:** your next match, robot by robot. See
   [Plan a match](events.md#plan-a-match).
 - **Compare:** a few teams side by side.

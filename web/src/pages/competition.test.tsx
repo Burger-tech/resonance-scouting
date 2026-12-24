@@ -71,6 +71,10 @@ async function click(text: string) {
   await act(async () => button!.click());
 }
 const input = (selector: string) => document.querySelector<HTMLInputElement>(selector)!;
+/** The pick list as shown, one group or all of them. */
+const listed = (group = "") => Array.from(document.querySelectorAll(`[data-group${group && `="${group}"`}] .pick-row .team-num`)).map((a) => a.textContent);
+const press = (team: string | null | undefined, key: string) =>
+  act(async () => document.querySelector(`[data-team="${team}"] .pick-grip`)!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("scrollTo", vi.fn());
@@ -193,9 +197,8 @@ it("averages the event's number questions on a team's page", async () => {
 it("compares the pick list's top teams", async () => {
   await click("Start practice");
   await go("strategy");
-  const listed = () => Array.from(document.querySelectorAll('tr[draggable="true"] .team-num')).map((a) => a.textContent);
   const before = listed().slice(0, 3);
-  await act(async () => input(`[aria-label="Move up ${listed()[3]}"]`).click());
+  await press(listed()[3], "ArrowUp");
   const top = listed().slice(0, 3);
   expect(top).not.toEqual(before);
   await go("strategy/compare");
@@ -300,10 +303,10 @@ it("sorts by AI rank and asks before replacing an existing practice order", asyn
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);
   await click("Use this order");
-  const manual = () => document.querySelector('tr[draggable="true"] .team-num')?.textContent;
+  const manual = () => listed()[0];
   expect(confirm).not.toHaveBeenCalled();
   expect(manual()).toBe("2240");
-  await act(async () => input('[aria-label="Move down 2240"]').click());
+  await press("2240", "ArrowDown");
   await click("Use this order");
   expect(confirm).toHaveBeenCalledOnce();
   expect(manual()).toBe("4499");
@@ -335,6 +338,8 @@ it("saves a scoped offline copy and restores it without connectivity", async () 
   });
   await go("strategy");
   expect(document.body.textContent).toContain("Offline copy");
+  expect(document.querySelector("[data-team='1'] .pick-grip")).toBeNull();
+  await act(async () => input('[aria-label="Notes and details for 1"]').click());
   expect(input('[aria-label="Notes 1"]').value).toBe("Reliable");
   expect(input('[aria-label="Notes 1"]').readOnly).toBe(true);
 });
@@ -406,8 +411,71 @@ it("uses the imported pit roster and preserves team preference order", async () 
   await go("pit");
   expect(document.body.textContent).toContain("imported event roster");
   await go("strategy");
-  await act(async () => input('[aria-label="Move down 1"]').click());
-  expect(writes.at(-1)).toMatchObject({ _id: "event-2026test", order: ["7", "2", "1", "3", "4", "5", "9068"] });
+  await press("1", "ArrowDown");
+  // Only as far as the team that moved: the rest keep following the ranking.
+  expect(writes.at(-1)).toMatchObject({ _id: "event-2026test", order: ["7", "2", "1"] });
+});
+
+it("sorts teams into groups that everyone shares, and shows changes before the database answers", async () => {
+  await go("strategy");
+  expect(listed("first")).toEqual([]);
+  let answer = () => {};
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (init?.method === "PUT") await new Promise<void>((r) => (answer = r));
+    return real(url, init);
+  });
+  await act(async () => input('[aria-label="First pick: 1"]').click());
+  expect(writes).toEqual([]);
+  expect(listed("first")).toEqual(["1"]);
+  await act(async () => answer());
+  expect(writes[0]).toMatchObject({ _id: "pick-2026test-1", preference: "First", avoid: false, favorite: true, note: "Reliable" });
+  // Avoided teams lose their star, so they don't raise alerts, and old dashboards still read the entry.
+  await act(async () => input(`[aria-label="Don't pick: 1"]`).click());
+  await act(async () => answer());
+  expect(writes[1]).toMatchObject({ preference: "Any", avoid: true, favorite: false });
+  expect(listed("avoid")).toEqual(["1"]);
+});
+
+it("puts a team back when saving its group fails", async () => {
+  await go("strategy");
+  const real = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) => (init?.method === "PUT" ? Response.json({ reason: "No room" }, { status: 507 }) : real(url, init)));
+  await act(async () => input('[aria-label="First pick: 2"]').click());
+  expect(listed("first")).toEqual([]);
+  expect(document.querySelector("[role=alert]")?.textContent).toContain("No room");
+});
+
+it("marks teams taken during alliance selection, by number or by tile, with undo", async () => {
+  await click("Start practice");
+  await go("strategy/selection");
+  const left = () => document.querySelector(".draft-count b")?.textContent;
+  const status = () => document.querySelector(".draft-status")?.textContent;
+  const enter = async (team: string) => {
+    await act(async () => {
+      const field = input(".draft-entry input");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, team);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Mark taken");
+  };
+  expect(left()).toBe("11");
+  await enter("02240");
+  expect(status()).toContain("2240 marked taken");
+  expect(document.querySelector('[aria-label="Mark 2240 taken"]')).toBeNull();
+  await enter("2240");
+  expect(status()).toContain("already marked taken");
+  await enter("9068");
+  expect(status()).toContain("your own team");
+  await enter("9999");
+  expect(status()).toContain("isn't at this event");
+  const tile = Array.from(document.querySelectorAll<HTMLButtonElement>(".draft-tile")).find((b) => b.textContent === "1619")!;
+  await act(async () => tile.click());
+  expect(left()).toBe("9");
+  await click("Undo");
+  await click("Undo");
+  expect(left()).toBe("11");
+  expect(status()).not.toContain("Undo");
 });
 
 it("keeps scouting during a slow upload and preserves another tab's queued report", async () => {
