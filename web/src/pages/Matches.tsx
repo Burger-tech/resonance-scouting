@@ -183,12 +183,13 @@ function Schedule({
                 {team}'s matches
               </Chip>
             )}
-            {gaps > 0 && (
+            {/* One that's on stays, so it can be turned off after its last match is dealt with. */}
+            {(gaps > 0 || only === "missing") && (
               <Chip pressed={only === "missing"} onClick={() => toggle("missing")}>
                 Missing reports
               </Chip>
             )}
-            {items.some((r) => r.flagged > 0) && (
+            {(only === "flagged" || items.some((r) => r.flagged > 0)) && (
               <Chip pressed={only === "flagged"} onClick={() => toggle("flagged")}>
                 Robot problems
               </Chip>

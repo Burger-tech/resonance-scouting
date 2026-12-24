@@ -69,10 +69,10 @@ export function useBoard(feed: ReportFeed, teams: TeamRow[], mode: MatchScouting
     const points = measures.epa?.get(team);
     return {
       name: teamName(outside, team),
-      place: r && `${nth(r.place)} ${byScouting ? "by scouting" : "overall"}`,
+      place: r && `${nth(r.place)}\u00a0${byScouting ? "by\u00a0scouting" : "overall"}`,
       numbers: [
-        ...(!byAi && r?.people ? [`${formatAverage(r.people.avgAuto)} auto`, `${formatAverage(r.people.avgTeleop)} teleop`] : c?.cycles != null ? [`${one(c.cycles)} cycles`] : []),
-        ...(points !== undefined ? [`${formatEpa(points)} EPA`] : []),
+        ...(!byAi && r?.people ? [`${formatAverage(r.people.avgAuto)}\u00a0auto`, `${formatAverage(r.people.avgTeleop)}\u00a0teleop`] : c?.cycles != null ? [`${one(c.cycles)}\u00a0cycles`] : []),
+        ...(points !== undefined ? [`${formatEpa(points)}\u00a0EPA`] : []),
       ],
       // Before anyone's been to the pits it would be on every robot.
       noPit: pits.size > 0 && !pits.has(team),

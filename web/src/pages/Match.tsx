@@ -67,7 +67,8 @@ export function MatchPage({
   const lineup = scheduled?.teams ?? lineupFor(feed, match, paths);
   const game = scheduled ?? (lineup && { match, teams: lineup, red: null, blue: null, played: !!summary || !!paths });
   const reports = summary?.reports ?? [];
-  const robots = lineup ?? paths?.robots.map((r) => r.team) ?? summary?.robots ?? [];
+  // Without a lineup, everyone Parallax or a scout saw: Parallax can miss a robot someone reported on.
+  const robots = lineup ?? [...new Set([...(paths?.robots.map((r) => r.team) ?? []), ...(summary?.robots ?? [])])];
   const extra = lineup ? [...new Set(reports.map((r) => r.robotNumber))].filter((t) => !lineup.includes(t)) : [];
 
   // The same matches as the Matches page, so the arrows follow it.
