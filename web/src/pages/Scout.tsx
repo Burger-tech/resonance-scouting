@@ -151,7 +151,8 @@ export function Scout({
   const teamInput = useRef<HTMLInputElement>(null);
   const matchInput = useRef<HTMLInputElement>(null);
   const [seat, setSeat] = useState(loadSeat);
-  // Once you've said who you are, it's one line until you change it.
+  // Once you've picked your name or saved a report, it's one line until you change it. Not on
+  // blur: folding the field as you tap something else moves that out from under your finger.
   const [naming, setNaming] = useState(!form.scouterName.trim());
   useWakeLock();
 
@@ -449,7 +450,6 @@ export function Scout({
                     setNaming(true);
                     set("scouterName", e.target.value);
                   }}
-                  onBlur={() => name && setNaming(false)}
                   autoComplete="name"
                   aria-invalid={!!errors.scouterName}
                   placeholder="Scout name"

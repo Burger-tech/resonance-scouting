@@ -1089,6 +1089,14 @@ it("switches to the next scout's robot while their name is typed, but never drop
   await act(async () => input('.robots [data-team="4"]').click());
   await type("Ana");
   expect(input("#scout-robotNumber").value).toBe("4");
+  // Leaving the field half-typed to tap a name keeps the names there to tap.
+  await type("B");
+  await act(async () => {
+    input("#scout-scouterName").focus();
+    input("#scout-scouterName").blur();
+  });
+  await click("Bo");
+  expect(document.querySelector(".scout-as")?.textContent).toContain("Scouting as Bo");
 });
 
 it("undoes a clear, persists the restored match draft and expires undo on edit", async () => {
