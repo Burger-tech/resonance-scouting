@@ -239,6 +239,19 @@ it("names teams, finds them by name and sorts without column headings", async ()
   await act(async () => document.querySelector<HTMLButtonElement>(".board-sort button")!.click());
   // Lowest first now, with the team that has none still last.
   expect(board()).toEqual(["1", "2", "7"]);
+  // Composite is sorted by its rank underneath, but the button describes the scores shown.
+  await act(async () => {
+    sort.value = "rank";
+    sort.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const flip = () => document.querySelector<HTMLButtonElement>(".board-sort button")!;
+  const composite = () => Array.from(document.querySelectorAll("tbody .board-composite"), (e) => Number(e.textContent));
+  expect(flip().getAttribute("aria-label")).toContain("Highest first");
+  expect(document.querySelector("th[aria-sort]")?.getAttribute("aria-sort")).toBe("descending");
+  expect(composite()).toEqual([...composite()].sort((a, b) => b - a));
+  await act(async () => flip().click());
+  expect(flip().getAttribute("aria-label")).toContain("Lowest first");
+  expect(composite()).toEqual([...composite()].sort((a, b) => a - b));
   await type("Filter by team number or name", "jugger");
   expect(board()).toEqual(["1"]);
   expect(document.querySelector("tbody .team-name")?.textContent).toBe("The Juggernauts");

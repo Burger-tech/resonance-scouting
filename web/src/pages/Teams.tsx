@@ -172,6 +172,8 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
     return (key === "epa" ? epa?.get(team)?.total : key === "opr" ? standings?.get(team)?.opr?.opr : overall.get(team)?.score) ?? null;
   };
 
+  // Composite sorts by its rank, where 1 is the highest score, so what's on screen runs the other way.
+  const direction = sort.key !== "rank" ? sort.dir : sort.dir === "asc" ? "desc" : "asc";
   const shown = columns.filter((c) => c.key !== "aiRank" || ranks.size > 0);
   const rows = useMemo(() => {
     const q = query.trim();
@@ -251,7 +253,7 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
         <BoardSort
           value={sort.key}
           options={shown.map((c) => [c.key, c.key === "place" ? "Rank" : c.label])}
-          dir={sort.dir}
+          dir={direction}
           onChange={(key) => {
             const c = shown.find((x) => x.key === key)!;
             setSort({ key: c.key, col: c.label, dir: firstDir[c.key] });
@@ -269,14 +271,14 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
                       <th
                         key={c.label}
                         className={`${c.num ? "num" : ""} ${c.hideSm ? "hide-sm" : ""}`}
-                        aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}
+                        aria-sort={active ? (direction === "asc" ? "ascending" : "descending") : undefined}
                         title={c.title}
                       >
                         <button type="button" className="sort-btn" onClick={() => toggleSort(c.key, c.label)}>
                           {c.series && <SeriesKey series={c.series} />}
                           {c.label}
                           <span className="sort-arrow" aria-hidden="true">
-                            {active ? (sort.dir === "asc" ? "▲" : "▼") : ""}
+                            {active ? (direction === "asc" ? "▲" : "▼") : ""}
                           </span>
                         </button>
                       </th>
