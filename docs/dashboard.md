@@ -82,8 +82,11 @@ See [Scores and rankings](scores.md) for what the numbers mean.
 
 ### Matches
 
-Every scouted match, plus each match Parallax analysed. Click a match to see
-each robot's report, and click a team to open its page. With AI scouting, a
+Every scouted match, plus each match Parallax analysed. Once the schedule is
+imported, each match lists all six robots by alliance, and the ones nobody
+scouted are dimmed. Click a match to see each robot's report, or to scout one
+that's missing, and click a team to open its page. A warning shows when a report
+names a team that wasn't in the match. With AI scouting, a
 match's page also draws every robot's path in that match (pick a team to
 single it out, or show only auto or teleop), each of its teams' autos at the
 event, and where each of its teams usually drives.
