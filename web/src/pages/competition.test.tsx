@@ -437,6 +437,55 @@ it("sorts teams into groups that everyone shares, and shows changes before the d
   expect(listed("avoid")).toEqual(["1"]);
 });
 
+it("drags teams by the handle, past open details and through live updates", async () => {
+  await go("strategy");
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  let under: Element | null = null;
+  document.elementFromPoint = () => under;
+  HTMLElement.prototype.setPointerCapture = vi.fn();
+  const pointer = (on: EventTarget, type: string, pointerId = 1) =>
+    act(async () => {
+      on.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, button: 0, clientX: 5, clientY: 300 }), { pointerId }));
+    });
+  const row = (team: string) => document.querySelector(`[data-team="${team}"]`)!;
+  const grab = (team: string) => pointer(row(team).querySelector(".pick-grip")!, "pointerdown");
+  const over = (el: Element) => {
+    under = el;
+    return act(async () => frames.splice(0).forEach((f) => f(0)));
+  };
+  const dragging = () => document.querySelector(".pick-row.dragging");
+  const before = listed();
+  const [first, second, third] = before as string[];
+
+  await act(async () => input(`[aria-label="Notes and details for ${third}"]`).click());
+  const panel = document.querySelector(".pick-details-row")!;
+  await grab(third!);
+  await over(panel);
+  await pointer(window, "pointerup");
+  expect(dragging()).toBeNull();
+  expect(listed()).toEqual(before);
+  expect(writes).toEqual([]);
+
+  // Another team dropped on the panel lands below its row.
+  await grab(first!);
+  await over(panel);
+  await pointer(window, "pointerup", 2); // another finger
+  expect(dragging()).not.toBeNull();
+  await pointer(window, "pointerup");
+  expect(listed().slice(0, 3)).toEqual([second, third, first]);
+
+  // Regrouping remounts the row, so its old handle never hears the pointer again.
+  await grab(first!);
+  const old = row(first!);
+  await act(async () => input(`[aria-label="First pick: ${first}"]`).click());
+  expect(old.isConnected).toBe(false);
+  expect(dragging()).not.toBeNull();
+  await pointer(window, "pointercancel");
+  expect(dragging()).toBeNull();
+});
+
 it("puts a team back when saving its group fails", async () => {
   await go("strategy");
   const real = vi.mocked(fetch).getMockImplementation()!;

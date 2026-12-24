@@ -151,7 +151,11 @@ const EDGE = 120;
  */
 function useDrag(onDrop: (team: string, drop: Drop) => void) {
   const [drag, setDrag] = useState<{ team: string; drop?: Drop }>();
-  const live = useRef<{ team: string; x: number; y: number; drop?: Drop }>(undefined);
+  const live = useRef<{ team: string; pointer: number; x: number; y: number; drop?: Drop }>(undefined);
+  const dropped = useRef(onDrop);
+  useEffect(() => {
+    dropped.current = onDrop;
+  });
 
   useEffect(() => {
     if (!drag?.team) return undefined;
@@ -163,9 +167,11 @@ function useDrag(onDrop: (team: string, drop: Drop) => void) {
       if (by) window.scrollBy(0, by / 6);
       const el = document.elementFromPoint(d.x, d.y);
       const group = el?.closest<HTMLElement>("[data-group]")?.dataset.group as Group | undefined;
-      const row = el?.closest<HTMLElement>("[data-team]");
+      const tr = el?.closest("tr");
+      // An open row's details belong to that team, not to the group's heading.
+      const row = (tr?.classList.contains("pick-details-row") ? tr.previousElementSibling : tr) as HTMLElement | null | undefined;
       let drop: Drop | undefined;
-      if (group && row) {
+      if (group && row?.dataset.team) {
         const box = row.getBoundingClientRect();
         drop = { group, anchor: row.dataset.team, after: d.y > box.top + box.height / 2 };
       } else if (group) {
@@ -180,9 +186,18 @@ function useDrag(onDrop: (team: string, drop: Drop) => void) {
       frame = requestAnimationFrame(step);
     });
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && end(false);
+    // On the window, not the handle: a live update can remove or move the row being dragged.
+    const onPointer = (e: PointerEvent) => {
+      if (e.pointerId !== live.current?.pointer) return;
+      if (e.type === "pointermove") Object.assign(live.current, { x: e.clientX, y: e.clientY });
+      else end(e.type === "pointerup");
+    };
+    const events = ["pointermove", "pointerup", "pointercancel"] as const;
+    for (const name of events) window.addEventListener(name, onPointer);
     window.addEventListener("keydown", onKey);
     return () => {
       cancelAnimationFrame(frame);
+      for (const name of events) window.removeEventListener(name, onPointer);
       window.removeEventListener("keydown", onKey);
     };
   }, [drag?.team]);
@@ -191,7 +206,7 @@ function useDrag(onDrop: (team: string, drop: Drop) => void) {
     const d = live.current;
     live.current = undefined;
     setDrag(undefined);
-    if (commit && d?.drop && d.drop.anchor !== d.team) onDrop(d.team, d.drop);
+    if (commit && d?.drop && d.drop.anchor !== d.team) dropped.current(d.team, d.drop);
   }
 
   return {
@@ -200,14 +215,9 @@ function useDrag(onDrop: (team: string, drop: Drop) => void) {
       onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
         if (e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
-        live.current = { team, x: e.clientX, y: e.clientY };
+        live.current = { team, pointer: e.pointerId, x: e.clientX, y: e.clientY };
         setDrag({ team });
       },
-      onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
-        if (live.current) Object.assign(live.current, { x: e.clientX, y: e.clientY });
-      },
-      onPointerUp: () => end(true),
-      onPointerCancel: () => end(false),
     }),
   };
 }
