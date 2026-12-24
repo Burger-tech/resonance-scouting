@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { RatingChart } from "../components/charts";
 import { Icon, type IconName } from "../components/icons";
 import { Card, EmptyStateCard, Meter, PrimaryButton, SecondaryButton, Skeleton, StatusPill, TextAction } from "../components/ui";
+import { formatOverall, useRankBy } from "../lib/overall";
 import { href } from "../lib/router";
 import {
   summarizeMatches,
@@ -17,6 +18,8 @@ import {
 } from "../lib/stats";
 import { currentAi, gpuGone, gpuOnline, latestPits, matchName, pitChecklist } from "../lib/teamdocs";
 import type { MatchScoutingMode, MatchSummary } from "../lib/types";
+import { useOutsideNumbers } from "../lib/useOfficial";
+import { useOverall } from "../lib/useOverall";
 import type { ReportFeed } from "../lib/useReports";
 import { feedPill } from "./feedPill";
 
@@ -45,6 +48,13 @@ export function Overview({
   const scouts = useMemo(() => summarizeScouts(reports), [reports]);
   const recent = useMemo(() => [...reports].sort((a, b) => b.timestamp - a.timestamp).slice(0, 8), [reports]);
   const flagged = useMemo(() => reports.filter(isFlagged).sort((a, b) => b.timestamp - a.timestamp), [reports]);
+  // The same ranking as the Teams page, including its Overall or Scouting only choice.
+  const [rankBy] = useRankBy();
+  const overall = useOverall(feed, teams, useOutsideNumbers(feed));
+  const top = useMemo(() => {
+    const place = (t: TeamRow) => (rankBy === "overall" ? (overall.get(t.robotNumber)?.rank ?? t.rank) : t.rank);
+    return [...teams].sort((a, b) => place(a) - place(b)).slice(0, 6);
+  }, [teams, overall, rankBy]);
   const pill = feedPill(feed.status);
   const inDemo = feed.status === "demo";
   const canScout = loaded && feed.status !== "unconfigured" && feed.status !== "error";
@@ -126,22 +136,22 @@ export function Overview({
       {heading}
       <div className="overview-stats">
         <Stat icon="reports" label="Reports" value={reports.length} note={`${pluralize(scouts.length, "scout")} reporting`} target="feed" />
-        <Stat icon="teams" label="Teams scouted" value={teams.length} note={`Leader · ${teams[0]?.robotNumber}`} target="#/teams" />
+        <Stat icon="teams" label="Teams scouted" value={teams.length} note={`Leader · ${top[0]?.robotNumber}`} target="#/teams" />
         <Stat icon="matches" label="Matches covered" value={summaries.length} note={summaries.length ? `${(numberedReports / summaries.length).toFixed(1)} reports per match` : "No matches yet"} target="#/matches" />
         <Stat icon="flagged" label="Flagged reports" value={flagged.length} note={`${Math.round((flagged.length / reports.length) * 100)}% of reports`} target="issues" />
       </div>
 
       <div className="overview-grid">
         <MatchPerformance matches={summaries} />
-        <Card className="leaders" title="Top teams" subtitle={`Composite score out of ${formatScore(MAX_COMPOSITE)}`} action={<TextAction href="#/teams">All teams →</TextAction>}>
-          {teams.slice(0, 6).map((t) => (
+        <Card className="leaders" title="Top teams" subtitle={rankBy === "overall" ? "Overall score out of 100, as on the Teams page" : `Scouting composite out of ${formatScore(MAX_COMPOSITE)}`} action={<TextAction href="#/teams">All teams →</TextAction>}>
+          {top.map((t, i) => (
             <a className="hbar-row" key={t.robotNumber} href={href({ name: "teams", team: t.robotNumber })}>
-              <span className="rank tabular">{t.rank}</span>
+              <span className="rank tabular">{i + 1}</span>
               <span className="team-num">{t.robotNumber}</span>
               <span className="hbar-track" aria-hidden="true">
-                <span className="hbar-fill" style={{ width: `${(t.totalPerformance / MAX_COMPOSITE) * 100}%` }} />
+                <span className="hbar-fill" style={{ width: `${rankBy === "overall" ? (overall.get(t.robotNumber)?.score ?? 0) : (t.totalPerformance / MAX_COMPOSITE) * 100}%` }} />
               </span>
-              <span className="t-label-lg tabular">{formatScore(t.totalPerformance)}</span>
+              <span className="t-label-lg tabular">{rankBy === "overall" ? formatOverall(overall.get(t.robotNumber)) : formatScore(t.totalPerformance)}</span>
             </a>
           ))}
         </Card>

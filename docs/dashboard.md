@@ -30,7 +30,8 @@ report corrections, offline copies, match plans and alliance selection.
 
 ### Overview
 
-The event at a glance: report totals, the top teams by composite score, a live
+The event at a glance: report totals, the top teams (in the same order as the
+Teams page, by **Overall** or **Scouting only**, whichever you chose there), a live
 feed of incoming reports, **Needs attention** (breakdowns, disconnects, and tips), and how many reports each scout has made. With pit or AI
 scouting it also shows pit progress, Parallax's progress, and the AI leaders.
 
