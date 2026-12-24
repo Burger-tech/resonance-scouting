@@ -286,6 +286,19 @@ Parallax service is running without the setting, Desktop checks for an active
 job before restarting it. It leaves a stopped runner stopped.
 This changes how the weights load, not how much GPU memory the model needs.
 
+The reader needs about 15 GB in full precision (AMD), so `connect-gpu.sh` turns
+it off on AMD cards under 20 GB. `RESONANCE_BUMPER_READER=on` or `off` in
+`~/.config/resonance-runner/env` records a choice made in Desktop, which later
+setups keep. Off means `FRC_JUDGE_VENV` points nowhere, so Parallax's
+`start_judge.sh` gives up at once. `JEV_URL` must stay set: without a reader
+address or token, Parallax aborts its whole naming step, including the small
+local digit reader. See [Bumper reader](../docs/own-gpu.md#bumper-reader).
+
+`parallax-app.service` has `OOMPolicy=continue`. The reader runs inside that
+service, and systemd's default stops the whole service when the kernel kills one
+of its processes for memory, which loses the match. Desktop's runner upgrade adds
+the line to older installs. It only needs a `daemon-reload`, not a restart.
+
 ### Limits and safety
 
 | Option | What |

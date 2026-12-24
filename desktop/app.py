@@ -465,6 +465,15 @@ class Settings(View):
         self.startup_note = Label(self.startup_card, '', 9, MUTED, wrap=True)
         self.old_startup = ttk.Button(self.startup_card, text='Remove the old startup entry', command=self.remove_old_startup, style='Small.TButton')
 
+        self.reader_card = Card(self.body, self.theme, 'Bumper reader')
+        self.reader_on = tk.BooleanVar(app.root)
+        self.reader_switch = ttk.Checkbutton(self.reader_card, text='  Read bumper numbers with the large model on this GPU', variable=self.reader_on,
+                                             command=self.change_reader)
+        self.reader_switch.pack(anchor='w')
+        self.reader_note = Label(self.reader_card, '', 9, MUTED, wrap=True)
+        self.reader_note.pack(fill='x', pady=(px(6), 0))
+        self.reader, self.reader_busy = None, False
+
         self.storage = Card(self.body, self.theme, 'Storage')
         self.storage_text = Label(self.storage, '', 10, TEXT, wrap=True)
         self.storage_text.pack(fill='x', pady=(0, px(10)))
@@ -511,16 +520,17 @@ class Settings(View):
             self.account_startup.set(found['account'])
             self.update(self.app.state)
         self.app.work(facts, done, lambda _: None)
+        self.load_reader()
 
     def update(self, state):
         px, facts = self.theme.px, self.facts
-        layout = (state.runner, state.account, str(facts))
+        layout = (state.runner, state.account, str(facts), str(self.reader))
         if layout == self.layout or not state.known:
             return
         self.layout = layout
         disk, old = facts.get('disk'), facts.get('old')
         switches = [w for w, wanted in ((self.runner_switch, WINDOWS and state.runner), (self.account_switch, state.account)) if wanted]
-        for widget in (self.startup_card, self.storage, self.connections, self.about, self.runner_switch, self.account_switch, self.startup_note,
+        for widget in (self.startup_card, self.reader_card, self.storage, self.connections, self.about, self.runner_switch, self.account_switch, self.startup_note,
                        self.old_startup, self.runner_row, self.account_row):
             widget.pack_forget()
         for widget in switches:
@@ -542,7 +552,8 @@ class Settings(View):
             self.move.pack(side='left', padx=(0, px(8)))
         if old:
             self.old_button.pack(side='left')
-        for card, wanted in ((self.startup_card, switches or facts.get('oldStartup')), (self.storage, disk or old),
+        for card, wanted in ((self.startup_card, switches or facts.get('oldStartup')), (self.reader_card, state.runner and self.reader),
+                             (self.storage, disk or old),
                              (self.connections, state.runner or state.account), (self.about, True)):
             if wanted:
                 card.pack(fill='x', padx=px(28), pady=(0, px(14)))
@@ -613,6 +624,59 @@ class Settings(View):
             self.update_button.state(['!disabled'])
             self.update_text.configure(text='The update didn’t finish. ' + message)
         self.app.work(work, done, failed)
+
+    # Bumper reader
+
+    def load_reader(self):
+        if not self.reader_busy:
+            # On its own: it waits for WSL, which an update can hold for minutes.
+            self.app.work(connect.bumper_reader, self.show_reader, lambda _: None)
+
+    def show_reader(self, found):
+        if self.reader_busy:
+            return  # an answer from before the click
+        self.reader = found if found and found.get('reader') in ('on', 'off') else None
+        if self.reader:
+            on = found['reader'] == 'on'
+            self.reader_on.set(on)
+            cards = ((self.app.state.doc or {}).get('metrics') or {}).get('gpus') or []
+            memory = max((card.get('memTotalMb') or 0 for card in cards), default=0)
+            tight = on and not found.get('small') and 0 < memory < 19 * 1024  # a 20 GB card reports a little less
+            text = ('It needs about 15 GB of GPU memory, and this card is too small for that: it can crash, slow matches down or lose them. Turn it off.' if tight
+                    else 'Names robots more often. Turn it off if matches run out of memory.' if on
+                    else 'Off. Parallax still names robots with its small digit reader, but more of each match has no team number.')
+            if found.get('pending'):
+                text += ' This applies once Parallax restarts: press Restart on Home when no match is running.'
+            self.reader_note.configure(text=text, fg=TONES['warn'] if tight or found.get('pending') else MUTED)
+        self.update(self.app.state)
+
+    def change_reader(self):
+        choice, app = 'on' if self.reader_on.get() else 'off', self.app
+        if app.busy or app.action or app.wizard.running or app.upgrading.locked():
+            self.reader_on.set(choice == 'off')
+            messagebox.showinfo('Bumper reader', 'Wait for the current step to finish first.', parent=app.root)
+            return
+        app.busy, self.reader_busy = 'the bumper reader', True
+        self.reader_switch.state(['disabled'])
+        self.reader_note.configure(text='Saving. If no event is running, this also restarts Parallax…', fg=MUTED)
+
+        def finish():
+            app.busy, self.reader_busy = '', False
+            self.reader_switch.state(['!disabled'])
+
+        def done(found):
+            finish()
+            self.show_reader(found)
+            if found is None:  # WSL stopped meanwhile
+                messagebox.showinfo('Bumper reader', 'The runner is stopped. Start it on Home, then try again.', parent=app.root)
+            app.refresh()
+
+        def failed(message):
+            finish()
+            self.reader_on.set(choice == 'off')
+            messagebox.showerror('Bumper reader', message, parent=app.root)
+            self.load_reader()
+        app.work(lambda: connect.bumper_reader(choice), done, failed)
 
     # Startup, storage, connections
 

@@ -225,6 +225,9 @@ computer's memory by itself, so a browser or a game next to it can fill the rest
    filled it: check Task Manager, sorted by memory.
 3. Between matches, the runner restarts Parallax by itself when its memory is
    nearly full. The next match takes a little longer to start.
+4. If **web.frc_judge.server** is using it, or matches slow down a lot halfway,
+   the bumper reader is too big for the graphics card. Turn it off under
+   **Settings → Bumper reader**. See [Bumper reader](own-gpu.md#bumper-reader).
 
 ### Windows won't open the installer
 
@@ -300,7 +303,8 @@ reader isn't set up.
 - **A runner renting RunPod GPUs from your own server:** it relies on Jev, so
   put `JEV_TYPESAFE_API_TOKEN` in Parallax's `.env`.
 - **[Your own GPU](own-gpu.md):** run **Set up** in Resonance Desktop again without a Jev
-  token. It sets up the reader.
+  token. It sets up the reader. If only parts of a match have no team, the
+  [bumper reader](own-gpu.md#bumper-reader) is off or doesn't fit the card.
 
 ### GPUs are still billing after the event
 

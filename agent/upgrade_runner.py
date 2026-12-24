@@ -95,6 +95,23 @@ def reader_needs_restart(unit, app, launcher_update):
     return not any(item.startswith(b'HF_DEACTIVATE_ASYNC_LOAD=') for item in env)
 
 
+def surviving_unit(unit):
+    """An older Setup's Parallax service, changed so Parallax outlives a child that ran out of memory."""
+    if unit.is_symlink() or not unit.is_file():
+        return None
+    lines = unit.read_text().splitlines()
+    if ('ExecStart=%h/.local/share/resonance-runner/run-parallax.sh' not in lines or lines.count('Restart=always') != 1
+            or any(line.startswith('OOMPolicy=') for line in lines)):
+        return None
+    lines.insert(lines.index('Restart=always'), 'OOMPolicy=continue')
+    return '\n'.join(lines) + '\n'
+
+
+def reload_units():
+    """Enough for OOMPolicy: a running service picks it up without a restart."""
+    subprocess.run(['systemctl', '--user', 'daemon-reload'], capture_output=True, timeout=120, check=True)
+
+
 def parallax_idle():
     """The heartbeat can be old or offline. Ask the managed app itself before restarting it."""
     conn = http.client.HTTPConnection('127.0.0.1', 8004, timeout=3)
@@ -140,7 +157,8 @@ def upgrade(bundle, home, snapshot):
         launcher_update = serial_reader_launcher(app, home / '.config/resonance-runner/env')
         app_unit = unit.with_name('parallax-app.service')
         reload_app = reader_needs_restart(app_unit, app, launcher_update)
-        if (reload_app is False and launcher_update is None
+        unit_update = surviving_unit(app_unit)
+        if (reload_app is False and launcher_update is None and unit_update is None
                 and all((bundle / f).read_bytes() == (target / f).read_bytes() for f in files)):
             # Desktop releases can ship identical modules. Still record the verified version
             # so the next older installer cannot downgrade this runner.
@@ -177,12 +195,16 @@ def upgrade(bundle, home, snapshot):
                 shutil.copymode(app, stage / app.name)
                 shutil.copy2(app, stage / (app.name + '.previous'))
                 files.append(app.name)
+            if unit_update is not None:
+                (stage / app_unit.name).write_text(unit_update)
+                shutil.copymode(app_unit, stage / app_unit.name)
+                shutil.copy2(app_unit, stage / (app_unit.name + '.previous'))
             (stage / 'desktop-version').write_text(release + '\n')
             if active:
                 if not idle(snapshot):
                     return 'busy'
                 service('stop')
-            installed = []
+            installed, unit_installed = [], False
             try:
                 # No new dispatch while the runner is stopped. Check again in case a
                 # match started between the last snapshot and stopping the runner.
@@ -192,6 +214,10 @@ def upgrade(bundle, home, snapshot):
                 for name in files:
                     os.replace(stage / name, target / name)
                     installed.append(name)
+                if unit_update is not None:
+                    shutil.move(stage / app_unit.name, app_unit)
+                    unit_installed = True
+                    reload_units()
                 if active:
                     if reload_app:
                         service('try-restart', app_unit.name)
@@ -205,6 +231,12 @@ def upgrade(bundle, home, snapshot):
             except Exception:
                 for name in installed:
                     os.replace(stage / (name + '.previous'), target / name)
+                if unit_installed:
+                    shutil.move(stage / (app_unit.name + '.previous'), app_unit)
+                    try:
+                        reload_units()
+                    except (OSError, subprocess.SubprocessError):
+                        pass  # the old file is back; it loads with the next reload
                 if active:
                     service('restart')
                 raise

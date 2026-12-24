@@ -107,8 +107,8 @@ The full local Parallax install takes 20 to 40 minutes and downloads about 20 GB
   download). Parallax starts it for bumper reads and stops it before tracking,
   so the two take turns on the GPU. It adds a few minutes to each match, and
   while it's loaded it uses about 9 GB of GPU memory on NVIDIA cards under
-  24 GB, or about 15 GB on AMD cards. Without Jev or the reader, robots aren't
-  named, and match pages show no robot paths.
+  24 GB, or about 15 GB on AMD cards. AMD cards under 20 GB can't hold it, so
+  setup leaves it off there. See [Bumper reader](#bumper-reader).
 
 When it finishes, the computer shows up on the **AI** page within a minute,
 with its GPU readings. Only a video runner gets an **Event run** card. On Windows with an AMD card,
@@ -126,10 +126,46 @@ power.
 - **Help** checks for common problems and can fix some of them. It also shows
   the logs. **Save report…** puts both in one file for asking for help. Keys,
   passwords, email addresses and names are hidden, but read it before you share it.
-- **Settings** has updates, starting automatically, moving the disk and
-  **Disconnect**.
+- **Settings** has updates, starting automatically, the
+  [bumper reader](#bumper-reader), moving the disk and **Disconnect**.
 
 You can close the app. The runner keeps working in the background.
+
+## Bumper reader
+
+Without a Jev token, Parallax names robots in two ways: a small digit reader
+that always runs, and a large model that reads what the small one can't. The
+large one needs about 15 GB of free GPU memory on AMD cards, or 9 GB on NVIDIA
+cards under 24 GB, where it runs in a compressed form.
+
+On a 16 GB AMD card it doesn't fit. It can crash, slow a match down many times
+over, or use up the computer's memory and lose the match. Turn it off under
+**Settings → Bumper reader** in the app. Matches also finish a few minutes
+sooner without it.
+
+- **With it off,** robots are still named, but more of each match has no team
+  number. Check a team's numbers before you rely on them. In one run on a 16 GB
+  card, where the large model never worked, about half of the short stretches
+  Parallax labels had no team.
+- **When it applies:** right away if no event is running, which restarts
+  Parallax. During an event the choice is saved, and applies once Parallax
+  restarts. Press **Restart** on **Home** between matches, or after the event.
+- **Setup's choice:** new installs turn it off on AMD cards under 20 GB. So does
+  running **Set up** again, unless you've used the switch, which it keeps.
+  Updating the app doesn't change it.
+- The switch isn't shown with a Jev token, or when only AI insights are
+  installed. The runner has to be running to change it.
+
+Without the app, add these two lines to `~/.config/resonance-runner/env`, then
+run `systemctl --user restart parallax-app` when no match is running. Remove
+the second line and change `off` to `on` to turn it back on.
+
+```sh
+RESONANCE_BUMPER_READER=off
+FRC_JUDGE_VENV=/nonexistent/bumper-reader-off
+```
+
+Don't remove `JEV_URL`: without it, Parallax doesn't name robots at all.
 
 ## Moving the WSL disk
 
@@ -268,8 +304,10 @@ under **Advanced** when creating a key. The installer:
 2. stores your keys in Parallax's `.env` and the agent key in
    `~/.config/resonance-runner/env`, readable only by you,
 3. without a Jev token, sets up Parallax's own bumper reader in its own Python
-   environment (`.venv-gemma4` in the Parallax folder),
-4. installs two systemd user services: `parallax-app` (Parallax) and
+   environment (`.venv-gemma4` in the Parallax folder), and turns it off on
+   AMD cards under 20 GB,
+4. installs two systemd user services: `parallax-app` (Parallax, which keeps
+   running if only its reader runs out of memory) and
    `resonance-runner`, the [runner](../agent/README.md#runner-runpod-gpus-from-the-ai-page)
    with `--local-gpu`, which runs events here instead of renting. On AMD cards
    it also passes `--no-sam3-compile`, because compiling Parallax's tracker is

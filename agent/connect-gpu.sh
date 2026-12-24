@@ -475,6 +475,24 @@ if [ -z "$JEV" ]; then
     READER_ENV="TEAM_READER=jev JEV_URL=http://127.0.0.1:8105/v1/systemone JUDGE_PHASE_EXCLUSIVE=1"
     # 4-bit (8.8 GB instead of 14.8) needs bitsandbytes, which is NVIDIA-only here.
     if [ "$VENDOR" = nvidia ] && [ "$VRAM_GB" -lt 24 ]; then READER_ENV="$READER_ENV FRC_JUDGE_4BIT=1"; fi
+    # On or off, as chosen in Resonance Desktop (desktop/bumper_reader.py writes the same lines). At full size it
+    # needs about 15 GB plus what the desktop uses. On a 16 GB card it crashes, hangs, or takes the match down.
+    reader="$(sed -n 's/^RESONANCE_BUMPER_READER=//p' "$CONFIG_DIR/env" 2>/dev/null | tail -1 || true)"
+    case "$reader" in
+      on|off) READER_ENV="$READER_ENV RESONANCE_BUMPER_READER=$reader" ;;
+      *) reader=on
+         # rocm-smi doesn't work in WSL, so ask PyTorch. A "20 GB" card reports a little less, which rounds down to 19.
+         if [ "$VENDOR" = amd ] && [ "$VRAM_GB" = 0 ]; then
+           VRAM_GB="$("$PY" -c 'import torch; print(torch.cuda.get_device_properties(0).total_memory // 2**30)' 2>/dev/null | tail -1 || true)"
+           [[ "$VRAM_GB" =~ ^[0-9]+$ ]] || VRAM_GB=0
+         fi
+         if [ "$VENDOR" = amd ] && [ "$VRAM_GB" -gt 0 ] && [ "$VRAM_GB" -lt 19 ]; then
+           reader=off
+           note "The bumper reader stays off: it needs a card with 20 GB or more. Robots are still named, less often."
+         fi ;;
+    esac
+    # Parallax can't start it without its Python. JEV_URL stays, or Parallax wouldn't name robots at all.
+    [ "$reader" = on ] || READER_ENV="$READER_ENV FRC_JUDGE_VENV=/nonexistent/bumper-reader-off"
   else
     [ "$GUI" = 0 ] || die "Bumper reader installation failed. Check Hugging Face access, or supply a Jev token and retry."
     note "the reader didn't set up; robots stay unnamed until it does (run this script again)"
@@ -643,6 +661,8 @@ After=network-online.target
 EnvironmentFile=%h/.config/resonance-runner/env
 Environment=AUTO_CALIB_ON_LOAD=0 PYTHONUNBUFFERED=1
 ExecStart=%h/.local/share/resonance-runner/run-parallax.sh
+# If the bumper reader runs the computer out of memory, lose the reader and not the match.
+OOMPolicy=continue
 Restart=always
 RestartSec=10
 

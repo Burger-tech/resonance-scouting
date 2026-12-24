@@ -153,6 +153,43 @@ class Upgrade(unittest.TestCase):
                 ('is-active',), ('stop',), ('try-restart', 'parallax-app.service'), ('start',),
                 ('is-active', 'parallax-app.service'), ('is-active',)])
 
+    def parallax_unit(self):
+        # The service as connect-gpu.sh writes it, and as it was before OOMPolicy.
+        source = Path(__file__).with_name('connect-gpu.sh').read_text()
+        start = source.index('<<EOF\n', source.index('"$UNIT_DIR/parallax-app.service"')) + 6
+        new = source[start:source.index('\nEOF\n', start) + 1]
+        old = ''.join(line for line in new.splitlines(True) if 'OOMPolicy' not in line and 'lose the reader' not in line)
+        unit = self.unit.with_name('parallax-app.service')
+        unit.write_text(old)
+        return unit, old, new
+
+    def test_older_parallax_service_survives_its_readers_memory(self):
+        unit, old, new = self.parallax_unit()
+        self.assertIn('\nOOMPolicy=continue\n', new)
+        with patch.object(update, 'reload_units') as reload:
+            self.snapshot.write_text(json.dumps(dict(self.idle, phase='running')))
+            self.assertEqual(self.run_update(), 'busy')
+            self.assertEqual(unit.read_text(), old)
+            self.snapshot.write_text(json.dumps(self.idle))
+            self.assertEqual(self.run_update(), 'updated')
+            self.assertEqual(unit.read_text(), old.replace('Restart=always', 'OOMPolicy=continue\nRestart=always'))
+            reload.assert_called_once_with()
+            self.assertNotIn('try-restart', [c.args[0] for c in self.service.call_args_list])
+            self.assertEqual(self.run_update(), 'current')
+            for own in (new, old.replace('Restart=always', 'OOMPolicy=stop\nRestart=always'), 'ExecStart=/opt/custom\nRestart=always\n'):
+                unit.write_text(own)
+                self.assertEqual(self.run_update(), 'current')
+                self.assertEqual(unit.read_text(), own)
+
+    def test_failed_upgrade_restores_the_parallax_service(self):
+        unit, old, _ = self.parallax_unit()
+        with patch.object(update, 'reload_units', side_effect=[OSError, None]) as reload, self.assertRaises(OSError):
+            self.run_update()
+        self.assertEqual(unit.read_text(), old)
+        self.assertEqual(reload.call_count, 2)
+        self.assertEqual(self.service.call_args.args, ('restart',))
+        self.assertTrue(all((self.target / f).read_text() == '# old' for f in self.files))
+
     def test_defers_on_active_job_model_lost_connection_or_stale_status(self):
         for extra in [dict(phase='running'), dict(job={'match': 'qm2'}), dict(insights={'state': 'running'}),
                       dict(at=1), dict(reachable=False), dict(phase='stopping')]:

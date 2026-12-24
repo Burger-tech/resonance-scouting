@@ -110,6 +110,27 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][1:], ['-d', distro, '--cd', '~', '-u', 'resonance', '--exec',
                                                         '/usr/bin/python3', '-I', '/mnt/c/Setup files/upgrade_parallax.py'])
 
+    def test_reader_setting_never_starts_a_stopped_distro(self):
+        import services
+        answer = b'{"reader": "off", "pending": false, "small": false}\n'
+        with patch.object(connect, 'WINDOWS', True), patch.object(connect, 'windows_dir', return_value=self.folder), \
+                patch.object(Folders, 'load', return_value=Folders(distro='Resonance-GPU')), patch.object(runtime, 'action') as log, \
+                patch.object(services, 'runner_installed', return_value=True), \
+                patch.object(services, 'distro_running', return_value=False) as up, patch.object(connect, 'run_hidden') as run:
+            for choice in ('status', 'off'):
+                self.assertIsNone(connect.bumper_reader(choice))
+            run.assert_not_called()
+            log.assert_not_called()
+            up.return_value = True
+            run.side_effect = [result(b'/mnt/c/App/bumper_reader.py\n'), result(answer)]
+            self.assertEqual(connect.bumper_reader('off')['reader'], 'off')
+            self.assertEqual(run.call_args.args[0][1:], ['-d', 'Resonance-GPU', '--cd', '~', '-u', 'resonance', '--exec',
+                                                        '/usr/bin/python3', '-I', '/mnt/c/App/bumper_reader.py', 'off'])
+            log.assert_called_once_with('Bumper reader off')
+            run.side_effect = [result(b'/mnt/c/App/bumper_reader.py\n'), result(code=1)]
+            with self.assertRaisesRegex(SetupError, 'Could not change'):
+                connect.bumper_reader('on')
+
     def test_cancel_before_start_never_runs_any_command(self):
         session = SetupSession()
         session.cancel()
