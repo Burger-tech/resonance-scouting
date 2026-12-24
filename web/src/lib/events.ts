@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { tbaGet, type TbaAccess } from "./tba";
+import type { AiMatchPaths } from "./types";
 import type { ReportFeed } from "./useReports";
 const byTeamNumber = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
@@ -149,6 +150,17 @@ export function suggestedMatch(
 // Filter only the read model. Sync, backups and mode changes need the original reports.
 export function visibleReports(raw: ReportFeed) {
   return raw.settings?.matchScouting === "ai" ? [] : raw.reports;
+}
+
+/**
+ * Who played in a match, red 1 to 3 then blue 1 to 3: from the schedule, or
+ * else from Parallax's paths. Undefined when neither knows all six.
+ */
+export function lineupFor(feed: Pick<ReportFeed, "plan">, match: string, paths?: AiMatchPaths | null): string[] | undefined {
+  const scheduled = feed.plan?.schedule.find((m) => m.match === match)?.teams;
+  if (scheduled || !paths) return scheduled;
+  const [red, blue] = (["red", "blue"] as const).map((side) => paths.robots.filter((r) => r.alliance === side).map((r) => r.team));
+  return red!.length === 3 && blue!.length === 3 ? [...red!, ...blue!] : undefined;
 }
 
 export function scopeFeed(raw: ReportFeed, event: string): ReportFeed {

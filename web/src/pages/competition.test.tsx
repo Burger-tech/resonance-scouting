@@ -207,6 +207,39 @@ it("compares the pick list's top teams", async () => {
   await click("Top 3 available");
   expect(Array.from(document.querySelectorAll(".compare-table thead .team-num")).map((a) => a.textContent)).toEqual(top);
 });
+it("shows a match's whole lineup, and who nobody scouted", async () => {
+  const report = (match: string, team: string) => ({ ...docs[2]!, _id: `m-${match}-${team}`, matchNumber: match, robotNumber: team });
+  const all = [...docs, report("1", "1"), report("1", "5"), report("1", "77")];
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).includes("_changes") && !String(url).includes("feed=longpoll")
+      ? Response.json({ last_seq: 5, results: all.map((doc, i) => ({ id: doc._id, seq: i, doc })) })
+      : answer(url, init),
+  );
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  await go("matches");
+  const row = () => Array.from(document.querySelectorAll("tbody tr")).find((r) => r.querySelector(".team-num")?.textContent === "M1");
+  expect(row()!.textContent).toContain("2 of 6 scouted · also 77 · 3 reports");
+  expect(Array.from(row()!.querySelectorAll(".lineup-missing"), (e) => e.firstChild?.textContent)).toEqual(["2", "3", "4", "9068"]);
+  // Finds a match by a robot nobody scouted in it. M10 isn't on the schedule, so it lists only what was scouted.
+  const filter = input('[placeholder="Filter by match or team number"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, "9068");
+    filter.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(row()).toBeDefined();
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
+  await go("matches/1");
+  expect(Array.from(document.querySelectorAll('[aria-label="Blue alliance"] .team-num'), (e) => e.textContent)).toEqual(["4", "5", "9068"]);
+  expect(input('[href="#/scout?match=1&team=4"]').textContent).toContain("Not scouted");
+  expect(document.querySelector('[href="#/scout?match=1&team=5"]')).toBeNull();
+  expect(document.body.textContent).toContain("Reports also name 77");
+  // Before anyone has scouted it, the page still says who's in it.
+  await go("matches/2");
+  expect(document.querySelectorAll(".lineup-robot")).toHaveLength(6);
+});
 it("ranks Overview's top teams the way the Teams page does", async () => {
   // The chart measures itself, which jsdom can't do.
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });

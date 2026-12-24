@@ -130,6 +130,9 @@ export function useOutsideNumbers(feed: ReportFeed) {
 }
 export type OutsideNumbers = ReturnType<typeof useOutsideNumbers>;
 
+/** Statbotics' name for a team, once it has loaded. */
+export const teamName = (outside: OutsideNumbers, team: string) => (outside.epa.status === "ok" ? (outside.epa.data.get(team)?.name ?? undefined) : undefined);
+
 /**
  * Where the EPA and OPR columns come from, or why they're empty, in a line.
  * Empty columns with no reason given look like a bug.

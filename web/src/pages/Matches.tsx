@@ -3,10 +3,12 @@ import { AutoMap, DriveHeatmap, MatchPaths } from "../components/ai";
 import { Icon } from "../components/icons";
 import { ReportsTable, SeriesKey } from "../components/tables";
 import { Card, Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction, Tiles } from "../components/ui";
+import { lineupFor } from "../lib/events";
 import { href } from "../lib/router";
 import { perMatch, averageRating, formatAverage, formatReportTime, matchRank, pluralize, summarizeMatches } from "../lib/stats";
 import { currentAi } from "../lib/teamdocs";
 import type { AiMatchPaths, AiStats, MatchSummary } from "../lib/types";
+import { teamName, useOutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
 
 const rating = (values: string[]) => {
@@ -64,10 +66,81 @@ function AiMatches({ loaded, rows, now }: { loaded: boolean; rows: MatchSummary[
   );
 }
 
-function filterMatches(rows: MatchSummary[], query: string, flaggedOnly = false) {
+function filterMatches(rows: MatchSummary[], query: string, flaggedOnly = false, robots = (s: MatchSummary) => s.robots) {
   const q = query.trim().toLowerCase().replace(/^m/, "");
   return rows.filter((s) =>
-    (!q || s.matchNumber.startsWith(q) || s.robots.some((r) => r.includes(q))) && (!flaggedOnly || s.flagged > 0),
+    (!q || s.matchNumber.startsWith(q) || robots(s).some((r) => r.includes(q))) && (!flaggedOnly || s.flagged > 0),
+  );
+}
+
+/** Robots with reports that the lineup doesn't have: a wrong team number, or a late substitute. */
+const unexpected = (robots: string[], lineup: string[]) => robots.filter((t) => !lineup.includes(t));
+
+/** All six robots by alliance, with the ones nobody scouted dimmed. */
+function LineupLine({ lineup, summary }: { lineup: string[]; summary: MatchSummary }) {
+  const scouted = new Set(summary.reports.map((r) => r.robotNumber));
+  const extra = unexpected([...scouted], lineup);
+  const seen = lineup.filter((t) => scouted.has(t)).length;
+  return (
+    <>
+      {(["red", "blue"] as const).map((side, i) => (
+        <span key={side} className={`lineup-side ${side}`}>
+          <span className="sr-only">{side === "red" ? "Red: " : "Blue: "}</span>
+          {lineup.slice(i * 3, i * 3 + 3).map((t) => (
+            <span key={t} className={scouted.has(t) ? "c-silver" : "lineup-missing"} title={scouted.has(t) ? undefined : "Not scouted"}>
+              {t}
+              {!scouted.has(t) && <span className="sr-only"> (not scouted)</span>}
+            </span>
+          ))}
+        </span>
+      ))}
+      <span className="lineup-count t-body-sm c-muted">
+        {seen} of 6 scouted
+        {extra.length > 0 && <span className="c-warning"> · also {extra.join(", ")}</span>}
+        {summary.reports.length !== seen && ` · ${pluralize(summary.reports.length, "report")}`}
+      </span>
+    </>
+  );
+}
+
+/** A match's six robots by alliance: what your scouts have on each, and who's missing. */
+function LineupCard({ match, lineup, summary, feed }: { match: string; lineup: string[]; summary?: MatchSummary; feed: ReportFeed }) {
+  const outside = useOutsideNumbers(feed);
+  const reports = summary?.reports ?? [];
+  const extra = unexpected([...new Set(reports.map((r) => r.robotNumber))], lineup);
+  return (
+    <Card title="Robots">
+      <div className="lineup">
+        {(["Red", "Blue"] as const).map((side, i) => (
+          <section key={side} className={side.toLowerCase()} aria-label={`${side} alliance`}>
+            <h3 className="t-label">{side} alliance</h3>
+            {lineup.slice(i * 3, i * 3 + 3).map((t) => {
+              const count = reports.filter((r) => r.robotNumber === t).length;
+              return (
+                <div key={t} className="lineup-robot">
+                  <a className="team-num" href={href({ name: "teams", team: t })}>
+                    {t}
+                  </a>
+                  <span className="t-body-sm c-muted ellipsis">{teamName(outside, t)}</span>
+                  {count ? (
+                    <span className="t-body-sm c-success">{pluralize(count, "report")}</span>
+                  ) : (
+                    <a className="t-body-sm" href={href({ name: "scout", match, team: t })} aria-label={`Not scouted. Scout ${t} in match ${match}`}>
+                      <span className="c-warning">Not scouted</span> · Scout
+                    </a>
+                  )}
+                </div>
+              );
+            })}
+          </section>
+        ))}
+      </div>
+      {extra.length > 0 && (
+        <p className="lineup-extra t-body-sm c-warning">
+          Reports also name {extra.join(", ")}, not in this lineup. Check the team number, unless it was a late substitute.
+        </p>
+      )}
+    </Card>
   );
 }
 
@@ -88,7 +161,11 @@ function MatchList({
   const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [open, setOpen] = useState<Set<string>>(new Set());
 
-  const rows = useMemo(() => filterMatches(summaries, query, flaggedOnly), [summaries, query, flaggedOnly]);
+  // Finds a robot's matches even when nobody scouted it there.
+  const rows = useMemo(
+    () => filterMatches(summaries, query, flaggedOnly, (s) => [...s.robots, ...(lineupFor(feed, s.matchNumber, withPaths.get(s.matchNumber)) ?? [])]),
+    [summaries, query, flaggedOnly, feed, withPaths],
+  );
 
   const toggle = (m: string) =>
     setOpen((prev) => {
@@ -127,7 +204,7 @@ function MatchList({
                 <tr>
                   <th style={{ width: 36 }} aria-label="Expand" />
                   <th>Match</th>
-                  <th>Teams scouted</th>
+                  <th>Teams</th>
                   <th className="num hide-sm">
                     <SeriesKey series="auto" />
                     Avg auto
@@ -143,6 +220,7 @@ function MatchList({
               <tbody>
                 {rows.map((s) => {
                   const isOpen = open.has(s.matchNumber);
+                  const lineup = lineupFor(feed, s.matchNumber, withPaths.get(s.matchNumber));
                   const hasFresh = s.reports.some((r) => fresh.has(r.id));
                   return (
                     <Fragment key={s.matchNumber}>
@@ -168,8 +246,14 @@ function MatchList({
                           </a>
                         </td>
                         <td>
-                          <span className="c-silver">{s.robots.join(" · ")}</span>
-                          <span className="t-body-sm c-muted"> · {s.reports.length ? pluralize(s.reports.length, "report") : "no reports"}</span>
+                          {lineup && s.reports.length ? (
+                            <LineupLine lineup={lineup} summary={s} />
+                          ) : (
+                            <>
+                              <span className="c-silver">{s.robots.join(" · ")}</span>
+                              <span className="t-body-sm c-muted"> · {s.reports.length ? pluralize(s.reports.length, "report") : "no reports"}</span>
+                            </>
+                          )}
                           {withPaths.has(s.matchNumber) && <span className="t-body-sm c-muted"> · robot paths</span>}
                         </td>
                         <td className="num hide-sm">{s.reports.length ? rating(perMatch(s.reports).map((r) => r.autoPerformance)) : "—"}</td>
@@ -294,6 +378,9 @@ function MatchDetail({
     </>
   );
   const aiOnly = feed.settings?.matchScouting === "ai";
+  // With AI doing matches, nobody is missing a report.
+  const lineup = aiOnly ? undefined : lineupFor(feed, match, ai.paths);
+  const robots = lineup && feed.loaded && <LineupCard match={match} lineup={lineup} summary={summary} feed={feed} />;
   const scoutButton = !aiOnly && (
     <PrimaryButton href={href({ name: "scout", match })}>
       <Icon name="scout" size={16} /> Scout this match
@@ -310,6 +397,7 @@ function MatchDetail({
         ) : (
           <EmptyStateCard title="No reports for this match" body="No tablet has synced a report for this match yet." />
         )}
+        {robots}
         <MatchAi {...ai} />
       </div>
     );
@@ -324,12 +412,13 @@ function MatchDetail({
       />
       <Tiles
         items={[
-          { label: "Teams scouted", value: String(summary.robots.length), accent: true },
+          { label: "Teams scouted", value: lineup ? `${lineup.filter((t) => summary.robots.includes(t)).length} of 6` : String(summary.robots.length), accent: true },
           { label: "Avg auto", value: rating(perMatch(summary.reports).map((r) => r.autoPerformance)) },
           { label: "Avg teleop", value: rating(perMatch(summary.reports).map((r) => r.pointScoring)) },
           { label: "Issues", value: String(summary.flagged) },
         ]}
       />
+      {robots}
       <Card title="Reports" subtitle="Click a team to open its page">
         <ReportsTable reports={summary.reports} lead="team" fresh={fresh} now={now} />
       </Card>
