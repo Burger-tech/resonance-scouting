@@ -289,7 +289,7 @@ describe("pages render", () => {
     const props = { feed: live, outbox: idle, destination: "team 9068's database", scoutingTeam: "9068", now: NOW };
     const r = reports[0]!;
     const html = render(<Scout {...props} canSave prefill={{ match: r.matchNumber, team: r.robotNumber }} />);
-    for (const s of ["Scout a match", "Autonomous", "Teleop scoring", "Robot status", "Save report", `Match ${r.matchNumber}`, "second opinion"]) {
+    for (const s of ["Scout a match", "Autonomous", "Teleop scoring", "Robot status", "Save report", `in Q${r.matchNumber} already has`, "second opinion"]) {
       expect(html).toContain(s);
     }
     expect(html).toContain("Ready");
