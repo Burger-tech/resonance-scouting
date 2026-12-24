@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { docsUrl, href, type Route } from "../lib/router";
 import { formatReportTime } from "../lib/stats";
 import type { FeedStatus } from "../lib/useReports";
@@ -19,9 +19,10 @@ const navItems: { name: Route["name"]; label: string; icon: IconName }[] = [
 /** Scout is hidden while Parallax scouts every match; the page itself still opens, from search, as a backup. */
 const sidebarItems = (aiOnly: boolean) => (aiOnly ? navItems.filter((n) => n.name !== "scout") : navItems);
 
-/** Phone tab bar order: The primary scouting action sits in the middle, under the thumb. */
-const bottomItems = (aiOnly: boolean) => (aiOnly ? ["overview", "teams", "pit", "matches", "ai"] : ["overview", "teams", "scout", "matches", "pit"])
+/** Phone tab bar: what people open during matches. The rest is under More, so every page is in one of the two. */
+const bottomItems = (aiOnly: boolean) => (aiOnly ? ["overview", "teams", "pit", "strategy", "ai"] : ["overview", "teams", "scout", "pit", "strategy"])
   .map((n) => navItems.find((i) => i.name === n)!);
+const moreItems = (aiOnly: boolean) => sidebarItems(aiOnly).filter((n) => !bottomItems(aiOnly).includes(n));
 
 export const statusLook: Record<FeedStatus, { text: string; color: string; pulse?: boolean }> = {
   live: { text: "Live", color: "var(--success)", pulse: true },
@@ -43,10 +44,10 @@ function Brand() {
   );
 }
 
-function NavLinks({ route, counts, aiOnly }: { route: Route; counts?: Partial<Record<Route["name"], number>>; aiOnly: boolean }) {
+function NavLinks({ items, route, counts }: { items: typeof navItems; route: Route; counts?: Partial<Record<Route["name"], number>> }) {
   return (
     <>
-      {sidebarItems(aiOnly).map((n) => {
+      {items.map((n) => {
         const active = route.name === n.name;
         const count = counts?.[n.name];
         return (
@@ -58,6 +59,53 @@ function NavLinks({ route, counts, aiOnly }: { route: Route; counts?: Partial<Re
         );
       })}
     </>
+  );
+}
+
+/** The pages and tools that don't fit in the phone tab bar, in a sheet above it. */
+function MoreSheet({ route, counts, aiOnly, onPresent, onClose }: { route: Route; counts?: Partial<Record<Route["name"], number>>; aiOnly: boolean; onPresent: () => void; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+  // Close before React removes the dialog so the browser restores focus.
+  const close = () => {
+    ref.current?.close();
+    onClose();
+  };
+  return (
+    <dialog ref={ref} className="more-sheet" aria-label="More" onCancel={close} onClick={(e) => e.target === e.currentTarget && close()}>
+      <div className="more-body">
+        <nav aria-label="More pages" onClick={close}>
+          <NavLinks items={moreItems(aiOnly)} route={route} counts={counts} />
+          <a className={`nav-item ${route.name === "settings" ? "active" : ""}`} href="#/settings" aria-current={route.name === "settings" ? "page" : undefined}>
+            <Icon name="settings" size={19} />
+            <span>Settings</span>
+          </a>
+          <a className="nav-item" href={docsUrl()} target="_blank" rel="noreferrer">
+            <Icon name="book" size={19} />
+            <span>Docs</span>
+          </a>
+        </nav>
+        <ContrastToggle />
+        <button
+          type="button"
+          className="nav-item"
+          onClick={() => {
+            close();
+            onPresent();
+          }}
+        >
+          <Icon name="panel" size={19} />
+          <span>Present</span>
+        </button>
+        <button type="button" className="btn btn-secondary btn-block" onClick={close}>
+          Close
+        </button>
+      </div>
+    </dialog>
   );
 }
 
@@ -73,6 +121,7 @@ export function Shell({
   account,
   settingsBadge,
   onSearch,
+  onPresent,
   children,
 }: {
   route: Route;
@@ -90,8 +139,11 @@ export function Shell({
   /** Count shown next to Settings (pending join requests). */
   settingsBadge?: number;
   onSearch: () => void;
+  onPresent: () => void;
   children: ReactNode;
 }) {
+  const [more, setMore] = useState(false);
+  const inMore = moreItems(aiOnly).some((n) => n.name === route.name);
   const look = statusLook[status];
   // While scouting, or once the page scrolls, the brand shrinks out of the way.
   const scouting = route.name === "scout";
@@ -109,7 +161,7 @@ export function Shell({
         </button>
         <nav className="nav" aria-label="Main">
           <div className="nav-heading">Scouting</div>
-          <NavLinks route={route} counts={counts} aiOnly={aiOnly} />
+          <NavLinks items={sidebarItems(aiOnly)} route={route} counts={counts} />
         </nav>
         <div className="sidebar-foot">
           <a className="nav-item" href={docsUrl()} target="_blank" rel="noreferrer">
@@ -178,7 +230,14 @@ export function Shell({
               </a>
             );
           })}
+          <button type="button" className={inMore ? "active" : ""} aria-haspopup="dialog" aria-expanded={more} onClick={() => setMore(true)}>
+            <span className="tab-icon">
+              <Icon name="more" size={20} />
+            </span>
+            <span>More</span>
+          </button>
         </nav>
+        {more && <MoreSheet route={route} counts={counts} aiOnly={aiOnly} onPresent={onPresent} onClose={() => setMore(false)} />}
       </div>
     </div>
   );

@@ -448,6 +448,7 @@ export function App({ config }: { config: AppConfig }) {
         account={hosted && signedIn ? { label: me.user.name, onSignOut: signOut } : undefined}
         settingsBadge={requests ?? undefined}
         onSearch={() => setPaletteOpen(true)}
+        onPresent={() => project(true)}
       >
         {banner && (
           <div className="page" style={{ paddingBottom: 0 }}>
@@ -465,12 +466,10 @@ export function App({ config }: { config: AppConfig }) {
             <a href="#/events">
               {raw.settings?.brand || "Events"} · {feed.plan?.title || feed.event || "Unassigned"}
             </a>
-            <a className="mobile-strategy" href="#/strategy">Strategy</a>
-            {mode !== "ai" && <a className="mobile-strategy" href="#/ai">AI</a>}
             {archive && <button onClick={() => setView({})}>History · Return to active</button>}
             {practice.data && <button onClick={practice.toggle}>End practice · Local only</button>}
             {feed.snapshotAt && <small>Offline copy · {new Date(feed.snapshotAt).toLocaleString()}</small>}
-            <button onClick={() => project(!projector)}>{projector ? "Exit presentation" : "Present"}</button>
+            <button className="present" onClick={() => project(!projector)}>{projector ? "Exit presentation" : "Present"}</button>
           </div>
           {route.name === "events" && (
             <Events

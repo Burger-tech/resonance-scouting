@@ -1,8 +1,8 @@
 # Running an event
 
 Use **Events** to set up a competition, coordinate scouts and check reports.
-Open **Strategy** to plan a match or run alliance selection. Both are also
-available from the bar above the dashboard on a phone.
+Open **Strategy** to plan a match or run alliance selection. On a phone,
+Strategy is in the tab bar and Events is under **More**.
 
 ## Try it before the competition
 
@@ -248,7 +248,8 @@ your team's order, with the best one at the top.
 
 - **Compare** puts teams side by side, with the best number in each row
   highlighted.
-- **Present** hides navigation and enlarges the dashboard. Use **Exit
+- **Present** (under **More** on a phone or tablet) hides navigation and
+  enlarges the dashboard. Use **Exit
   presentation** or Escape to return.
 
 Before losing connectivity, check **Settings → Works offline**, then save

@@ -799,7 +799,7 @@ describe("pages render", () => {
 
   it("shell, chart and command palette", () => {
     const shell = render(
-      <Shell route={{ name: "teams" }} status="live" lastSync={NOW} now={NOW} team="9068" counts={{ teams: 12 }} onSearch={() => {}}>
+      <Shell route={{ name: "teams" }} status="live" lastSync={NOW} now={NOW} team="9068" counts={{ teams: 12 }} onSearch={() => {}} onPresent={() => {}}>
         <p>body</p>
       </Shell>,
     );
@@ -809,7 +809,7 @@ describe("pages render", () => {
     expect(shell).toContain('aria-current="page"');
     expect(shell).toContain('href="docs/" target="_blank"');
     const aiShell = render(
-      <Shell route={{ name: "teams" }} status="live" lastSync={NOW} now={NOW} aiOnly onSearch={() => {}}>
+      <Shell route={{ name: "teams" }} status="live" lastSync={NOW} now={NOW} aiOnly onSearch={() => {}} onPresent={() => {}}>
         <p>body</p>
       </Shell>,
     );
