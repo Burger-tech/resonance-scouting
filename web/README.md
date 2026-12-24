@@ -30,7 +30,9 @@ feed with long-polling, so a tablet sync shows up within a second or two.
   can't upload (offline, signed out) wait in this browser and retry every 20
   seconds and when the connection returns. "Scout" buttons on team and match
   pages open it prefilled.
-- **Matches**: every scouted match; click a row to expand its reports.
+- **Matches**: the event as a schedule by the hour, coming up and played, with
+  filters for your own, missing reports and robot problems. A match's page puts
+  its six robots side by side, then their paths on the field and scouts' notes.
 - **Pit**: the event's teams as a checklist (from Parallax's roster, or the
   match schedule and reports), with a progress bar and *To visit* / *Visited*
   filters. A team's form takes drivetrain, weight, auto start positions and

@@ -1,428 +1,290 @@
-import { Fragment, useMemo, useState } from "react";
-import { AutoMap, DriveHeatmap, MatchPaths } from "../components/ai";
+import { useMemo, useState } from "react";
 import { Icon } from "../components/icons";
-import { ReportsTable, SeriesKey } from "../components/tables";
-import { Card, Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction, Tiles } from "../components/ui";
+import { Chip, EmptyStateCard, Filter, PageHeading, PrimaryButton, Skeleton, TextAction } from "../components/ui";
 import { lineupFor } from "../lib/events";
+import { analysedMatches, eventGames, formatStart, sideOf, type Game, type Side } from "../lib/games";
 import { href } from "../lib/router";
-import { perMatch, averageRating, formatAverage, formatReportTime, matchRank, pluralize, summarizeMatches } from "../lib/stats";
-import { currentAi } from "../lib/teamdocs";
-import type { AiMatchPaths, AiStats, MatchSummary } from "../lib/types";
-import { teamName, useOutsideNumbers } from "../lib/useOfficial";
+import { matchRank, pluralize, summarizeMatches, type TeamRow } from "../lib/stats";
+import { currentAi, matchName } from "../lib/teamdocs";
+import type { AiMatchPaths, MatchReport, MatchSummary } from "../lib/types";
+import { ownTeam } from "../lib/useBoard";
+import { useOutsideNumbers, useTbaResults } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
+import { MatchPage } from "./Match";
 
-const rating = (values: string[]) => {
-  const mean = averageRating(values);
-  return mean === null ? "—" : formatAverage(mean);
-};
-
-export function Matches({ feed, match, fresh, now }: { feed: ReportFeed; match?: string; fresh: Set<string>; now: number }) {
-  const summaries = useMemo(() => summarizeMatches(feed.reports), [feed.reports]);
-  const aiMatches = useMemo(() => {
-    const { event } = currentAi(feed.ai);
-    return new Map(feed.aiMatches.filter((m) => !event || m.event === event).map((m) => [m.match, m]));
-  }, [feed.ai, feed.aiMatches]);
-  // Matches only Parallax analysed get a row too, so their paths can be opened.
-  const rows = useMemo(() => {
-    const have = new Set(summaries.map((s) => s.matchNumber));
-    const extra = [...aiMatches.values()]
-      .filter((m) => !have.has(m.match))
-      .map((m): MatchSummary => ({ matchNumber: m.match, reports: [], robots: m.robots.map((r) => r.team), scouts: [], flagged: 0, latest: m.updatedAt }));
-    return [...summaries, ...extra].sort((a, b) => matchRank(b.matchNumber) - matchRank(a.matchNumber));
-  }, [summaries, aiMatches]);
-  if (match !== undefined) {
-    return <MatchDetail match={match} summary={summaries.find((s) => s.matchNumber === match)} feed={feed} fresh={fresh} now={now} />;
-  }
-  if (feed.settings?.matchScouting === "ai") return <AiMatches loaded={feed.loaded} rows={rows} now={now} />;
-  return <MatchList feed={feed} summaries={rows} withPaths={aiMatches} fresh={fresh} now={now} />;
+interface Props {
+  feed: ReportFeed;
+  teams?: TeamRow[];
+  match?: string;
+  fresh: Set<string>;
+  now: number;
+  /** Your team's number, when the dashboard knows it. */
+  team?: string;
 }
 
-function AiMatches({ loaded, rows, now }: { loaded: boolean; rows: MatchSummary[]; now: number }) {
+export function Matches({ feed, teams = [], match, fresh, now, team }: Props) {
+  const summaries = useMemo(() => summarizeMatches(feed.reports), [feed.reports]);
+  const paths = useMemo(() => {
+    const { event } = currentAi(feed.ai);
+    const atEvent = feed.aiMatches.filter((m) => !event || m.event === event).sort((a, b) => a.updatedAt - b.updatedAt);
+    return new Map(atEvent.map((m) => [m.match, m]));
+  }, [feed.ai, feed.aiMatches]);
+  const shared = { feed, fresh, now, team: ownTeam(feed, team), summaries, paths };
+  // Keyed, so what you picked out on one match doesn't dim the next one.
+  return match === undefined ? <Schedule {...shared} /> : <MatchPage key={match} {...shared} match={match} teams={teams} />;
+}
+
+/** A match on the schedule: from the schedule, or only known from a report or Parallax. */
+interface Item {
+  match: string;
+  /** The six robots with any score, or undefined when nobody has the lineup. */
+  game?: Game;
+  robots: string[];
+  reports: MatchReport[];
+  /** Robots in the lineup nobody scouted. */
+  missing: string[];
+  /** Robots with reports that the lineup doesn't have: a wrong team number, or a late substitute. */
+  extra: string[];
+  flagged: number;
+}
+
+function toItem(match: string, lineup: string[] | undefined, game: Game | undefined, summary: MatchSummary | undefined, paths: AiMatchPaths | undefined): Item {
+  const reports = summary?.reports ?? [];
+  const scouted = new Set(reports.map((r) => r.robotNumber));
+  return {
+    match,
+    game: game ?? (lineup && { match, teams: lineup, red: null, blue: null, played: true }),
+    robots: lineup ?? summary?.robots ?? paths?.robots.map((r) => r.team) ?? [],
+    reports,
+    missing: lineup?.filter((t) => !scouted.has(t)) ?? [],
+    extra: lineup ? [...scouted].filter((t) => !lineup.includes(t)) : [],
+    flagged: summary?.flagged ?? 0,
+  };
+}
+
+/** A played match somebody should have scouted. Few teams scout the playoffs, so those count once someone starts. */
+const hasGap = (r: Item) => (!r.game || r.game.played) && r.missing.length > 0 && (r.reports.length > 0 || /^\d+$/.test(r.match));
+
+/** Matches in a row that start in the same hour, or everything together when nothing has a time. */
+function byHour(items: Item[], now: number): { label: string; items: Item[] }[] {
+  const days = new Set(items.flatMap((r) => (r.game?.time ? [new Date(r.game.time).toDateString()] : [])));
+  const otherDay = days.size > 1 || (days.size === 1 && !days.has(new Date(now).toDateString()));
+  const groups: { label: string; items: Item[] }[] = [];
+  for (const r of items) {
+    const at = r.game?.time ? new Date(r.game.time) : null;
+    const last = groups[groups.length - 1];
+    // One without a time stays with its neighbors.
+    const label = at ? `${otherDay ? `${at.toLocaleDateString([], { weekday: "short" })} ` : ""}${at.toLocaleTimeString([], { hour: "numeric" })}` : (last?.label ?? "");
+    if (last?.label === label) last.items.push(r);
+    else groups.push({ label, items: [r] });
+  }
+  return groups;
+}
+
+const COMING = 12;
+
+/** The event as a schedule, hour by hour: what's coming up, then what's been played. */
+function Schedule({
+  feed,
+  fresh,
+  now,
+  team,
+  summaries,
+  paths,
+}: {
+  feed: ReportFeed;
+  fresh: Set<string>;
+  now: number;
+  team: string;
+  summaries: MatchSummary[];
+  paths: Map<string, AiMatchPaths>;
+}) {
   const [query, setQuery] = useState("");
-  const visible = filterMatches(rows, query);
-  return (
-    <div className="page">
-      <PageHeading title="Matches" subtitle={rows.length ? `${pluralize(rows.length, "match", "matches")} from Parallax` : undefined} />
-      {rows.length > 0 && <div className="toolbar"><Filter value={query} onChange={setQuery} placeholder="Filter by match or team number" /></div>}
-      {!loaded ? (
-        <Skeleton height={360} />
-      ) : !rows.length ? (
-        <EmptyStateCard title="Waiting for Parallax" body="Matches appear when robot paths sync." />
-      ) : !visible.length ? (
-        <EmptyStateCard title="No matching results" body="Try a different match or team number." />
-      ) : (
-        <Card flush>
-          {visible.map((row) => (
-            <a className="ai-match-link" key={row.matchNumber} href={href({ name: "matches", match: row.matchNumber })}>
-              <strong className="team-num">M{row.matchNumber}</strong>
-              <span className="c-silver">{row.robots.join(" · ")}</span>
-              <span className="c-muted hide-sm">{formatReportTime(row.latest, now)}</span>
-              <Icon name="chevronRight" size={16} />
-            </a>
+  const [only, setOnly] = useState<"mine" | "missing" | "flagged" | null>(null);
+  const [allComing, setAllComing] = useState(false);
+  const outside = useOutsideNumbers(feed);
+  const results = useTbaResults(outside.access, outside.event);
+  const official = results.status === "ok" ? results.data : null;
+  const aiOnly = feed.settings?.matchScouting === "ai";
+  const analysed = useMemo(() => analysedMatches(feed), [feed]);
+
+  const items = useMemo(() => {
+    const games = new Map(eventGames(feed, official).map((g) => [g.match, g]));
+    const summary = new Map(summaries.map((s) => [s.matchNumber, s]));
+    // Matches that aren't on the schedule still get a place when someone, or Parallax, saw them.
+    return [...new Set([...games.keys(), ...summary.keys(), ...paths.keys()])]
+      .sort((a, b) => matchRank(a) - matchRank(b))
+      .map((m) => {
+        const game = games.get(m);
+        return toItem(m, game?.teams ?? lineupFor(feed, m, paths.get(m)), game, summary.get(m), paths.get(m));
+      });
+  }, [feed, official, summaries, paths]);
+
+  const isPlayed = (r: Item) => !r.game || r.game.played;
+  const q = query.trim().toLowerCase().replace(/^[mq](?=\d)/, "");
+  const found = items.filter(
+    (r) =>
+      (!q || r.match.startsWith(q) || [...r.robots, ...r.extra].some((t) => t.includes(q))) &&
+      (only !== "mine" || r.robots.includes(team)) &&
+      (only !== "missing" || hasGap(r)) &&
+      (only !== "flagged" || r.flagged > 0),
+  );
+  const coming = found.filter((r) => !isPlayed(r));
+  const played = found.filter(isPlayed).reverse();
+  // Someone looking for something in particular gets all of it.
+  const long = coming.length > COMING && !q && !only;
+  const done = items.filter(isPlayed);
+  const gaps = aiOnly ? 0 : done.filter(hasGap).length;
+  const toggle = (f: NonNullable<typeof only>) => setOnly((v) => (v === f ? null : f));
+  const hours = (list: Item[]) =>
+    byHour(list, now).map((h) => (
+      <div className="hour" key={h.label + h.items[0]!.match}>
+        {h.label && <h3>{h.label}</h3>}
+        <div className="hour-matches">
+          {h.items.map((r) => (
+            <MatchEntry key={r.match} item={r} team={team} now={now} aiOnly={aiOnly} analysed={analysed.has(r.match)} fresh={r.reports.some((x) => fresh.has(x.id))} />
           ))}
-        </Card>
+        </div>
+      </div>
+    ));
+
+  return (
+    <div className="page schedule-page">
+      <PageHeading
+        title="Matches"
+        subtitle={
+          !feed.loaded
+            ? "Loading matches…"
+            : items.length > 0 &&
+              [
+                done.length < items.length ? `${done.length} of ${items.length} played` : pluralize(items.length, "match", "matches"),
+                gaps && `${gaps} missing a report`,
+              ]
+                .filter(Boolean)
+                .join(", ")
+        }
+      />
+      {!feed.loaded ? (
+        <Skeleton height={360} />
+      ) : !items.length ? (
+        aiOnly ? (
+          <EmptyStateCard title="Waiting for Parallax" body="Matches appear when robot paths sync, or once you import the event's schedule." />
+        ) : (
+          <EmptyStateCard title="No matches yet" body="Import the event's schedule to see every match here. Without one, matches appear as reports come in.">
+            <PrimaryButton href={href({ name: "events" })}>Open Events</PrimaryButton>
+          </EmptyStateCard>
+        )
+      ) : (
+        <>
+          <div className="toolbar">
+            <Filter value={query} onChange={setQuery} placeholder="Filter by match or team number" />
+            {team && items.some((r) => r.robots.includes(team)) && (
+              <Chip pressed={only === "mine"} onClick={() => toggle("mine")}>
+                {team}'s matches
+              </Chip>
+            )}
+            {/* One that's on stays, so it can be turned off after its last match is dealt with. */}
+            {(gaps > 0 || only === "missing") && (
+              <Chip pressed={only === "missing"} onClick={() => toggle("missing")}>
+                Missing reports
+              </Chip>
+            )}
+            {(only === "flagged" || items.some((r) => r.flagged > 0)) && (
+              <Chip pressed={only === "flagged"} onClick={() => toggle("flagged")}>
+                Robot problems
+              </Chip>
+            )}
+          </div>
+          {!found.length && <EmptyStateCard title="No matches found" body="Clear the filters to see every match." />}
+          {coming.length > 0 && (
+            <section aria-labelledby="matches-coming">
+              <div className="part-head">
+                <h2 id="matches-coming">Coming up</h2>
+                {long && <TextAction onClick={() => setAllComing(!allComing)}>{allComing ? "Show fewer" : `Show all ${coming.length}`}</TextAction>}
+              </div>
+              {hours(long && !allComing ? coming.slice(0, COMING) : coming)}
+            </section>
+          )}
+          {played.length > 0 && (
+            <section aria-labelledby="matches-played">
+              <div className="part-head">
+                <h2 id="matches-played">Played</h2>
+                <span className="t-body-sm c-muted">Newest first</span>
+              </div>
+              {hours(played)}
+            </section>
+          )}
+        </>
       )}
     </div>
   );
 }
 
-function filterMatches(rows: MatchSummary[], query: string, flaggedOnly = false, robots = (s: MatchSummary) => s.robots) {
-  const q = query.trim().toLowerCase().replace(/^m/, "");
-  return rows.filter((s) =>
-    (!q || s.matchNumber.startsWith(q) || robots(s).some((r) => r.includes(q))) && (!flaggedOnly || s.flagged > 0),
-  );
-}
-
-/** Robots with reports that the lineup doesn't have: a wrong team number, or a late substitute. */
-const unexpected = (robots: string[], lineup: string[]) => robots.filter((t) => !lineup.includes(t));
-
-/** All six robots by alliance, with the ones nobody scouted dimmed. */
-function LineupLine({ lineup, summary }: { lineup: string[]; summary: MatchSummary }) {
-  const scouted = new Set(summary.reports.map((r) => r.robotNumber));
-  const extra = unexpected([...scouted], lineup);
-  const seen = lineup.filter((t) => scouted.has(t)).length;
+/** One match: its two alliances with their scores, red's first as on every schedule. */
+function MatchEntry({ item, team, now, aiOnly, analysed, fresh }: { item: Item; team: string; now: number; aiOnly: boolean; analysed: boolean; fresh: boolean }) {
+  const { game, reports } = item;
+  const played = !game || game.played;
+  const missing = new Set(reports.length && !aiOnly ? item.missing : []);
+  const seen = game ? 6 - item.missing.length : 0;
+  const line = (color: Side) => {
+    const teams = color === "red" ? game!.teams.slice(0, 3) : game!.teams.slice(3);
+    const [score, other] = color === "red" ? [game!.red, game!.blue] : [game!.blue, game!.red];
+    return (
+      <span className={`entry-side ${score !== null && other !== null && score > other ? "won" : ""}`}>
+        <span className={`alliance-dot ${color}`} title={color === "red" ? "Red" : "Blue"}>
+          <span className="sr-only">{color === "red" ? "Red: " : "Blue: "}</span>
+        </span>
+        {teams.map((t) => (
+          <span key={t} className={`${t === team ? "own" : ""} ${missing.has(t) ? "lineup-missing" : ""}`} title={missing.has(t) ? "Not scouted" : undefined}>
+            {t}
+            {missing.has(t) && <span className="sr-only"> (not scouted)</span>}
+          </span>
+        ))}
+        {score !== null && <b>{score}</b>}
+      </span>
+    );
+  };
   return (
-    <>
-      {(["red", "blue"] as const).map((side, i) => (
-        <span key={side} className={`lineup-side ${side}`}>
-          <span className="sr-only">{side === "red" ? "Red: " : "Blue: "}</span>
-          {lineup.slice(i * 3, i * 3 + 3).map((t) => (
-            <span key={t} className={scouted.has(t) ? "c-silver" : "lineup-missing"} title={scouted.has(t) ? undefined : "Not scouted"}>
+    <a className={`match-entry ${game && sideOf(game, team) ? "ours" : ""} ${fresh ? "fresh" : ""}`} href={href({ name: "matches", match: item.match })}>
+      <span className="entry-head">
+        <b>{matchName(item.match)}</b>
+        <span className="t-body-sm c-muted">
+          {!played ? (
+            game?.time ? (
+              formatStart(game.time, now)
+            ) : null
+          ) : aiOnly ? (
+            !analysed && <span className="c-warning">Not analysed</span>
+          ) : !reports.length ? (
+            hasGap(item) && <span className="c-warning">Not scouted</span>
+          ) : !game ? (
+            pluralize(reports.length, "report")
+          ) : (
+            seen < 6 && <span className="c-warning">{seen} of 6 scouted</span>
+          )}
+          {item.flagged > 0 && (
+            <span className="entry-flags" title={pluralize(item.flagged, "robot problem")}>
+              <Icon name="flag" size={12} /> {item.flagged}
+              <span className="sr-only"> robot {item.flagged === 1 ? "problem" : "problems"}</span>
+            </span>
+          )}
+        </span>
+      </span>
+      {game ? (
+        <>
+          {line("red")}
+          {line("blue")}
+        </>
+      ) : (
+        <span className="entry-loose">
+          {item.robots.map((t) => (
+            <span key={t} className={t === team ? "own" : ""}>
               {t}
-              {!scouted.has(t) && <span className="sr-only"> (not scouted)</span>}
             </span>
           ))}
         </span>
-      ))}
-      <span className="lineup-count t-body-sm c-muted">
-        {seen} of 6 scouted
-        {extra.length > 0 && <span className="c-warning"> · also {extra.join(", ")}</span>}
-        {summary.reports.length !== seen && ` · ${pluralize(summary.reports.length, "report")}`}
-      </span>
-    </>
-  );
-}
-
-/** A match's six robots by alliance: what your scouts have on each, and who's missing. */
-function LineupCard({ match, lineup, summary, feed }: { match: string; lineup: string[]; summary?: MatchSummary; feed: ReportFeed }) {
-  const outside = useOutsideNumbers(feed);
-  const reports = summary?.reports ?? [];
-  const extra = unexpected([...new Set(reports.map((r) => r.robotNumber))], lineup);
-  return (
-    <Card title="Robots">
-      <div className="lineup">
-        {(["Red", "Blue"] as const).map((side, i) => (
-          <section key={side} className={side.toLowerCase()} aria-label={`${side} alliance`}>
-            <h3 className="t-label">{side} alliance</h3>
-            {lineup.slice(i * 3, i * 3 + 3).map((t) => {
-              const count = reports.filter((r) => r.robotNumber === t).length;
-              return (
-                <div key={t} className="lineup-robot">
-                  <a className="team-num" href={href({ name: "teams", team: t })}>
-                    {t}
-                  </a>
-                  <span className="t-body-sm c-muted ellipsis">{teamName(outside, t)}</span>
-                  {count ? (
-                    <span className="t-body-sm c-success">{pluralize(count, "report")}</span>
-                  ) : (
-                    <a className="t-body-sm" href={href({ name: "scout", match, team: t })} aria-label={`Not scouted. Scout ${t} in match ${match}`}>
-                      <span className="c-warning">Not scouted</span> · Scout
-                    </a>
-                  )}
-                </div>
-              );
-            })}
-          </section>
-        ))}
-      </div>
-      {extra.length > 0 && (
-        <p className="lineup-extra t-body-sm c-warning">
-          Reports also name {extra.join(", ")}, not in this lineup. Check the team number, unless it was a late substitute.
-        </p>
       )}
-    </Card>
-  );
-}
-
-function MatchList({
-  feed,
-  summaries,
-  withPaths,
-  fresh,
-  now,
-}: {
-  feed: ReportFeed;
-  summaries: MatchSummary[];
-  withPaths: Map<string, AiMatchPaths>;
-  fresh: Set<string>;
-  now: number;
-}) {
-  const [query, setQuery] = useState("");
-  const [flaggedOnly, setFlaggedOnly] = useState(false);
-  const [open, setOpen] = useState<Set<string>>(new Set());
-
-  // Finds a robot's matches even when nobody scouted it there.
-  const rows = useMemo(
-    () => filterMatches(summaries, query, flaggedOnly, (s) => [...s.robots, ...(lineupFor(feed, s.matchNumber, withPaths.get(s.matchNumber)) ?? [])]),
-    [summaries, query, flaggedOnly, feed, withPaths],
-  );
-
-  const toggle = (m: string) =>
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(m)) next.delete(m);
-      else next.add(m);
-      return next;
-    });
-
-  return (
-    <div className="page">
-      <PageHeading
-        title="Matches"
-        subtitle={feed.loaded ? `${pluralize(summaries.length, "match", "matches")} scouted · newest first` : "Loading reports…"}
-      />
-      <div className="toolbar">
-        <Filter value={query} onChange={setQuery} placeholder="Filter by match or team number" />
-        <Chip pressed={flaggedOnly} onClick={() => setFlaggedOnly((v) => !v)}>
-          <Icon name="flag" size={14} /> Has issues
-        </Chip>
-        <span className="toolbar-spacer" />
-        {open.size > 0 && <TextAction onClick={() => setOpen(new Set())}>Collapse all</TextAction>}
-      </div>
-
-      {!feed.loaded ? (
-        <Skeleton height={360} />
-      ) : summaries.length === 0 ? (
-        <EmptyStateCard title="No match reports yet" body="Matches appear here as tablets sync their reports." />
-      ) : rows.length === 0 ? (
-        <EmptyStateCard title="No matches match" body="Clear the filters to see every match." />
-      ) : (
-        <Card flush>
-          <div className="table-wrap">
-            <table className="data">
-              <thead>
-                <tr>
-                  <th style={{ width: 36 }} aria-label="Expand" />
-                  <th>Match</th>
-                  <th>Teams</th>
-                  <th className="num hide-sm">
-                    <SeriesKey series="auto" />
-                    Avg auto
-                  </th>
-                  <th className="num hide-sm">
-                    <SeriesKey series="teleop" />
-                    Avg teleop
-                  </th>
-                  <th className="num hide-sm">Flags</th>
-                  <th className="num hide-sm">Updated</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((s) => {
-                  const isOpen = open.has(s.matchNumber);
-                  const lineup = lineupFor(feed, s.matchNumber, withPaths.get(s.matchNumber));
-                  const hasFresh = s.reports.some((r) => fresh.has(r.id));
-                  return (
-                    <Fragment key={s.matchNumber}>
-                      <tr className={`clickable ${hasFresh ? "fresh" : ""}`} onClick={() => toggle(s.matchNumber)}>
-                        <td>
-                          <button
-                            type="button"
-                            className="sort-btn"
-                            aria-expanded={isOpen}
-                            aria-label={`${isOpen ? "Hide" : "Show"} reports for match ${s.matchNumber}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              toggle(s.matchNumber);
-                            }}
-                            style={{ transform: isOpen ? "rotate(0deg)" : "rotate(-90deg)", transition: "transform 0.15s" }}
-                          >
-                            <Icon name="expand" />
-                          </button>
-                        </td>
-                        <td>
-                          <a className="team-num" href={href({ name: "matches", match: s.matchNumber })} onClick={(e) => e.stopPropagation()}>
-                            M{s.matchNumber}
-                          </a>
-                        </td>
-                        <td>
-                          {lineup && s.reports.length ? (
-                            <LineupLine lineup={lineup} summary={s} />
-                          ) : (
-                            <>
-                              <span className="c-silver">{s.robots.join(" · ")}</span>
-                              <span className="t-body-sm c-muted"> · {s.reports.length ? pluralize(s.reports.length, "report") : "no reports"}</span>
-                            </>
-                          )}
-                          {withPaths.has(s.matchNumber) && <span className="t-body-sm c-muted"> · robot paths</span>}
-                        </td>
-                        <td className="num hide-sm">{s.reports.length ? rating(perMatch(s.reports).map((r) => r.autoPerformance)) : "—"}</td>
-                        <td className="num hide-sm">{s.reports.length ? rating(perMatch(s.reports).map((r) => r.pointScoring)) : "—"}</td>
-                        <td className="num hide-sm">{s.flagged ? <span className="c-warning">{s.flagged}</span> : <span className="c-muted">0</span>}</td>
-                        <td className="num hide-sm c-muted">{formatReportTime(s.latest, now)}</td>
-                      </tr>
-                      {isOpen && (
-                        <tr className="expand-row">
-                          <td colSpan={7}>
-                            {s.reports.length ? (
-                              <ReportsTable reports={s.reports} lead="team" fresh={fresh} />
-                            ) : (
-                              <div className="empty-note">
-                                No reports. <a href={href({ name: "matches", match: s.matchNumber })}>Open the match</a> for Parallax's robot paths.
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
-    </div>
-  );
-}
-
-/** Parallax's paths for this match at the current event, and its teams' usual spots. */
-interface MatchAiData {
-  paths: AiMatchPaths | null;
-  /** The match's teams with a heatmap. */
-  teams: AiStats[];
-  /** The match's teams with an auto tracked anywhere at the event. */
-  autos: string[];
-  /** Every analysed match at the event, for the auto maps. */
-  event: AiMatchPaths[];
-}
-
-function useMatchAi(feed: ReportFeed, match: string, summary?: MatchSummary): MatchAiData {
-  return useMemo(() => {
-    const { event, byTeam } = currentAi(feed.ai);
-    const atEvent = feed.aiMatches.filter((m) => !event || m.event === event);
-    const paths = atEvent.filter((m) => m.match === match).sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
-    // Paths list the lineup (red 1-3, then blue); otherwise the scouted robots.
-    const order = paths ? paths.robots.map((r) => r.team) : (summary?.robots ?? []);
-    const teams = order.map((t) => byTeam.get(t)).filter((a): a is AiStats => !!a?.heatmap);
-    const autos = order.filter((t) => atEvent.some((m) => m.robots.some((r) => r.team === t && r.pieces.some((p) => p.auto))));
-    return { paths, teams, autos, event: atEvent };
-  }, [feed.ai, feed.aiMatches, match, summary]);
-}
-
-function MatchAi({ paths, teams, autos, event }: MatchAiData) {
-  return (
-    <>
-      {paths && (
-        <Card title="Robot paths" subtitle="Where each robot drove this match, from Parallax">
-          <MatchPaths paths={paths} />
-        </Card>
-      )}
-      {autos.length > 0 && (
-        <Card title="Their autos" subtitle="Every auto each team ran at this event, from its own alliance wall (left). Rings are starts, dots are ends">
-          <div className="heatmaps">
-            {autos.map((team) => (
-              <figure key={team}>
-                <AutoMap team={team} paths={event} compact />
-                <figcaption className="t-body-sm">
-                  <a className="team-num" href={href({ name: "teams", team })}>
-                    {team}
-                  </a>
-                  <span className="c-muted"> · {event.filter((m) => m.robots.some((r) => r.team === team && r.pieces.some((p) => p.auto))).length} autos</span>
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        </Card>
-      )}
-      {teams.length > 0 && (
-        <Card title="Where these teams usually drive" subtitle="Over all their analysed matches, each from its own alliance wall (left)">
-          <div className="heatmaps">
-            {teams.map((ai) => (
-              <figure key={ai.team}>
-                <DriveHeatmap ai={ai} compact />
-                <figcaption className="t-body-sm">
-                  <a className="team-num" href={href({ name: "teams", team: ai.team })}>
-                    {ai.team}
-                  </a>
-                  <span className="c-muted"> · {ai.summary.matches ?? "?"} matches</span>
-                </figcaption>
-              </figure>
-            ))}
-          </div>
-        </Card>
-      )}
-    </>
-  );
-}
-
-function MatchDetail({
-  match,
-  summary,
-  feed,
-  fresh,
-  now,
-}: {
-  match: string;
-  summary?: MatchSummary;
-  feed: ReportFeed;
-  fresh: Set<string>;
-  now: number;
-}) {
-  const ai = useMatchAi(feed, match, summary);
-  const crumbs = (
-    <>
-      <a href={href({ name: "matches" })}>Matches</a>
-      <Icon name="chevronRight" size={14} />
-      <span>M{match}</span>
-    </>
-  );
-  const aiOnly = feed.settings?.matchScouting === "ai";
-  // With AI doing matches, nobody is missing a report.
-  const lineup = aiOnly ? undefined : lineupFor(feed, match, ai.paths);
-  const robots = lineup && feed.loaded && <LineupCard match={match} lineup={lineup} summary={summary} feed={feed} />;
-  const scoutButton = !aiOnly && (
-    <PrimaryButton href={href({ name: "scout", match })}>
-      <Icon name="scout" size={16} /> Scout this match
-    </PrimaryButton>
-  );
-  if (!summary) {
-    return (
-      <div className="page">
-        <PageHeading title={`Match ${match}`} crumbs={crumbs} trailing={scoutButton} />
-        {!feed.loaded ? (
-          <Skeleton height={240} />
-        ) : aiOnly ? (
-          !ai.paths && <EmptyStateCard title="No AI results for this match" body="Robot paths appear when Parallax syncs." />
-        ) : (
-          <EmptyStateCard title="No reports for this match" body="No tablet has synced a report for this match yet." />
-        )}
-        {robots}
-        <MatchAi {...ai} />
-      </div>
-    );
-  }
-  return (
-    <div className="page">
-      <PageHeading
-        title={`Match ${match}`}
-        crumbs={crumbs}
-        subtitle={`${pluralize(summary.reports.length, "report")} from ${summary.scouts.join(", ")} · updated ${formatReportTime(summary.latest, now)}`}
-        trailing={scoutButton}
-      />
-      <Tiles
-        items={[
-          { label: "Teams scouted", value: lineup ? `${lineup.filter((t) => summary.robots.includes(t)).length} of 6` : String(summary.robots.length), accent: true },
-          { label: "Avg auto", value: rating(perMatch(summary.reports).map((r) => r.autoPerformance)) },
-          { label: "Avg teleop", value: rating(perMatch(summary.reports).map((r) => r.pointScoring)) },
-          { label: "Issues", value: String(summary.flagged) },
-        ]}
-      />
-      {robots}
-      <Card title="Reports" subtitle="Click a team to open its page">
-        <ReportsTable reports={summary.reports} lead="team" fresh={fresh} now={now} />
-      </Card>
-      <MatchAi {...ai} />
-    </div>
+      {item.extra.length > 0 && <span className="t-body-sm c-warning">Also reported: {item.extra.join(", ")}</span>}
+    </a>
   );
 }

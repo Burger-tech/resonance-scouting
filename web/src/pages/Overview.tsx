@@ -1,21 +1,20 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { TeamScatter } from "../components/charts";
-import { MatchSheet, Standing, TeamMatches, type Duel, type Figure, type RobotLine } from "../components/event";
+import { MatchSheet, Standing, TeamMatches, type Figure } from "../components/event";
 import { Icon } from "../components/icons";
 import { InsightsCredit } from "../components/insights";
 import { Card, EmptyStateCard, Meter, PrimaryButton, SecondaryButton, Skeleton, StatusPill, TextAction } from "../components/ui";
-import { roster } from "../lib/events";
-import { analysedMatches, eventGames, nextGame, resultFor, type Game } from "../lib/games";
-import { eventMeasures, formatOverall, useRankBy, type Overall as Score } from "../lib/overall";
+import { analysedMatches, nextGame, resultFor, type Game } from "../lib/games";
+import { formatOverall, type Overall as Score } from "../lib/overall";
 import { aboveLine, leaders, listOf, nth, placeIn, todos, trend, type Leaders, type TeamPoint, type Todo } from "../lib/overview";
 import { href, navigate } from "../lib/router";
 import { formatEpa } from "../lib/statbotics";
 import { formatAverage, formatReportTime, formatScore, isFlagged, MAX_COMPOSITE, pluralize, summarizeMatches, summarizeScouts, type TeamRow } from "../lib/stats";
-import { candidates, forecast, matchup, one, suggestedPicks } from "../lib/strategy";
-import { currentAi, gpuGone, gpuOnline, latestPits, matchName, pitChecklist, type AiInsights } from "../lib/teamdocs";
+import { one, suggestedPicks } from "../lib/strategy";
+import { gpuGone, gpuOnline, latestPits, matchName, pitChecklist, type AiInsights } from "../lib/teamdocs";
 import type { AiStats, MatchReport, MatchScoutingMode, MatchSummary } from "../lib/types";
-import { teamName, useOutsideNumbers, useTbaResults } from "../lib/useOfficial";
-import { useAiOverall, useOverall } from "../lib/useOverall";
+import { ownTeam, useBoard, type BoardRow } from "../lib/useBoard";
+import { teamName } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
 import { feedPill } from "./feedPill";
 
@@ -85,66 +84,12 @@ export function Overview(props: OverviewProps) {
   );
 }
 
-const total = (values: (number | null | undefined)[]) => (values.length && values.every((v) => v != null) ? values.reduce<number>((a, b) => a + b!, 0) : null);
-
 /** The page once there's anything to show about the event. */
 function Event({ feed, teams, matches, fresh, now, mode = "both", team: known = "" }: OverviewProps) {
-  // The demo's own team, for people looking around without one.
-  const team = known || (feed.status === "demo" ? "9068" : "");
-  const outside = useOutsideNumbers(feed);
-  const results = useTbaResults(outside.access, outside.event);
-  const official = results.status === "ok" ? results.data : null;
-  const games = useMemo(() => eventGames(feed, official), [feed, official]);
-  const here = useMemo(() => new Set(roster(feed)), [feed]);
-
-  // The same board, in the same order, as the Teams page opens on.
-  const ai = useMemo(() => [...currentAi(feed.ai).byTeam.values()], [feed.ai]);
-  const byAi = mode === "ai" || (!teams.length && ai.length > 0);
-  const [rankBy] = useRankBy();
-  const peopleScores = useOverall(feed, teams, outside);
-  const aiScores = useAiOverall(feed, ai, outside);
-  const scores = byAi ? aiScores : peopleScores;
-  /** Ranked by the scouts' composite alone, as chosen on the Teams page. */
-  const byScouting = !byAi && rankBy === "scouting";
-  const board = useMemo(() => {
-    const place = (t: TeamRow) => (rankBy === "overall" ? (peopleScores.get(t.robotNumber)?.rank ?? t.rank) : t.rank);
-    const rows: { team: string; people?: TeamRow; ai?: AiStats }[] = byAi
-      ? [...ai].sort((a, b) => (aiScores.get(b.team)?.score ?? -1) - (aiScores.get(a.team)?.score ?? -1) || Number(a.team) - Number(b.team)).map((a) => ({ team: a.team, ai: a }))
-      : [...teams].sort((a, b) => place(a) - place(b)).map((t) => ({ team: t.robotNumber, people: t, ai: ai.find((a) => a.team === t.robotNumber) }));
-    return rows.map((r, i) => ({ ...r, place: i + 1 }));
-  }, [byAi, ai, teams, aiScores, peopleScores, rankBy]);
-
-  const epa = outside.epa.status === "ok" ? outside.epa.data : null;
-  const standings = outside.standings.status === "ok" ? outside.standings.data : null;
-  const measures = useMemo(() => eventMeasures(epa, standings, here), [epa, standings, here]);
-  const pits = useMemo(() => latestPits(feed.pits), [feed.pits]);
-
+  const team = ownTeam(feed, known);
+  const { outside, games, here, ai, byAi, byScouting, scores, board, epa, standings, measures, rowOf, robot, compare } = useBoard(feed, teams, mode);
   const next = nextGame(games, team);
   const game = next ?? games.filter((g) => g.teams.includes(team)).at(-1) ?? games.at(-1);
-  const all = useMemo(() => candidates(feed), [feed]);
-  const rowOf = (t: string) => board.find((r) => r.team === t);
-  const robot = (t: string): RobotLine => {
-    const r = rowOf(t);
-    const c = all.find((x) => x.team === t);
-    const points = measures.epa?.get(t);
-    return {
-      name: teamName(outside, t),
-      place: r && `${nth(r.place)}\u00a0${byScouting ? "by\u00a0scouting" : "overall"}`,
-      numbers: [
-        ...(!byAi && r?.people ? [`${formatAverage(r.people.avgAuto)}\u00a0auto`, `${formatAverage(r.people.avgTeleop)}\u00a0teleop`] : c?.cycles != null ? [`${one(c.cycles)}\u00a0cycles`] : []),
-        ...(points !== undefined ? [`${formatEpa(points)}\u00a0EPA`] : []),
-      ],
-      // Before anyone's been to the pits it would be on every robot.
-      noPit: pits.size > 0 && !pits.has(t),
-    };
-  };
-  const sides = game && [game.teams.slice(0, 3), game.teams.slice(3)].map((side) => side.flatMap((t) => all.find((c) => c.team === t) ?? []));
-  const [red, blue] = [forecast(sides?.[0] ?? []), forecast(sides?.[1] ?? [])];
-  const duels: Duel[] = [];
-  if (game && red && blue && red.unit === blue.unit)
-    duels.push({ label: red.unit === "rating" ? "Average scout rating" : "Teleop cycles together", red: red.value, blue: blue.value, format: (v) => v.toFixed(1) });
-  const epas = game && [game.teams.slice(0, 3), game.teams.slice(3)].map((side) => total(side.map((t) => measures.epa?.get(t))));
-  if (epas?.[0] && epas[1]) duels.push({ label: "EPA together", red: epas[0], blue: epas[1], format: formatEpa });
 
   const todo = todos({ feed, games, team, mode, outside, now });
   const best = useMemo(() => leaders(byAi ? [] : teams, ai, epa, here), [byAi, teams, ai, epa, here]);
@@ -189,7 +134,7 @@ function Event({ feed, teams, matches, fresh, now, mode = "both", team: known = 
       <div className="overview-columns">
         {(game || figures.length > 0) && (
           <section className="card flush sheet-card" aria-label={game ? "Match" : "Your team"}>
-            {game && <MatchSheet game={game} team={team} now={now} robot={robot} verdict={matchup(red, blue)} duels={duels} />}
+            {game && <MatchSheet game={game} team={team} now={now} robot={robot} {...compare(game)} />}
             {figures.length > 0 && <Standing team={team} name={teamName(outside, team)} figures={figures} />}
           </section>
         )}
@@ -324,13 +269,6 @@ function ToDo({ items }: { items: Todo[] }) {
 }
 
 const TOP = 10;
-
-interface BoardRow {
-  team: string;
-  place: number;
-  people?: TeamRow;
-  ai?: AiStats;
-}
 
 /** The head of the team board, with your own team below it when it isn't up there. */
 function TopTeams({

@@ -35,10 +35,11 @@ run Parallax yourself, any copy of it works.
   a team to single it out (arrows show the way it drove), or show only auto or
   teleop. **Replay** plays the match back: each robot is a square driving in
   match time, with play, pause, a slider to jump around, and 1×, 2× and 4×
-  speed. A faded, dashed square is where Parallax last saw a robot it lost. Below that are each team's auto
-  map and a heatmap of where it usually drives, which helps when planning
-  for the next match against it. Matches only Parallax analysed are listed on
-  **Matches** too.
+  speed. A faded, dashed square is where Parallax last saw a robot it lost.
+  **Their autos** puts each robot's latest auto on one field, and all of one
+  robot's autos when you pick it. **Where they drive** has a heatmap for each
+  robot. Both work before a match is played, which helps when planning it.
+  Matches only Parallax analysed are listed on **Matches** too.
 - **The event's team list** for the [pit checklist](pit-scouting.md).
 - **The AI page:** how hard the GPUs are working, what they cost so far, and
   what Parallax is working on. A standalone agent excludes long gaps between

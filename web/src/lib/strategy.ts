@@ -2,7 +2,7 @@ import { FIELD_2026, poseAt, timeline, type Pt } from "../components/field";
 import { CouchError } from "./couch";
 import { readPlan, roster, type Plan } from "./events";
 import { matchRank, perMatch, isFlagged, processRobotStats } from "./stats";
-import { latestPits, type AiInsights } from "./teamdocs";
+import { latestPits, matchName, type AiInsights } from "./teamdocs";
 import type { AiMatchPaths, PitReport } from "./types";
 import type { ReportFeed } from "./useReports";
 
@@ -115,7 +115,7 @@ export interface AutoRisk {
   /** Pairs of tracked autos that came within a metre, of the pairs that could be compared (0: none could). */
   close: number;
   compared: number;
-  /** The first close one, e.g. "M3 / M7 at 4.2s". */
+  /** The first close one, e.g. "Q3 / Q7 at 4.2s". */
   example: string;
 }
 
@@ -156,7 +156,7 @@ export function autoRisks(teams: string[], paths: AiMatchPaths[]): AutoRisk[] {
           if (overlap) compared++;
           if (hit >= 0) {
             close++;
-            example ||= "M" + a.match + " / M" + b.match + " at " + hit / 5 + "s" + (a.estimated || b.estimated ? " (estimated)" : "");
+            example ||= matchName(a.match) + " / " + matchName(b.match) + " at " + hit / 5 + "s" + (a.estimated || b.estimated ? " (estimated)" : "");
           }
         }
       if (close || !compared) risks.push({ teams: [teams[i]!, teams[j]!], close, compared, example });
