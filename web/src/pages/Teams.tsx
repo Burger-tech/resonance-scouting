@@ -28,6 +28,7 @@ import { outsideStatus, useOutsideNumbers, type OutsideNumbers } from "../lib/us
 import { roster } from "../lib/events";
 import { summarizeAnswers } from "../lib/answers";
 import { eventMeasures, formatOverall, overallRanks, useRankBy, type Overall, type RankBy } from "../lib/overall";
+import { useOverall } from "../lib/useOverall";
 
 export function Teams({
   feed,
@@ -281,16 +282,6 @@ function PeopleBoard({ feed, teams, toggle, outside }: { feed: ReportFeed; teams
       )}
     </div>
   );
-}
-
-/** Overall scores for the scouted teams, from the event's EPA and OPR. */
-function useOverall(feed: ReportFeed, teams: TeamRow[], outside: OutsideNumbers): Map<string, Overall> {
-  const epa = outside.epa.status === "ok" ? outside.epa.data : null;
-  const standings = outside.standings.status === "ok" ? outside.standings.data : null;
-  return useMemo(() => {
-    const { epa: epaTotals, opr } = eventMeasures(epa, standings, roster(feed));
-    return overallRanks(teams.map((t) => ({ team: t.robotNumber, scouting: t.games > 0 ? t.totalPerformance : null })), epaTotals, opr);
-  }, [feed, teams, epa, standings]);
 }
 
 /** Which outside numbers are in the overall ranking right now. */

@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { App } from "../App";
 import { get, clear } from "idb-keyval";
+import { clearMemoryCache } from "../lib/cache";
 import { saveTbaKey } from "../lib/tba";
 import type { ReportFeed } from "../lib/useReports";
 
@@ -103,6 +104,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   await clear();
+  clearMemoryCache();
   vi.unstubAllGlobals();
 });
 it("restores a draft, saves the assignment and advances to the next station", async () => {
@@ -204,6 +206,38 @@ it("compares the pick list's top teams", async () => {
   await go("strategy/compare");
   await click("Top 3 available");
   expect(Array.from(document.querySelectorAll(".compare-table thead .team-num")).map((a) => a.textContent)).toEqual(top);
+});
+it("ranks Overview's top teams the way the Teams page does", async () => {
+  // The chart measures itself, which jsdom can't do.
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const report = (team: string, rating: string) => ({ ...docs[2]!, _id: "m-1-" + team, robotNumber: team, matchNumber: "1", autoPerformance: rating, pointScoring: rating });
+  // Scouts like team 1 best, EPA puts it last.
+  const all = [...docs, report("1", "5"), report("2", "4"), report("3", "1")];
+  const epa = { "1": 5, "2": 60, "3": 30, "7": 40 };
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (url, init) =>
+    String(url).includes("team_events")
+      ? Response.json(Object.entries(epa).map(([team, total]) => ({ team: +team, epa: { total_points: total } })))
+      : String(url).includes("_changes") && !String(url).includes("feed=longpoll")
+        ? Response.json({ last_seq: 5, results: all.map((doc, i) => ({ id: doc._id, seq: i, doc })) })
+        : answer(url, init),
+  );
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  const board = () => Array.from(document.querySelectorAll("tbody .team-num")).map((a) => a.textContent);
+  const top = () => Array.from(document.querySelectorAll(".leaders .team-num")).map((a) => a.textContent);
+  await go("teams");
+  const overall = board();
+  expect(overall[0]).toBe("2");
+  await go("overview");
+  expect(top()).toEqual(overall);
+  expect(document.body.textContent).toContain("Leader · 2");
+  await go("teams");
+  await click("Scouting only");
+  expect(board()[0]).toBe("1");
+  await go("overview");
+  expect(top()).toEqual(["1", "2", "7", "3"]);
 });
 it("compare leaves problems and defense blank for a robot no one has scouted", async () => {
   // Team 2 has been seen by the AI only.
