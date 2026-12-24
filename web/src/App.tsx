@@ -80,6 +80,12 @@ export function App({ config }: { config: AppConfig }) {
   const feed = useMemo(() => practice.data ?? scopeFeed(raw, event), [practice.data, raw, event]);
   const archive = !practice.data && event !== active;
   const scope = JSON.stringify([feed.scope, feed.event]);
+  /** What adding an event did. Events starts over once the new one is active, so it can't hold this itself. */
+  const [added, setAdded] = useState("");
+  const atEvents = route.name === "events" && !route.tab;
+  useEffect(() => {
+    if (atEvents) return () => setAdded("");
+  }, [atEvents]);
   const [projector, project] = useState(false);
   useEffect(() => {
     const exit = (e: KeyboardEvent) => {
@@ -481,7 +487,12 @@ export function App({ config }: { config: AppConfig }) {
               feed={feed}
               write={write}
               admin={!hosted || !!admin}
-              view={(v) => setView({ scope: raw.scope, event: v })}
+              view={(v) => {
+                setAdded("");
+                setView({ scope: raw.scope, event: v });
+              }}
+              added={added}
+              onAdded={setAdded}
               practice={!!practice.data}
               toggle={practice.toggle}
               now={now}

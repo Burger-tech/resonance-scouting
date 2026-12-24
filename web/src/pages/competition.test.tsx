@@ -189,6 +189,53 @@ it("updates the active event from The Blue Alliance with the key saved in this b
   expect(writes[0]).toMatchObject({ _id: "event-2026test", schedule: [{ match: "3" }], shifts: docs[1]!.shifts });
   await act(async () => saveTbaKey(""));
 });
+it("opens the event that was just added, and says what was left out", async () => {
+  await act(async () => saveTbaKey("test-key"));
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  const alliances = { red: { team_keys: ["frc1", "frc2", "frc3"] }, blue: { team_keys: ["frc4", "frc5", "frc9068"] } };
+  const game = { comp_level: "qm", set_number: 1, alliances };
+  // The next long poll brings back what was written, as CouchDB would.
+  let arrive = () => {};
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    const path = String(url);
+    if (path.includes("matches/simple"))
+      return Response.json([
+        { ...game, key: "2026new_qm1", match_number: 1 },
+        { ...game, key: "2026new_qm2", match_number: 2, alliances: { ...alliances, red: { team_keys: ["frc1", "frc2", "frc3B"] } } },
+      ]);
+    if (path.includes("teams/simple")) return Response.json(teams.map((t) => ({ key: "frc" + t })));
+    if (path.includes("feed=longpoll") && !path.includes("since=6"))
+      return new Promise((resolve) => {
+        arrive = () => resolve(Response.json({ last_seq: 6, results: writes.map((doc) => ({ id: doc._id, seq: 6, doc })) }));
+      });
+    return answer(url, init);
+  });
+  await act(async () => root.unmount());
+  root = createRoot(document.getElementById("app")!);
+  await act(async () => root.render(<App config={config} />));
+  await go("events/add");
+  const key = input('.add-event input[placeholder="2026cocc"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(key, "2026new");
+    key.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("Import and activate");
+  await act(async () => new Promise((r) => setTimeout(r, 30)));
+  expect(writes.map((w) => w._id)).toEqual(["event-2026new", "team-settings"]);
+  await act(async () => arrive());
+  await act(async () => new Promise((r) => setTimeout(r, 30)));
+  expect(location.hash).toBe("#/events");
+  expect(document.querySelector(".add-event")).toBeNull();
+  expect(document.querySelector(".event-title h2")?.textContent).toBe("2026new");
+  expect(document.querySelector('[role="status"].work-message')?.textContent).toBe(
+    "Event activated. 6 teams and 1 match imported. 1 match left out: the lineup isn't six plain team numbers. Tablets will update on their next sync.",
+  );
+  // It's news once.
+  await go("teams");
+  await go("events");
+  expect(document.querySelector(".work-message")).toBeNull();
+  await act(async () => saveTbaKey(""));
+});
 it("averages the event's number questions on a team's page", async () => {
   await go("teams/7");
   const card = Array.from(document.querySelectorAll(".team-card dl > div")).find((r) => r.textContent?.startsWith("Fuel"));

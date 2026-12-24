@@ -28,6 +28,7 @@ waiting to upload continue to sync.
    the hosted site, this browser's on a self-hosted server. Without a saved key,
    paste a [read key](https://www.thebluealliance.com/account) into **Blue
    Alliance read key**. It's sent to The Blue Alliance for this import only and isn't saved.
+   The event opens once it's active, with what was imported at the top.
 4. If the qualification schedule isn't published yet, import the roster now.
    When matches are published, changed or added for playoffs, press **Update
    from TBA** at the top of the active event (it needs a saved key), or add it
@@ -96,10 +97,12 @@ amber. **Needs a look** lists played matches with a gap or something to check,
 if an entire match was missed. Select a robot to prefill Scout.
 
 - **Missing** means no human report has arrived for this robot. Check for
-  offline tablets before sending a second scout.
+  offline tablets before sending a second scout. When only AI scouts, it means
+  the AI couldn't cover the robot, so scout it by hand.
 - **AI failed** and **Low tracking** point to matches for human review.
   **Awaiting AI** only means Parallax hasn't finished the match, so it doesn't
-  put a match under **Needs a look**.
+  put a match under **Needs a look**. When only AI scouts your matches, those
+  robots aren't counted as missing either.
 - **Ratings differ** flags a human teleop rating of 4–5 with cycles below
   the event's lower quartile, or 1–2 with cycles above the upper quartile.
   This check needs at least six counted robot observations. Read the notes

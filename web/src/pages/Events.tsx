@@ -19,7 +19,7 @@ const seatName = (seat: string) => (/^[RB][1-3]$/.test(seat) ? `${seat[0] === "R
 /** Runs a job and shows how it went: the text it returns, or `message`. */
 type Run = (job: () => Promise<unknown>, message?: string) => void;
 /** Imports an event and makes it the team's. */
-function AddEvent({ raw, write, run, saved }: { raw: ReportFeed; write: Write; run: Run; saved: TbaAccess | null }) {
+function AddEvent({ raw, write, run, saved, done }: { raw: ReportFeed; write: Write; run: Run; saved: TbaAccess | null; done: (summary: string) => void }) {
   const [key, setKey] = useState("");
   const [token, setToken] = useState("");
   const [title, setTitle] = useState("");
@@ -61,7 +61,9 @@ function AddEvent({ raw, write, run, saved }: { raw: ReportFeed; write: Write; r
       setToken("");
       setManual("");
       setTitle("");
-      return summary + " Tablets will update on their next sync.";
+      summary += " Tablets will update on their next sync.";
+      done(summary);
+      return summary;
     });
   const hasKey = !!saved && saved.kind !== "none";
   const tbaKey = (
@@ -382,11 +384,16 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
   }));
   // Parallax catches up by itself, so waiting for it isn't something to act on.
   const waiting = (review: string) => review === "Awaiting AI";
-  const gaps = rows.filter((r) => r.played && r.cells.some((c) => !c.done || (c.review && !waiting(c.review))));
+  type Cell = (typeof rows)[number]["cells"][number];
+  const missing = (c: Cell) => !c.done && !(aiOnly && waiting(c.review));
+  const gaps = rows.filter((r) => r.played && r.cells.some((c) => missing(c) || (c.review && !waiting(c.review))));
   const lists: Record<Show, typeof rows> = { gaps: [...gaps].reverse(), coming: rows.filter((r) => !r.played), all: rows };
   const show = picked ?? (gaps.length ? "gaps" : lists.coming.length ? "coming" : "all");
   const labels: Record<Show, string> = { gaps: "Needs a look", coming: "Coming up", all: "All matches" };
-  const missed = rows.reduce((n, r) => n + (r.played ? r.cells.filter((c) => !c.done).length : 0), 0);
+  const count = (test: (c: Cell) => boolean) => rows.reduce((n, r) => n + (r.played ? r.cells.filter(test).length : 0), 0);
+  const missed = count(missing);
+  // With people scouting too, a robot Parallax hasn't got to is covered or missing on their account.
+  const later = count((c) => !c.done && !missing(c));
   return (
     <>
       <section>
@@ -436,7 +443,10 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
                 ? "Nothing's been played yet."
                 : missed
                   ? `${pluralize(missed, "robot")} missed in ${pluralize(last + 1, "played match", "played matches")}. Pick one to ${aiOnly ? "scout it by hand" : "scout it from a recording"}.`
-                  : `Every robot covered in ${pluralize(last + 1, "played match", "played matches")}.`}
+                  : later
+                    ? `Nothing missed in ${pluralize(last + 1, "played match", "played matches")}.`
+                    : `Every robot covered in ${pluralize(last + 1, "played match", "played matches")}.`}
+              {later > 0 && ` Parallax has ${pluralize(later, "robot")} still to do.`}
             </p>
             <div className="seg" role="group" aria-label="Which matches">
               {(["gaps", "coming", "all"] as const).map((s) => (
@@ -465,13 +475,13 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
                           <a href={href({ name: "matches", match: r.match })}>{matchName(r.match)}</a>
                         </th>
                         {r.cells.map((c, j) => (
-                          <td key={c.team} className={!r.played ? "" : c.done ? "done" : "missing"}>
+                          <td key={c.team} className={!r.played ? "" : c.done ? "done" : missing(c) ? "missing" : ""}>
                             <a href={href({ name: "scout", match: r.match, team: c.team })}>
                               <b>{c.team}</b>
                               <span>
                                 {c.done ? (
                                   scouts.get(`${r.match}/${c.team}`) || "Covered"
-                                ) : r.played ? (
+                                ) : r.played && missing(c) ? (
                                   <>
                                     Missing{r.shift?.names[j] && <i>, {r.shift.names[j]}</i>}
                                   </>
@@ -520,8 +530,13 @@ export function Events({
   correct,
   team,
   tab,
+  added,
+  onAdded,
 }: {
   tab?: EventsTab;
+  /** What adding an event did, for the page that opens once it's the active one. */
+  added?: string;
+  onAdded: (summary: string) => void;
   raw: ReportFeed;
   feed: ReportFeed;
   write?: Write;
@@ -573,6 +588,13 @@ export function Events({
   const nameOf = (k: string) => planFor(k)?.title || k || "Unassigned reports";
   /** Nothing to show until there's an event, so the form comes first. */
   const adding = canEdit && (tab === "add" || (!viewing && !loose));
+  const shown = message || (!tab && added);
+  const finished = (summary: string) => {
+    view();
+    onAdded(summary);
+    // A slow import can finish after they've gone to another page.
+    if (window.location.hash === href({ name: "events", tab: "add" })) window.location.hash = href({ name: "events" });
+  };
   const facts = [
     plan?.roster.length && pluralize(plan.roster.length, "team"),
     games.length && pluralize(games.length, "match", "matches"),
@@ -640,13 +662,13 @@ export function Events({
         )}
       </header>
       <div className="event-detail">
-        {message && (
+        {shown && (
           <div role="status" className="work-message">
-            {message}
+            {shown}
           </div>
         )}
         {adding ? (
-          <AddEvent raw={raw} write={write} run={run} saved={tba} />
+          <AddEvent raw={raw} write={write} run={run} saved={tba} done={finished} />
         ) : (
           <>
             <div className="event-title">
