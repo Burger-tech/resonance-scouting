@@ -88,6 +88,9 @@ tablet's files only adds reports it doesn't have yet.
   seat.
 - A ✓ on an alliance button means that robot already has a report in this
   match. Saving another adds a second opinion.
+- With a schedule, the form warns you when the match isn't on it or isn't due
+  for more than an hour, or when the team isn't in that match. You can still
+  save, for a late substitute or a schedule that changed.
 - Tap a chosen rating again to clear it.
 - The screen stays on while the form is open.
 - **Settings → High contrast** brightens text and edges for bright venues.

@@ -52,7 +52,7 @@ data class EventPlan(
                 val teams = row.strings("teams")
                 val match = row.optString("match")
                 if (teams.size != 6 || match.isBlank()) null
-                else match to MatchSchedule(match, teams.take(3), teams.drop(3))
+                else match to MatchSchedule(match, teams.take(3), teams.drop(3), (row.optDouble("time", 0.0) * 1000).toLong())
             }.toMap()
             val shifts = doc.objects("shifts").map { Shift(it.optInt("from"), it.optInt("to"), it.strings("names")) }
             val fields = doc.objects("fields").map { Question(it.optString("form"), it.optString("label"), it.optString("kind"), it.strings("options")) }
