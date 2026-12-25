@@ -5,7 +5,7 @@ import { CommandPalette } from "../components/CommandPalette";
 import { OfflineCard } from "../components/offline";
 import { AuthShell, Shell } from "../components/Shell";
 import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoPlan, demoReports } from "../lib/demo";
-import { readPlan } from "../lib/events";
+import { planSchema, readPlan } from "../lib/events";
 import { eventGames, nextGame } from "../lib/games";
 import { defaultSettings } from "../lib/settings";
 import { summarizeMatches, teamRows } from "../lib/stats";
@@ -293,6 +293,9 @@ describe("pages render", () => {
       expect(html).toContain(s);
     }
     expect(html).toContain("Ready");
+    const planned = { ...live, plan: planSchema.parse({ type: "event", event: "2026test", schedule: [{ match: "66", teams: ["1", "2", "3", "4", "5", "6"], time: NOW / 1000 + 5 * 3600 }] }) };
+    expect(render(<Scout {...props} feed={planned} canSave prefill={{ match: "66", team: "1" }} />)).toContain("isn&#x27;t due until");
+    expect(html).not.toContain("Check the match number");
     const blocked = render(<Scout {...props} canSave={false} blocked={<span>Connect first</span>} prefill={{}} />);
     expect(blocked).toContain("Connect first");
     expect(blocked).toContain(`disabled="" type="submit"`);

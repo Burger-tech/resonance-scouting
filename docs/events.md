@@ -187,8 +187,10 @@ find matches worth a second look on video.
 
 Open **Strategy → Match plan**. It starts on your next match, the same one
 Overview shows. A match counts as played once it has a report, AI results or an
-official score, or a later match does. Use the arrows or the list to look at
-another. Your alliance comes first, then your opponents, with each robot's
+official score, or a later match does. A report doesn't count if its team isn't
+in that match, or if it was saved more than an hour before the match was due:
+its match number is probably mistyped. Use the arrows or the list to look at
+another match. Your alliance comes first, then your opponents, with each robot's
 ratings, endgame, problems and latest scout note. **Auto paths** shows where it
 has driven in auto.
 

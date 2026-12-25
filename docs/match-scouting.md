@@ -115,6 +115,9 @@ tablet.
   suggestion.
 - Use the arrows to step through the schedule, or type a match number or
   playoff ID (such as `sf2m1`, in capitals or not).
+- With a schedule, the form warns you when the match isn't on it or isn't due
+  for more than an hour, or when the team isn't in that match. You can still
+  save, for a late substitute or a schedule that changed.
 - Tap the robot you're watching. The six robots of the match are listed under
   **Red** and **Blue**. A ✓ and a name means that scout already reported it.
   For any other robot, or with no schedule, type the team number. Known teams

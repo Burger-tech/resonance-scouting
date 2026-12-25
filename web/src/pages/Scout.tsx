@@ -8,6 +8,7 @@ import { PrimaryButton, PageHeading, SecondaryButton, StatusPill, TextAction } f
 import { href } from "../lib/router";
 import { blankForm, buildDoc, formStarted, matchId, nextMatch, RATING_HINTS, STATUS_OPTIONS, joinProblems, problemsOf, validate, type FormErrors, type MatchDoc, type ScoutForm } from "../lib/scout";
 import { formatReportTime, pluralize } from "../lib/stats";
+import { entryWarning } from "../lib/games";
 import { matchName } from "../lib/teamdocs";
 import { NORMAL_STATUS, type MatchReport } from "../lib/types";
 import type { Outbox } from "../lib/useOutbox";
@@ -169,6 +170,7 @@ export function Scout({
   const duplicate = robot ? inMatch.filter((r) => r.robotNumber === robot) : [];
   const name = form.scouterName.trim();
   const assignment = assigned(feed.plan, match, name);
+  const warning = entryWarning(feed.plan, match, robot, now);
   /** The robot in this scout's own seat, when no shift assigns one. */
   const seatTeam = (id: string) =>
     seat && !assigned(feed.plan, id, name).onBreak ? feed.plan?.schedule.find((row) => row.match === id)?.teams[seats.indexOf(seat)] : undefined;
@@ -409,6 +411,12 @@ export function Scout({
           {assignment.onBreak && <p className="scout-aside">You are on break this match.</p>}
           {!assignment.seat && !assignment.onBreak && (!lineup || lineup.teams.includes(robot)) && (
             <SeatPin seat={seat} here={lineup && seats[lineup.teams.indexOf(robot)]} onPick={pinSeat} />
+          )}
+          {warning && (
+            <div className="scout-note" role="note">
+              <Icon name="info" size={16} />
+              <span>{warning}</span>
+            </div>
           )}
           {duplicate.length > 0 && (
             <div className="scout-note" role="note">
