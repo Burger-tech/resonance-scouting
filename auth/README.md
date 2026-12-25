@@ -105,7 +105,7 @@ teams, join requests and sessions all live in CouchDB.
 | `GET /config` | Which providers are configured, and whether the cloud runner is online and its limits |
 | `POST /signup` `{name, email, password}` | Email account → session |
 | `POST /login` `{email, password}` | → session |
-| `POST /token` `{refreshToken}` | New access token + profile |
+| `POST /token` `{refreshToken}` | New access token + profile. Starts the session's 30 days over (written at most once a day) |
 | `POST /logout` `{refreshToken}` | Ends the session |
 | `POST /password/forgot` `{email, returnTo}` | Emails a one-time reset link (`<returnTo>#/reset/<token>`, 1 hour) if there's an email account at that address; the answer is the same either way. 503 `email_off` without Resend. At most 3 emails an hour per address, 10 requests an hour per caller |
 | `POST /password/reset` `{token, password}` | Sets the new password, ends every other session → session |

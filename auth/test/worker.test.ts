@@ -1375,6 +1375,55 @@ describe("oauth", () => {
     expect((await call("POST", "/oauth/claim", { body: { verifier: verifier4 } })).status).toBe(404);
   });
 
+  it("a session lasts 30 days from its last use, not from the sign-in", async () => {
+    const day = 24 * 60 * 60_000;
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    try {
+      const { refreshToken } = (await call("POST", "/signup", { body: { name: "Ada", email: "ada@example.com", password: "correct horse" } })).data;
+      const refresh = async (at: number) => {
+        vi.setSystemTime(start + at);
+        return (await call("POST", "/token", { body: { refreshToken } })).status;
+      };
+      const id = `session:${await sha256(refreshToken)}`;
+      const rev = () => couch.doc<{ _rev: string }>("resonance_auth", id)?._rev;
+
+      // Used within the first day: nothing is written.
+      const first = rev();
+      expect(await refresh(day / 2)).toBe(200);
+      expect(rev()).toBe(first);
+
+      for (let d = 1; d <= 90; d += 7) expect(await refresh(d * day)).toBe(200);
+      // Last used on day 85.
+      expect(await refresh(114 * day)).toBe(200);
+      expect(await refresh(145 * day)).toBe(401);
+      expect(rev()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renewing never brings back a session that was signed out, and a failed renewal still refreshes", async () => {
+    const { refreshToken } = (await call("POST", "/signup", { body: { name: "Ada", email: "ada@example.com", password: "correct horse" } })).data;
+    const id = `session:${await sha256(refreshToken)}`;
+    const real = globalThis.fetch;
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 10 * 24 * 60 * 60_000 });
+    try {
+      const fail: typeof fetch = async (url, init) =>
+        init?.method === "PUT" && String(url).includes(encodeURIComponent(id)) ? new Response("{}", { status: 503 }) : real(url, init);
+      vi.stubGlobal("fetch", fail);
+      expect((await call("POST", "/token", { body: { refreshToken } })).status).toBe(200);
+      vi.stubGlobal("fetch", real);
+
+      await call("POST", "/logout", { body: { refreshToken } });
+      await new Store(env).renewSession(refreshToken, 0);
+      expect(couch.doc("resonance_auth", id)).toBeUndefined();
+    } finally {
+      vi.stubGlobal("fetch", real);
+      vi.useRealTimers();
+    }
+  });
+
   it("the cron clears sessions that ran out unused, a batch at a time", async () => {
     const store = new Store(env);
     const tokens = [await store.createSession({ uid: "u_sweep1" }), await store.createSession({ uid: "u_sweep2" }), await store.createSession({ uid: "u_sweep3" })];

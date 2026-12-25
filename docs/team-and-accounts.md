@@ -11,6 +11,10 @@ characters). You can change your name and password under
 **Settings → Your profile**. Changing the password signs out every other
 device that's signed in to the account.
 
+You stay signed in on a device for as long as you keep using it. After 30 days
+without connecting, it asks you to sign in again. Reports still waiting on it
+are kept and upload once you do.
+
 ### Forgot your password?
 
 On the sign-in page (or in the app), choose **Forgot your password?** and
