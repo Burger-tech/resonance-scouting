@@ -203,6 +203,7 @@ export const token: Handler = async (ctx) => {
   if (!user || session!.epoch !== (user.sessionEpoch ?? 0)) {
     throw new HttpError(401, "Your session ended. Sign in again.", "session_expired");
   }
+  await ctx.store.renewSession(b.refreshToken as string, session!.expiresAt);
   return json(await tokenResponse(ctx, user));
 };
 

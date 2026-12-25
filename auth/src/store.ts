@@ -77,7 +77,10 @@ interface Throttle {
   expiresAt: number;
 }
 
+/** How long a session lasts after it was last used (see renewSession). */
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** A session in use is renewed at most this often, not on every token refresh. */
+const SESSION_RENEW_MS = 24 * 60 * 60 * 1000;
 export const CODE_TTL_MS = 2 * 60 * 1000;
 /** How long the app can collect a finished browser sign-in with its PKCE verifier alone (see claimCode). */
 export const CLAIM_TTL_MS = 10 * 60 * 1000;
@@ -333,15 +336,26 @@ export class Store {
     return token;
   }
 
-  /** The session's user and generation (sessions from before generations existed are 0). */
-  async session(token: string): Promise<{ uid: string; epoch: number } | null> {
+  /** The session's user, generation (sessions from before generations existed are 0) and end. */
+  async session(token: string): Promise<{ uid: string; epoch: number; expiresAt: number } | null> {
     const doc = await this.couch.get<Expiring>(this.db, `session:${await sha256(token)}`);
     if (!doc || doc.type !== "session") return null;
     if (doc.expiresAt < Date.now()) {
       await this.couch.remove(this.db, doc._id).catch(() => {});
       return null;
     }
-    return { uid: doc.uid, epoch: doc.epoch ?? 0 };
+    return { uid: doc.uid, epoch: doc.epoch ?? 0, expiresAt: doc.expiresAt };
+  }
+
+  /**
+   * Starts the session's 30 days over, so only a device that goes unused is signed out.
+   * Failing is fine: the session still works, and the next refresh tries again.
+   */
+  async renewSession(token: string, expiresAt: number): Promise<void> {
+    const next = Date.now() + SESSION_TTL_MS;
+    if (next - expiresAt < SESSION_RENEW_MS) return;
+    // A session signed out meanwhile is gone, and update() doesn't bring it back.
+    await this.couch.update<Expiring>(this.db, `session:${await sha256(token)}`, (d) => ({ ...d, expiresAt: next })).catch(() => {});
   }
 
   /**
