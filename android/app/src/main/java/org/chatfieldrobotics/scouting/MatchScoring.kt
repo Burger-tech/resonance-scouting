@@ -2,6 +2,8 @@ package org.chatfieldrobotics.scouting
 
 import android.content.Context
 import android.os.Environment
+import android.text.format.DateFormat
+import android.text.format.DateUtils
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -151,6 +153,8 @@ data class MatchSchedule(
     val matchNumber: String,
     val redTeams: List<String>,
     val blueTeams: List<String>,
+    /** When it's due to start, epoch ms, or 0 if the schedule doesn't say. */
+    val time: Long = 0L,
 )
 
 /** Writes the report to tablet storage (atomically) and returns its file name, or null on failure. */
@@ -291,6 +295,32 @@ fun suggestNextMatch(matches: List<MatchData>, scout: String, registry: Map<Stri
         .maxByOrNull { matchRank(it) }
     if (last != null) return nextMatchNumber(last, order).ifEmpty { nextMatchNumber(last) }
     return order.firstOrNull() ?: "1"
+}
+
+/** Events hardly ever run this far ahead of the schedule, so a match due later than this hasn't been played. */
+private const val EARLY_MS = 60 * 60_000L
+
+/**
+ * Why the match or team on a report looks mistyped, or null. It only warns:
+ * substitutes and moved schedules are real. The dashboard's Scout page says the same.
+ */
+fun entryWarning(registry: Map<String, MatchSchedule>, matchNumber: String, robotNumber: String, now: Long, clock: (Long) -> String): String? {
+    val match = Reports.canonicalNumber(matchNumber)
+    if (registry.isEmpty() || match.isEmpty()) return null
+    // Playoffs come later than the import, and are typed by hand until then.
+    val row = registry[match] ?: return "Match $match isn't on the schedule. Check the match number.".takeIf { match.all(Char::isDigit) }
+    if (row.time > 0 && now < row.time - EARLY_MS) return "Match $match isn't due until ${clock(row.time)}. Check the match number."
+    val robot = Reports.canonicalNumber(robotNumber)
+    if (robot.isNotEmpty() && robot !in row.redTeams && robot !in row.blueTeams) {
+        return "Team $robot isn't in match $match. Check both numbers, unless it's a late substitute."
+    }
+    return null
+}
+
+/** "4:20 PM" today, or "Sat 9:05 AM" on another day, in the tablet's own format. */
+private fun startClock(context: Context): (Long) -> String = { time ->
+    val clock = DateFormat.getTimeFormat(context).format(Date(time))
+    if (DateUtils.isToday(time)) clock else "${SimpleDateFormat("EEE", Locale.getDefault()).format(Date(time))} $clock"
 }
 
 private data class SavedReport(val match: MatchData)
@@ -553,6 +583,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                             matchNumber = matchNumber,
                             robotNumber = robotNumber,
                             schedule = schedule,
+                            warning = entryWarning(matchRegistry, matchNumber, robotNumber, System.currentTimeMillis(), startClock(context)),
                             station = assignment ?: station,
                             covered = scoutsByTeam,
                             showErrors = showErrors,
@@ -761,6 +792,8 @@ private fun MatchPanel(
     matchNumber: String,
     robotNumber: String,
     schedule: MatchSchedule?,
+    /** What looks mistyped, if anything. */
+    warning: String?,
     station: String?,
     /** Teams in this match that already have reports, with who scouted them. */
     covered: Map<String, List<String>>,
@@ -836,6 +869,10 @@ private fun MatchPanel(
             AllianceRow("Red", schedule.redTeams, RedAlliance, robotNumber, covered.keys, onRobotNumberChange)
             Spacer(Modifier.height(8.dp))
             AllianceRow("Blue", schedule.blueTeams, BlueAlliance, robotNumber, covered.keys, onRobotNumberChange)
+        }
+        warning?.let {
+            Spacer(Modifier.height(10.dp))
+            Text(it, color = ResonanceWarning, style = MaterialTheme.typography.bodySmall)
         }
         covered[Reports.canonicalNumber(robotNumber.trim())]?.let { scouts ->
             Spacer(Modifier.height(10.dp))

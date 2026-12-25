@@ -48,6 +48,32 @@ class EventTest {
         assertNull(plan.seat("sf","Kai"))
     }
 
+    @Test fun warnsAboutAMistypedMatchOrTeam() {
+        val now = 1_800_000_000_000L
+        val hour = 3_600_000L
+        val schedule = EventPlan.parse("2026test",JSONObject("""{
+          "event":"2026test","schedule":[
+            {"match":"6","teams":["1","2","3","4","5","6"],"time":${now / 1000}},
+            {"match":"66","teams":["7","8","9","10","11","12"],"time":${(now + 5 * hour) / 1000}},
+            {"match":"67","teams":["1","2","3","4","5","6"]}]
+        }""")).schedule
+        assertEquals(now, schedule["6"]!!.time)
+        assertEquals(0L, schedule["67"]!!.time)
+        fun warning(match: String, robot: String, at: Long = now) = entryWarning(schedule, match, robot, at) { "3 PM" }
+        // The seat fills in match 66's own robot, so only the time gives this one away.
+        assertEquals("Match 66 isn't due until 3 PM. Check the match number.", warning("66", "7"))
+        assertEquals("Team 99 isn't in match 6. Check both numbers, unless it's a late substitute.", warning("6", "99"))
+        assertEquals("Match 660 isn't on the schedule. Check the match number.", warning("660", ""))
+        assertNull(warning("6", "1"))
+        assertNull(warning(" 06", ""))
+        assertNull(warning("66", "7", now + 9 * hour / 2))
+        // No time for this match, playoffs not imported yet, nothing typed, and no schedule at all.
+        assertNull(warning("67", "1"))
+        assertNull(warning("sf1m1", "99"))
+        assertNull(warning("", "99"))
+        assertNull(entryWarning(emptyMap(), "6", "99", now) { "" })
+    }
+
     @Test fun scoutNamesComeFromShiftsNotTheTeamRoster() {
         val plan = EventPlan.parse("2026test",JSONObject("""{
           "event":"2026test","roster":["254","1678"],
