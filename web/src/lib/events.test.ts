@@ -257,4 +257,10 @@ it("suggests uncovered assignments across breaks, partial matches and team links
   expect(suggestedMatch(eventPlan, later, "New scout", undefined, "R1")).toBe("sf2m1");
   expect(suggestedMatch(eventPlan, later, "New scout", undefined, "B3")).toBe("3");
   expect(suggestedMatch(eventPlan, ["1", "2", "3", "sf2m1"].map((matchNumber) => ({ matchNumber, robotNumber: "7" })), "New scout", undefined, "R1")).toBe("");
+  // A mistyped match number doesn't skip everyone ahead: a robot that isn't in it, or a match hours away.
+  expect(suggestedMatch(eventPlan, [...reports, { matchNumber: "3", robotNumber: "99" }], "New scout")).toBe("1");
+  const timed = { ...eventPlan, schedule: schedule.map((row, i) => ({ ...row, time: 1_800_000_000 + i * 3 * 3600 })) };
+  const early = { matchNumber: "3", robotNumber: "7", timestamp: 1_800_000_000_000 };
+  expect(suggestedMatch(timed, [...reports, early], "New scout")).toBe("1");
+  expect(suggestedMatch(timed, [...reports, { ...early, timestamp: early.timestamp + 6 * 3_600_000 }], "New scout")).toBe("3");
 });

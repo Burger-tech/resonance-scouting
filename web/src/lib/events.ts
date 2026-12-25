@@ -121,6 +121,19 @@ function stationFor(plan: Plan | undefined, match: string, name: string, row?: L
   };
 }
 
+/** Events hardly ever run this far ahead of the schedule, so a match due later than this hasn't been played. */
+export const EARLY_MS = 60 * 60_000;
+
+/**
+ * Whether a report shows that its match was played. A mistyped match number
+ * (66 for 6) mostly names a robot that isn't in that match, or one that was
+ * still hours away when the report was saved.
+ */
+export function showsPlayed(report: { robotNumber: string; timestamp?: number }, row: { teams: string[]; time?: number }): boolean {
+  if (!row.teams.includes(report.robotNumber)) return false;
+  return !row.time || !report.timestamp || report.timestamp >= row.time * 1000 - EARLY_MS;
+}
+
 /**
  * The match to scout next. With a shift or a team it's the first one whose
  * robot has no report. Otherwise it's the first with a robot uncovered (the one
@@ -129,15 +142,14 @@ function stationFor(plan: Plan | undefined, match: string, name: string, row?: L
  */
 export function suggestedMatch(
   plan: Plan | undefined,
-  reports: readonly { matchNumber: string; robotNumber: string }[],
+  reports: readonly { matchNumber: string; robotNumber: string; timestamp?: number }[],
   name: string,
   team?: string,
   seat?: string,
 ): string {
   if (!plan) return "";
   const covered = new Set(reports.map((r) => `${r.matchNumber}:${r.robotNumber}`));
-  const reported = new Set(reports.map((r) => r.matchNumber));
-  const latest = plan.schedule.map((row) => reported.has(row.match)).lastIndexOf(true);
+  const latest = plan.schedule.map((row) => reports.some((r) => r.matchNumber === row.match && showsPlayed(r, row))).lastIndexOf(true);
   let earlier = "";
   let current = "";
   for (const [i, row] of plan.schedule.entries()) {

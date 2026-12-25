@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ScoutingAccuracy } from "../components/official";
-import { visibleReports, download, type Write, eventKey, fieldSchema, QUESTION_KINDS, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftFor, shiftSchema, type Plan, type Tablet } from "../lib/events";
+import { visibleReports, download, type Write, eventKey, fieldSchema, QUESTION_KINDS, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftFor, shiftSchema, showsPlayed, type Plan, type Tablet } from "../lib/events";
 import { eventGames } from "../lib/games";
 import { href, type EventsTab } from "../lib/router";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
@@ -369,7 +369,7 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
     games
       .map(
         (m) =>
-          feed.reports.some((r) => r.matchNumber === m.match) ||
+          feed.reports.some((r) => r.matchNumber === m.match && showsPlayed(r, m)) ||
           feed.aiMatches.some((a) => a.match === m.match) ||
           feed.gpus.some((g) => g.parallax?.recent.some((j) => j.match?.split("_").pop()?.replace(/^qm/, "") === m.match)),
       )
