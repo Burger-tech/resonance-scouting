@@ -69,7 +69,7 @@ Short and specific beats long. Useful things to note:
 
 Open the **Scout** tab, or tap **Scout match** on Home. After you save, the
 banner says **Saved** and whether the report has uploaded yet. The form then
-moves to the next match and clears the ratings, ready for the next robot. If
+moves to your next match and clears the ratings, ready for the next robot. If
 you're staying on the same match, tap **Back to M12** (with the match you
 saved) in the banner to go back to it.
 
@@ -94,6 +94,17 @@ tablet's files only adds reports it doesn't have yet.
 - Tap a chosen rating again to clear it.
 - The screen stays on while the form is open.
 - **Settings → High contrast** brightens text and edges for bright venues.
+
+A fresh form suggests a match. With a schedule, it looks from the latest match
+anyone has reported and picks the first one where your robot still needs a
+report. Your robot is the one in your shift's seat, or else in the seat chosen
+on this tablet; with neither, any robot that nobody has reported counts. So if
+you join in the afternoon you start where everyone is, matches on your break
+are passed over, and a mistyped match number doesn't move you. The form
+stays on a match until a later one has been reported, so it doesn't change
+while you watch, and catches up after a break. Once you rate something or pick a
+match or robot yourself, it leaves your choice alone. A tablet that hasn't synced only knows its own reports, so check the
+match number there. With no schedule, it suggests the match after your last one.
 
 With the event's schedule on the tablet, "next" follows the schedule into the
 playoffs (Q80, then SF1-1, SF2-1, …, then the finals). Past the last scheduled

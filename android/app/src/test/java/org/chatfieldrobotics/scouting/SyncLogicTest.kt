@@ -2,6 +2,7 @@ package org.chatfieldrobotics.scouting
 
 import org.chatfieldrobotics.scouting.data.CloudAuth
 import org.chatfieldrobotics.scouting.data.Corrections
+import org.chatfieldrobotics.scouting.data.EventPlan
 import org.chatfieldrobotics.scouting.data.HttpException
 import org.chatfieldrobotics.scouting.data.HttpResponse
 import org.chatfieldrobotics.scouting.data.Pkce
@@ -9,6 +10,7 @@ import org.chatfieldrobotics.scouting.data.ReportOwners
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.ServerMode
 import org.chatfieldrobotics.scouting.data.SelfHosted
+import org.chatfieldrobotics.scouting.data.Shift
 import org.chatfieldrobotics.scouting.data.SyncState
 import org.chatfieldrobotics.scouting.data.SyncStatus
 import org.chatfieldrobotics.scouting.data.UsbLink
@@ -170,13 +172,106 @@ class SyncLogicTest {
         assertEquals("SF1", nextMatchNumber("SF1"))
     }
 
-    @Test fun suggestsTheScoutsNextMatch() {
-        fun report(match: String, scout: String) = MatchData(match, scout, "9068", "254", "3", "3", "None / Normal Operation", "")
-        val schedule = mapOf("3" to MatchSchedule("3", listOf("1", "2", "3"), listOf("4", "5", "6")), "4" to MatchSchedule("4", emptyList(), emptyList()))
-        val reports = listOf(report("7", "Ava"), report("12", "Sam"), report("9", "ava"), report("SF1", "Ava"))
-        assertEquals("10", suggestNextMatch(reports, "Ava", schedule))
-        assertEquals("3", suggestNextMatch(reports, "Riley", schedule))
+    private val reds = listOf("1", "2", "3")
+    private val blues = listOf("4", "5", "6")
+
+    private fun rated(match: String, scout: String, robot: String = "1", at: Long = 0) =
+        MatchData(match, scout, "9068", robot, "3", "3", "None / Normal Operation", "", timestamp = at)
+
+    /** Matches 1 to [count], three hours apart when [timed]. */
+    private fun registry(count: Int, timed: Boolean = false) =
+        (1..count).associate { "$it" to MatchSchedule("$it", reds, blues, if (timed) START + (it - 1) * 3 * HOUR else 0L) }
+
+    @Test fun suggestsTheMatchAfterTheScoutsLastWithNoSchedule() {
+        val reports = listOf(rated("7", "Ava"), rated("12", "Sam"), rated("9", "ava"), rated("SF1", "Ava"))
+        assertEquals("10", suggestNextMatch(reports, "Ava", emptyMap()))
+        assertEquals("1", suggestNextMatch(reports, "Riley", emptyMap()))
         assertEquals("1", suggestNextMatch(emptyList(), "", emptyMap()))
+    }
+
+    @Test fun someoneJoiningLateStartsWhereEveryoneIs() {
+        val played = (1..40).flatMap { m -> (reds + blues).map { rated("$m", "Scout $it", it) } }
+        assertEquals("1", suggestNextMatch(emptyList(), "Riley", registry(80)))
+        assertEquals("41", suggestNextMatch(played, "Riley", registry(80)))
+        // Someone else saved 41 first: its other robots still need a report, and so does this seat's.
+        val underway = played + rated("41", "Scout 1", "1")
+        assertEquals("41", suggestNextMatch(underway, "Riley", registry(80), station = "R2"))
+        assertEquals("42", suggestNextMatch(underway, "Riley", registry(80), station = "R1"))
+        assertEquals("42", suggestNextMatch(underway, "Scout 1", registry(80)))
+        // A robot missed long ago can't be watched any more.
+        assertEquals("41", suggestNextMatch(played.filterNot { it.matchNumber == "3" }, "Riley", registry(80), station = "R1"))
+        assertEquals("", suggestNextMatch(played, "Riley", registry(40)))
+    }
+
+    @Test fun breaksArePassedOver() {
+        val plan = EventPlan(
+            "2026test", registry(9),
+            shifts = listOf(
+                Shift(1, 3, listOf("Ava", "", "", "", "", "")),
+                Shift(4, 6, listOf("Sam", "", "", "", "", "")),
+                Shift(7, 9, listOf("", "Ava", "", "", "", "")),
+            ),
+        )
+        val reports = (1..3).map { rated("$it", "Ava") }
+        fun next(scout: String, station: String? = null, extra: List<MatchData> = emptyList()) = suggestNextMatch(reports + extra, scout, plan.schedule, plan, station)
+        assertEquals("7", next("Ava"))
+        assertEquals("4", next("Sam"))
+        // Sam's shift is over: still a match, shown as a break.
+        assertEquals("7", next("Sam", extra = (4..6).map { rated("$it", "Sam") }))
+        // The shift's seat wins over the tablet's own, and someone on no shift uses the tablet's.
+        assertEquals("7", next("Ava", "B3"))
+        assertEquals("3", next("Riley", "B3"))
+        assertEquals("7", matchAfterSaving(reports.last(), reports, "Ava", plan.schedule, plan, null))
+        assertEquals("8", matchAfterSaving(rated("7", "Ava", "2"), reports, "Ava", plan.schedule, plan, null))
+    }
+
+    @Test fun aMistypedMatchMovesNobody() {
+        val schedule = registry(80, timed = true)
+        val reports = (1..5).map { rated("$it", "Ava", at = START + (it - 1) * 3 * HOUR) }
+        val typo = rated("66", "Ava", at = START + 15 * HOUR) // 66 for 6, with 66's own robot in this seat
+        val none = EventPlan()
+        assertEquals("6", suggestNextMatch(reports + typo, "Ava", schedule, station = "R1"))
+        assertEquals("5", suggestNextMatch(reports + typo, "Sam", schedule, station = "R2"))
+        assertEquals("6", matchAfterSaving(typo, reports, "Ava", schedule, none, "R1"))
+        // A robot that isn't in the match.
+        assertEquals("6", suggestNextMatch(reports + rated("66", "Sam", "99"), "Ava", schedule, station = "R1"))
+        // When 66 really comes, the mistyped report doesn't count as done.
+        val real = rated("65", "Ava", at = START + 64 * 3 * HOUR)
+        assertEquals("66", suggestNextMatch(reports + typo + real, "Ava", schedule, station = "R1"))
+    }
+
+    @Test fun theFormStaysOnAMatchUntilItsOver() {
+        val schedule = registry(80)
+        val none = EventPlan()
+        fun follow(shown: String, reports: List<MatchData>, changed: Boolean = false) = followMatch(shown, changed, reports, "Ava", schedule, none, "R1")
+        val five = listOf(rated("5", "Ava"))
+        assertEquals("6", follow("", five))
+        // Someone else covers this seat's robot while Ava is still watching.
+        val second = five + rated("6", "Sam", "1")
+        assertEquals("6", follow("6", second))
+        assertEquals("7", follow("6", second, changed = true))
+        // Back from a break: the team is on match 40, and this robot already has a report there.
+        assertEquals("41", follow("6", five + rated("40", "Sam", "1")))
+        // A robot that isn't in match 7 is a mistyped report.
+        assertEquals("6", follow("6", five + rated("7", "Sam", "99")))
+        assertFalse(matchIsOver("6", second, schedule))
+        // With no schedule, the scout's own later reports arriving move it on, and nobody else's do.
+        fun unscheduled(reports: List<MatchData>) = followMatch("1", false, reports, "Ava", emptyMap(), none, null)
+        assertEquals("10", unscheduled(listOf(rated("9", "Ava"))))
+        assertEquals("1", unscheduled(listOf(rated("9", "Sam"))))
+    }
+
+    @Test fun practiceBeforeTheEventStillMovesOn() {
+        val schedule = registry(9, timed = true)
+        val first = rated("1", "Ava", at = START - 48 * HOUR)
+        val second = rated("2", "Ava", at = START - 47 * HOUR)
+        assertEquals("2", matchAfterSaving(first, emptyList(), "Ava", schedule, EventPlan(), "R1"))
+        assertEquals("3", matchAfterSaving(second, listOf(first), "Ava", schedule, EventPlan(), "R1"))
+    }
+
+    @Test fun playoffsTypedByHandDontGoBackToTheQualifications() {
+        assertEquals("", suggestNextMatch(listOf(rated("3", "Ava"), rated("sf1m1", "Ava")), "Sam", registry(3)))
+        assertEquals("3", suggestNextMatch(listOf(rated("3", "Ava"), rated("300", "Ava")), "Sam", registry(3)))
     }
 
     @Test fun playoffsFollowQualificationsInPlayingOrder() {
@@ -192,8 +287,7 @@ class SyncLogicTest {
         assertEquals("", nextMatchNumber("f1m1", order))
         assertEquals("12", previousMatchNumber("13"))
         // A scout who just did a playoff is sent to the next one.
-        fun report(match: String) = MatchData(match, "Ava", "9068", "254", "3", "3", "None / Normal Operation", "")
-        assertEquals("sf2m1", suggestNextMatch(listOf(report("79"), report("sf1m1")), "Ava", registry))
+        assertEquals("sf2m1", suggestNextMatch(listOf(rated("79", "Ava"), rated("sf1m1", "Ava")), "Ava", registry))
         assertTrue(matchRank("sf1m1") > matchRank("80") && matchRank("f1m1") > matchRank("sf13m1"))
     }
 
@@ -281,5 +375,10 @@ class SyncLogicTest {
         state.forget("m-1")
         assertFalse(state.uploaded("m-1"))
         assertTrue(state.uploaded("m-2"))
+    }
+
+    private companion object {
+        const val START = 1_800_000_000_000L
+        const val HOUR = 3_600_000L
     }
 }

@@ -132,7 +132,7 @@ fun Homepage(navController: NavController) {
     val matchCount = remember(matches) {
         matches.map { it.matchNumber.trim() }.filter { it.isNotEmpty() }.distinct().size
     }
-    val nextMatch = remember(matches, registry, scoutName) { suggestNextMatch(matches, scoutName, registry) }
+    val nextMatch = remember(matches, registry, scoutName, plan, station) { suggestNextMatch(matches, scoutName, registry, plan, station) }
     // When Parallax scouts the matches, its numbers lead the board.
     val aiBoard = remember(pitData, mode) {
         if (mode != MatchScoutingMode.AI) emptyList()
@@ -319,6 +319,8 @@ private fun NextUpPanel(
         'B' -> BlueAlliance
         else -> ResonanceSilver
     }
+    // Blank past the end of the schedule.
+    val scout = if (matchNumber.isBlank()) "Scout a match" else "Scout match $matchNumber"
     BrandCard(modifier = modifier.fillMaxWidth()) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val wide = maxWidth >= 700.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -338,9 +340,9 @@ private fun NextUpPanel(
             }
             val assignment = @Composable { mod: Modifier ->
                 Row(mod, verticalAlignment = Alignment.CenterVertically) {
-                    NextUpValue("Match", matchNumber, Modifier.weight(1f))
+                    NextUpValue("Match", matchNumber.ifBlank { "—" }, Modifier.weight(1f))
                     NextUpValue("Team", robot ?: "—", Modifier.weight(1f), seatColor)
-                    StatusPill(station?.let { "Seat $it" } ?: "No seat", color = seatColor)
+                    StatusPill(if (station == "") "Break" else station?.let { "Seat $it" } ?: "No seat", color = seatColor)
                 }
             }
             Column {
@@ -351,7 +353,7 @@ private fun NextUpPanel(
                         Spacer(Modifier.width(28.dp))
                         assignment(Modifier.weight(1.5f))
                         Spacer(Modifier.width(28.dp))
-                        PrimaryButton("Scout match $matchNumber", onScout)
+                        PrimaryButton(scout, onScout)
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -366,6 +368,8 @@ private fun NextUpPanel(
                     Text(
                         when {
                             !hasSchedule -> "No schedule on this tablet. Enter the team number in Scout."
+                            matchNumber.isBlank() -> "Every scheduled match is done. Enter the match in Scout."
+                            station == "" -> "You're on break for the rest of the shifts."
                             station == null -> "Choose your seat in Scout to fill in the team automatically."
                             else -> "Match $matchNumber is missing from the schedule. Enter the team number in Scout."
                         },
@@ -374,7 +378,7 @@ private fun NextUpPanel(
                 }
                 if (!wide) {
                     Spacer(Modifier.height(14.dp))
-                    PrimaryButton("Scout match $matchNumber", onScout, Modifier.fillMaxWidth())
+                    PrimaryButton(scout, onScout, Modifier.fillMaxWidth())
                 }
             }
         }
