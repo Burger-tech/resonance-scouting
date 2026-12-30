@@ -138,8 +138,9 @@ Studio or another `adb` is running on the server computer, close it or run
 
 - **Update:** run the installer again. Reports and the admin password are
   kept. Updating also brings new server features, such as opening the
-  dashboard over USB, and a dashboard that loads faster (it is sent
-  compressed and browsers keep its files between visits).
+  dashboard over USB, a dashboard that loads faster (it is sent
+  compressed and browsers keep its files between visits), and tablets that
+  download only the active event instead of everything.
 - **Stop:** `cd ~/resonance-scouting && docker compose down`
 - **Start again:** run the installer again, or `docker compose up -d` in the
   same folder.
