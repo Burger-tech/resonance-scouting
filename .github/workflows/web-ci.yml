@@ -121,6 +121,8 @@ jobs:
              ../selfhost/init.sh ../selfhost/install.sh dist/selfhost/
           mkdir -p dist/selfhost/usb
           cp ../selfhost/usb/Dockerfile ../selfhost/usb/resonance_usb.py dist/selfhost/usb/
+          mkdir -p dist/selfhost/backup
+          cp ../selfhost/backup/resonance_backup.py dist/selfhost/backup/
           cp ../selfhost/install.sh dist/install.sh
           printf '{ "mode": "hosted", "couchUrl": "%s", "authUrl": "%s" }\n' "$PUBLIC_COUCHDB_URL" "$PUBLIC_AUTH_URL" > dist/config.json
 

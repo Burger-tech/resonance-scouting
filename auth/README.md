@@ -181,6 +181,61 @@ A sign-in button appears only for providers whose id and secret are both set.
 Cloud GPUs show up in the dashboard once `GPU_KEYS_SECRET` and
 `RUNNER_SERVICE_TOKEN` are both set.
 
+### Backups
+
+Nothing backs up the hosted CouchDB by itself. It holds every account
+(`_users`, `resonance_auth`) and every team's database, so run
+`selfhost/backup/resonance_backup.py` hourly on a computer that's always on,
+preferably not the one CouchDB runs on. It needs Python 3.9 or newer and
+nothing else.
+
+1. Copy the script to `~/resonance-backup/resonance_backup.py`.
+2. Put the server admin's login in `~/resonance-backup/env`, readable only by
+   you (`chmod 600`):
+
+   ```sh
+   COUCH_URL=https://db.burgernet.work
+   COUCH_USER=admin
+   COUCH_PASSWORD=...
+   BACKUP_DIR=/home/you/resonance-backup/files
+   ```
+
+3. Create `~/.config/systemd/user/resonance-backup.service`:
+
+   ```ini
+   [Unit]
+   Description=Resonance database backups
+
+   [Service]
+   EnvironmentFile=%h/resonance-backup/env
+   ExecStart=/usr/bin/python3 -u %h/resonance-backup/resonance_backup.py loop
+   Restart=on-failure
+   RestartSec=60
+
+   [Install]
+   WantedBy=default.target
+   ```
+
+4. `systemctl --user enable --now resonance-backup`, and
+   `loginctl enable-linger` so it runs while you're signed out. Check it with
+   `journalctl --user -u resonance-backup`.
+
+The files hold password hashes, sessions and teams' encrypted GPU keys. Keep
+them private, and keep `JWT_SECRET` and `GPU_KEYS_SECRET` somewhere safe too:
+without `GPU_KEYS_SECRET`, restored GPU keys can't be read.
+
+To restore, load the same settings (`set -a; . ~/resonance-backup/env; set +a`)
+and run `resonance_backup.py restore`, naming a file to use one that isn't the
+newest. It adds what's missing and leaves the rest. For one team,
+add `--db team-9068`; to look at old data without touching the team's, add
+`--into team-9068-old` as well. On a new CouchDB server, restore first and then
+run Auth CI, which sets up sign-in. Accounts come back as they were at the
+backup, so a password changed since is the old one again.
+
+On a server that's still in use, always add `--db`. Without it, everything
+deleted since the backup comes back in every database: sessions people signed
+out of, deleted accounts, and teams that were removed.
+
 ### Discord bot
 
 One Discord application serves every team: admins add it to their server

@@ -145,13 +145,47 @@ Studio or another `adb` is running on the server computer, close it or run
 - **Start again:** run the installer again, or `docker compose up -d` in the
   same folder.
 - **Remove everything, including every report:**
-  `cd ~/resonance-scouting && docker compose down -v`
+  `cd ~/resonance-scouting && docker compose down -v`. The
+  [backups](#backups) stay until you delete their folder.
 
 Options such as the ports are environment variables (`TEAM`, `DASHBOARD_PORT`,
-`COUCHDB_PORT`, `USB_SYNC`, `RESONANCE_DIR`). After the first install they live
+`COUCHDB_PORT`, `USB_SYNC`, `BACKUP_DIR`, `RESONANCE_DIR`). After the first install they live
 in `~/resonance-scouting/.env`: edit that file and run the installer again.
 
 To watch the USB sync, run `docker compose logs -f usb` in the install folder.
+
+## Backups
+
+The server saves the whole database to `~/resonance-scouting/backups` when it
+starts and every hour while it runs: reports, pit photos, event plans, picks and
+settings. When nothing changed, it makes no new file. It keeps the 12 newest
+backups and the last one of each of the 14 most recent days that have one.
+
+Servers installed before January 2027 start doing this once you
+[run the installer again](#day-to-day).
+
+> [!IMPORTANT]
+> These files are on the same computer as the database. Copy the newest one to
+> another device after each day of an event, or have them saved to a USB drive
+> or a synced folder: run the installer again with
+> `BACKUP_DIR=/path/to/folder`. A backup holds everything your team recorded,
+> so keep it private.
+
+To put a backup back, on this computer or a new one:
+
+1. On a new computer, [install the server](#install) and copy the backup file
+   into `~/resonance-scouting/backups`.
+2. In `~/resonance-scouting`, run `docker compose run --rm backup list` to see
+   the backups and how many documents each has.
+3. Run `docker compose run --rm backup restore`, followed by the file's name to
+   use one that isn't the newest.
+
+Restoring adds what the database is missing, deleted reports included, and
+leaves everything that's there alone, so it's safe on a server in use. To also
+undo changes made since the backup, add `--overwrite`; it saves a backup of how
+things are first. Reports newer than the backup always stay.
+
+To check that backups are working, run `docker compose logs backup`.
 
 ## How it differs from the hosted site
 
