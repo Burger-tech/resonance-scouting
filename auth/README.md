@@ -232,6 +232,10 @@ add `--db team-9068`; to look at old data without touching the team's, add
 run Auth CI, which sets up sign-in. Accounts come back as they were at the
 backup, so a password changed since is the old one again.
 
+On a server that's still in use, always add `--db`. Without it, everything
+deleted since the backup comes back in every database: sessions people signed
+out of, deleted accounts, and teams that were removed.
+
 ### Discord bot
 
 One Discord application serves every team: admins add it to their server

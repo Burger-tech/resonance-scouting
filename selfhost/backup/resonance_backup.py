@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
@@ -140,7 +141,7 @@ def read(path: Path) -> Iterator[dict]:
                 if row.get("end"):
                     ended = row["docs"] == docs
                 yield row
-    except (OSError, EOFError, ValueError, AttributeError, KeyError) as e:
+    except (OSError, EOFError, zlib.error, ValueError, AttributeError, KeyError, TypeError) as e:
         raise BackupError(f"{path.name} can't be read: {e}")
     if not ended:
         raise BackupError(f"{path.name} is incomplete")
@@ -154,8 +155,14 @@ def summary(path: Path) -> dict:
     return last
 
 
-def backup(couch: Couch, folder: Path) -> Optional[Path]:
-    """Writes a backup. None when there's nothing in the database yet, or nothing but heartbeats changed since the newest one."""
+def is_heartbeat(doc: dict) -> bool:
+    kind = doc.get("type")  # anyone who can write to the database chooses this, so it may not be text
+    return isinstance(kind, str) and kind in HEARTBEATS
+
+
+def backup(couch: Couch, folder: Path, prune: bool = True) -> Optional[Path]:
+    """Writes a backup and, with [prune], deletes old ones. None when there's nothing in the database yet, or nothing
+    but heartbeats changed since the newest one."""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / time.strftime("resonance-%Y%m%d-%H%M%SZ.jsonl.gz", time.gmtime())
     partial = folder / f".{path.name}.partial"
@@ -165,7 +172,7 @@ def backup(couch: Couch, folder: Path) -> Optional[Path]:
             with gzip.open(raw, "wt", encoding="utf-8", compresslevel=6) as f:
 
                 def put(row: dict) -> None:
-                    f.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
+                    f.write(json.dumps(row, separators=(",", ":")) + "\n")  # ASCII, so no text in a document can fail to be written
 
                 put({"resonance-backup": FORMAT, "at": int(time.time() * 1000)})
                 for db in couch.databases():
@@ -175,8 +182,8 @@ def backup(couch: Couch, folder: Path) -> Optional[Path]:
                     for doc in couch.docs(db):
                         put({"doc": doc})
                         docs += 1
-                        if doc.get("type") not in HEARTBEATS:
-                            digest.update(f"{doc['_id']} {doc['_rev']}\n".encode())
+                        if not is_heartbeat(doc):
+                            digest.update(f"{doc['_id']} {doc['_rev']}\n".encode("utf-8", "surrogatepass"))
                             worth = worth or not doc["_id"].startswith("_design/")
                 put({"end": True, "docs": docs, "digest": digest.hexdigest()})
             raw.flush()
@@ -193,13 +200,14 @@ def backup(couch: Couch, folder: Path) -> Optional[Path]:
         os.replace(partial, path)
     finally:
         partial.unlink(missing_ok=True)
-    for name in expired([p.name for p in backups(folder)]):
-        (folder / name).unlink(missing_ok=True)
+    if prune:
+        for name in expired([p.name for p in backups(folder)]):
+            (folder / name).unlink(missing_ok=True)
     return path
 
 
-def run_backup(couch: Couch, folder: Path) -> None:
-    path = backup(couch, folder)
+def run_backup(couch: Couch, folder: Path, prune: bool = True) -> None:
+    path = backup(couch, folder, prune)
     log(f"saved {path.name} ({path.stat().st_size / 1e6:.1f} MB)" if path else "nothing new since the last backup")
 
 
@@ -208,8 +216,8 @@ def loop(couch: Couch, folder: Path, every_s: float) -> None:
         wait = every_s
         try:
             run_backup(couch, folder)
-        except (BackupError, OSError) as e:
-            log(f"backup failed, trying again soon: {e}")
+        except Exception as e:  # whatever it is, backups have to go on
+            log(f"backup failed, trying again soon: {e if isinstance(e, (BackupError, OSError)) else repr(e)}")
             wait = min(RETRY_S, every_s)
         time.sleep(wait)
 
@@ -283,8 +291,15 @@ def pick(folder: Path, name: Optional[str]) -> Path:
         if not found:
             raise BackupError(f"there are no backups in {folder}")
         # After a database is lost, the next backups hold the little that came in since. Don't guess.
-        sizes = {p: summary(p)["docs"] for p in found}
-        biggest = max(found, key=lambda p: sizes[p])
+        sizes = {}
+        for p in found:
+            try:
+                sizes[p] = summary(p)["docs"]
+            except BackupError as e:
+                if p == found[0]:
+                    raise BackupError(f"the newest backup is damaged: {e}. Add the name of the one to restore")
+                log(f"ignoring a damaged backup: {e}")
+        biggest = max(sizes, key=lambda p: sizes[p])
         if sizes[found[0]] < sizes[biggest] / 2:
             raise BackupError(f"the newest backup, {found[0].name}, has only {sizes[found[0]]} documents and {biggest.name} has {sizes[biggest]}. "
                               "Add the name of the one to restore")
@@ -327,7 +342,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 parser.error("--into needs --db")
             path = pick(args.dir, args.file)
             if args.overwrite and not args.into:
-                run_backup(couch, args.dir)  # so this can be undone too
+                run_backup(couch, args.dir, prune=False)  # so this can be undone too, without deleting the one being restored
             log(f"restoring {path.name}")
             counts = restore(couch, path, args.db, args.into, args.overwrite)
             log(f"restored {counts['restored']} documents; {counts['kept']} were already there"

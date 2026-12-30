@@ -160,7 +160,9 @@ class BackupTest(unittest.TestCase):
     def test_a_damaged_backup_restores_nothing(self):
         path = self.save()
         lines = gzip.decompress(path.read_bytes()).splitlines(keepends=True)
-        cases = [path.read_bytes()[:-400], gzip.compress(b"".join(lines[:-1])), gzip.compress(b"".join(lines[:5] + lines[6:])), gzip.compress(b'{"a":1}\n'), b"hello", b""]
+        flipped = bytearray(path.read_bytes())
+        flipped[len(flipped) // 2] ^= 0xFF
+        cases = [bytes(flipped), path.read_bytes()[:-400], gzip.compress(b"".join(lines[:-1])), gzip.compress(b"".join(lines[:5] + lines[6:])), gzip.compress(b'{"a":1}\n'), b"hello", b""]
         FakeCouch.dbs = {}
         for data in cases:
             path.write_bytes(data)
@@ -183,6 +185,52 @@ class BackupTest(unittest.TestCase):
         self.assertTrue(all("-230000Z" in n for n in kept[12:]))
         (self.dir / "notes.txt").write_text("mine")
         self.assertEqual(rb.backups(self.dir), [])
+
+    def test_undoing_changes_never_deletes_the_backup_being_restored(self):
+        made = []
+        for i in range(rb.KEEP_NEWEST):
+            self.docs["m-001"] = {"_id": "m-001", "_rev": f"{4 + i}-b", "n": i}
+            made.append(self.save())
+        self.docs["m-001"] = {"_id": "m-001", "_rev": "99-b", "n": "wrong"}
+        self.clock += 1
+        with mock.patch.dict(os.environ, {"COUCH_URL": self.couch.base, "BACKUP_DIR": str(self.dir)}):
+            self.assertEqual(rb.main(["restore", made[0].name, "--overwrite"]), 0)
+        self.assertEqual(self.docs["m-001"]["n"], 0)
+        self.assertEqual(len(rb.backups(self.dir)), rb.KEEP_NEWEST + 1)  # the wrong state was saved too
+        self.docs["m-001"] = {"_id": "m-001", "_rev": "100-b"}
+        self.save()
+        self.assertEqual(len(rb.backups(self.dir)), rb.KEEP_NEWEST)
+
+    def test_odd_documents_dont_stop_backups(self):
+        odd = {"list": ["tablet"], "object": {"a": 1}, "none": None, "text": "\ud800"}
+        for name, kind in odd.items():
+            self.docs[name] = {"_id": name, "_rev": "1-a", "type": kind}
+        path = self.save()
+        FakeCouch.dbs = {}
+        rb.restore(self.couch, path)
+        self.assertEqual({name: self.docs[name]["type"] for name in odd}, odd)
+
+    def test_the_loop_outlives_any_error(self):
+        class Stop(BaseException):
+            pass
+
+        with mock.patch.object(rb, "backup", side_effect=[RuntimeError("odd"), None]) as tries, \
+                mock.patch.object(rb.time, "sleep", side_effect=[None, Stop]) as sleep, self.assertRaises(Stop):
+            rb.loop(self.couch, self.dir, 3600)
+        self.assertEqual(tries.call_count, 2)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [rb.RETRY_S, 3600])
+
+    def test_a_damaged_old_backup_doesnt_block_the_newest(self):
+        old = self.save()
+        self.docs["m-001"]["_rev"] = "4-b"
+        new = self.save()
+        good = old.read_bytes()
+        old.write_bytes(good[:-400])
+        self.assertEqual(rb.pick(self.dir, None), new)
+        old.write_bytes(good)
+        new.write_bytes(good[:-400])
+        with self.assertRaisesRegex(rb.BackupError, "newest backup is damaged"):
+            rb.pick(self.dir, None)
 
     def test_the_command_line(self):
         env = {"COUCH_URL": self.couch.base, "BACKUP_DIR": str(self.dir)}
