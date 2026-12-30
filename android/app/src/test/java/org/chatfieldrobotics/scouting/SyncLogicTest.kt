@@ -240,6 +240,32 @@ class SyncLogicTest {
         assertEquals("66", suggestNextMatch(reports + typo + real, "Ava", schedule, station = "R1"))
     }
 
+    @Test fun theFormStaysOnAMatchUntilItsOver() {
+        val schedule = registry(80)
+        val none = EventPlan()
+        fun follow(shown: String, reports: List<MatchData>, changed: Boolean = false) = followMatch(shown, changed, reports, "Ava", schedule, none, "R1")
+        val five = listOf(rated("5", "Ava"))
+        assertEquals("6", follow("", five))
+        // Someone else covers this seat's robot while Ava is still watching.
+        val second = five + rated("6", "Sam", "1")
+        assertEquals("6", follow("6", second))
+        assertEquals("7", follow("6", second, changed = true))
+        // Back from a break: the team is on match 40, and this robot already has a report there.
+        assertEquals("41", follow("6", five + rated("40", "Sam", "1")))
+        // A robot that isn't in match 7 is a mistyped report.
+        assertEquals("6", follow("6", five + rated("7", "Sam", "99")))
+        assertFalse(matchIsOver("6", second, schedule))
+        assertFalse(matchIsOver("3", listOf(rated("9", "Ava")), emptyMap()))
+    }
+
+    @Test fun practiceBeforeTheEventStillMovesOn() {
+        val schedule = registry(9, timed = true)
+        val first = rated("1", "Ava", at = START - 48 * HOUR)
+        val second = rated("2", "Ava", at = START - 47 * HOUR)
+        assertEquals("2", matchAfterSaving(first, emptyList(), "Ava", schedule, EventPlan(), "R1"))
+        assertEquals("3", matchAfterSaving(second, listOf(first), "Ava", schedule, EventPlan(), "R1"))
+    }
+
     @Test fun playoffsTypedByHandDontGoBackToTheQualifications() {
         assertEquals("", suggestNextMatch(listOf(rated("3", "Ava"), rated("sf1m1", "Ava")), "Sam", registry(3)))
         assertEquals("3", suggestNextMatch(listOf(rated("3", "Ava"), rated("300", "Ava")), "Sam", registry(3)))

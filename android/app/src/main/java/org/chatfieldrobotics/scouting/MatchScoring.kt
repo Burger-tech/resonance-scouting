@@ -350,9 +350,36 @@ fun matchAfter(match: String, scout: String, registry: Map<String, MatchSchedule
 }
 
 /** The match to move on to after saving [report]: the one after it, or the suggested one if its number looks mistyped. */
-fun matchAfterSaving(report: MatchData, matches: List<MatchData>, scout: String, registry: Map<String, MatchSchedule>, plan: EventPlan, station: String?): String =
-    if (registry[report.matchNumber]?.let { tooEarly(report, it) } == true) suggestNextMatch(matches + report, scout, registry, plan, station)
-    else matchAfter(report.matchNumber, scout, registry, plan)
+fun matchAfterSaving(report: MatchData, matches: List<MatchData>, scout: String, registry: Map<String, MatchSchedule>, plan: EventPlan, station: String?): String {
+    fun early(match: String) = registry[match]?.let { tooEarly(report, it) } == true
+    val after = matchAfter(report.matchNumber, scout, registry, plan)
+    if (!early(report.matchNumber)) return after
+    // When the suggested match isn't due either, the event hasn't started: practice, not a typo.
+    return suggestNextMatch(matches + report, scout, registry, plan, station).takeUnless(::early) ?: after
+}
+
+/** Whether a match after [match] has been reported, so [match] itself is over. */
+fun matchIsOver(match: String, matches: List<MatchData>, registry: Map<String, MatchSchedule>): Boolean {
+    val rank = matchRank(match)
+    return matches.any { report -> matchRank(report.matchNumber) > rank && registry[report.matchNumber]?.let { showsPlayed(report, it) } == true }
+}
+
+/**
+ * What an untouched form should show next: [shown] until that match is over, then the suggested one.
+ * Scouts rate after the match, so while they watch it, someone else's report on the same robot mustn't
+ * move the form. Another scout's name or a new schedule ([changed]) starts over.
+ */
+fun followMatch(
+    shown: String,
+    changed: Boolean,
+    matches: List<MatchData>,
+    scout: String,
+    registry: Map<String, MatchSchedule>,
+    plan: EventPlan,
+    station: String?,
+): String =
+    if (shown.isNotBlank() && !changed && !matchIsOver(shown, matches, registry)) shown
+    else suggestNextMatch(matches, scout, registry, plan, station)
 
 /**
  * Why the match or team on a report looks mistyped, or null. It only warns:
@@ -406,8 +433,10 @@ private fun MatchForm(plan: EventPlan) {
     var station by rememberSaveable { mutableStateOf<String?>(null) }
     /** The id of the saved report being fixed, if any. */
     var fixing by rememberSaveable { mutableStateOf<String?>(null) }
-    /** The match filled in for the scout, until they pick a match or robot themselves. */
-    var suggested by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Whether the match was filled in for the scout, so the form keeps it up to date. Off once they pick a match or robot. */
+    var following by rememberSaveable { mutableStateOf(false) }
+    /** The scout and schedule the match was filled in for. */
+    var followedFor by remember { mutableStateOf<Pair<String, Map<String, MatchSchedule>>?>(null) }
 
     // Start from what's already in memory so the first frame shows the right scout.
     var scoutName by rememberSaveable { mutableStateOf(AppState.scouterName.takeUnless { it == "Unknown Scouter" }.orEmpty()) }
@@ -453,19 +482,21 @@ private fun MatchForm(plan: EventPlan) {
             fixing = d.optString("fix").ifEmpty { null }
         }
         // Start on this scout's next match, with the robot in their seat filled in.
-        if (matchNumber.isBlank()) suggested = ""
+        if (matchNumber.isBlank()) following = true
         ready = true
     }
 
     val started = fixing != null || auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
     // The first sync, a new schedule or another scout's name can change which match is next. It
     // follows along until the scout starts the form or picks something.
-    LaunchedEffect(ready, suggested, teamReports, matchRegistry, plan, scoutName, station, started) {
-        if (!ready || suggested == null || started) return@LaunchedEffect
-        val next = suggestNextMatch(ScoutingRepository.loadMatches(context), scoutName, matchRegistry, plan, station)
+    LaunchedEffect(ready, following, matchNumber, teamReports, matchRegistry, plan, scoutName, station, started) {
+        if (!ready || !following || started) return@LaunchedEffect
+        val now = scoutName to matchRegistry
+        val changed = followedFor.let { it != null && it != now }
+        val next = followMatch(matchNumber, changed, ScoutingRepository.loadMatches(context), scoutName, matchRegistry, plan, station)
         matchNumber = next
         robotNumber = robotAt(matchRegistry[next], plan.seat(next, scoutName) ?: station).orEmpty()
-        suggested = next
+        followedFor = now
     }
 
     LaunchedEffect(ready, matchNumber, robotNumber, auto, teleop, special, defense, notes, answers, scoutName, saving, fixing) {
@@ -485,7 +516,7 @@ private fun MatchForm(plan: EventPlan) {
     val schedule = matchRegistry[matchNumber.trim()]
 
     fun selectMatch(value: String) {
-        suggested = null
+        following = false
         matchNumber = value.filter(Char::isLetterOrDigit).lowercase().take(8)
         val scheduled = matchRegistry[matchNumber]
         robotNumber = robotAt(scheduled, plan.seat(matchNumber, scoutName) ?: station) ?: if (scheduled != null) "" else robotNumber
@@ -565,7 +596,8 @@ private fun MatchForm(plan: EventPlan) {
                     showErrors = false
                     // Ready for the next match: same seat, next robot.
                     val next = matchAfterSaving(match, teamReports, scoutName, matchRegistry, plan, station)
-                    suggested = null
+                    // Someone catching up on old matches by hand carries on from there.
+                    following = following || !matchIsOver(match.matchNumber, teamReports, matchRegistry)
                     matchNumber = next
                     robotNumber = robotAt(matchRegistry[next], plan.seat(next, scoutName) ?: station).orEmpty()
                     auto = null
@@ -610,7 +642,7 @@ private fun MatchForm(plan: EventPlan) {
                         s.match,
                         sync,
                         canFix = !nextStarted && Corrections.canFix(s.match),
-                        onUndoAdvance = { matchNumber = s.match.matchNumber; robotNumber = s.match.robotNumber; saved = null },
+                        onUndoAdvance = { following = false; matchNumber = s.match.matchNumber; robotNumber = s.match.robotNumber; saved = null },
                         onFix = {
                             fixing = s.match.id
                             matchNumber = s.match.matchNumber
@@ -629,6 +661,7 @@ private fun MatchForm(plan: EventPlan) {
                     FixingBanner(onCancel = {
                         fixing = null
                         val next = matchAfter(matchNumber, scoutName, matchRegistry, plan)
+                        following = true
                         matchNumber = next
                         robotNumber = robotAt(matchRegistry[next], plan.seat(next, scoutName) ?: station).orEmpty()
                         auto = null
@@ -654,7 +687,7 @@ private fun MatchForm(plan: EventPlan) {
                             order = scheduleOrder(matchRegistry),
                             onMatchNumberChange = ::selectMatch,
                             onRobotNumberChange = {
-                                suggested = null
+                                following = false
                                 robotNumber = it.filter(Char::isDigit).trimStart('0').take(5)
                                 saved = null
                             },

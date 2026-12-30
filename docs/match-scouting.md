@@ -100,9 +100,10 @@ anyone has reported and picks the first one where your robot still needs a
 report. Your robot is the one in your shift's seat, or else in the seat chosen
 on this tablet; with neither, any robot that nobody has reported counts. So if
 you join in the afternoon you start where everyone is, matches on your break
-are passed over, and a mistyped match number doesn't move you. The suggestion
-keeps up as reports arrive until you rate something or pick a match or robot
-yourself. A tablet that hasn't synced only knows its own reports, so check the
+are passed over, and a mistyped match number doesn't move you. The form
+stays on a match until a later one has been reported, so it doesn't change
+while you watch, and catches up after a break. Once you rate something or pick a
+match or robot yourself, it leaves your choice alone. A tablet that hasn't synced only knows its own reports, so check the
 match number there. With no schedule, it suggests the match after your last one.
 
 With the event's schedule on the tablet, "next" follows the schedule into the
