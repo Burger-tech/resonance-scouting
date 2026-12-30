@@ -255,7 +255,10 @@ class SyncLogicTest {
         // A robot that isn't in match 7 is a mistyped report.
         assertEquals("6", follow("6", five + rated("7", "Sam", "99")))
         assertFalse(matchIsOver("6", second, schedule))
-        assertFalse(matchIsOver("3", listOf(rated("9", "Ava")), emptyMap()))
+        // With no schedule, the scout's own later reports arriving move it on, and nobody else's do.
+        fun unscheduled(reports: List<MatchData>) = followMatch("1", false, reports, "Ava", emptyMap(), none, null)
+        assertEquals("10", unscheduled(listOf(rated("9", "Ava"))))
+        assertEquals("1", unscheduled(listOf(rated("9", "Sam"))))
     }
 
     @Test fun practiceBeforeTheEventStillMovesOn() {

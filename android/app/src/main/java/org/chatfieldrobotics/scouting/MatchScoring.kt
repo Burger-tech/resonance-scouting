@@ -361,7 +361,11 @@ fun matchAfterSaving(report: MatchData, matches: List<MatchData>, scout: String,
 /** Whether a match after [match] has been reported, so [match] itself is over. */
 fun matchIsOver(match: String, matches: List<MatchData>, registry: Map<String, MatchSchedule>): Boolean {
     val rank = matchRank(match)
-    return matches.any { report -> matchRank(report.matchNumber) > rank && registry[report.matchNumber]?.let { showsPlayed(report, it) } == true }
+    return matches.any { report ->
+        val other = matchRank(report.matchNumber)
+        // The top rank is for ids that aren't matches.
+        other > rank && other != Long.MAX_VALUE && (registry.isEmpty() || registry[report.matchNumber]?.let { showsPlayed(report, it) } == true)
+    }
 }
 
 /**
@@ -436,7 +440,7 @@ private fun MatchForm(plan: EventPlan) {
     /** Whether the match was filled in for the scout, so the form keeps it up to date. Off once they pick a match or robot. */
     var following by rememberSaveable { mutableStateOf(false) }
     /** The scout and schedule the match was filled in for. */
-    var followedFor by remember { mutableStateOf<Pair<String, Map<String, MatchSchedule>>?>(null) }
+    var followedFor by rememberSaveable { mutableStateOf("") }
 
     // Start from what's already in memory so the first frame shows the right scout.
     var scoutName by rememberSaveable { mutableStateOf(AppState.scouterName.takeUnless { it == "Unknown Scouter" }.orEmpty()) }
@@ -487,16 +491,16 @@ private fun MatchForm(plan: EventPlan) {
     }
 
     val started = fixing != null || auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
+    val followKey = "${matchRegistry.hashCode()} $scoutName"
     // The first sync, a new schedule or another scout's name can change which match is next. It
     // follows along until the scout starts the form or picks something.
     LaunchedEffect(ready, following, matchNumber, teamReports, matchRegistry, plan, scoutName, station, started) {
         if (!ready || !following || started) return@LaunchedEffect
-        val now = scoutName to matchRegistry
-        val changed = followedFor.let { it != null && it != now }
+        val changed = followedFor != followKey
         val next = followMatch(matchNumber, changed, ScoutingRepository.loadMatches(context), scoutName, matchRegistry, plan, station)
         matchNumber = next
         robotNumber = robotAt(matchRegistry[next], plan.seat(next, scoutName) ?: station).orEmpty()
-        followedFor = now
+        followedFor = followKey
     }
 
     LaunchedEffect(ready, matchNumber, robotNumber, auto, teleop, special, defense, notes, answers, scoutName, saving, fixing) {
@@ -598,6 +602,7 @@ private fun MatchForm(plan: EventPlan) {
                     val next = matchAfterSaving(match, teamReports, scoutName, matchRegistry, plan, station)
                     // Someone catching up on old matches by hand carries on from there.
                     following = following || !matchIsOver(match.matchNumber, teamReports, matchRegistry)
+                    followedFor = followKey
                     matchNumber = next
                     robotNumber = robotAt(matchRegistry[next], plan.seat(next, scoutName) ?: station).orEmpty()
                     auto = null
