@@ -175,7 +175,7 @@ fun PhotoPicker(current: String, keeping: Boolean, change: (String) -> Unit) {
     RobotPhoto(current)
     SecondaryButton("Take robot photo", { runCatching { camera.launch(null) }.onFailure { error = true } })
     if (error) Text("No camera available.", color = ResonanceText)
-    if (keeping) Text("Keeps the photo from the last visit.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
+    if (keeping) Text("Keeps the last visit's photo, if it had one. It hasn't loaded yet.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
     if (current.isNotEmpty() || keeping) SecondaryButton("Remove photo", { change("") })
 }
 

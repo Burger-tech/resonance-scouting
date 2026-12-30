@@ -50,6 +50,7 @@ class TeamFeedTest {
         docs.remove(id)
         docs[id] = doc
         seqs[id] = ++seq
+        doc.put("_rev", "$seq")
     }
 
     private fun put(id: String, vararg fields: Pair<String, Any>) = put(JSONObject().put("_id", id).apply { fields.forEach { (k, v) -> put(k, v) } })
@@ -94,7 +95,7 @@ class TeamFeedTest {
                     sent = JSONArray(rows).toString()
                     200 to JSONObject().put("results", JSONArray(rows)).put("last_seq", seq.toString()).toString()
                 }
-                ex.requestMethod == "PUT" -> if (path in docs) 409 to """{"error":"conflict"}""" else {
+                ex.requestMethod == "PUT" -> if (docs[path]?.getString("_rev") != JSONObject(body).opt("_rev")) 409 to """{"error":"conflict"}""" else {
                     put(JSONObject(body))
                     201 to """{"ok":true}"""
                 }
@@ -209,6 +210,20 @@ class TeamFeedTest {
         val doc = docs.getValue("p-254-9-aaaaaa")
         assertEquals(PHOTO, doc.getString("photo"))
         assertFalse(doc.has("photoFrom"))
+    }
+
+    @Test fun aReportThatWentAheadWithoutItsPhotoGetsIt() {
+        fun save(id: String) = PitStore.save(context, PitForm(team = "254", drivetrain = "Tank").toReport("Ada", "9068", 9L, id).copy(event = "2026now", photoFrom = "p-254-2026now"))
+        listOf("p-254-9-qr", "p-254-9-usb", "p-254-9-own").forEach(::save)
+        put("p-254-9-qr", "type" to "pit", "event" to "2026now", "team" to "254", "timestamp" to 9L, "notes" to "from QR")
+        put("p-254-9-usb", "type" to "pit", "event" to "2026now", "team" to "254", "timestamp" to 9L, "photoFrom" to "p-254-2026now")
+        put("p-254-9-own", "type" to "pit", "event" to "2026now", "team" to "254", "timestamp" to 9L, "photo" to "data:image/jpeg;base64,NEW")
+        sync()
+        assertEquals(PHOTO, docs.getValue("p-254-9-qr").getString("photo"))
+        assertEquals("from QR", docs.getValue("p-254-9-qr").getString("notes"))
+        assertEquals(PHOTO, docs.getValue("p-254-9-usb").getString("photo"))
+        assertFalse(docs.getValue("p-254-9-usb").has("photoFrom"))
+        assertEquals("data:image/jpeg;base64,NEW", docs.getValue("p-254-9-own").getString("photo"))
     }
 
     /** A field the tablet writes but doesn't ask for would go missing from teammates' reports. */

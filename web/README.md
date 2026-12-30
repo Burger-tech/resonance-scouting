@@ -263,7 +263,7 @@ The same database holds a few other kinds of document:
 
 | `_id` | `type` | Written by | What |
 | --- | --- | --- | --- |
-| `p-<team>-<timestamp>-<random>` | `pit` | tablets, Pit page | A pit visit: `team`, `drivetrain`, `weightLb`, `autoStarts`, `autoRoutines`, `scoring`, `endgame`, `notes`, `scouterName`, and optionally `event`, `answers`, `history` and `photo` (a small JPEG data URL). The newest per team counts |
+| `p-<team>-<timestamp>-<random>` | `pit` | tablets, Pit page | A pit visit: `team`, `drivetrain`, `weightLb`, `autoStarts`, `autoRoutines`, `scoring`, `endgame`, `notes`, `scouterName`, and optionally `event`, `answers`, `history` and `photo` (a small JPEG data URL). A tablet that started from an earlier visit offline may write `photoFrom` (that visit's id) until it can add the photo itself; readers can ignore it. The newest per team counts |
 | `ai-<event>-<team>` | `ai` | [agent](../agent/README.md) | Parallax's per-team summary, ranks, auto routine paths and per-match numbers |
 | `ai-match-<event>-<match>` | `ai-match` | agent | Every robot's path in one match, for the briefing and replays |
 | `ai-insights-<event>` | `ai-insights` | agent, cloud runner | Ranked teams and suggested partners, with the model and time |

@@ -380,7 +380,12 @@ object SyncEngine {
             if (id in target.synced) continue
             try {
                 val url = "$dbUrl/${Http.encode(id)}"
-                val res = Http.request("PUT", url, headers, withPhoto(document(), dbUrl, headers).toString())
+                val body = document()
+                val keepsPhoto = body.has("photoFrom")
+                withPhoto(body, dbUrl, headers)
+                val res = Http.request("PUT", url, headers, body.toString())
+                // It got there by QR code or as a file over USB, which can't bring the kept photo along.
+                if (res.status == 409 && keepsPhoto && !addPhoto(url, headers, body.optString("photo"))) continue
                 val fix = fixes[id]?.lastOrNull()
                 // A fixed report is already there: send each fix over it, unless someone changed it meanwhile.
                 if (res.status == 409 && fix != null) {
@@ -676,13 +681,26 @@ internal fun atomicWrite(file: File, text: String) {
  * [doc] as it goes to the server. A pit report started from an earlier visit while its photo couldn't be
  * loaded says where that photo is ([PitReport.photoFrom]), and gets it now.
  */
-private suspend fun withPhoto(doc: JSONObject, dbUrl: String, headers: Map<String, String>): JSONObject {
+private suspend fun withPhoto(doc: JSONObject, dbUrl: String, headers: Map<String, String>) {
     val from = doc.remove("photoFrom")?.toString().orEmpty()
-    if (from.isEmpty() || doc.optString("photo").isNotEmpty()) return doc
+    if (from.isEmpty()) return
     val res = Http.request("GET", "$dbUrl/${Http.encode(from)}", headers, timeoutMs = 30_000)
     if (!res.ok && res.status != 404) throw Http.errorOf(res, "Couldn't read a pit photo (HTTP ${res.status}).")
     if (res.ok) res.json().optString("photo").takeIf { it.isNotEmpty() }?.let { doc.put("photo", it) }
-    return doc
+}
+
+/** Gives the server's copy of a pit report at [url] its [photo], unless it has one. False: someone changed it meanwhile, so try again next sync. */
+private suspend fun addPhoto(url: String, headers: Map<String, String>, photo: String): Boolean {
+    val current = Http.request("GET", url, headers, timeoutMs = 30_000)
+    if (current.status == 404) return true
+    if (!current.ok) throw Http.errorOf(current, "Couldn't read a pit report (HTTP ${current.status}).")
+    val doc = current.json()
+    if (photo.isEmpty() || doc.optString("photo").isNotEmpty()) return true
+    doc.remove("photoFrom")
+    val res = Http.request("PUT", url, headers, doc.put("photo", photo).toString())
+    if (res.savedDocument) return true
+    if (res.status == 409) return false
+    throw Http.errorOf(res, "The server refused a pit photo (HTTP ${res.status}).")
 }
 
 /** Puts [fix] over the server's copy at [url]. False: someone changed it since, so try again next sync. */
