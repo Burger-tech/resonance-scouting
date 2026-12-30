@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.util.Log
+import android.util.LruCache
 import androidx.core.content.ContextCompat
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +104,19 @@ object SyncEngine {
     /** The database [since] and the pulled data are from. */
     private var route: String? = null
 
+    /** The event the pulled data is for. */
+    private var pulledEvent = ""
+
+    /** Off for a server that only allows plain reads (a self-hosted dashboard's proxy from before this): those send everything. */
+    private var filtered = true
+
+    /** Where the last sync read the team's data, for photos. */
+    private class Source(val dbUrl: String, val headers: Map<String, String>)
+    @Volatile private var source: Source? = null
+
+    /** The last few robot photos looked at, by pit report id ("": it has none). */
+    private val photos = LruCache<String, String>(12)
+
     private val _plan = MutableStateFlow(EventPlan())
     val plan = _plan.asStateFlow()
 
@@ -186,6 +200,33 @@ object SyncEngine {
 
     /** Teammates' pit reports. */
     fun remotePits(): Collection<PitReport> = remote.pits.values
+
+    /** The report in the team database to load [report]'s photo from. Null when it's in the report, or it's this tablet's own without one. */
+    fun photoSource(report: PitReport): String? = when {
+        report.photo.isNotEmpty() -> null
+        report.photoFrom.isNotEmpty() -> report.photoFrom
+        else -> report.id.takeIf { it in remote.pits }
+    }
+
+    /** The robot photo with pit report [id] in the team database ("" if it has none). Fails with an [HttpException] when that can't be reached. */
+    suspend fun photo(context: Context, id: String): String {
+        photos.get(id)?.let { return it }
+        var from = source ?: throw HttpException("Not connected to the team's server.", null)
+        var res = Http.request("GET", "${from.dbUrl}/${Http.encode(id)}", from.headers, timeoutMs = 30_000)
+        if (res.status == 401 || res.status == 403) {
+            // The sign-in ran out since the last sync: that renews it.
+            syncNow(context)
+            from = source ?: from
+            res = Http.request("GET", "${from.dbUrl}/${Http.encode(id)}", from.headers, timeoutMs = 30_000)
+        }
+        if (!res.ok && res.status != 404) throw Http.errorOf(res, "Couldn't load the photo (HTTP ${res.status}).")
+        // Not there yet: a report still waiting to upload, so don't remember it.
+        if (res.status == 404) return ""
+        return res.json().optString("photo").also { photos.put(id, it) }
+    }
+
+    /** The photo with pit report [id] if it was just looked at. */
+    fun photoSnapshot(id: String): String? = photos.get(id)
 
     /** Ids of match and pit reports an admin removed on the dashboard. */
     fun removedReports(): Set<String> = remote.removed
@@ -299,6 +340,9 @@ object SyncEngine {
             val sameServer = usb || route == UsbLink.targetKey
             route = conn.targetKey
             since = "0"
+            filtered = true
+            source = null
+            if (!sameServer) photos.evictAll()
             if (!sameServer) installPlan(EventCache.restore(context, conn.targetKey))
             if (!sameServer && remote != Remote()) {
                 remote = Remote()
@@ -326,6 +370,7 @@ object SyncEngine {
         _status.update { it.copy(state = SyncStatus.State.SYNCING, pending = waiting(), overUsb = usb) }
 
         val dbUrl = "${conn.couchUrl.trimEnd('/')}/${Http.encode(conn.db)}"
+        source = Source(dbUrl, headers.toMap())
 
         // Push: oldest first. Stop at the first failure, unless the server refused just that
         // report: then the rest still go, and that one is tried again next time.
@@ -335,7 +380,7 @@ object SyncEngine {
             if (id in target.synced) continue
             try {
                 val url = "$dbUrl/${Http.encode(id)}"
-                val res = Http.request("PUT", url, headers, document().toString())
+                val res = Http.request("PUT", url, headers, withPhoto(document(), dbUrl, headers).toString())
                 val fix = fixes[id]?.lastOrNull()
                 // A fixed report is already there: send each fix over it, unless someone changed it meanwhile.
                 if (res.status == 409 && fix != null) {
@@ -373,15 +418,16 @@ object SyncEngine {
 
         // Pull everything new since last time (from the start on each launch).
         return try {
-            val res = Http.request("GET", "$dbUrl/_changes?include_docs=true&style=main_only&since=${Http.encode(since)}", headers, timeoutMs = 60_000)
-            if (!res.ok) {
-                if (res.status == 401 || res.status == 403) token = null
-                throw Http.errorOf(res, "Couldn't read the team's reports (HTTP ${res.status}).")
+            // Which event to ask for. Nothing is pulled yet, so read it first.
+            var event = if (since == "0") activeEvent(dbUrl, headers) else pulledEvent
+            var (pulled, seq) = pull(dbUrl, headers, since, event)
+            if (pulled.remote.active != event) {
+                // The team moved to another event: get that one's reports.
+                event = pulled.remote.active
+                pull(dbUrl, headers, "0", event).let { pulled = it.first; seq = it.second }
             }
-            val json = res.json()
-            // From the start, the feed is the whole database: build on nothing, so anything gone from it goes here too.
-            val pulled = applyChanges(if (since == "0") Remote() else remote, json.optJSONArray("results") ?: JSONArray())
-            since = json.opt("last_seq")?.toString() ?: since
+            since = seq
+            pulledEvent = event
             pulled.mode?.let { setMode(context, it) }
             if (pulled.remote != remote || plan.value.event != pulled.remote.active) {
                 // Reports, pits and AI results feed the screens; GPU heartbeats only matter for the roster.
@@ -412,6 +458,36 @@ object SyncEngine {
         }
     }
 
+    /** Reads what changed after [from] ("0": everything) for [event], and where that leaves the feed. */
+    private suspend fun pull(dbUrl: String, headers: Map<String, String>, from: String, event: String): Pair<Pulled, String> {
+        val feed = "$dbUrl/_changes?include_docs=true&style=main_only&since=${Http.encode(from)}"
+        var res = if (filtered) Http.request("POST", "$feed&filter=_selector", headers, TeamFeed.query(event, deleted = from != "0"), timeoutMs = 60_000) else null
+        if (res == null || res.status == 403 || res.status == 404 || res.status == 405) {
+            val plain = Http.request("GET", feed, headers, timeoutMs = 60_000)
+            // It can be read, only not this way: don't try again on every sync.
+            if (plain.ok) filtered = false
+            res = plain
+        }
+        if (!res.ok) {
+            if (res.status == 401 || res.status == 403) token = null
+            throw Http.errorOf(res, "Couldn't read the team's reports (HTTP ${res.status}).")
+        }
+        val json = res.json()
+        // From the start, the feed is everything there is: build on nothing, so anything gone from it goes here too.
+        val pulled = applyChanges(if (from == "0") Remote() else remote, json.optJSONArray("results") ?: JSONArray())
+            .let { if (from == "0" && it.mode == null) Pulled(it.remote, MatchScoutingMode.BOTH) else it } // no team settings
+        return pulled to (json.opt("last_seq")?.toString() ?: from)
+    }
+
+    /** The team's active event from its settings ("" when there's none). */
+    private suspend fun activeEvent(dbUrl: String, headers: Map<String, String>): String {
+        val res = Http.request("GET", "$dbUrl/$SETTINGS_ID", headers)
+        if (res.ok) return res.json().optString("activeEvent")
+        if (res.status == 404) return ""
+        if (res.status == 401 || res.status == 403) token = null
+        throw Http.errorOf(res, "Couldn't read the team's settings (HTTP ${res.status}).")
+    }
+
     private class Pulled(val remote: Remote, val mode: MatchScoutingMode?)
 
     /** Folds a page of the changes feed into what we hold. */
@@ -427,6 +503,7 @@ object SyncEngine {
         for (i in 0 until rows.length()) {
             val row = rows.getJSONObject(i)
             val id = row.optString("id")
+            photos.remove(id)
             matches.remove(id); pits.remove(id); removed.remove(id); ai.remove(id); rosters.remove(id)
             if (id.startsWith("event-")) plans.remove(id.removePrefix("event-"))
             if (id == SETTINGS_ID) active = ""
@@ -514,6 +591,8 @@ object SyncEngine {
             installPlan(EventPlan())
             since = "0"
             route = null
+            source = null
+            photos.evictAll()
             withContext(Dispatchers.IO) {
                 File(context.filesDir, "sync").deleteRecursively()
             }
@@ -591,6 +670,19 @@ internal fun atomicWrite(file: File, text: String) {
         file.writeText(text)
         tmp.delete()
     }
+}
+
+/**
+ * [doc] as it goes to the server. A pit report started from an earlier visit while its photo couldn't be
+ * loaded says where that photo is ([PitReport.photoFrom]), and gets it now.
+ */
+private suspend fun withPhoto(doc: JSONObject, dbUrl: String, headers: Map<String, String>): JSONObject {
+    val from = doc.remove("photoFrom")?.toString().orEmpty()
+    if (from.isEmpty() || doc.optString("photo").isNotEmpty()) return doc
+    val res = Http.request("GET", "$dbUrl/${Http.encode(from)}", headers, timeoutMs = 30_000)
+    if (!res.ok && res.status != 404) throw Http.errorOf(res, "Couldn't read a pit photo (HTTP ${res.status}).")
+    if (res.ok) res.json().optString("photo").takeIf { it.isNotEmpty() }?.let { doc.put("photo", it) }
+    return doc
 }
 
 /** Puts [fix] over the server's copy at [url]. False: someone changed it since, so try again next sync. */

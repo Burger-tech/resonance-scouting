@@ -51,6 +51,10 @@ match stats, match ratings and last pit visit, so you can ask about the gaps.
 Robots change during an event. If a team already has a pit report, the form
 shows the last visit, and **Start from it** fills the form with those answers
 so you only change what's new. The newest visit is what the team's page shows.
+On a tablet that can't reach the server, the form says it keeps the photo from
+the last visit, and the photo is added when the report uploads. A tablet that only
+syncs [over USB](self-hosting.md#getting-reports-off-the-tablets) may send the
+report without it, so take a new photo there.
 
 In a browser, **Undo** restores your draft after **Clear** or **Start from it**,
 including the photo. Use it before editing, saving, or leaving the form.

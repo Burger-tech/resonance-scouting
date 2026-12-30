@@ -44,7 +44,10 @@ data class PitReport(
     val notes: String,
     val event: String = "",
     val answers: Map<String,String> = emptyMap(),
+    /** Empty for a teammate's report, which arrives without its photo ([SyncEngine.photo] loads it). */
     val photo: String = "",
+    /** The earlier report whose photo this one keeps, when that couldn't be loaded before saving. */
+    val photoFrom: String = "",
     val corrected: Boolean = false,
 ) {
     /** "Swerve · 118 lb · High climb" */
@@ -74,7 +77,7 @@ data class PitReport(
         .apply {
             if (event.isNotEmpty()) put("event", event)
             if (answers.isNotEmpty()) put("answers", JSONObject(answers))
-            if (photo.isNotEmpty()) put("photo", photo)
+            if (photo.isNotEmpty()) put("photo", photo) else if (photoFrom.isNotEmpty()) put("photoFrom", photoFrom)
         }
 
     companion object {
@@ -107,6 +110,7 @@ data class PitReport(
                 event = doc.optString("event"),
                 answers = doc.answers(),
                 photo = doc.optString("photo"),
+                photoFrom = doc.optString("photoFrom"),
                 corrected = doc.has("history"),
             )
         }
