@@ -146,7 +146,9 @@ point it at the playing codes: each finished report is listed, and **Import
 all** queues them. You can also tap **Scan code** and photograph each code in
 a set by hand. Confirm the scout and robot before importing. The receiving
 browser can queue reports while offline. The original ID prevents a later sync
-from counting a report twice.
+from counting a report twice. A tablet's codes carry a small copy of a robot
+photo, so they don't take minutes to play; the tablet replaces it with the full
+one the next time it syncs.
 
 For a browser-to-browser transfer, expand a queued report and select
 **Download report file**. Move that file to the receiving device and open

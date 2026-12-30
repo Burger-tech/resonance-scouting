@@ -217,13 +217,23 @@ class TeamFeedTest {
         listOf("p-254-9-qr", "p-254-9-usb", "p-254-9-own").forEach(::save)
         put("p-254-9-qr", "type" to "pit", "event" to "2026now", "team" to "254", "timestamp" to 9L, "notes" to "from QR")
         put("p-254-9-usb", "type" to "pit", "event" to "2026now", "team" to "254", "timestamp" to 9L, "photoFrom" to "p-254-2026now")
-        put("p-254-9-own", "type" to "pit", "event" to "2026now", "team" to "254", "timestamp" to 9L, "photo" to "data:image/jpeg;base64,NEW")
+        put("p-254-9-own", "type" to "pit", "event" to "2026now", "team" to "254", "timestamp" to 9L, "photo" to "$PHOTO-LONGER")
         sync()
         assertEquals(PHOTO, docs.getValue("p-254-9-qr").getString("photo"))
         assertEquals("from QR", docs.getValue("p-254-9-qr").getString("notes"))
         assertEquals(PHOTO, docs.getValue("p-254-9-usb").getString("photo"))
         assertFalse(docs.getValue("p-254-9-usb").has("photoFrom"))
-        assertEquals("data:image/jpeg;base64,NEW", docs.getValue("p-254-9-own").getString("photo"))
+        assertEquals("$PHOTO-LONGER", docs.getValue("p-254-9-own").getString("photo"))
+    }
+
+    @Test fun theFullPhotoReplacesTheSmallOneFromAQrCode() {
+        PitStore.save(context, PitForm(team = "254", drivetrain = "Tank").toReport("Ada", "9068", 9L, "p-254-9-qr").copy(event = "2026now", photo = "$PHOTO-FULL"))
+        put("p-254-9-qr", "type" to "pit", "event" to "2026now", "team" to "254", "timestamp" to 9L, "photo" to PHOTO)
+        put("p-254-9-gone", "type" to "removed-pit", "event" to "2026now", "team" to "254", "timestamp" to 9L)
+        PitStore.save(context, PitForm(team = "254", drivetrain = "Tank").toReport("Ada", "9068", 9L, "p-254-9-gone").copy(event = "2026now", photo = PHOTO))
+        sync()
+        assertEquals("$PHOTO-FULL", docs.getValue("p-254-9-qr").getString("photo"))
+        assertFalse(docs.getValue("p-254-9-gone").has("photo"))
     }
 
     /** A field the tablet writes but doesn't ask for would go missing from teammates' reports. */

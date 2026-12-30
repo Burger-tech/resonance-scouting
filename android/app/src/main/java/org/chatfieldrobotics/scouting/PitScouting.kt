@@ -358,7 +358,6 @@ private fun PitReportForm(
     var answers by rememberSaveable(initialTeam) { mutableStateOf<Map<String,String>>(hashMapOf()) }
     // Too big for saved state, which Android caps: the draft keeps it.
     var photo by remember(initialTeam) { mutableStateOf("") }
-    var photoBusy by remember { mutableStateOf(false) }
     /** The last visit's report, while the photo this one keeps from it is still to load. */
     var photoFrom by rememberSaveable(initialTeam) { mutableStateOf("") }
     val robotFields = remember { BringIntoViewRequester() }
@@ -387,7 +386,7 @@ private fun PitReportForm(
 
     val draft = remember(plan.event, initialTeam) { Draft(context, "pit-" + plan.event + "-" + initialTeam) }
     // Kept apart, so typing doesn't write the photo again with every letter.
-    val photoDraft = remember(plan.event, initialTeam) { Draft(context, "pit-photo-" + plan.event + "-" + initialTeam) }
+    val photoDraft = remember(plan.event, initialTeam) { Draft(context, "pit-" + plan.event + "-" + initialTeam, Draft.PHOTOS) }
     var loadedDraft by remember { mutableStateOf(false) }
     LaunchedEffect(draft) {
         draft.read()?.let { d ->
@@ -418,6 +417,8 @@ private fun PitReportForm(
     LaunchedEffect(loadedDraft, photo) {
         if (loadedDraft && !saving) photoDraft.write(if (photo.isNotEmpty()) JSONObject().put("photo", photo) else null)
     }
+
+    val camera = rememberRobotCamera(ready = loadedDraft) { photo = it; photoFrom = "" }
 
     // The photo kept from the last visit. If it can't load before saving, the sync adds it.
     val sync by SyncEngine.status.collectAsState()
@@ -477,7 +478,7 @@ private fun PitReportForm(
                     context.dataStore.edit { it[SCOUTER_NAME] = scoutName.trim() }
                     AppState.scouterName = scoutName.trim()
                 }
-                snapshotFlow { photoBusy }.first { !it } // one just taken belongs in this report
+                snapshotFlow { camera.busy }.first { !it } // one just taken belongs in this report
                 val report = form.toReport(scoutName, teamLabel, System.currentTimeMillis()).copy(event = plan.event, answers = answers, photo = photo, photoFrom = photoFrom)
                 val ok = withContext(Dispatchers.IO) { PitStore.save(context, report) }
                 if (ok) {
@@ -561,7 +562,7 @@ private fun PitReportForm(
                                     singleLine = false,
                                     minLines = 2,
                                 )
-                                PhotoPicker(photo, keeping = photoFrom.isNotEmpty(), ready = loadedDraft, busy = { photoBusy = it }) { photo = it; photoFrom = "" }
+                                PhotoPicker(camera, photo, keeping = photoFrom.isNotEmpty()) { photo = ""; photoFrom = "" }
                                 ExtraFields(plan, "pit", answers) { answers = HashMap(it) }
                                 ChoiceGroup("Endgame", ENDGAMES, setOf(endgame)) { endgame = it }
                                 Spacer(Modifier.height(16.dp))

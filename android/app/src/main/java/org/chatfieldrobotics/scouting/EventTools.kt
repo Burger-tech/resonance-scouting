@@ -54,10 +54,19 @@ import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
 import org.json.JSONObject
 
 /** Local drafts are never included in USB or network report uploads. */
-class Draft(context: Context, private val key: String) {
-    private val store = context.getSharedPreferences("scout-drafts", Context.MODE_PRIVATE)
+class Draft(context: Context, private val key: String, file: String = FORMS) {
+    private val store = context.getSharedPreferences(file, Context.MODE_PRIVATE)
     fun read(): JSONObject? = store.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun write(value: JSONObject?) = store.edit().putString(key, value?.toString()).apply()
+
+    companion object {
+        const val FORMS = "scout-drafts"
+
+        /** Apart from the forms: Android writes the whole file again with each change. */
+        const val PHOTOS = "scout-photo-drafts"
+
+        fun clear(context: Context) = listOf(FORMS, PHOTOS).forEach { context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().apply() }
+    }
 }
 
 /** The event's own questions. Counters, choices and ratings are taps, so they're quick during a match. */
@@ -137,13 +146,12 @@ fun TransferCard() {
         if (!open) return@LaunchedEffect
         docs = withContext(Dispatchers.IO) {
             val uploaded = if (waitingOnly) SyncState.load(context).let { state -> state.keys().flatMap { state.of(it).synced }.toSet() } else emptySet()
-            val matches = loadAllMatchesLocally(context).filter { it.event == plan.event }
+            val matches = loadAllMatchesLocally(context).filter { it.event == plan.event && it.id !in uploaded }
                 .map { Triple(it.timestamp, "M${it.matchNumber} · ${it.robotNumber}", Reports.toDocument(it)) }
-            val pits = PitStore.loadAll(context).filter { it.event == plan.event }
-                .map { Triple(it.timestamp, "Pit · ${it.team}", it.toDocument()) }
+            val pits = PitStore.loadAll(context).filter { it.event == plan.event && it.id !in uploaded }
+                .map { Triple(it.timestamp, "Pit · ${it.team}", it.copy(photo = qrRobotPhoto(it.photo)).toDocument()) }
             (matches + pits).sortedByDescending { it.first }
                 .map { Triple(it.third.getString("_id"), it.second, it.third.toString()) }
-                .filter { it.first !in uploaded }
         }
         loading = false
     }

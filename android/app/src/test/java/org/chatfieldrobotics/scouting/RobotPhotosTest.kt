@@ -60,6 +60,15 @@ class RobotPhotosTest {
         assertEquals(400, decode(encodeRobotPhoto(picture(400, 300, 0))!!).width)
     }
 
+    @Test fun aQrCodeCarriesASmallCopy() {
+        val full = encodeRobotPhoto(picture(1600, 1200, 60))!!
+        val small = qrRobotPhoto(full)
+        assertTrue("${small.length}", small.length <= QR_PHOTO_LIMIT && small.isNotEmpty())
+        assertTrue(decode(small).width >= 240)
+        assertEquals(small, qrRobotPhoto(small))
+        assertEquals("", qrRobotPhoto(""))
+    }
+
     @Test fun somethingElseIsNoPhoto() {
         assertNull(readRobotPhoto(folder.newFile("robot.jpg").apply { writeText("not a picture") }))
     }

@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +55,9 @@ import java.io.File
  */
 internal const val PHOTO_SIDE = 1024
 internal const val PHOTO_LIMIT = 220_000
+
+/** For QR transfer, where every 720 characters are another code to show: about half a minute a photo. */
+internal const val QR_PHOTO_LIMIT = 24_000
 private const val PHOTO_PREFIX = "data:image/jpeg;base64,"
 
 /** Where the camera saves a robot photo until it's in the form (see res/xml/update_paths.xml). */
@@ -76,34 +80,39 @@ internal fun readRobotPhoto(file: File): String? = runCatching {
     encodeRobotPhoto(raw, turn)
 }.getOrNull()
 
-/** [picture] as a data URL within [PHOTO_LIMIT]: less JPEG quality first, then fewer pixels. */
-internal fun encodeRobotPhoto(picture: Bitmap, turn: Float = 0f): String? {
-    for (side in listOf(PHOTO_SIDE, 800, 640)) {
+/** [picture] as a data URL within [limit]: less JPEG quality first, then fewer pixels. */
+internal fun encodeRobotPhoto(picture: Bitmap, turn: Float = 0f, limit: Int = PHOTO_LIMIT, sides: List<Int> = listOf(PHOTO_SIDE, 800, 640)): String? {
+    for (side in sides) {
         val scale = minOf(1f, side.toFloat() / maxOf(picture.width, picture.height))
         val bitmap = Bitmap.createBitmap(picture, 0, 0, picture.width, picture.height, Matrix().apply { postScale(scale, scale); postRotate(turn) }, true)
         for (quality in listOf(85, 75, 65, 55)) {
             val bytes = ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
-            if (PHOTO_PREFIX.length + (bytes.size + 2) / 3 * 4 <= PHOTO_LIMIT) return PHOTO_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
+            if (PHOTO_PREFIX.length + (bytes.size + 2) / 3 * 4 <= limit) return PHOTO_PREFIX + Base64.encodeToString(bytes, Base64.NO_WRAP)
         }
     }
     return null
 }
 
 /** The picture in a data URL, at most twice [PHOTO_SIDE] a side so a huge one can't fill the memory. */
-private fun decodeRobotPhoto(data: String): ImageBitmap? = runCatching {
+private fun decodeRobotPhoto(data: String): Bitmap? = runCatching {
     val bytes = Base64.decode(data.substringAfter(','), Base64.DEFAULT)
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     var sample = 1
     while (maxOf(options.outWidth, options.outHeight) / sample > 2 * PHOTO_SIDE) sample *= 2
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
 }.getOrNull()
+
+/** [data] small enough to send by QR code. The tablet gives the server the full one when it syncs. "" if it can't be shrunk. */
+internal fun qrRobotPhoto(data: String): String =
+    if (data.length <= QR_PHOTO_LIMIT) data
+    else decodeRobotPhoto(data)?.let { encodeRobotPhoto(it, limit = QR_PHOTO_LIMIT, sides = listOf(480, 320, 240)) }.orEmpty()
 
 /** A robot photo. Tapping it fills the screen. */
 @Composable
 fun RobotPhoto(data: String) {
     if (data.isEmpty()) return
-    val image by produceState<ImageBitmap?>(null, data) { value = withContext(Dispatchers.Default) { decodeRobotPhoto(data) } }
+    val image by produceState<ImageBitmap?>(null, data) { value = withContext(Dispatchers.Default) { decodeRobotPhoto(data)?.asImageBitmap() } }
     var open by remember { mutableStateOf(false) }
     image?.let {
         Image(it, "Robot", Modifier.fillMaxWidth().heightIn(max = 240.dp).clickable(onClickLabel = "View full screen", role = Role.Button) { open = true })
@@ -137,35 +146,49 @@ fun PitPhoto(report: PitReport) {
     else if (unreachable) Text("The server can't be reached, so a robot photo can't load.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
 }
 
-/**
- * Takes the robot's photo for a pit report. [keeping]: the report keeps an earlier visit's photo that hasn't
- * loaded. [ready]: the draft is back, so a photo taken before Android closed the app can go in. [busy] hears
- * while a photo is on its way into the form.
- */
+/** The camera for a pit report's photo. Made by the form, not by the layout inside it, so turning the tablet keeps it. */
+class RobotCamera internal constructor(taken: MutableState<Boolean>) {
+    /** A photo is on its way into the form. */
+    var busy by taken
+        internal set
+    var error by mutableStateOf<String?>(null)
+        internal set
+    var take: () -> Unit = {}
+        internal set
+}
+
+/** [ready]: the draft is back, so a photo taken before Android closed the app can go in. */
 @Composable
-fun PhotoPicker(current: String, keeping: Boolean, ready: Boolean, busy: (Boolean) -> Unit, change: (String) -> Unit) {
+fun rememberRobotCamera(ready: Boolean, change: (String) -> Unit): RobotCamera {
     val context = LocalContext.current
-    var taken by rememberSaveable { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        if (ok) taken = true else cameraFile(context).delete()
+    val taken = rememberSaveable { mutableStateOf(false) }
+    val camera = remember { RobotCamera(taken) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        if (ok) camera.busy = true else cameraFile(context).delete()
     }
-    LaunchedEffect(taken, ready) {
-        if (!taken) return@LaunchedEffect
-        busy(true)
-        if (!ready) return@LaunchedEffect
-        val photo = withContext(Dispatchers.Default) { cameraFile(context).let { file -> readRobotPhoto(file).also { file.delete() } } }
-        if (photo != null) change(photo) else error = "Couldn't read that photo. Take it again."
-        taken = false
-        busy(false)
+    camera.take = {
+        camera.error = null
+        runCatching { launcher.launch(FileProvider.getUriForFile(context, "${context.packageName}.updates", cameraFile(context))) }
+            .onFailure { camera.error = "No camera available." }
     }
+    LaunchedEffect(camera.busy, ready) {
+        if (!camera.busy || !ready) return@LaunchedEffect
+        val photo = withContext(Dispatchers.Default) { readRobotPhoto(cameraFile(context)) }
+        if (photo != null) change(photo) else camera.error = "Couldn't read that photo. Take it again."
+        // Last, so being interrupted before this starts over rather than losing the photo.
+        camera.busy = false
+        cameraFile(context).delete()
+    }
+    return camera
+}
+
+/** The robot's photo on the pit form. [keeping]: the report keeps an earlier visit's photo that hasn't loaded. */
+@Composable
+fun PhotoPicker(camera: RobotCamera, current: String, keeping: Boolean, remove: () -> Unit) {
     RobotPhoto(current)
-    SecondaryButton(if (taken) "Adding photo…" else if (current.isNotEmpty() || keeping) "Retake robot photo" else "Take robot photo", {
-        error = null
-        runCatching { camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.updates", cameraFile(context))) }
-            .onFailure { error = "No camera available." }
-    }, enabled = !taken)
-    error?.let { Text(it, color = ResonanceText) }
+    val label = if (camera.busy) "Adding photo…" else if (current.isNotEmpty() || keeping) "Retake robot photo" else "Take robot photo"
+    SecondaryButton(label, camera.take, enabled = !camera.busy)
+    camera.error?.let { Text(it, color = ResonanceText) }
     if (keeping) Text("Keeps the last visit's photo, if it had one. It hasn't loaded yet.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
-    if (current.isNotEmpty() || keeping) SecondaryButton("Remove photo", { change("") })
+    if (current.isNotEmpty() || keeping) SecondaryButton("Remove photo", remove)
 }
