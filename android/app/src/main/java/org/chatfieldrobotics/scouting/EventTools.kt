@@ -23,10 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Base64
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Checkbox
@@ -46,8 +43,6 @@ import org.chatfieldrobotics.scouting.ui.KeepScreenOn
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.EventPlan
-import org.chatfieldrobotics.scouting.data.HttpException
-import org.chatfieldrobotics.scouting.data.PitReport
 import org.chatfieldrobotics.scouting.data.PitStore
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
@@ -56,14 +51,22 @@ import org.chatfieldrobotics.scouting.ui.BrandTextField
 import org.chatfieldrobotics.scouting.ui.SecondaryButton
 import org.chatfieldrobotics.scouting.ui.SectionHeading
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
-import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
 /** Local drafts are never included in USB or network report uploads. */
-class Draft(context: Context, private val key: String) {
-    private val store = context.getSharedPreferences("scout-drafts", Context.MODE_PRIVATE)
+class Draft(context: Context, private val key: String, file: String = FORMS) {
+    private val store = context.getSharedPreferences(file, Context.MODE_PRIVATE)
     fun read(): JSONObject? = store.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun write(value: JSONObject?) = store.edit().putString(key, value?.toString()).apply()
+
+    companion object {
+        const val FORMS = "scout-drafts"
+
+        /** Apart from the forms: Android writes the whole file again with each change. */
+        const val PHOTOS = "scout-photo-drafts"
+
+        fun clear(context: Context) = listOf(FORMS, PHOTOS).forEach { context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().apply() }
+    }
 }
 
 /** The event's own questions. Counters, choices and ratings are taps, so they're quick during a match. */
@@ -124,61 +127,6 @@ private fun CounterButton(label: String, description: String, enabled: Boolean =
     }
 }
 
-@Composable
-fun RobotPhoto(data: String) {
-    if (data.isEmpty()) return
-    val image = remember(data) {
-        runCatching {
-            val bytes = Base64.decode(data.substringAfter(','), Base64.DEFAULT)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth in 1..1024 && bounds.outHeight in 1..1024)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() else null
-        }.getOrNull()
-    }
-    image?.let { Image(it, "Robot", Modifier.fillMaxWidth().heightIn(max = 240.dp)) }
-}
-
-/** The robot photo with a pit report. A teammate's isn't on the tablet, so it loads from the team database when it's looked at. */
-@Composable
-fun PitPhoto(report: PitReport) {
-    val source = SyncEngine.photoSource(report) ?: return RobotPhoto(report.photo)
-    val context = LocalContext.current
-    val sync by SyncEngine.status.collectAsState()
-    var photo by remember(source) { mutableStateOf(SyncEngine.photoSnapshot(source)) }
-    var unreachable by remember(source) { mutableStateOf(false) }
-    // Without a connection it tries again after each sync.
-    LaunchedEffect(source, sync.lastSync) {
-        if (photo != null) return@LaunchedEffect
-        try {
-            photo = SyncEngine.photo(context, source)
-        } catch (e: HttpException) {
-            unreachable = true
-        }
-    }
-    val data = photo
-    if (data != null) RobotPhoto(data)
-    else if (unreachable) Text("The server can't be reached, so a robot photo can't load.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
-}
-
-/** [keeping]: the report keeps an earlier visit's photo that hasn't loaded. */
-@Composable
-fun PhotoPicker(current: String, keeping: Boolean, change: (String) -> Unit) {
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
-        bitmap?.let {
-            val bytes = ByteArrayOutputStream()
-            it.compress(Bitmap.CompressFormat.JPEG, 75, bytes)
-            change("data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
-        }
-    }
-    var error by remember { mutableStateOf(false) }
-    RobotPhoto(current)
-    SecondaryButton("Take robot photo", { runCatching { camera.launch(null) }.onFailure { error = true } })
-    if (error) Text("No camera available.", color = ResonanceText)
-    if (keeping) Text("Keeps the last visit's photo, if it had one. It hasn't loaded yet.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
-    if (current.isNotEmpty() || keeping) SecondaryButton("Remove photo", { change("") })
-}
-
 /** How long each code stays up while playing: long enough for a camera to catch it. */
 private const val FRAME_MS = 900L
 
@@ -198,13 +146,12 @@ fun TransferCard() {
         if (!open) return@LaunchedEffect
         docs = withContext(Dispatchers.IO) {
             val uploaded = if (waitingOnly) SyncState.load(context).let { state -> state.keys().flatMap { state.of(it).synced }.toSet() } else emptySet()
-            val matches = loadAllMatchesLocally(context).filter { it.event == plan.event }
+            val matches = loadAllMatchesLocally(context).filter { it.event == plan.event && it.id !in uploaded }
                 .map { Triple(it.timestamp, "M${it.matchNumber} · ${it.robotNumber}", Reports.toDocument(it)) }
-            val pits = PitStore.loadAll(context).filter { it.event == plan.event }
-                .map { Triple(it.timestamp, "Pit · ${it.team}", it.toDocument()) }
+            val pits = PitStore.loadAll(context).filter { it.event == plan.event && it.id !in uploaded }
+                .map { Triple(it.timestamp, "Pit · ${it.team}", it.copy(photo = qrRobotPhoto(it.photo)).toDocument()) }
             (matches + pits).sortedByDescending { it.first }
                 .map { Triple(it.third.getString("_id"), it.second, it.third.toString()) }
-                .filter { it.first !in uploaded }
         }
         loading = false
     }

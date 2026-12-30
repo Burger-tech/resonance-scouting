@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.first
+import org.chatfieldrobotics.scouting.Draft
 import org.chatfieldrobotics.scouting.MATCH_SCOUTING_MODE
 import org.chatfieldrobotics.scouting.MatchData
 import org.chatfieldrobotics.scouting.ScoutingRepository
@@ -381,11 +382,10 @@ object SyncEngine {
             try {
                 val url = "$dbUrl/${Http.encode(id)}"
                 val body = document()
-                val keepsPhoto = body.has("photoFrom")
                 withPhoto(body, dbUrl, headers)
                 val res = Http.request("PUT", url, headers, body.toString())
-                // It got there by QR code or as a file over USB, which can't bring the kept photo along.
-                if (res.status == 409 && keepsPhoto && !addPhoto(url, headers, body.optString("photo"))) continue
+                // It got there by QR code, which carries a small photo, or as a file over USB, which can't bring a kept one along.
+                if (res.status == 409 && body.optString("photo").isNotEmpty() && !addPhoto(url, headers, body.optString("photo"))) continue
                 val fix = fixes[id]?.lastOrNull()
                 // A fixed report is already there: send each fix over it, unless someone changed it meanwhile.
                 if (res.status == 409 && fix != null) {
@@ -592,7 +592,7 @@ object SyncEngine {
             token = null
             remote = Remote()
             EventCache.save(context, "", "", null)
-            context.getSharedPreferences("scout-drafts", Context.MODE_PRIVATE).edit().clear().apply()
+            Draft.clear(context)
             installPlan(EventPlan())
             since = "0"
             route = null
@@ -689,13 +689,13 @@ private suspend fun withPhoto(doc: JSONObject, dbUrl: String, headers: Map<Strin
     if (res.ok) res.json().optString("photo").takeIf { it.isNotEmpty() }?.let { doc.put("photo", it) }
 }
 
-/** Gives the server's copy of a pit report at [url] its [photo], unless it has one. False: someone changed it meanwhile, so try again next sync. */
+/** Gives the server's copy of a pit report at [url] its [photo], unless it has one as good. False: someone changed it meanwhile, so try again next sync. */
 private suspend fun addPhoto(url: String, headers: Map<String, String>, photo: String): Boolean {
     val current = Http.request("GET", url, headers, timeoutMs = 30_000)
     if (current.status == 404) return true
     if (!current.ok) throw Http.errorOf(current, "Couldn't read a pit report (HTTP ${current.status}).")
     val doc = current.json()
-    if (photo.isEmpty() || doc.optString("photo").isNotEmpty()) return true
+    if (doc.optString("type") != "pit" || doc.optString("photo").length >= photo.length) return true
     doc.remove("photoFrom")
     val res = Http.request("PUT", url, headers, doc.put("photo", photo).toString())
     if (res.savedDocument) return true

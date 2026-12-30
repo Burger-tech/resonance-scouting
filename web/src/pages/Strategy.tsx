@@ -14,6 +14,7 @@ import { answerAverages, formatAverage, isFlagged, pluralize, reportComposite } 
 import { autoRisks, candidates, forecast, matchup, one, seenMatches, starts, type Candidate, type Forecast } from "../lib/strategy";
 import { outsideStatus, useOutsideNumbers, useTbaResults, type OutsideNumbers } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
+import { RobotPhoto } from "../components/photo";
 import { AiPickList, MarksStatus, PickList, Selection } from "./PickList";
 
 const TABS: { tab?: StrategyTab; label: string; /** For phones, so every tab fits. */ short?: string; about: string }[] = [
@@ -156,7 +157,7 @@ function Robot({ c, start, feed, outside, rank, own, partner }: { c: Candidate; 
       {(paths || c.pit?.photo) && (
         <details>
           <summary className="text-action">{[paths && "Auto paths", c.pit?.photo && "photo"].filter(Boolean).join(" and ").replace(/^p/, "P")}</summary>
-          {c.pit?.photo && <img className="robot-photo" src={c.pit.photo} alt={"Robot " + c.team} />}
+          {c.pit?.photo && <RobotPhoto src={c.pit.photo} alt={"Robot " + c.team} />}
           {paths && <AutoMap team={c.team} paths={feed.aiMatches} compact />}
         </details>
       )}
@@ -361,7 +362,7 @@ function Compare({
     { label: "Our note", of: (c) => c.pick?.note },
     // The event's own questions, one row each, from every match scouted.
     ...answerLabels.map((label) => ({ label, key: "q:" + label, of: (c: Candidate) => answers.get(c.team)?.find((a) => a.label === label)?.value })),
-    { label: "Photo", of: (c) => c.pit?.photo && <img className="robot-photo" src={c.pit.photo} alt={"Robot " + c.team} /> },
+    { label: "Photo", of: (c) => c.pit?.photo && <RobotPhoto src={c.pit.photo} alt={"Robot " + c.team} /> },
   ];
 
   return (

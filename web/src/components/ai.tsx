@@ -3,6 +3,7 @@ import { Chevrons, FIELD_2026, FieldFrame, ReplayBar, RobotMarker, TimeTicks, Tr
 import { matchName } from "../lib/teamdocs";
 import { formatReportTime, matchRank } from "../lib/stats";
 import type { AiMatchPaths, AiMatchRobot, AiStats, AiSummary, PitReport } from "../lib/types";
+import { RobotPhoto } from "./photo";
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -181,7 +182,7 @@ export function PitFacts({ pit, now, photo = true }: { pit: PitReport; now: numb
           <span className="kv-value">{v}</span>
         </div>
       ))}
-      {photo&&pit.photo&&<img className="robot-photo" src={pit.photo} alt={"Robot "+pit.team}/>}
+      {photo&&pit.photo&&<RobotPhoto src={pit.photo} alt={"Robot "+pit.team}/>}
       {pit.scoring && (
         <div className="kv" style={{ alignItems: "flex-start" }}>
           <span className="kv-label">Scoring</span>

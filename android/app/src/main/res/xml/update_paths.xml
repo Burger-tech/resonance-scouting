@@ -3,4 +3,6 @@
     <cache-path name="updates" path="updates/" />
     <!-- A photo of a tablet setup code, deleted as soon as it's read. -->
     <cache-path name="scan" path="scan/" />
+    <!-- A robot photo from the camera, deleted once it's in the pit form. -->
+    <cache-path name="photos" path="photos/" />
 </paths>
