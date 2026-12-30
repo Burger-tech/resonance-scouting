@@ -931,7 +931,12 @@ class Runner:
         self.state["next"] = None
         log_path = self.state_dir / "logs" / f"{self.state.get('swarm') or 'runner'}.log"
         try:
-            self.step = Step(name, argv, self.dir, self._env(), log_path, self.tail, stdin_text, self.popen, self.killpg)
+            env = self._env()
+            if name == "live":
+                # Newer Parallax drivers negotiate the optional fast path with
+                # the actual app. Never persist unknown knobs in a saved swarm.
+                env["RESONANCE_MATCH_PROFILE"] = "1"
+            self.step = Step(name, argv, self.dir, env, log_path, self.tail, stdin_text, self.popen, self.killpg)
         except OSError as e:
             self.state.update(phase="error", current=None, endedAt=int(self.clock() * 1000))
             self._note(f"Couldn't run Parallax's {name} step: {e}")
