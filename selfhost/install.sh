@@ -9,6 +9,7 @@
 #   DASHBOARD_PORT=8080  COUCHDB_PORT=5984
 #   USB_SYNC=auto             on/off: copy reports off tablets plugged in by USB
 #                             (auto: on for Linux computers with USB)
+#   BACKUP_DIR=./backups      where hourly backups go (a USB drive, another disk)
 #   RESONANCE_BASE=<url>      where to download the bundle from
 #
 # Re-run any time to update. Your data and .env are kept.
@@ -50,6 +51,7 @@ cd "$DIR"
 # Settings persist in .env across updates; these options win over it.
 USB_SYNC_ARG="${USB_SYNC:-}"
 USB_DEVICES_ARG="${USB_DEVICES:-}"
+BACKUP_DIR_ARG="${BACKUP_DIR:-}"
 if [ -f .env ]; then
   say "Updating existing install in $DIR"
   # shellcheck disable=SC1091
@@ -82,6 +84,18 @@ case "$USB_SYNC" in
 esac
 if [ "$usb" = 1 ]; then PROFILES=usb; else PROFILES=; fi
 
+# Backups belong to whoever runs this. In rootless Docker that person is root inside the container.
+BACKUP_DIR="${BACKUP_DIR_ARG:-${BACKUP_DIR:-./backups}}"
+case "$BACKUP_DIR" in
+  *"'"*) die "BACKUP_DIR can't contain a quote (')" ;;
+  /* | ./*) ;;
+  *) BACKUP_DIR="./$BACKUP_DIR" ;; # without a slash, Compose would take it for a volume's name
+esac
+BACKUP_EVERY_MIN="${BACKUP_EVERY_MIN:-60}"
+BACKUP_USER="$(id -u):$(id -g)"
+if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then BACKUP_USER="0:0"; fi
+(umask 077 && mkdir -p "$BACKUP_DIR") || die "can't create the backup folder $BACKUP_DIR"
+
 umask 077
 cat >.env <<ENV
 # Resonance Scouting settings. Keep this file private: it holds the CouchDB admin password.
@@ -92,13 +106,16 @@ COUCHDB_PORT=$COUCHDB_PORT
 DB_NAME=$DB_NAME
 USB_SYNC=$USB_SYNC
 USB_DEVICES=$USB_DEVICES
+BACKUP_DIR='$BACKUP_DIR'
+BACKUP_EVERY_MIN=$BACKUP_EVERY_MIN
+BACKUP_USER=$BACKUP_USER
 COMPOSE_PROFILES=$PROFILES
 ENV
 umask 022
 
 say "Downloading stack files"
-mkdir -p usb
-for f in docker-compose.yml nginx.conf init.sh usb/Dockerfile usb/resonance_usb.py; do
+mkdir -p usb backup
+for f in docker-compose.yml nginx.conf init.sh usb/Dockerfile usb/resonance_usb.py backup/resonance_backup.py; do
   curl -fsSL "$BASE/$f" -o "$f.tmp" || die "download failed: $BASE/$f"
   mv "$f.tmp" "$f"
 done
@@ -115,9 +132,9 @@ say "Starting containers"
 export COMPOSE_PROFILES="$PROFILES"
 compose pull --quiet --ignore-pull-failures
 compose up -d --build --remove-orphans
-# The new dashboard folder and nginx.conf replaced the old ones; a running nginx
-# still has the old (deleted) copies mounted until it restarts.
-compose restart dashboard >/dev/null
+# The new dashboard folder, nginx.conf and backup script replaced the old ones; running
+# containers still have the old (deleted) copies mounted until they restart.
+compose restart dashboard backup >/dev/null
 if [ "$usb" = 0 ]; then compose rm -sf usb >/dev/null 2>&1 || true; fi
 
 say "Waiting for the database"
@@ -144,6 +161,8 @@ Resonance Scouting is running.
   Dashboard:   http://localhost:$DASHBOARD_PORT   (on your network: http://$ip:$DASHBOARD_PORT)
   Tablet sync: server http://$ip:$COUCHDB_PORT   database $DB_NAME   (no login)
   Admin UI:    http://localhost:$COUCHDB_PORT/_utils   user admin, password in $DIR/.env
+
+  Backups:     every hour, in $(cd "$BACKUP_DIR" && pwd). Copy them to another device now and then.
 
   Update:      re-run this installer
   Stop:        cd $DIR && docker compose down

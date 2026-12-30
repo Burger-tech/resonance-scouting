@@ -30,7 +30,10 @@ that file and re-run to change them.
 
 **Update:** re-run the installer. Reports and the admin password are kept.
 **Stop:** `cd ~/resonance-scouting && docker compose down`.
-**Remove everything, including reports:** `docker compose down -v`.
+**Remove everything, including reports:** `docker compose down -v` (backups stay).
+**Backups:** hourly, in `~/resonance-scouting/backups`. Restore with
+`docker compose run --rm backup restore`; see the
+[docs](../docs/self-hosting.md#backups).
 
 Install before the event while you still have internet. Docker images and the
 dashboard are downloaded once; after that it all runs offline.
@@ -73,6 +76,7 @@ yourself (standard library only). Only one adb server can own the USB devices: s
 | `install.sh` | The installer above. Writes `.env`, downloads the files below and the dashboard, runs Compose. |
 | `docker-compose.yml` | CouchDB 3, an nginx container serving the dashboard, a one-shot `init` container, and (Linux) the `usb` service. |
 | `init.sh` | Runs on each start: creates the `scouting` database, opens it (no login) for devices on your network, and applies CouchDB settings (CORS) through the config API. |
+| `backup/` | `resonance_backup.py` (with its tests), run by the `backup` service: every database to one file in `./backups` (`BACKUP_DIR`) each hour (`BACKUP_EVERY_MIN`), and `restore`. The same script backs up the hosted site; see [auth/README.md](../auth/README.md#backups). |
 | `usb/` | The USB sync: `resonance_usb.py` (with its tests, `test_resonance_usb.py`) and the `Dockerfile` the installer builds (Alpine with adb and Python). |
 | `nginx.conf` | Serves the dashboard and a same-origin proxy to CouchDB at `/couchdb/`, so no CORS setup is needed. Besides reading (including `POST /couchdb/<db>/_changes`, how tablets ask for just the active event), the proxy only allows saving documents (`PUT /couchdb/<db>/<id>`): match and pit reports, event plans, picks and team settings. |
 
@@ -107,5 +111,6 @@ can write a report anonymously, the dashboard reads it through the proxy, the
 dashboard can save a report through the proxy but can't touch design docs,
 security, deletes or other databases, the USB sync reports in and its tunnel
 reaches the database, and a re-install keeps data, the password and the USB
-setting (and `USB_SYNC=off` removes the service). The USB sync's unit tests
+setting (and `USB_SYNC=off` removes the service). It also deletes every volume,
+reinstalls and restores a backup. The USB sync's unit tests
 fake adb and CouchDB: `python3 -m unittest discover -s selfhost/usb`.
