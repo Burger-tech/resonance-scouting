@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PHOTO_LIMIT } from "./photo";
 import type { OutboxDoc } from "./scout";
 import { eventKey } from "./events";
 
@@ -39,7 +40,7 @@ const schema = z.discriminatedUnion("type", [
     notes: z.string(),
     photo: z
       .string()
-      .max(220000)
+      .max(PHOTO_LIMIT)
       .regex(/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/)
       .optional(),
   }),

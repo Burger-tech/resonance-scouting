@@ -23,10 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.util.Base64
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Checkbox
@@ -46,8 +43,6 @@ import org.chatfieldrobotics.scouting.ui.KeepScreenOn
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.EventPlan
-import org.chatfieldrobotics.scouting.data.HttpException
-import org.chatfieldrobotics.scouting.data.PitReport
 import org.chatfieldrobotics.scouting.data.PitStore
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
@@ -56,7 +51,6 @@ import org.chatfieldrobotics.scouting.ui.BrandTextField
 import org.chatfieldrobotics.scouting.ui.SecondaryButton
 import org.chatfieldrobotics.scouting.ui.SectionHeading
 import org.chatfieldrobotics.scouting.ui.theme.ResonanceText
-import java.io.ByteArrayOutputStream
 import org.json.JSONObject
 
 /** Local drafts are never included in USB or network report uploads. */
@@ -122,61 +116,6 @@ private fun CounterButton(label: String, description: String, enabled: Boolean =
     ) {
         Text(label, color = if (enabled) ResonanceText else ResonanceMuted, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
     }
-}
-
-@Composable
-fun RobotPhoto(data: String) {
-    if (data.isEmpty()) return
-    val image = remember(data) {
-        runCatching {
-            val bytes = Base64.decode(data.substringAfter(','), Base64.DEFAULT)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth in 1..1024 && bounds.outHeight in 1..1024)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() else null
-        }.getOrNull()
-    }
-    image?.let { Image(it, "Robot", Modifier.fillMaxWidth().heightIn(max = 240.dp)) }
-}
-
-/** The robot photo with a pit report. A teammate's isn't on the tablet, so it loads from the team database when it's looked at. */
-@Composable
-fun PitPhoto(report: PitReport) {
-    val source = SyncEngine.photoSource(report) ?: return RobotPhoto(report.photo)
-    val context = LocalContext.current
-    val sync by SyncEngine.status.collectAsState()
-    var photo by remember(source) { mutableStateOf(SyncEngine.photoSnapshot(source)) }
-    var unreachable by remember(source) { mutableStateOf(false) }
-    // Without a connection it tries again after each sync.
-    LaunchedEffect(source, sync.lastSync) {
-        if (photo != null) return@LaunchedEffect
-        try {
-            photo = SyncEngine.photo(context, source)
-        } catch (e: HttpException) {
-            unreachable = true
-        }
-    }
-    val data = photo
-    if (data != null) RobotPhoto(data)
-    else if (unreachable) Text("The server can't be reached, so a robot photo can't load.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
-}
-
-/** [keeping]: the report keeps an earlier visit's photo that hasn't loaded. */
-@Composable
-fun PhotoPicker(current: String, keeping: Boolean, change: (String) -> Unit) {
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
-        bitmap?.let {
-            val bytes = ByteArrayOutputStream()
-            it.compress(Bitmap.CompressFormat.JPEG, 75, bytes)
-            change("data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
-        }
-    }
-    var error by remember { mutableStateOf(false) }
-    RobotPhoto(current)
-    SecondaryButton("Take robot photo", { runCatching { camera.launch(null) }.onFailure { error = true } })
-    if (error) Text("No camera available.", color = ResonanceText)
-    if (keeping) Text("Keeps the last visit's photo, if it had one. It hasn't loaded yet.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
-    if (current.isNotEmpty() || keeping) SecondaryButton("Remove photo", { change("") })
 }
 
 /** How long each code stays up while playing: long enough for a camera to catch it. */

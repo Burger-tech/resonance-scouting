@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, type SetStateAction } from "react";
+import { readPhoto } from "../lib/photo";
 import type { ReportFeed } from "../lib/useReports";
+import { RobotPhoto } from "./photo";
 
 /**
  * A form kept in this browser until it's saved. `started` says whether the
@@ -131,7 +133,7 @@ export function Photo({
   const [error, setError] = useState("");
   return (
     <div className="photo">
-      {value && <img src={value} className="robot-photo" alt="Robot" />}
+      {value && <RobotPhoto src={value} alt="Robot" />}
       <label className="btn btn-secondary">
         {value ? "Change photo" : "Add a robot photo"}
         <input
@@ -145,16 +147,7 @@ export function Photo({
             setProcessing(true);
             setError("");
             try {
-              const bitmap = await createImageBitmap(file);
-              const scale = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
-              const canvas = document.createElement("canvas");
-              canvas.width = bitmap.width * scale;
-              canvas.height = bitmap.height * scale;
-              canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-              bitmap.close();
-              const data = canvas.toDataURL("image/jpeg", 0.65);
-              if (data.length > 220000) throw Error();
-              change(data);
+              change(await readPhoto(file));
             } catch {
               setError("Could not load this image. Try a smaller JPEG.");
             } finally {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PHOTO_LIMIT } from "./photo";
 import { tbaGet, type TbaAccess } from "./tba";
 import type { AiMatchPaths } from "./types";
 import type { ReportFeed } from "./useReports";
@@ -75,7 +76,7 @@ const extra = z.object({
   history: z.array(z.object({ by: z.string(), at: z.number(), before: z.string() })).optional(),
   photo: z
     .string()
-    .max(220000)
+    .max(PHOTO_LIMIT)
     .regex(/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/)
     .optional(),
 });

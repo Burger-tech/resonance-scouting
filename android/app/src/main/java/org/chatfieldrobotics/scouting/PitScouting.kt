@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -355,7 +356,9 @@ private fun PitReportForm(
     val plan by SyncEngine.plan.collectAsState()
     org.chatfieldrobotics.scouting.ui.KeepScreenOn()
     var answers by rememberSaveable(initialTeam) { mutableStateOf<Map<String,String>>(hashMapOf()) }
-    var photo by rememberSaveable(initialTeam) { mutableStateOf("") }
+    // Too big for saved state, which Android caps: the draft keeps it.
+    var photo by remember(initialTeam) { mutableStateOf("") }
+    var photoBusy by remember { mutableStateOf(false) }
     /** The last visit's report, while the photo this one keeps from it is still to load. */
     var photoFrom by rememberSaveable(initialTeam) { mutableStateOf("") }
     val robotFields = remember { BringIntoViewRequester() }
@@ -383,6 +386,8 @@ private fun PitReportForm(
     }
 
     val draft = remember(plan.event, initialTeam) { Draft(context, "pit-" + plan.event + "-" + initialTeam) }
+    // Kept apart, so typing doesn't write the photo again with every letter.
+    val photoDraft = remember(plan.event, initialTeam) { Draft(context, "pit-photo-" + plan.event + "-" + initialTeam) }
     var loadedDraft by remember { mutableStateOf(false) }
     LaunchedEffect(draft) {
         draft.read()?.let { d ->
@@ -394,20 +399,24 @@ private fun PitReportForm(
             scoring = d.optString("scoring")
             endgame = d.optString("endgame")
             notes = d.optString("notes")
-            photo = d.optString("photo")
+            photo = photoDraft.read()?.optString("photo") ?: d.optString("photo")
             photoFrom = d.optString("photoFrom")
             answers = HashMap(d.answers())
             scoutName = d.optString("scout", scoutName)
         }
         loadedDraft = true
     }
-    LaunchedEffect(loadedDraft, teamNumber, drivetrain, weight, starts, routines, scoring, endgame, notes, answers, photo, photoFrom, scoutName) {
+    LaunchedEffect(loadedDraft, teamNumber, drivetrain, weight, starts, routines, scoring, endgame, notes, answers, photo.isEmpty(), photoFrom, scoutName) {
         if (!loadedDraft || saving) return@LaunchedEffect
         val started = answers.isNotEmpty() || listOf(drivetrain, weight, starts, routines, scoring, endgame, notes, photo, photoFrom).any { it.isNotBlank() }
         draft.write(if (started) JSONObject().put("team",teamNumber).put("drive",drivetrain)
             .put("weight",weight).put("starts",starts).put("routines",routines).put("scoring",scoring)
             .put("endgame",endgame).put("notes",notes).put("answers",JSONObject(answers))
-            .put("photo",photo).put("photoFrom",photoFrom).put("scout",scoutName) else null)
+            .put("photoFrom",photoFrom).put("scout",scoutName) else null)
+    }
+
+    LaunchedEffect(loadedDraft, photo) {
+        if (loadedDraft && !saving) photoDraft.write(if (photo.isNotEmpty()) JSONObject().put("photo", photo) else null)
     }
 
     // The photo kept from the last visit. If it can't load before saving, the sync adds it.
@@ -468,10 +477,12 @@ private fun PitReportForm(
                     context.dataStore.edit { it[SCOUTER_NAME] = scoutName.trim() }
                     AppState.scouterName = scoutName.trim()
                 }
+                snapshotFlow { photoBusy }.first { !it } // one just taken belongs in this report
                 val report = form.toReport(scoutName, teamLabel, System.currentTimeMillis()).copy(event = plan.event, answers = answers, photo = photo, photoFrom = photoFrom)
                 val ok = withContext(Dispatchers.IO) { PitStore.save(context, report) }
                 if (ok) {
                     draft.write(null)
+                    photoDraft.write(null)
                     ScoutingRepository.onPitSaved(report)
                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                     onSaved(report)
@@ -550,7 +561,7 @@ private fun PitReportForm(
                                     singleLine = false,
                                     minLines = 2,
                                 )
-                                PhotoPicker(photo, keeping = photoFrom.isNotEmpty()) { photo = it; photoFrom = "" }
+                                PhotoPicker(photo, keeping = photoFrom.isNotEmpty(), ready = loadedDraft, busy = { photoBusy = it }) { photo = it; photoFrom = "" }
                                 ExtraFields(plan, "pit", answers) { answers = HashMap(it) }
                                 ChoiceGroup("Endgame", ENDGAMES, setOf(endgame)) { endgame = it }
                                 Spacer(Modifier.height(16.dp))

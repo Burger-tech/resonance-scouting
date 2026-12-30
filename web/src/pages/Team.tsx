@@ -18,6 +18,7 @@ import type { AiMatchPaths, AiStats, MatchReport, MatchScoutingMode } from "../l
 import { teamName, type OutsideNumbers } from "../lib/useOfficial";
 import { useAiOverall, useOverall } from "../lib/useOverall";
 import type { ReportFeed } from "../lib/useReports";
+import { RobotPhoto } from "../components/photo";
 
 const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)}`);
 export const overallTitle = (o: Overall | undefined) =>
@@ -125,7 +126,7 @@ export function Team({
       <div className="team-profile">
         <div className="team-card">
           <header>
-            {pit?.photo && <img src={pit.photo} alt={`Team ${team}'s robot`} />}
+            {pit?.photo && <RobotPhoto src={pit.photo} alt={`Team ${team}'s robot`} />}
             <h1>
               <span className="sr-only">Team </span>
               {team}

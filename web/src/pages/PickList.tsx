@@ -15,6 +15,7 @@ import { isFlagged, pluralize, reportComposite } from "../lib/stats";
 import { aiOrderPatch, one, seenMatches, suggestedPicks, type Candidate } from "../lib/strategy";
 import type { Standings } from "../lib/useOfficial";
 import type { ReportFeed } from "../lib/useReports";
+import { RobotPhoto } from "../components/photo";
 
 interface PickProps {
   feed: ReportFeed;
@@ -307,7 +308,7 @@ function Details({ c, edits, compared, onCompare }: { c: Candidate; edits?: Pick
       ) : (
         <p className="t-body-sm c-muted">Nobody has scouted or visited this team yet.</p>
       )}
-      {c.pit?.photo && <img className="robot-photo" src={c.pit.photo} alt={"Robot " + c.team} />}
+      {c.pit?.photo && <RobotPhoto src={c.pit.photo} alt={"Robot " + c.team} />}
     </div>
   );
 }

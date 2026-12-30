@@ -43,6 +43,10 @@ scouts instead of visiting the same pit twice.
 You can add a robot photo and answer event-specific questions. Drafts are
 kept on the device. In the Android app reopen the same team to resume a draft.
 
+Photos are saved up to 1024 pixels wide or tall, and compressed until they fit
+in the report. Tap or click a robot's photo to see it larger. Photos taken with
+an older version of the app stay small; retake one to replace it.
+
 On the dashboard, **What we already know** beside the form shows the team's AI
 match stats, match ratings and last pit visit, so you can ask about the gaps.
 
