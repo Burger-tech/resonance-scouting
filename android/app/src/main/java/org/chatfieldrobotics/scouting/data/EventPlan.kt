@@ -94,7 +94,7 @@ internal object EventCache {
         val preferences = context.dataStore.data.first()
         val name = preferences[SCOUTER_NAME].orEmpty()
         val reported = ScoutingRepository.loadMatches(context)
-        val next = suggestNextMatch(reported, name, plan.schedule)
+        val next = suggestNextMatch(reported, name, plan.schedule, plan, preferences[STATION])
         val station = plan.seat(next, name) ?: preferences[STATION].orEmpty()
         val battery = context.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val endpoint = "$url/$id"

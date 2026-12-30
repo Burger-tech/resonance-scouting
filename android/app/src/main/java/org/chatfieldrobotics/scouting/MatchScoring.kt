@@ -57,6 +57,7 @@ import org.chatfieldrobotics.scouting.data.answers
 import org.chatfieldrobotics.scouting.data.Answers
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.Corrections
+import org.chatfieldrobotics.scouting.data.EventPlan
 import org.chatfieldrobotics.scouting.data.SyncEngine
 import org.chatfieldrobotics.scouting.data.SyncStatus
 import org.chatfieldrobotics.scouting.ui.BrandCard
@@ -280,25 +281,78 @@ fun previousMatchNumber(matchNumber: String, order: List<String> = emptyList()):
     return current.toIntOrNull()?.takeIf { it > 1 }?.minus(1)?.toString() ?: current
 }
 
-/**
- * The match a scout should do next: the one after the latest match they've
- * reported (in playing order, playoffs included), else the first match on the
- * schedule, else match 1.
- */
-fun suggestNextMatch(matches: List<MatchData>, scout: String, registry: Map<String, MatchSchedule>): String {
-    val name = scout.trim()
-    val order = scheduleOrder(registry)
-    val last = matches.asSequence()
-        .filter { name.isNotEmpty() && it.scouterName.trim().equals(name, ignoreCase = true) }
-        .map { it.matchNumber.trim() }
-        .filter { it.isNotEmpty() && matchRank(it) != Long.MAX_VALUE }
-        .maxByOrNull { matchRank(it) }
-    if (last != null) return nextMatchNumber(last, order).ifEmpty { nextMatchNumber(last) }
-    return order.firstOrNull() ?: "1"
-}
-
 /** Events hardly ever run this far ahead of the schedule, so a match due later than this hasn't been played. */
 private const val EARLY_MS = 60 * 60_000L
+
+/** Whether [report] was saved too long before its match was due to be about that match: a mistyped number (66 for 6). */
+private fun tooEarly(report: MatchData, row: MatchSchedule): Boolean =
+    row.time > 0 && report.timestamp > 0 && report.timestamp < row.time - EARLY_MS
+
+/** Whether [report] shows its match was played: its robot is in it, and it wasn't saved long before. As on the dashboard (events.ts). */
+private fun showsPlayed(report: MatchData, row: MatchSchedule): Boolean {
+    val teams = row.redTeams + row.blueTeams
+    return (teams.isEmpty() || report.robotNumber in teams) && !tooEarly(report, row)
+}
+
+/**
+ * The match a scout should do next. With a schedule: from the latest match
+ * anyone has reported on, the first one they haven't done whose robot still
+ * needs a report. That's the robot in their shift's seat (matches on break are
+ * passed over), else in this tablet's [station], else any. So someone joining
+ * in the afternoon starts where everyone is, and a mistyped match number moves
+ * nobody. Blank once the schedule is done, for the scout to type.
+ *
+ * Without a schedule: the one after the latest match they've reported, else match 1.
+ */
+fun suggestNextMatch(
+    matches: List<MatchData>,
+    scout: String,
+    registry: Map<String, MatchSchedule>,
+    plan: EventPlan = EventPlan(),
+    station: String? = null,
+): String {
+    val name = scout.trim()
+    fun mine(report: MatchData) = name.isNotEmpty() && report.scouterName.trim().equals(name, ignoreCase = true)
+    val order = scheduleOrder(registry)
+    if (order.isEmpty()) {
+        val last = matches.asSequence()
+            .filter(::mine)
+            .map { it.matchNumber.trim() }
+            .filter { it.isNotEmpty() && matchRank(it) != Long.MAX_VALUE }
+            .maxByOrNull { matchRank(it) }
+        return last?.let { nextMatchNumber(it) } ?: "1"
+    }
+    // Playoffs typed by hand, past the end of a schedule that only has the qualifications.
+    val end = matchRank(order.last())
+    if (matches.any { it.matchNumber !in registry && PLAYOFF.matches(it.matchNumber) && matchRank(it.matchNumber) > end }) return ""
+
+    val byMatch = matches.groupBy { it.matchNumber }
+    val latest = order.indexOfLast { match -> byMatch[match].orEmpty().any { showsPlayed(it, registry.getValue(match)) } }
+    val left = order.drop(latest.coerceAtLeast(0)).filter { match ->
+        byMatch[match].orEmpty().none { mine(it) && !tooEarly(it, registry.getValue(match)) }
+    }
+    return left.firstOrNull { match ->
+        val row = registry.getValue(match)
+        val seat = plan.seat(match, name)
+        if (seat == "") return@firstOrNull false
+        val done = byMatch[match].orEmpty().filter { showsPlayed(it, row) }.map { it.robotNumber }.toSet()
+        val robot = robotAt(row, seat ?: station)
+        val teams = row.redTeams + row.blueTeams
+        if (robot != null) robot !in done else teams.isEmpty() || teams.any { it !in done }
+    } ?: left.firstOrNull { plan.seat(it, name) == "" }.orEmpty() // on break for the rest of the schedule
+}
+
+/** The match after [match], passing over the ones where this scout is on break (unless that's all that's left). */
+fun matchAfter(match: String, scout: String, registry: Map<String, MatchSchedule>, plan: EventPlan): String {
+    val order = scheduleOrder(registry)
+    val rank = matchRank(match)
+    return order.firstOrNull { matchRank(it) > rank && plan.seat(it, scout) != "" } ?: nextMatchNumber(match, order)
+}
+
+/** The match to move on to after saving [report]: the one after it, or the suggested one if its number looks mistyped. */
+fun matchAfterSaving(report: MatchData, matches: List<MatchData>, scout: String, registry: Map<String, MatchSchedule>, plan: EventPlan, station: String?): String =
+    if (registry[report.matchNumber]?.let { tooEarly(report, it) } == true) suggestNextMatch(matches + report, scout, registry, plan, station)
+    else matchAfter(report.matchNumber, scout, registry, plan)
 
 /**
  * Why the match or team on a report looks mistyped, or null. It only warns:
@@ -332,7 +386,7 @@ fun MatchScoring(navController: NavController) {
 }
 
 @Composable
-private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
+private fun MatchForm(plan: EventPlan) {
     var answers by rememberSaveable { mutableStateOf<Map<String,String>>(hashMapOf()) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -352,6 +406,8 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
     var station by rememberSaveable { mutableStateOf<String?>(null) }
     /** The id of the saved report being fixed, if any. */
     var fixing by rememberSaveable { mutableStateOf<String?>(null) }
+    /** The match filled in for the scout, until they pick a match or robot themselves. */
+    var suggested by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Start from what's already in memory so the first frame shows the right scout.
     var scoutName by rememberSaveable { mutableStateOf(AppState.scouterName.takeUnless { it == "Unknown Scouter" }.orEmpty()) }
@@ -397,17 +453,23 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
             fixing = d.optString("fix").ifEmpty { null }
         }
         // Start on this scout's next match, with the robot in their seat filled in.
-        if (matchNumber.isBlank()) {
-            val next = suggestNextMatch(ScoutingRepository.loadMatches(context), scoutName, matchRegistry)
-            matchNumber = next
-            robotAt(matchRegistry[next], station)?.let { robotNumber = it }
-        }
+        if (matchNumber.isBlank()) suggested = ""
         ready = true
+    }
+
+    val started = fixing != null || auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
+    // The first sync, a new schedule or another scout's name can change which match is next. It
+    // follows along until the scout starts the form or picks something.
+    LaunchedEffect(ready, suggested, teamReports, matchRegistry, plan, scoutName, station, started) {
+        if (!ready || suggested == null || started) return@LaunchedEffect
+        val next = suggestNextMatch(ScoutingRepository.loadMatches(context), scoutName, matchRegistry, plan, station)
+        matchNumber = next
+        robotNumber = robotAt(matchRegistry[next], plan.seat(next, scoutName) ?: station).orEmpty()
+        suggested = next
     }
 
     LaunchedEffect(ready, matchNumber, robotNumber, auto, teleop, special, defense, notes, answers, scoutName, saving, fixing) {
         if (!ready || saving) return@LaunchedEffect
-        val started = fixing != null || auto != null || teleop != null || special != specialOptions.first() || defense || notes.isNotBlank() || answers.isNotEmpty()
         draft.write(if (started) JSONObject().put("match", matchNumber).put("robot", robotNumber)
             .put("auto", auto).put("teleop", teleop).put("notes", notes).put("special", special).put("defense", defense)
             .put("answers", JSONObject(answers)).put("scout", scoutName).put("fix", fixing) else null)
@@ -423,6 +485,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
     val schedule = matchRegistry[matchNumber.trim()]
 
     fun selectMatch(value: String) {
+        suggested = null
         matchNumber = value.filter(Char::isLetterOrDigit).lowercase().take(8)
         val scheduled = matchRegistry[matchNumber]
         robotNumber = robotAt(scheduled, plan.seat(matchNumber, scoutName) ?: station) ?: if (scheduled != null) "" else robotNumber
@@ -501,9 +564,10 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                     saveError = null
                     showErrors = false
                     // Ready for the next match: same seat, next robot.
-                    val next = nextMatchNumber(match.matchNumber, scheduleOrder(matchRegistry))
+                    val next = matchAfterSaving(match, teamReports, scoutName, matchRegistry, plan, station)
+                    suggested = null
                     matchNumber = next
-                    robotNumber = robotAt(matchRegistry[next], station).orEmpty()
+                    robotNumber = robotAt(matchRegistry[next], plan.seat(next, scoutName) ?: station).orEmpty()
                     auto = null
                     teleop = null
                     special = specialOptions.first()
@@ -564,9 +628,9 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                 fixing?.let {
                     FixingBanner(onCancel = {
                         fixing = null
-                        val next = nextMatchNumber(matchNumber, scheduleOrder(matchRegistry))
+                        val next = matchAfter(matchNumber, scoutName, matchRegistry, plan)
                         matchNumber = next
-                        robotNumber = robotAt(matchRegistry[next], station).orEmpty()
+                        robotNumber = robotAt(matchRegistry[next], plan.seat(next, scoutName) ?: station).orEmpty()
                         auto = null
                         teleop = null
                         special = specialOptions.first()
@@ -590,6 +654,7 @@ private fun MatchForm(plan: org.chatfieldrobotics.scouting.data.EventPlan) {
                             order = scheduleOrder(matchRegistry),
                             onMatchNumberChange = ::selectMatch,
                             onRobotNumberChange = {
+                                suggested = null
                                 robotNumber = it.filter(Char::isDigit).trimStart('0').take(5)
                                 saved = null
                             },
