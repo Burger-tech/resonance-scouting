@@ -67,6 +67,7 @@ import org.chatfieldrobotics.scouting.data.AUTO_ROUTINES
 import org.chatfieldrobotics.scouting.data.AUTO_STARTS
 import org.chatfieldrobotics.scouting.data.AiStats
 import org.chatfieldrobotics.scouting.data.DRIVETRAINS
+import org.chatfieldrobotics.scouting.data.HttpException
 import org.chatfieldrobotics.scouting.data.MatchScoutingMode
 import org.chatfieldrobotics.scouting.data.ENDGAMES
 import org.chatfieldrobotics.scouting.data.PitForm
@@ -355,6 +356,8 @@ private fun PitReportForm(
     org.chatfieldrobotics.scouting.ui.KeepScreenOn()
     var answers by rememberSaveable(initialTeam) { mutableStateOf<Map<String,String>>(hashMapOf()) }
     var photo by rememberSaveable(initialTeam) { mutableStateOf("") }
+    /** The last visit's report, while the photo this one keeps from it is still to load. */
+    var photoFrom by rememberSaveable(initialTeam) { mutableStateOf("") }
     val robotFields = remember { BringIntoViewRequester() }
     val scoutField = remember { BringIntoViewRequester() }
 
@@ -392,18 +395,30 @@ private fun PitReportForm(
             endgame = d.optString("endgame")
             notes = d.optString("notes")
             photo = d.optString("photo")
+            photoFrom = d.optString("photoFrom")
             answers = HashMap(d.answers())
             scoutName = d.optString("scout", scoutName)
         }
         loadedDraft = true
     }
-    LaunchedEffect(loadedDraft, teamNumber, drivetrain, weight, starts, routines, scoring, endgame, notes, answers, photo, scoutName) {
+    LaunchedEffect(loadedDraft, teamNumber, drivetrain, weight, starts, routines, scoring, endgame, notes, answers, photo, photoFrom, scoutName) {
         if (!loadedDraft || saving) return@LaunchedEffect
-        val started = answers.isNotEmpty() || listOf(drivetrain, weight, starts, routines, scoring, endgame, notes, photo).any { it.isNotBlank() }
+        val started = answers.isNotEmpty() || listOf(drivetrain, weight, starts, routines, scoring, endgame, notes, photo, photoFrom).any { it.isNotBlank() }
         draft.write(if (started) JSONObject().put("team",teamNumber).put("drive",drivetrain)
             .put("weight",weight).put("starts",starts).put("routines",routines).put("scoring",scoring)
             .put("endgame",endgame).put("notes",notes).put("answers",JSONObject(answers))
-            .put("photo",photo).put("scout",scoutName) else null)
+            .put("photo",photo).put("photoFrom",photoFrom).put("scout",scoutName) else null)
+    }
+
+    // The photo kept from the last visit. If it can't load before saving, the sync adds it.
+    val sync by SyncEngine.status.collectAsState()
+    LaunchedEffect(photoFrom, sync.lastSync) {
+        if (photoFrom.isEmpty()) return@LaunchedEffect
+        try {
+            photo = SyncEngine.photo(context, photoFrom)
+            photoFrom = ""
+        } catch (_: HttpException) {
+        }
     }
 
     val form = PitForm(
@@ -424,6 +439,7 @@ private fun PitReportForm(
     fun fill(from: PitForm) {
         answers = HashMap(previous?.answers.orEmpty())
         photo = previous?.photo.orEmpty()
+        photoFrom = previous?.let(SyncEngine::photoSource).orEmpty()
         drivetrain = from.drivetrain
         weight = from.weightLb
         starts = from.autoStarts.joinToString(",")
@@ -452,7 +468,7 @@ private fun PitReportForm(
                     context.dataStore.edit { it[SCOUTER_NAME] = scoutName.trim() }
                     AppState.scouterName = scoutName.trim()
                 }
-                val report = form.toReport(scoutName, teamLabel, System.currentTimeMillis()).copy(event = plan.event, answers = answers, photo = photo)
+                val report = form.toReport(scoutName, teamLabel, System.currentTimeMillis()).copy(event = plan.event, answers = answers, photo = photo, photoFrom = photoFrom)
                 val ok = withContext(Dispatchers.IO) { PitStore.save(context, report) }
                 if (ok) {
                     draft.write(null)
@@ -534,7 +550,7 @@ private fun PitReportForm(
                                     singleLine = false,
                                     minLines = 2,
                                 )
-                                PhotoPicker(photo) { photo = it }
+                                PhotoPicker(photo, keeping = photoFrom.isNotEmpty()) { photo = it; photoFrom = "" }
                                 ExtraFields(plan, "pit", answers) { answers = HashMap(it) }
                                 ChoiceGroup("Endgame", ENDGAMES, setOf(endgame)) { endgame = it }
                                 Spacer(Modifier.height(16.dp))

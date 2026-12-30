@@ -101,8 +101,11 @@ shows whether it is and opens the right screen. See
 ### What the tablet downloads
 
 The tablet also downloads the team's other reports, pit notes and AI results
-for its own team board and team pages. Those stay in memory only: the only
-reports stored on a tablet are the ones its own scouts made.
+for its own team board and team pages, for the active event only. Those stay in
+memory: the only reports stored on a tablet are the ones its own scouts made.
+
+A teammate's robot photo loads when you open that team, so it needs the server
+at that moment. The last few you looked at stay until the app closes.
 
 ## Updating the app
 

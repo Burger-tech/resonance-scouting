@@ -46,6 +46,8 @@ import org.chatfieldrobotics.scouting.ui.KeepScreenOn
 import org.chatfieldrobotics.scouting.ui.PrimaryButton
 import kotlinx.coroutines.withContext
 import org.chatfieldrobotics.scouting.data.EventPlan
+import org.chatfieldrobotics.scouting.data.HttpException
+import org.chatfieldrobotics.scouting.data.PitReport
 import org.chatfieldrobotics.scouting.data.PitStore
 import org.chatfieldrobotics.scouting.data.Reports
 import org.chatfieldrobotics.scouting.data.SyncEngine
@@ -137,8 +139,31 @@ fun RobotPhoto(data: String) {
     image?.let { Image(it, "Robot", Modifier.fillMaxWidth().heightIn(max = 240.dp)) }
 }
 
+/** The robot photo with a pit report. A teammate's isn't on the tablet, so it loads from the team database when it's looked at. */
 @Composable
-fun PhotoPicker(current: String, change: (String) -> Unit) {
+fun PitPhoto(report: PitReport) {
+    val source = SyncEngine.photoSource(report) ?: return RobotPhoto(report.photo)
+    val context = LocalContext.current
+    val sync by SyncEngine.status.collectAsState()
+    var photo by remember(source) { mutableStateOf(SyncEngine.photoSnapshot(source)) }
+    var unreachable by remember(source) { mutableStateOf(false) }
+    // Without a connection it tries again after each sync.
+    LaunchedEffect(source, sync.lastSync) {
+        if (photo != null) return@LaunchedEffect
+        try {
+            photo = SyncEngine.photo(context, source)
+        } catch (e: HttpException) {
+            unreachable = true
+        }
+    }
+    val data = photo
+    if (data != null) RobotPhoto(data)
+    else if (unreachable) Text("The server can't be reached, so a robot photo can't load.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
+}
+
+/** [keeping]: the report keeps an earlier visit's photo that hasn't loaded. */
+@Composable
+fun PhotoPicker(current: String, keeping: Boolean, change: (String) -> Unit) {
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
         bitmap?.let {
             val bytes = ByteArrayOutputStream()
@@ -150,7 +175,8 @@ fun PhotoPicker(current: String, change: (String) -> Unit) {
     RobotPhoto(current)
     SecondaryButton("Take robot photo", { runCatching { camera.launch(null) }.onFailure { error = true } })
     if (error) Text("No camera available.", color = ResonanceText)
-    if (current.isNotEmpty()) SecondaryButton("Remove photo", { change("") })
+    if (keeping) Text("Keeps the last visit's photo, if it had one. It hasn't loaded yet.", color = ResonanceMuted, style = MaterialTheme.typography.bodySmall)
+    if (current.isNotEmpty() || keeping) SecondaryButton("Remove photo", { change("") })
 }
 
 /** How long each code stays up while playing: long enough for a camera to catch it. */
