@@ -6,6 +6,7 @@ import type {
   AiMatchPaths,
   AiMatchRow,
   AiStats,
+  CameraCheck,
   GpuReading,
   GpuStatus,
   MatchScoutingMode,
@@ -18,6 +19,7 @@ import type {
   TeamSettings,
   UsbSync,
   UsbTablet,
+  VideoEngine,
 } from "./types";
 
 /**
@@ -312,6 +314,36 @@ function parallaxBlock(v: unknown): ParallaxStatus | null {
 const RUNNER_STATES: RunnerState[] = ["idle", "starting", "running", "stopping", "finishing", "error"];
 const strOrNull = (v: unknown) => (typeof v === "string" && v ? v : null);
 
+function engineBlock(v: unknown): VideoEngine | null {
+  const e = obj(v);
+  if (!e) return null;
+  const camera = obj(e.camera);
+  return {
+    choice: e.choice === "fvs" ? "fvs" : "parallax",
+    state: e.state === "installing" || e.state === "failed" || e.state === "ready" ? e.state : "off",
+    message: strOrNull(e.message),
+    event: strOrNull(e.event),
+    supported: e.supported !== false,
+    camera: camera && typeof camera.fit === "string" && typeof camera.match === "string" ? { fit: camera.fit, match: camera.match } : null,
+    cameraReady: e.cameraReady === true,
+    fvs: num(e.fvs) ?? 0,
+    parallax: num(e.parallax) ?? 0,
+    recent: (Array.isArray(e.recent) ? e.recent : []).flatMap((v) => {
+      const r = obj(v);
+      return r && typeof r.match === "string"
+        ? [{ match: r.match, engine: r.engine === "fvs" ? ("fvs" as const) : ("parallax" as const), seconds: num(r.seconds), reason: strOrNull(r.reason) }]
+        : [];
+    }),
+  };
+}
+
+/** The picture of a camera check ("ai-camera-<runner>"). Only an inline JPEG, so nothing is fetched from elsewhere. */
+export function toCameraCheck(doc: Record<string, unknown> | undefined): CameraCheck | null {
+  if (doc?.type !== "ai-camera" || typeof doc.runner !== "string" || typeof doc.fit !== "string") return null;
+  if (typeof doc.image !== "string" || !doc.image.startsWith("data:image/jpeg;base64,")) return null;
+  return { runner: doc.runner, fit: doc.fit, image: doc.image };
+}
+
 function runnerBlock(v: unknown): RunnerStatus | null {
   const r = obj(v);
   if (!r || typeof r.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(r.id)) return null;
@@ -347,6 +379,7 @@ function runnerBlock(v: unknown): RunnerStatus | null {
       return [{ id: p.id, status: strOrNull(p.status), gpu: strOrNull(p.gpu), costPerHour: num(p.costPerHour), cost: num(p.cost), match: strOrNull(p.match) }];
     }),
     cost: num(r.cost),
+    engine: r.mode === "local" ? engineBlock(r.engine) : null,
   };
 }
 

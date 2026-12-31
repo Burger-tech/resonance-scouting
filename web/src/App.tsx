@@ -213,12 +213,15 @@ export function App({ config }: { config: AppConfig }) {
       blocked: null,
       send: async (runner: string, command: RunnerCommand) => {
         const id = Math.random().toString(36).slice(2, 12);
-        await writeTarget.upsert(`runner-${runner}`, {
-          type: "runner",
-          runner,
-          command: { id, ...command, requestedBy: "Dashboard", requestedAt: Date.now() },
-          updatedAt: Date.now(),
-        });
+        const by = { id, requestedBy: "Dashboard", requestedAt: Date.now() };
+        // Each in its own field, so a choice never replaces a Start the runner hasn't read yet.
+        const change =
+          command.action === "engine"
+            ? { engine: { ...by, choice: command.engine } }
+            : command.action === "camera"
+              ? { camera: { ...by, fit: command.fit, approve: command.approve } }
+              : { command: { ...command, ...by } };
+        await writeTarget.upsert(`runner-${runner}`, { type: "runner", runner, ...change, updatedAt: Date.now() });
         return id;
       },
     };
@@ -438,6 +441,7 @@ export function App({ config }: { config: AppConfig }) {
       local={!hosted && !demo && writeTarget ? settings : undefined}
       onSave={saveAiInsights}
       onSaveSource={saveGpuSource}
+      control={runnerControl}
     />
   );
 

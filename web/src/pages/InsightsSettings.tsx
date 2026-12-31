@@ -1,7 +1,10 @@
 import { InsightsSetup, type InsightsProps } from "../components/InsightsSetup";
+import { VideoEngineCard } from "../components/videoEngine";
 import { Card, PageHeading, SecondaryButton, StatusPill } from "../components/ui";
 import { gpuSource, ownVideoWithAccount } from "../lib/teamdocs";
 import type { TeamSettings } from "../lib/types";
+import { useNow } from "../lib/useNow";
+import type { RunnerControl } from "./Gpu";
 
 function sourceLabel(settings: TeamSettings | null) {
   if (settings?.aiInsightsSetup === "api") return "Claude or OpenAI API key";
@@ -13,9 +16,11 @@ function sourceLabel(settings: TeamSettings | null) {
 
 type SettingsProps = Omit<InsightsProps, "onNext" | "initial" | "hosted"> & {
   hosted?: NonNullable<InsightsProps["hosted"]> & { admin: boolean };
+  control?: RunnerControl;
 };
 
-export function InsightsSettings({ feed, hosted, local, onSave, onSaveSource }: SettingsProps) {
+export function InsightsSettings({ feed, hosted, local, onSave, onSaveSource, control }: SettingsProps) {
+  const now = useNow(5000);
   const settings = feed.settings;
   const member = hosted?.admin === false;
   return (
@@ -44,7 +49,10 @@ export function InsightsSettings({ feed, hosted, local, onSave, onSaveSource }: 
           </div>
         </Card>
       ) : (
-        <InsightsSetup feed={feed} hosted={hosted} local={local} onSave={onSave} onSaveSource={onSaveSource} />
+        <div className="stack" style={{ gap: 14 }}>
+          <VideoEngineCard feed={feed} control={control} now={now} />
+          <InsightsSetup feed={feed} hosted={hosted} local={local} onSave={onSave} onSaveSource={onSaveSource} />
+        </div>
       )}
     </div>
   );

@@ -299,6 +299,41 @@ service, and systemd's default stops the whole service when the kernel kills one
 of its processes for memory, which loses the match. Desktop's runner upgrade adds
 the line to older installs. It only needs a `daemon-reload`, not a restart.
 
+### frc-vision-scout in front of Parallax
+
+`fvs_engine.py` (next to the runner, `--local-gpu` only) lets
+[frc-vision-scout](https://github.com/jonathannorris/frc-vision-scout) try each match
+before Parallax does. [The user docs](../docs/own-gpu.md#a-faster-video-engine-experimental)
+say what people see. How it fits together:
+
+- **The driver.** Live mode starts one driver per match. `parallax_runner.py swarm live`
+  points Parallax's `swarm.LOCAL_POD_JOB` at `fvs_engine.py`, which takes the same
+  arguments as Parallax's `pod_job.py` and writes the same `--out` file. It either stores
+  a result, or replaces itself (`exec`) with `pod_job.py`. With the engine off it does
+  that at once. Parallax's code isn't changed.
+- **The result** becomes an ordinary Parallax replay: `web/replays/<id>/meta.json` and a
+  row in `frc_scorer.db`. Metrics, match paths, "already analysed" and the team board
+  work as they do for Parallax's own. Positions it only estimated are used for one
+  second, like a coasting robot, and robots it lost the name of have no team.
+- **When Parallax takes over:** any verdict except `ok`, `ok_auto_identity` and
+  `ok_matcher_identity`, a robot marked doubtful, a clock that doesn't match the game's
+  20 and 140 seconds, no approved camera, a crash, or 30 minutes. Parallax's own second
+  try of a match goes straight to Parallax.
+- **The camera.** A position waiting for its answer is kept in the state folder, because
+  frc-vision-scout reuses any position in its own folder, approved or not. Once approved,
+  matches run with `--no-auto-calibration`.
+- **Choice and answers** are the `engine` and `camera` fields of `runner-<name>`, next to
+  `command`. On the hosted site only admins can write them, through
+  `POST /teams/:team/runners/:runner/command`. The picture is `ai-camera-<name>`, deleted
+  once it's answered.
+- **Files:** the program, its Python and models in `~/.local/share/frc-vision-scout`
+  (`RESONANCE_FVS_DIR` moves it), and `~/.local/state/resonance-runner/fvs` for the
+  choice, waiting cameras, reasons and a log per match. The version and the models'
+  revision are pinned at the top of `fvs_engine.py`, and the models are checked against
+  their published SHA-256 sums. It runs with a cleaned environment, so it never sees the
+  team's keys. It's AGPL-3.0 as a whole: install and run it as its own program, and don't
+  copy its code here.
+
 ### Limits and safety
 
 | Option | What |
@@ -544,6 +579,12 @@ local insights are off.
                "pieces": [{ "auto": true, "points": [[13.1, 4.2], …] }, …] }, …]
 }
 ```
+
+With `--local-gpu` the runner also writes `ai-camera-<name>` while frc-vision-scout waits
+for someone to check the camera: `{ "type": "ai-camera", "runner", "fit", "event", "match",
+"image": "data:image/jpeg;base64,…", "updatedAt" }`. It's deleted once that's answered. The
+`gpu-<name>` document's `runner.engine` block has the choice, the install state, the counts
+and the reasons.
 
 A match's paths come from Parallax's single-match file
 (`/api/scouting/<event>/match/<match>`), cut from about 2 MB to about 12 KB.

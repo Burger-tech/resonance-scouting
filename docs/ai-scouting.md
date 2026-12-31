@@ -298,6 +298,10 @@ The second and third ways are covered step by step in the
 [event-day guide](../agent/README.md#event-day-guide) and the
 [runner guide](../agent/README.md#runner-runpod-gpus-from-the-ai-page).
 
+On your own GPU, you can also let
+[a faster video engine](own-gpu.md#a-faster-video-engine-experimental) go first and
+keep Parallax for the matches it can't do.
+
 ## Running Parallax yourself
 
 The short version:

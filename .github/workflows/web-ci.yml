@@ -14,6 +14,7 @@ on:
       - "docs/**"
       - "agent/resonance_agent.py"
       - "agent/parallax_runner.py"
+      - "agent/fvs_engine.py"
       - "agent/connect-gpu.sh"
       - "agent/connect-gpu.ps1"
       - "agent/wsl-gpu.ps1"

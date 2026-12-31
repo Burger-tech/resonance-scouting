@@ -21,7 +21,7 @@ from runtime import (DISTRO, WINDOWS, Folders, SetupError, SetupSession, distro_
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
 FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py',
-         'upgrade_runner.py', 'wsl-gpu.ps1', 'upgrade_parallax.py', 'bumper_reader.py')
+         'fvs_engine.py', 'upgrade_runner.py', 'wsl-gpu.ps1', 'upgrade_parallax.py', 'bumper_reader.py')
 #: Linux keeps its certificates in different places, and a packaged app only knows its build machine's.
 CERTIFICATES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem', '/etc/ssl/ca-bundle.pem')
 SITE = 'https://scout.chatfieldrobotics.org/'

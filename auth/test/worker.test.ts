@@ -454,7 +454,7 @@ describe("agent keys", () => {
     expect(made.status).toBe(201);
     expect(made.data.key).toMatch(/^rsa_[0-9a-f]{16}_[\w-]{16,}$/);
     expect(made.data.agent).toMatchObject({ name: "Vast 5090", lastUsedAt: null });
-    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 6 });
+    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 7 });
     expect(couch.doc("team-2102", "_design/agent-guard")?.validate_doc_update).toContain("resonance-agent");
     // The self-test write is cleaned up.
     expect([...couch.dbs.get("team-2102")!.docs.keys()].filter((id) => id.startsWith("guard-check"))).toEqual([]);
@@ -670,13 +670,52 @@ describe("agent keys", () => {
     expect((await put(bobToken, "m-1-254-1-abcdef", { type: "match" })).status).toBe(201);
   });
 
+  it("keeps the video engine choice and the camera answer beside the last Start", async () => {
+    const t = await adminOf(2117);
+    const made = await call("POST", "/teams/2117/agents", { token: t, body: { name: "Shop PC" } });
+    const agent = (await call("POST", "/agent/token", { body: { key: made.data.key } })).data.accessToken as string;
+    const put = (token: string, id: string, doc: Record<string, unknown>) =>
+      fetch(`${couch.url}/team-2117/${id}`, { method: "PUT", headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify(doc) });
+    const send = (body: unknown, token = t) => call("POST", "/teams/2117/runners/shop-pc/command", { token, body });
+    const status = (runner: object) => couch.write("team-2117", { _id: "gpu-shop-pc", type: "gpu", runner });
+
+    // Rented GPUs, and a runner from before this, can't use it.
+    for (const runner of [{ mode: "runpod", engine: null }, { mode: "local" }]) {
+      status(runner);
+      expect((await send({ action: "engine", engine: "fvs" })).data.error).toBe("engine_unsupported");
+    }
+    status({ mode: "local", engine: { choice: "parallax", state: "off" } });
+    expect((await send({ action: "engine", engine: "fvs" })).status).toBe(202);
+    expect((await send({ action: "start", event: "2026cocc" })).status).toBe(202);
+    const fit = "2026cocc_qm1-1800000000";
+    expect((await send({ action: "camera", fit, approve: true })).status).toBe(202);
+    expect(couch.doc("team-2117", "runner-shop-pc")).toMatchObject({
+      command: { action: "start", event: "2026cocc" },
+      engine: { choice: "fvs", requestedBy: "Ada" },
+      camera: { fit, approve: true, requestedBy: "Ada" },
+    });
+    for (const body of [{ action: "engine", engine: "other" }, { action: "camera", fit, approve: "yes" }, { action: "camera", fit: "../x", approve: true }]) {
+      expect((await send(body)).status).toBe(400);
+    }
+    const bob = await signUp("Bob", "bob-2117@example.com");
+    await call("POST", "/teams/2117/requests", { token: bob.accessToken, body: {} });
+    await call("POST", `/teams/2117/requests/${bob.me.user.id}/approve`, { token: t, body: {} });
+    const bobToken = (await call("POST", "/token", { body: { refreshToken: bob.refreshToken } })).data.accessToken as string;
+    expect((await send({ action: "camera", fit, approve: true }, bobToken)).status).toBe(403);
+
+    // Only the computer posts the picture an admin decides on.
+    const picture = { type: "ai-camera", runner: "shop-pc", fit, image: "data:image/jpeg;base64,anBn" };
+    expect((await put(agent, "ai-camera-shop-pc", picture)).status).toBe(201);
+    expect((await put(bobToken, "ai-camera-other", picture)).status).toBe(403);
+  });
+
   it("upgrades an older guard when the agent next signs in", async () => {
     const t = await adminOf(2109);
     const made = await call("POST", "/teams/2109/agents", { token: t, body: {} });
     const guard = couch.doc<Record<string, unknown>>("team-2109", "_design/agent-guard")!;
     couch.dbs.get("team-2109")!.docs.set("_design/agent-guard", { ...guard, version: 1 } as never);
     expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(200);
-    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 6 });
+    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 7 });
   });
 
   it("puts the previous guard back if an upgrade would block members", async () => {
@@ -1893,6 +1932,6 @@ describe("integrations", () => {
     couch.dbs.get("team-4005")!.docs.delete("_design/agent-guard");
     const { sweepAgentGuards } = await import("../src/api");
     await sweepAgentGuards(env);
-    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 6 });
+    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 7 });
   });
 });

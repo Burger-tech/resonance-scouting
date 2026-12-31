@@ -634,7 +634,7 @@ export const removeMember: Handler = async (ctx) => {
 export const AGENT_ROLE = "resonance-agent";
 const MAX_AGENT_KEYS = 10;
 const AGENT_GUARD_ID = "_design/agent-guard";
-const AGENT_GUARD_VERSION = 6;
+const AGENT_GUARD_VERSION = 7;
 /**
  * validate_doc_update for team databases: agent tokens (GPU machines, often
  * rented from strangers) may only write AI results and GPU status, never
@@ -643,6 +643,7 @@ const AGENT_GUARD_VERSION = 6;
  * id (v4), since the dashboard sorts documents by type.
  * v5 adds `ai-insights` for event rankings and pick lists.
  * v6 reserves insights enrollment and GPU source changes for this API.
+ * v7 adds `ai-camera`, the picture an admin checks before frc-vision-scout is used.
  * A runner's Start/Stop
  * document (`runner-*`) rents GPUs with the team's money, so only this
  * service writes it, after checking the person is a team admin.
@@ -659,7 +660,7 @@ export const AGENT_GUARD = `function (newDoc, oldDoc, userCtx) {
       throw({ forbidden: "Only a team admin can configure AI insights and GPUs through Settings." });
     }
   }
-  var MACHINE_TYPES = ["ai", "ai-match", "ai-insights", "gpu"];
+  var MACHINE_TYPES = ["ai", "ai-match", "ai-insights", "ai-camera", "gpu"];
   var isMachineType = function (doc) { return !!doc && MACHINE_TYPES.indexOf(doc.type) !== -1; };
   var agent = userCtx.roles.indexOf("${AGENT_ROLE}") !== -1;
   var machineId = id.indexOf("ai-") === 0 || id.indexOf("gpu-") === 0;
@@ -786,7 +787,7 @@ export const agentToken: Handler = async (ctx) => {
 const EVENT_KEY = /^20\d\d[a-z0-9]{2,16}$/;
 const RUNNER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
-export type RunnerCommandBody = { action?: unknown; event?: unknown; gpu?: unknown; count?: unknown; hours?: unknown; runpodInsights?: unknown };
+export type RunnerCommandBody = { action?: unknown; event?: unknown; gpu?: unknown; count?: unknown; hours?: unknown; runpodInsights?: unknown; engine?: unknown; fit?: unknown; approve?: unknown };
 
 /** A Start or Stop from the dashboard, checked, with who sent it and when. */
 export function parseRunnerCommand(b: RunnerCommandBody, user: User): Record<string, unknown> {
@@ -813,6 +814,26 @@ export function parseRunnerCommand(b: RunnerCommandBody, user: User): Record<str
 }
 
 /**
+ * What an admin decides about frc-vision-scout on a team's own GPU (agent/fvs_engine.py): whether it goes
+ * first (`engine`), and whether the camera position it found is right (`camera`). Each has its own field in
+ * the runner's document, so neither replaces a Start or Stop the runner hasn't read yet.
+ */
+function parseEngineCommand(b: RunnerCommandBody, user: User): Record<string, unknown> | null {
+  const by = { id: randomToken(8), requestedBy: user.name, requestedAt: Date.now() };
+  if (b.action === "engine") {
+    if (b.engine !== "fvs" && b.engine !== "parallax") throw new HttpError(400, "The engine is fvs or parallax.", "bad_request");
+    return { engine: { ...by, choice: b.engine } };
+  }
+  if (b.action === "camera") {
+    if (typeof b.fit !== "string" || !/^[a-z0-9_-]{1,80}$/.test(b.fit) || typeof b.approve !== "boolean") {
+      throw new HttpError(400, "Say which camera position, and whether it's right.", "bad_request");
+    }
+    return { camera: { ...by, fit: b.fit, approve: b.approve } };
+  }
+  return null;
+}
+
+/**
  * Start or Stop for a Parallax runner (agent/parallax_runner.py), which rents
  * RunPod GPUs: team admins only. The runner watches `runner-<id>` and applies
  * its own limits (GPU types, how many, how long) on top of these checks.
@@ -823,12 +844,17 @@ export const runnerCommand: Handler = async (ctx) => {
   requireAdmin(user, n);
   const runner = String(ctx.params.runner ?? "");
   if (!RUNNER_ID.test(runner)) throw new HttpError(400, "That isn't a runner name.", "bad_request");
-  const command = parseRunnerCommand(await body<RunnerCommandBody>(ctx.req), user);
+  const sent = await body<RunnerCommandBody>(ctx.req);
+  const decision = parseEngineCommand(sent, user);
+  const command = decision ? (Object.values(decision)[0] as Record<string, unknown>) : parseRunnerCommand(sent, user);
   const couch = ctx.store.couch;
   const db = teamDb(n);
-  const status = await couch.get<{ runner?: {mode?: string; insightsOnly?: boolean} }>(db, `gpu-${runner}`);
+  const status = await couch.get<{ runner?: {mode?: string; insightsOnly?: boolean; engine?: object | null} }>(db, `gpu-${runner}`);
   if (!status?.runner) throw new HttpError(404, `No runner called ${runner} has reported in.`, "not_found");
   await ensureAgentGuard(ctx, n);
+  if (decision && (status.runner.mode !== "local" || !status.runner.engine)) {
+    throw new HttpError(409, "Only a team's own GPU computer can use frc-vision-scout, once Resonance Desktop on it is up to date.", "engine_unsupported");
+  }
   if (command.action === "start" && status.runner.mode === "local") {
     const settings = await couch.get<{aiInsightsSetup?: string; gpuSource?: string}>(db, "team-settings");
     if (status.runner.insightsOnly || (settings?.aiInsightsSetup === "hybrid" && settings.gpuSource === "cloud")) {
@@ -837,11 +863,11 @@ export const runnerCommand: Handler = async (ctx) => {
   }
   if (command.runpodInsights) await requireCloudInsights(ctx, n);
   const id = `runner-${runner}`;
-  const doc = { _id: id, type: "runner", runner, command, updatedAt: Date.now() };
+  const doc = { _id: id, type: "runner", runner, ...(decision ?? { command }), updatedAt: Date.now() };
   for (let attempt = 0; ; attempt++) {
     const current = await couch.get(db, id);
     try {
-      await couch.put(db, current ? { ...doc, _rev: current._rev } : doc);
+      await couch.put(db, { ...current, ...doc });
       break;
     } catch (e) {
       if (attempt >= 2 || !(e instanceof HttpError) || e.status !== 409) throw e;
