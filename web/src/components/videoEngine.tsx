@@ -43,12 +43,21 @@ export function CameraQuestion({ g, pictures, control }: { g: GpuStatus; picture
     <section className="card-body stack" aria-label={`Camera check for ${event}`}>
       <div className="t-title">Check the camera for {event}</div>
       <div className="t-body-sm c-silver">
-        frc-vision-scout drew where it thinks the field is on a picture from {matchName(camera.match)}. Do the drawn lines lie on the real field, at both
-        ends? Until someone answers, Parallax analyses every match.
+        frc-vision-scout drew where it thinks the field is on a picture from {matchName(camera.match)}. In both enlarged ends, compare the drawn lines
+        with the real walls, hubs and tags. If one end is clearly beside them, they don&apos;t fit, even if the other end looks right. Until someone
+        answers, Parallax analyses every match.
       </div>
       {picture ? (
         <div className="camera-check">
           <RobotPhoto src={picture.image} alt={`Field lines drawn on ${matchName(camera.match)}`} />
+          <div className="camera-ends">
+            {(["left", "right"] as const).map((end) => (
+              <figure key={end}>
+                <img src={picture.image} alt={`The ${end} end, enlarged`} style={{ objectPosition: end }} />
+                <figcaption className="t-body-sm c-muted">{end === "left" ? "Left end" : "Right end"}</figcaption>
+              </figure>
+            ))}
+          </div>
         </div>
       ) : (
         <div className="t-body-sm c-muted" role="status">Waiting for the picture from {g.name}.</div>

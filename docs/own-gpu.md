@@ -280,10 +280,11 @@ GPUs always use Parallax.
    free disk space, on top of Parallax. Matches run through Parallax until it's
    ready. Settings shows how far it is.
 2. **You check the camera, once per event.** After the event's first match, the
-   **AI** page and Settings show a picture with the field's lines drawn on it. Open
-   it large and look at both ends. Press **They fit** only if the lines lie on the
-   real walls, hubs and tags. If they're off, press **They don't fit** and it tries
-   again with the next match. A camera that's wrong puts every robot in the
+   **AI** page and Settings show a picture with the field's lines drawn on it, and both
+   ends enlarged. Press **They fit** only if the lines lie on the real walls, hubs and
+   tags at both ends. A wrong position can look right at one end and be slightly beside
+   the field at the other. If you see that, press **They don't fit** and it tries again
+   with the next match. A camera that's wrong puts every robot in the
    wrong place, and only a person sees that reliably.
 3. **Matches use it from then on.** If the camera moves, it notices, goes back to
    Parallax and asks again.

@@ -78,6 +78,7 @@ it("asks an admin about the camera, with its picture", async () => {
   expect(button("They fit")).toBeUndefined();
   await show(waiting);
   expect(document.querySelector<HTMLImageElement>(".camera-check img")!.src).toBe(picture.image);
+  expect([...document.querySelectorAll(".camera-ends img")].map((i) => i.getAttribute("alt"))).toEqual(["The left end, enlarged", "The right end, enlarged"]);
   await act(async () => button("They don't fit").click());
   expect(send).toHaveBeenCalledWith("shop", { action: "camera", fit: FIT, approve: false });
   expect(page()).toContain("The next match uses your answer");

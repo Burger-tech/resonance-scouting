@@ -437,6 +437,22 @@ class Install(unittest.TestCase):
             self.assertEqual(json.loads(store.install.read_text())["state"], "failed")
             self.assertFalse(fe.installed(Path(d) / "h"))
 
+    def test_amd_gets_the_package_uv_refuses_from_pip_before_pytorch(self):
+        with tempfile.TemporaryDirectory() as d:
+            ran = []
+
+            def run(argv, **kw):
+                ran.append(" ".join(argv))
+                return mock.Mock(returncode=1 if any(x.startswith("torch==") for x in argv) else 0)
+
+            store = fe.Store(Path(d) / "s")
+            with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(fe.shutil, "which", return_value=sys.executable), \
+                    mock.patch.object(fe.shutil, "disk_usage", return_value=mock.Mock(free=100e9)):
+                self.assertEqual(fe.install(Path(d) / "h", store, run=run, kind=lambda: "amd"), 1)
+            self.assertIn(f"-m pip install --no-deps --no-cache-dir {fe.ROCM_CORE}", ran[-2])
+            self.assertIn(fe.ROCM_TORCH[0], ran[-1])
+            self.assertNotIn("install.log", json.loads(store.install.read_text())["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

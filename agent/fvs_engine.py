@@ -411,7 +411,7 @@ class Scout:
 
     def overlay(self, match: str, target: Path) -> bool:
         """The camera check's picture, small enough to send to the dashboard."""
-        code = ("import cv2,sys\nimg=cv2.imread(sys.argv[1])\nh,w=img.shape[:2]\ns=min(1,1280/w)\n"
+        code = ("import cv2,sys\nimg=cv2.imread(sys.argv[1])\nh,w=img.shape[:2]\ns=min(1,1920/w)\n"
                 "img=cv2.resize(img,(int(w*s),int(h*s)),interpolation=cv2.INTER_AREA)\n"
                 "sys.exit(0 if cv2.imwrite(sys.argv[2],img,[cv2.IMWRITE_JPEG_QUALITY,72]) else 1)")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -724,7 +724,8 @@ def install(home: Path, store: Store, run: Callable[..., Any] = subprocess.run, 
         def sh(*argv: str, cwd: Path = home) -> None:
             print("$ " + " ".join(argv), flush=True)
             if run(list(argv), cwd=str(cwd), env=env, stdin=subprocess.DEVNULL, timeout=2 * 3600).returncode:
-                raise Refused(f"{Path(argv[0]).name} {argv[1]} failed. The log is {store.logs / 'install.log'}.")
+                log = store.logs / "install.log"  # not there when --install is run by hand
+                raise Refused(f"{Path(argv[0]).name} {argv[1]} failed." + (f" The log is {log}." if log.exists() else ""))
 
         say("Downloading frc-vision-scout")
         if not (repo / ".git").exists():
@@ -735,10 +736,10 @@ def install(home: Path, store: Store, run: Callable[..., Any] = subprocess.run, 
         say("Downloading PyTorch (several GB)")
         sh(uv, "venv", "--quiet", "--clear", "-p", "3.12", str(venv))
         if gpu == "amd":
-            sh(uv, "pip", "install", "-p", py, *ROCM_TORCH, "--index-url", ROCM_INDEX)
-            # uv refuses this one package from this index; pip doesn't.
+            # uv refuses this one package; pip doesn't. It goes first, so uv finds it there when PyTorch asks for it.
             sh(uv, "pip", "install", "-p", py, "pip", *pypi)
             sh(py, "-m", "pip", "install", "--no-deps", "--no-cache-dir", ROCM_CORE, "--index-url", ROCM_INDEX)
+            sh(uv, "pip", "install", "-p", py, *ROCM_TORCH, "--index-url", ROCM_INDEX)
         res = run([uv, "export", "--frozen", "--extra", "identity", "--no-hashes", "--no-emit-project"], cwd=str(repo), env=env,
                   capture_output=True, text=True, timeout=600)
         if res.returncode:
