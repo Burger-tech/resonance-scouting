@@ -850,10 +850,14 @@ it("drags teams by the handle, past open details and through live updates", asyn
 
   // Another team dropped on the panel lands below its row.
   await grab(first!);
+  const held = () => document.querySelector<HTMLElement>(".pick-held");
+  expect(held()?.textContent).toContain(first);
+  expect(held()!.style.transform).toBe("translate(5px, 300px)");
   await over(panel);
   await pointer(window, "pointerup", 2); // another finger
   expect(dragging()).not.toBeNull();
   await pointer(window, "pointerup");
+  expect(held()).toBeNull();
   expect(listed().slice(0, 3)).toEqual([second, third, first]);
 
   // Regrouping remounts the row, so its old handle never hears the pointer again.

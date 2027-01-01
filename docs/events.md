@@ -226,8 +226,10 @@ picks**, **Undecided** and **Don't pick**. Teams start in Undecided, best
 - Press **1st**, **2nd** or **No** on a team to put it in a group. Press it
   again to put the team back in Undecided.
 - Drag a team by the dots at the start of its row, with a mouse or a finger, to
-  change its place or move it to another group. You can also tap its place
-  number and type a new one, or press the up and down arrow keys on the dots.
+  change its place or move it to another group. The team follows your pointer,
+  and a red line shows where it will land. Press Esc to put it back. You can
+  also tap its place number and type a new one, or press the up and down arrow
+  keys on the dots.
 - Teams you place by hand stay put. Everyone below them in the group keeps
   following the ranking as new reports come in. **Back to automatic** forgets
   the places set by hand, for everyone, and keeps the groups.

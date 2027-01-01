@@ -1,5 +1,6 @@
 /** Strategy's shared pick list, and the live view of it for alliance selection. */
-import { Fragment, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { ColumnHelp } from "../components/columnHelp";
 import { confirmAction } from "../components/confirm";
 import { Icon } from "../components/icons";
@@ -152,21 +153,29 @@ const EDGE = 120;
 /**
  * Dragging by the handle, with pointer events: the browser's own drag and drop
  * doesn't work on touch screens, and this list is mostly used on tablets.
+ * The `held` card follows the pointer, then glides to the team's row (`landing`).
  */
 function useDrag(onDrop: (team: string, drop: Drop) => void) {
-  const [drag, setDrag] = useState<{ team: string; drop?: Drop }>();
+  const [drag, setDrag] = useState<{ team: string; drop?: Drop; landing?: boolean }>();
+  const held = useRef<HTMLDivElement>(null);
   const live = useRef<{ team: string; pointer: number; x: number; y: number; drop?: Drop }>(undefined);
   const dropped = useRef(onDrop);
   useEffect(() => {
     dropped.current = onDrop;
   });
 
+  const carrying = drag?.landing ? undefined : drag?.team;
   useEffect(() => {
-    if (!drag?.team) return undefined;
+    if (!carrying) return undefined;
+    const follow = () => {
+      if (held.current && live.current) held.current.style.transform = `translate(${live.current.x}px, ${live.current.y}px)`;
+    };
+    follow();
     // Runs every frame, not on each move: holding still at the edge has to keep scrolling.
     let frame = requestAnimationFrame(function step() {
       const d = live.current;
       if (!d) return;
+      follow();
       const by = d.y < EDGE ? d.y - EDGE : d.y > window.innerHeight - EDGE ? d.y - window.innerHeight + EDGE : 0;
       if (by) window.scrollBy(0, by / 6);
       const el = document.elementFromPoint(d.x, d.y);
@@ -204,17 +213,35 @@ function useDrag(onDrop: (team: string, drop: Drop) => void) {
       for (const name of events) window.removeEventListener(name, onPointer);
       window.removeEventListener("keydown", onKey);
     };
-  }, [drag?.team]);
+  }, [carrying]);
+
+  // By now the row is in its new place, or still in its old one if the drag was called off.
+  const landing = drag?.landing ? drag.team : undefined;
+  useLayoutEffect(() => {
+    if (!landing) return undefined;
+    const card = held.current;
+    const grip = card && document.querySelector(`.pick-row[data-team="${landing}"] .pick-grip`);
+    if (!grip || !card.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setDrag(undefined);
+      return undefined;
+    }
+    const box = grip.getBoundingClientRect();
+    const glide = card.animate({ transform: `translate(${box.left + box.width / 2}px, ${box.top + box.height / 2}px)` }, { duration: 180, easing: "ease-out", fill: "forwards" });
+    glide.onfinish = () => setDrag(undefined);
+    return () => glide.cancel();
+  }, [landing]);
 
   function end(commit: boolean) {
     const d = live.current;
+    if (!d) return;
     live.current = undefined;
-    setDrag(undefined);
-    if (commit && d?.drop && d.drop.anchor !== d.team) dropped.current(d.team, d.drop);
+    setDrag({ team: d.team, landing: true });
+    if (commit && d.drop && d.drop.anchor !== d.team) dropped.current(d.team, d.drop);
   }
 
   return {
     drag,
+    held,
     handle: (team: string) => ({
       onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
         if (e.button !== 0) return;
@@ -329,7 +356,7 @@ export function PickList({
   const [filters, setFilters] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState("");
-  const { drag, handle } = useDrag((t, drop) => place(t, drop));
+  const { drag, held, handle } = useDrag((t, drop) => place(t, drop));
   const order = feed.plan?.order ?? [];
   const sorting = feed.plan ? edits : undefined;
 
@@ -601,6 +628,18 @@ export function PickList({
           </div>
         )}
       </Card>
+      {drag &&
+        // On the body: the card's own container would move and clip it.
+        createPortal(
+          <div ref={held} className={`pick-held ${drag.drop?.group ?? groupOf(others.find((c) => c.team === drag.team)?.pick)}${drag.landing ? " landing" : ""}`} aria-hidden="true">
+            <div className="pick-held-card">
+              <Icon name="grip" size={20} />
+              <span className="team-num">{drag.team}</span>
+              {epa?.get(drag.team)?.name && <span className="pick-name c-muted">{epa.get(drag.team)!.name}</span>}
+            </div>
+          </div>,
+          document.body,
+        )}
       <AiHint feed={feed} />
     </>
   );
