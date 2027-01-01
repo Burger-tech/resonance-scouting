@@ -371,6 +371,20 @@ describe("pages render", () => {
     expect(page(account("error"), local("error"))).not.toContain("has taken over");
   });
 
+  it("gpu: says AI ranking stopped, not that a computer with a working runner is offline", () => {
+    const settings = toTeamSettings({ _id: "team-settings", activeEvent: "2026cocc", aiInsights: true, aiInsightsSetup: "account" });
+    const machine = (id: string, updatedAt: number, insights: object) =>
+      toGpuStatus({ _id: id, type: "gpu", name: "Shop PC", updatedAt, intervalS: 60, insights: { at: NOW, message: "", model: null, device: null, ...insights } })!;
+    const quiet = (insights = {}) => machine("gpu-shop-pc-account", NOW - 3 * 3_600_000, { state: "ok", via: "chatgpt", ...insights });
+    const page = (...gpus: ReturnType<typeof machine>[]) => render(<Gpu feed={{ ...live, settings, gpus }} hosted now={NOW} />).replace(/<!-- -->/g, "");
+    const on = page(quiet(), machine("gpu-shop-pc", NOW, { state: "waiting" }));
+    expect(on).toContain("AI ranking isn&#x27;t running on Shop PC. The computer itself is on. Open Resonance Desktop there");
+    expect(on).not.toContain("Shop PC is offline");
+    expect(on).toContain("Last ran on Shop PC.");
+    expect(page(quiet())).toContain("Last heard from it 3 h ago. Turn the computer on if it&#x27;s off");
+    expect(page(quiet({ state: "error", message: "Sign in again" }))).toContain("AI ranking stopped after an error on Shop PC. Sign in again.");
+  });
+
   it("gpu: live machine, Parallax progress, charts and readings", () => {
     const html = render(<Gpu feed={live} hosted now={NOW} />);
     for (const s of ["Vast RTX 5090", "Online", "GPU load", "GPU memory in use", "Temperature", "Power draw", "Q15", "Tracking robots", "43%, about 3 min left", "of 72 matches", "1 being analysed", "$2.46 so far", "Readings table", "Vast.ai"])
