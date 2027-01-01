@@ -1374,7 +1374,7 @@ def smoke(version):
         for page in (wizard.start, wizard.storage, wizard.pairing, wizard.credentials):
             page()
             app.root.update()
-    for page in (wizard.add_runner, wizard.edit_keys, wizard.edit_connection, wizard.edit_account):
+    for page in (wizard.add_runner, wizard.edit_keys, wizard.edit_connection, wizard.connection, wizard.edit_account):
         page()
         app.root.update()
     wizard.close()

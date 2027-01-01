@@ -123,6 +123,7 @@ class Wizard:
         self.again = False  # repeating an installation, with everything it was given before
         self.retry = self.credentials  # the page with the button that began the installation
         self.target, self.drop_jev = tk.StringVar(self.root, 'runner'), tk.BooleanVar(self.root)
+        self.saved, self.filled, self.unread = {}, '', ''  # each program's connection, whose is in the form, why the runner's isn't
         self.session = self.installer = None
         self.timer = None
         self.entries = {}
@@ -490,7 +491,7 @@ class Wizard:
             kept = not video and self.existing and Path(self.location.get().strip()) == self.existing
             if not kept and not self.again and not self._room(60 if not only else 25):
                 return
-            if self.again and (only or self.values['tba'].get() and self.values['hf'].get()):
+            if self.again and self.known and (only or self.values['tba'].get() and self.values['hf'].get()):
                 self.retry = self.storage
                 self.launch()
             else:
@@ -777,7 +778,7 @@ class Wizard:
         for key in FIELDS:
             self.values[key].set(form.get(key) or (self.values[key].get() if key in ('name', 'db') else ''))
         self.hosted.set(bool(form.get('key')) or not form.get('server'))
-        self.known = bool(form.get('key') or form.get('server'))
+        self.known = bool(form.get('key') or form.get('server') and form.get('team'))  # connect-gpu.sh run by hand saves no team
 
     def read_connection(self, then, otherwise, wake=False):
         """An account or an installation needs what the GPU runner saved. `otherwise` is the page that asks instead."""
@@ -795,7 +796,12 @@ class Wizard:
                 failed(connect.BY_HAND if form else 'The GPU runner is stopped, so its connection can’t be read.')
                 return
             self.fill(form)
+            visit = self.visit
             then()
+            if visit == self.visit:  # it only said what's wrong, and there are no buttons here
+                message = self.error.cget('text')
+                otherwise()
+                self.problem(message)
         self.fetch(lambda: connect.runner_settings('form', wake=wake), done, failed)
 
     def edit_account(self):
@@ -842,6 +848,7 @@ class Wizard:
 
     def edit_keys(self):
         if self.begin(self.app.settings.runner_place):
+            self.mode.set('full')  # only match video has keys
             self.drop_jev.set(False)
             self.video_keys()
 
@@ -867,8 +874,19 @@ class Wizard:
             for key, value in {**changes, 'jev': ''}.items():
                 self.values[key].set(value)
             self.again, self.retry = True, self.edit_keys
-            self.launch()
-        self.read_connection(install, self.video_keys)
+            if not self.known:
+                self.pairing()
+            elif self.values['tba'].get() and self.values['hf'].get():
+                self.launch()
+            else:
+                self.credentials()
+
+        def back():
+            self.again = False
+            for key in connect.VIDEO_KEYS:  # only what was typed: the page says blank keeps what's saved
+                self.values[key].set(changes.get(key, ''))
+            self.video_keys()
+        self.read_connection(install, back)
 
     def _saved_runner(self, restarted):
         self.app.settling = time.monotonic() + 30
@@ -877,19 +895,56 @@ class Wizard:
     def edit_connection(self):
         if not self.begin(self.app.settings.connection_place):
             return
-        state, runner = self.app.state, self.app.settings.runner_info or {}
-        account = state.config if state.account else {}
-        both = state.runner and state.account
-        name = runner.get('name') or (state.doc or {}).get('name') or ''
-        self.target.set('runner' if state.runner and not (both and name == account.get('name')) else 'both' if both else 'account')
-        shown = account if self.target.get() == 'account' or not runner.get('managed') else runner
-        self.fill({**{k: shown.get(k) for k in ('server', 'db', 'user', 'team')}, 'name': name or account.get('name')})
+        state = self.app.state
+        self.saved = {'account': state.config} if state.account else {}
+        self.unread = ''
+        if not state.runner:
+            self.show_connection('account')
+            return
+
+        def done(runner):
+            if runner and runner['managed']:
+                self.saved['runner'] = runner
+                same = state.account and runner['name'] == state.config.get('name')
+                self.show_connection('both' if same else 'runner')
+            else:
+                failed(connect.BY_HAND if runner else connect.STOPPED)
+
+        def failed(message):
+            if not state.account:
+                self.close(message, 'warn')
+                return
+            self.unread = message
+            self.show_connection('account')
+        self.page('One moment')
+        self.text('Reading the settings saved on this computer.')
+        self.progress()
+        self.button('Cancel', self.close, False)
+        self.fetch(connect.runner_settings, done, failed)
+
+    def show_connection(self, target):
+        """Each program has its own name and server: never offer one's as the other's."""
+        self.target.set(target)
+        self.filled = target
+        saved, key = self.saved['account' if target == 'account' else 'runner'], self.values['key'].get()
+        self.fill({**{k: saved.get(k) for k in ('server', 'user', 'team')}, 'name': saved.get('name') or self.default_name,
+                   'db': saved.get('db') or 'scouting', 'key': ''})
+        self.values['key'].set(key)  # pasted before choosing what it's for
         self.connection()
+
+    def choose_target(self):
+        if self.target.get() != self.filled:
+            self.show_connection(self.target.get())
 
     def connection(self):
         self.page('Change the team connection')
-        if self.app.state.runner and self.app.state.account:
-            self.options(self.target, [('both', 'Both'), ('runner', 'GPU runner'), ('account', 'AI account')])
+        if len(self.saved) == 2:
+            self.options(self.target, [('both', 'Both'), ('runner', 'GPU runner'), ('account', 'AI account')], self.choose_target)
+            runner, account = ([self.saved[p].get(k) or '' for k in ('name', 'server', 'db', 'user', 'team')] for p in ('runner', 'account'))
+            if self.target.get() == 'both' and runner != account:
+                self.text('The two are connected differently now. Saving gives both the name and connection below.')
+        elif self.unread:
+            self.text('This changes the AI account only. ' + self.unread)
         self.options(self.hosted, [(True, 'Resonance website'), (False, 'Our own server')], self.connection)
         self.field('name', 'Computer name', hint='Shown on your team’s AI page. A new name shows up there as a new computer, and the old one disappears after a day.')
         if self.hosted.get():

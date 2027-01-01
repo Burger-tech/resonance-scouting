@@ -631,6 +631,7 @@ class AppTests(unittest.TestCase):
         self.app.show('settings')
         self.wait_for('Connected as Team PC. Disconnecting stops it and deletes')
         self.click('Change name or key…')
+        self.wait_for('Change the team connection')
         self.assertEqual((self.app.wizard.target.get(), self.app.wizard.values['name'].get()), ('both', 'Team PC'))
         self.app.wizard.values['name'].set('Shop PC')
         self.click('Save')
@@ -643,6 +644,118 @@ class AppTests(unittest.TestCase):
         values, hosted, programs = change.call_args.args[:3]
         self.assertEqual((values['name'], values['key'], hosted, programs), ('Shop PC', '', True, ('runner', 'account')))
 
+    def choose(self, name):
+        next(b for b in widgets(self.app.root, ttk.Radiobutton) if b.cget('text').strip() == name and b.winfo_ismapped()).invoke()
+        self.app.root.update()
+
+    def test_choosing_a_program_shows_its_own_connection(self):
+        config = dict(source='claude', model='claude-sonnet-5-5', name='Laptop', server='http://10.0.0.9:5984', db='ranks', user='ai', password='p', team='9068')
+        self.account()
+        self.runner(name='GPU PC', key='', server='http://10.0.0.5:5984', db='video', user='gpu', team='9068')
+        change = self.patch(connect, 'change_connection', return_value=True)
+        self.see(runner=True, account=True, doc=self.doc, account_state=('Connected', ''), config=config)
+        self.app.wizard.edit_connection()
+        self.wait_for('Change the team connection')
+        values = self.app.wizard.values
+        self.assertEqual((self.app.wizard.target.get(), values['name'].get(), values['server'].get()), ('runner', 'GPU PC', 'http://10.0.0.5:5984'))
+        self.choose('Both')
+        self.assertIn('Saving gives both the name and connection below', self.shown())
+        values['password'].set('typed for the runner')
+        self.choose('AI account')
+        self.assertEqual([values[k].get() for k in ('name', 'server', 'db', 'user', 'password')], ['Laptop', 'http://10.0.0.9:5984', 'ranks', 'ai', ''])
+        values['name'].set('Pit laptop')
+        self.choose('AI account')  # again: nothing to refill
+        self.click('Save')
+        self.wait_for('Saved.')
+        saved, hosted, programs = change.call_args.args[:3]
+        self.assertEqual((saved['name'], saved['server'], hosted, programs), ('Pit laptop', 'http://10.0.0.9:5984', False, ('account',)))
+
+    def test_a_pasted_key_stays_when_choosing_what_it_is_for(self):
+        self.account()
+        self.runner(name='GPU PC')
+        self.see(runner=True, account=True, doc=self.doc, account_state=('Connected', ''), config=CLAUDE)
+        self.app.wizard.edit_connection()
+        self.wait_for('Change the team connection')
+        self.app.wizard.entries['key'].insert(0, FORM['key'])
+        self.choose('AI account')
+        self.assertEqual([self.app.wizard.values[k].get() for k in ('name', 'key')], ['Team PC', FORM['key']])
+
+    def test_the_connection_is_read_before_its_form_is_drawn(self):
+        self.runner(key='', server='http://10.0.0.5:5984', db='video', user='gpu', team='9068')
+        self.see(runner=True, doc=self.doc)
+        self.assertIsNone(self.app.settings.runner_info)  # Settings wasn't open yet
+        self.app.help.fix('connection', None)
+        self.wait_for('Change the team connection')
+        self.assertFalse(self.app.wizard.hosted.get())
+        self.assertEqual([self.app.wizard.values[k].get() for k in ('server', 'db', 'user', 'team')], ['http://10.0.0.5:5984', 'video', 'gpu', '9068'])
+
+    def test_a_stopped_runners_connection_cannot_be_changed(self):
+        self.patch(connect, 'runner_settings', return_value=None)
+        self.see(runner=True)
+        self.app.wizard.edit_connection()
+        self.wait_for('The GPU runner is stopped. Start it on Home')
+        self.assertFalse(self.app.wizard.inline)
+        self.account()
+        self.see(runner=True, account=True, config=CLAUDE)
+        self.app.wizard.edit_connection()
+        self.wait_for('This changes the AI account only.')
+        self.assertEqual((self.app.wizard.target.get(), self.app.wizard.values['name'].get()), ('account', 'Team PC'))
+
+    def test_a_runner_without_a_team_number_asks_for_it(self):
+        """connect-gpu.sh, run by hand, doesn't save one."""
+        self.runner(key='', server='http://10.0.0.5:5984', db='scouting', jev='jev_token_1')
+        account, install = self.patch(background, 'install'), self.patch(connect, 'install', return_value=None)
+        self.see(runner=True, doc=self.doc)
+        self.click('Add an account')
+        self.app.wizard.accounts.source.set('key')
+        self.app.wizard.accounts.choose()
+        self.app.wizard.entries['apiKey'].insert(0, 'sk-ant-' + 'a' * 30)
+        self.click('Save')
+        self.wait_for('a team number.')
+        self.app.wizard.entries['team'].insert(0, '9068')
+        self.click('Continue')
+        self.wait_for('This computer is connected')
+        self.assertEqual({k: account.call_args.args[0][k] for k in ('server', 'team')}, dict(server='http://10.0.0.5:5984', team='9068'))
+        self.app.wizard.edit_keys()
+        self.app.wizard.drop_jev.set(True)
+        self.click('Save')
+        self.wait_for('Connect to your team')
+        self.app.wizard.entries['team'].insert(0, '9068')
+        self.click('Continue')
+        self.click('Install and connect')
+        self.wait_for('Installed again')
+        fields = dict(zip(connect.FIELDS, install.call_args.args[0].decode().split('\0')))
+        self.assertEqual((fields['team'], fields['jev'], fields['hf']), ('9068', '', FORM['hf']))
+        self.app.wizard.install_again()
+        self.wait_for('with your saved settings')
+        self.app.wizard.location.set(str(self.tmp / 'parallax'))
+        self.click('Install again')
+        self.assertIn('Connect to your team', self.shown())
+
+    def test_dropping_jev_without_a_saved_token_asks_for_it(self):
+        self.runner(jev='jev_token_1', hf='')
+        install = self.patch(connect, 'install', return_value=None)
+        self.see(runner=True, doc=self.doc)
+        self.app.wizard.edit_keys()
+        self.app.wizard.drop_jev.set(True)
+        self.click('Save')
+        self.wait_for('Add your video keys')
+        self.fill('hf')
+        self.click('Install and connect')
+        self.wait_for('Installed again')
+        self.assertTrue(install.called)
+
+    def test_a_check_that_fails_after_reading_leaves_a_page_with_buttons(self):
+        self.runner(jev='jev_token_1', hf='not a token')
+        self.see(runner=True, doc=self.doc)
+        self.app.wizard.edit_keys()
+        self.app.wizard.drop_jev.set(True)
+        self.click('Save')
+        self.wait_for('Check the Hugging Face token')
+        self.assertIn('Video keys', self.shown())
+        self.assertEqual([self.app.wizard.values[k].get() for k in connect.VIDEO_KEYS], ['', '', ''])
+        self.click('Cancel')
+
     def test_a_change_blocks_closing_and_other_changes(self):
         self.runner()
         release = threading.Event()
@@ -650,6 +763,7 @@ class AppTests(unittest.TestCase):
         self.patch(connect, 'change_connection', side_effect=lambda *a: release.wait(5))
         self.see(runner=True, doc=self.doc)
         self.app.wizard.edit_connection()
+        self.wait_for('Change the team connection')
         self.click('Save')
         self.app.close()
         self.assertFalse(self.app.closed)
@@ -665,11 +779,11 @@ class AppTests(unittest.TestCase):
         connect.runner_settings.side_effect = lambda *a, **k: release.wait(5) and None
         self.see(runner=True, doc=self.doc)
         self.app.wizard.install_again()
-        self.app.wizard.edit_connection()
+        self.app.wizard.edit_account()
         release.set()
         time.sleep(0.2)
         self.app.root.update()
-        self.assertIn('Change the team connection', self.shown())
+        self.assertIn('Which account should rank teams?', self.shown())
 
     # --- Help ---
 

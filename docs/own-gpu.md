@@ -157,13 +157,17 @@ the rest again. Before version 2.3.0, this meant going through **Set up** again.
   between events: it restarts the runner.
 - **Team connection → Change name or key…** replaces the computer's name, its
   connection key or your server's address. If the computer has both a GPU runner
-  and an AI account, choose which one to change, or both. The app tries the
-  new connection first, and keeps the old one if it's refused. A new name shows
-  up on the **AI** page as a new computer. The old one disappears after a day.
+  and an AI account, choose which one to change. **Both** gives them the same
+  name and connection. The app tries the new connection first, and keeps the old
+  one if it's refused. A new name shows up on the **AI** page as a new computer.
+  The old one disappears after a day.
 
 New keys and names restart the runner right away if no event is running. During
 an event they're saved, and apply once you press **Restart** on **Home**. The
 runner has to be running to change them: press **Start** on **Home** first.
+
+If you set up the runner with `connect-gpu.sh` in a terminal and your own server,
+it has no saved team number. The app asks for it when it needs it.
 
 ## Bumper reader
 
