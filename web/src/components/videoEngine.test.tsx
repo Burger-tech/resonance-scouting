@@ -75,7 +75,13 @@ it("can't be changed by a member, on a computer that's off, or by a runner from 
   expect(toggle().disabled).toBe(true);
   await show(pc(null));
   expect(toggle().disabled).toBe(true);
-  expect(page()).toContain("Update Resonance Desktop on Shop PC");
+  expect(page()).toContain("Locked until Shop PC is updated. It's online, but still runs the old version.");
+  expect(page()).toContain("How to update Shop PC");
+  await show(pc(null, "local", NOW - 2 * 60 * 60_000));
+  expect(page()).toContain("It's offline, last seen 2 h ago.");
+  expect(page()).toContain("Turn on Shop PC and open Resonance Desktop on it.");
+  await show(pc({}));
+  expect(page()).not.toContain("How to update");
   // Rented GPUs always use Parallax.
   await show(pc({}, "runpod"));
   expect(toggle()).toBeNull();
