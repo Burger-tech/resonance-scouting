@@ -44,7 +44,7 @@ it("turns frc-vision-scout on and waits for the computer to say so", async () =>
   expect(toggle().checked).toBe(true);
   expect(page()).toContain("picks it up within a few seconds");
   await show(pc({ state: "installing", message: "Downloading PyTorch" }));
-  expect(page()).toContain("installing it (Downloading PyTorch). Parallax analyses every match until it's ready");
+  expect(page()).toContain("Installing. Shop PC is getting it ready. Downloading PyTorch. Parallax does every match until then.");
   await act(async () => toggle().click());
   expect(send).toHaveBeenLastCalledWith("shop", { action: "engine", engine: "parallax" });
 });
@@ -104,8 +104,21 @@ it("asks an admin about the camera, with its picture", async () => {
 it("shows on the AI page what went to Parallax and why", async () => {
   const g = pc({ recent: [{ match: "2026cocc_qm4", engine: "parallax", reason: "it isn't sure which robot is which" }, { match: "2026cocc_qm5", engine: "fvs" }] });
   await act(async () => root.render(<Gpu feed={feed(g)} hosted control={control} now={NOW} />));
-  expect(page()).toContain("In use for 2026cocc. 12 matches done by it, 1 match by Parallax.");
-  expect(page()).toContain("it isn't sure which robot is which");
+  expect(page()).toContain("Faster video engine: On. It does the matches of 2026cocc.");
+  expect(page()).toContain("Matches so far: 12 by the faster engine, 1 by Parallax.");
+  expect(page()).toContain("Q4 went to Parallax: the faster engine isn't sure which robot is which.");
+});
+
+it("says what happens next before the first camera check", async () => {
+  const show = async (over: object) => act(async () => root.render(<Gpu feed={feed(pc({ cameraReady: false, fvs: 0, ...over }))} hosted control={control} now={NOW} />));
+  await show({ recent: [{ match: "2026cocc_qm9", engine: "parallax", reason: "it isn't installed yet" }] });
+  expect(page()).toContain("Faster video engine: Ready. Nothing to do yet. During the next match of 2026cocc");
+  expect(page()).toContain("Q9 went to Parallax: the faster engine was still installing.");
+  await show({ camera: { fit: FIT, match: "2026cocc_qm10" }, recent: [{ match: "2026cocc_qm10", engine: "parallax", reason: "someone has to check the camera position first" }] });
+  expect(page()).toContain("Waiting for you.");
+  expect(page()).toContain("Q10 went to Parallax: the camera hadn't been checked yet.");
+  await show({ recent: [{ match: "2026cocc_qm14", engine: "parallax", reason: "its camera position couldn't be worked out for this event" }] });
+  expect(page()).toContain("Not for this event.");
 });
 
 it("only takes an inline picture, and drops it once it's deleted", () => {

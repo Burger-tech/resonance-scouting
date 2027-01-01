@@ -296,11 +296,13 @@ on that computer to calibrate the camera by hand.
 ### The faster video engine doesn't do any matches
 
 The computer's section on the **AI** page says what
-[frc-vision-scout](own-gpu.md#a-faster-video-engine-experimental) is waiting for, and
-**Why Parallax?** gives the reason for each match.
+the [faster video engine](own-gpu.md#a-faster-video-engine-experimental) is waiting for,
+and why each match went to Parallax.
 
-- **"Someone has to check the camera first":** a team admin answers the question under
-  the computer on the **AI** page.
+- **"Ready. Nothing to do yet":** it works out where the camera is during the next
+  match. A match that started before it was installed doesn't count.
+- **"Waiting for you":** a team admin answers the camera question under the computer on
+  the **AI** page.
 - **It couldn't be installed:** the message says why. It tries again every hour, or
   straight away if you turn it off, wait a few seconds and turn it on. The details are in
   `~/.local/state/resonance-runner/fvs/logs/install.log` on that computer (inside WSL on

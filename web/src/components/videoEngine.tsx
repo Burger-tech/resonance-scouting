@@ -44,7 +44,7 @@ export function CameraQuestion({ g, pictures, control }: { g: GpuStatus; picture
     <section className="card-body stack" aria-label={`Camera check for ${event}`}>
       <div className="t-title">Check the camera for {event}</div>
       <div className="t-body-sm c-silver">
-        frc-vision-scout drew where it thinks the field is on a picture from {matchName(camera.match)}. In both enlarged ends, compare the drawn lines
+        The faster video engine drew where it thinks the field is on a picture from {matchName(camera.match)}. In both enlarged ends, compare the drawn lines
         with the real walls, hubs and tags. If one end is clearly beside them, they don&apos;t fit, even if the other end looks right. Until someone
         answers, Parallax analyses every match.
       </div>
@@ -76,36 +76,54 @@ export function CameraQuestion({ g, pictures, control }: { g: GpuStatus; picture
   );
 }
 
-const count = (n: number) => `${n} ${n === 1 ? "match" : "matches"}`;
+const CAMERA_FAILED = "its camera position couldn't be worked out for this event";
 
-function state(e: VideoEngine, name: string): string {
-  if (e.state === "installing") return `${name} is installing it${e.message ? ` (${e.message.replace(/[.\s]+$/, "")})` : ""}. Parallax analyses every match until it's ready.`;
-  if (e.state === "failed") return `It couldn't be installed on ${name}, so Parallax analyses every match. ${e.message ?? ""} It tries again in an hour.`;
-  if (!e.supported) return `It only knows the 2026 game, so Parallax analyses ${e.event}.`;
-  if (e.camera) return "Someone has to check the camera first.";
-  if (!e.cameraReady) return `Installed on ${name}. It asks an admin to check the camera after an event's first match.`;
-  return `In use for ${e.event}.`;
+/** What the faster engine is doing, in a word or two, and what happens next. */
+function state(e: VideoEngine, name: string): { word: string; next: string } {
+  const why = e.message ? ` ${e.message.replace(/[.\s]+$/, "")}.` : "";
+  if (e.state === "installing") return { word: "Installing", next: `${name} is getting it ready.${why} Parallax does every match until then.` };
+  if (e.state === "failed") return { word: "Couldn't install", next: `${why.trim()} Parallax does every match. ${name} tries again every hour.`.trim() };
+  if (!e.supported) return { word: "Not for this event", next: `It only knows the 2026 game, so Parallax does every match of ${e.event}.` };
+  if (e.camera) return { word: "Waiting for you", next: "A team admin has to check the camera picture. Parallax does every match until then." };
+  if (e.cameraReady) return { word: "On", next: `It does the matches of ${e.event}. Parallax takes the ones it isn't sure of.` };
+  if (e.recent[0]?.reason === CAMERA_FAILED) return { word: "Not for this event", next: `It couldn't work out where the camera is, so Parallax does every match of ${e.event}.` };
+  return {
+    word: "Ready",
+    next: `Nothing to do yet. During the next match${e.event ? ` of ${e.event}` : ""}, it works out where the camera is. Then a picture shows up here for an admin to check, and it does the matches after that.`,
+  };
 }
 
-/** Which engine did what at this event, and why Parallax got the rest. */
+/** The runner's reasons are about "it". In a list they need a name. */
+function because(reason: string): string {
+  if (reason === "it isn't installed yet") return "the faster engine was still installing";
+  if (reason === "someone has to check the camera position first") return "the camera hadn't been checked yet";
+  if (reason.startsWith("the camera isn't where it was")) return "the camera moved, so its new position has to be checked";
+  return reason.replace(/^it /, "the faster engine ").replace(/^its /, "the ");
+}
+
+/** What the faster engine is doing at this event, and why Parallax did some of the matches. */
 export function EngineSummary({ g }: { g: GpuStatus }) {
   const e = g.runner?.engine;
   if (!e || e.choice !== "fvs") return null;
+  const { word, next } = state(e, g.name);
   const back = e.recent.filter((r) => r.engine === "parallax" && r.reason);
+  const list = (
+    <ul className="engine-reasons">
+      {back.map((r) => (
+        <li key={r.match}><strong>{matchName(r.match)}</strong> went to Parallax: {because(r.reason!)}.</li>
+      ))}
+    </ul>
+  );
   return (
     <div className="machine-line">
-      <strong>frc-vision-scout:</strong> {state(e, g.name)}
-      {e.fvs + e.parallax > 0 && <span className="c-muted"> {count(e.fvs)} done by it, {count(e.parallax)} by Parallax.</span>}
-      {back.length > 0 && (
+      <div><strong>Faster video engine: {word}.</strong> {next}</div>
+      {e.fvs + e.parallax > 0 && <div className="c-muted">Matches so far: {e.fvs} by the faster engine, {e.parallax} by Parallax.</div>}
+      {back.length > 3 ? (
         <details>
-          <summary className="text-action">Why Parallax?</summary>
-          <ul className="wizard-needs">
-            {back.map((r) => (
-              <li key={r.match}>{matchName(r.match)}: {r.reason}</li>
-            ))}
-          </ul>
+          <summary className="text-action">See why matches went to Parallax</summary>
+          {list}
         </details>
-      )}
+      ) : back.length > 0 && list}
     </div>
   );
 }
@@ -153,6 +171,7 @@ function EngineSwitch({ g, control, online, now }: { g: GpuStatus; control?: Run
   const [wanted, setWanted] = useState<VideoEngine["choice"] | null>(null);
   // The computer has it: from here on show what it says, also when someone else changes it.
   if (wanted !== null && wanted === e?.choice) setWanted(null);
+  const status = e && state(e, g.name);
   const pending = !!e && wanted !== null && wanted !== e.choice;
   const on = (pending ? wanted : e?.choice) === "fvs";
   const blocked = !e || !control || !!control.blocked || !online;
@@ -164,12 +183,12 @@ function EngineSwitch({ g, control, online, now }: { g: GpuStatus; control?: Run
   return (
     <div className="stack">
       <label className={`mode-option${blocked ? " locked" : ""}`}>
-        <input type="checkbox" role="switch" aria-label={`Use frc-vision-scout on ${g.name}`} checked={on} disabled={blocked || busy} onChange={() => void flip()} />
+        <input type="checkbox" role="switch" aria-label={`Use the faster video engine on ${g.name}`} checked={on} disabled={blocked || busy} onChange={() => void flip()} />
         <span className="mode-text">
-          <span className="t-label-lg">Use frc-vision-scout when it&apos;s supported on {g.name} · Experimental</span>
+          <span className="t-label-lg">Use the faster video engine on {g.name} · Experimental</span>
           <span className="t-body-sm c-muted">
-            Faster than Parallax, but it only knows the 2026 game and some broadcasts. Parallax still analyses every match it isn&apos;t sure of. Turning
-            it on downloads about 7 GB and needs 25 GB of free space.
+            frc-vision-scout is faster than Parallax, but it only knows the 2026 game and some broadcasts. Parallax still does every match it isn&apos;t
+            sure of. Turning it on downloads about 7 GB and needs 25 GB of free space.
           </span>
         </span>
       </label>
@@ -181,8 +200,8 @@ function EngineSwitch({ g, control, online, now }: { g: GpuStatus; control?: Run
         <div className="t-body-sm c-muted">{g.name} is offline. To change this, turn it on, open Resonance Desktop and press Start.</div>
       ) : pending ? (
         <div className="t-body-sm c-muted" role="status">Sent. {g.name} picks it up within a few seconds, from its next match.</div>
-      ) : e.choice === "fvs" ? (
-        <div className={`t-body-sm ${e.state === "failed" ? "c-warning" : "c-muted"}`} role="status">{state(e, g.name)}</div>
+      ) : status && e.choice === "fvs" ? (
+        <div className={`t-body-sm ${e.state === "failed" ? "c-warning" : "c-muted"}`} role="status"><strong>{status.word}.</strong> {status.next}</div>
       ) : null}
       {error && <div className="t-body-sm c-warning" role="alert">{error}</div>}
     </div>
