@@ -1,4 +1,5 @@
-"""Setup pages for AI insights with a ChatGPT or Claude account, or an API key. No GPU, WSL or model download."""
+"""Pages for AI insights with a ChatGPT or Claude account, or an API key: in the first setup, and later in Settings.
+No GPU, WSL or model download."""
 from __future__ import annotations
 
 import queue
@@ -12,11 +13,14 @@ import webbrowser
 import accounts
 import background
 import insights_api as api
+import services
 from background import SPLIT
 from runtime import SetupError, environment
-from theme import WHITE, Label
+from theme import MUTED, WHITE, Label
 
 NAMES = {'chatgpt': 'ChatGPT account', 'claude': 'Claude account', 'key': 'API key'}
+#: The same, by what config.json calls them.
+SOURCES = {'chatgpt': 'ChatGPT account', 'claude': 'Claude account', 'openai': 'OpenAI API key', 'anthropic': 'Claude API key'}
 KEY_MODELS = {'anthropic': {'claude-opus-5-5': 'Opus 5.5', 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-haiku-5-5': 'Haiku 5.5'}, 'openai': {'gpt-6.2-sol': 'GPT-6.2 Sol', 'gpt-6.3-astra': 'GPT-6.3 Astra', 'gpt-6-luna': 'GPT-6 Luna'}}
 KEY_PAGES = {'anthropic': 'https://platform.claude.com/settings/keys', 'openai': 'https://platform.openai.com/api-keys'}
 SENT = ('The AI service gets team numbers, scouting averages, Statbotics EPA, cycle counts and fixed-choice pit answers. '
@@ -39,22 +43,27 @@ class AccountPages:
 
     def __init__(self, ui, version: str, site: str):
         self.ui, self.version, self.site = ui, version, site
-        saved = background.read_json(background.config_file())
-        source = saved.get('source', 'chatgpt')
-        self.source = tk.StringVar(value=source if source in ('chatgpt', 'claude') else 'key')
-        self.provider = tk.StringVar(value=source if source in KEY_MODELS else 'anthropic')
-        self.key = tk.StringVar()
+        self.source, self.provider, self.key = tk.StringVar(), tk.StringVar(), tk.StringVar()
         self.startup = tk.BooleanVar(value=True)
-        self.model = {'chatgpt': '', 'claude': next(iter(accounts.CLAUDE_MODELS)), 'anthropic': api.DEFAULT_MODELS['anthropic'],
-                      'openai': api.DEFAULT_MODELS['openai']}
-        if source in self.model and saved.get('model'):
-            self.model[source] = saved['model']
+        self.load()
         self.account: dict | None = None  # a finished ChatGPT sign-in, saved to disk by Install
         self.models: dict[str, str] = {}
         self.claude: str | None = None
         self.claude_user: dict | None = None
         self.cancelled = threading.Event()
         self.busy = False  # the window doesn't close during an install
+
+    def load(self):
+        """Start from what this computer uses now."""
+        self.saved = saved = background.read_json(background.config_file())
+        source = saved.get('source', 'chatgpt')
+        self.source.set(source if source in ('chatgpt', 'claude') else 'key')
+        self.provider.set(source if source in KEY_MODELS else 'anthropic')
+        self.model = {'chatgpt': '', 'claude': next(iter(accounts.CLAUDE_MODELS)), 'anthropic': api.DEFAULT_MODELS['anthropic'],
+                      'openai': api.DEFAULT_MODELS['openai']}
+        if source in self.model and saved.get('model'):
+            self.model[source] = saved['model']
+        self.problem = ''  # why the saved ChatGPT sign-in can't be used
 
     # Every slow step runs off the UI thread and answers through a queue its page polls.
     def _work(self, action, done, failed, widget, tick=None):
@@ -80,7 +89,7 @@ class AccountPages:
             reply(value)
 
         threading.Thread(target=work, daemon=True).start()
-        poll()
+        self.ui.schedule(20, poll)  # not now: the page isn't finished, and a quick answer may replace it
 
     def _panel_button(self, title, fn, style='TButton'):
         b = ttk.Button(self.ui.panel, text=title, command=fn, style=style)
@@ -113,20 +122,47 @@ class AccountPages:
         ui.page('Which account should rank teams?', 2)
         ui.options(self.source, list(NAMES.items()), self.choose)
         {'chatgpt': self._chatgpt, 'claude': self._claude, 'key': self._api_key}[self.source.get()]()
-        ui.button('Back', ui.start, False)
+        if ui.inline:
+            Label(ui.panel, SENT, 9, MUTED, wrap=True).pack(fill='x')
+            ui.button('Cancel', ui.close, False)
+        else:
+            ui.button('Back', ui.start, False)
 
-    def _next(self):
-        self.ui.button('Continue', self.ui.after_account)
+    def _next(self, action=None):
+        self.ui.button('Save' if self.ui.inline else 'Continue', action or self.ui.after_account)
+
+    def _chatgpt_login(self):
+        """A new sign-in, or the one the background program already uses."""
+        if self.account:
+            return None if self.account.get('declined') else self.account
+        saved = background.read_json(background.chatgpt_file())
+        return saved if saved.get('refresh_token') and not saved.get('declined') else None
 
     def _chatgpt(self):
         ui = self.ui
-        if self.account and self.models:
-            ui.text(f"Signed in as {self.account['email'] or 'your ChatGPT account'}. Using ChatGPT plan.")
+        login = self._chatgpt_login()
+        if login and self.models:
+            ui.text(f"Signed in as {login.get('email') or 'your ChatGPT account'}. Using ChatGPT plan.")
             self._model_menu(self.models, 'chatgpt')
             self._link('Manage usage', accounts.USAGE_URL)
             self._panel_button('Use a different account', self._chatgpt_other)
             self._next()
             return
+        if login and not self.problem:
+            status = ui.text('Checking your ChatGPT sign-in…')
+
+            def checked(models):
+                self.models = models
+                self.choose()
+
+            def failed(message):
+                self.problem = message
+                self.choose()
+            saved = background.ChatGPT(background.chatgpt_file())
+            self._work(lambda: accounts.chatgpt_models(saved.token()), checked, failed, status)
+            return
+        if self.problem:
+            ui.text(self.problem)
         ui.text('Rank teams with your ChatGPT plan. Nothing else to install, no graphics card needed and no API bill.')
         ui.text('You sign in on OpenAI’s page in your browser. Rankings use the same limits as the rest of your ChatGPT plan, '
                 'and you can set a limit for Resonance in ChatGPT’s settings.')
@@ -160,6 +196,7 @@ class AccountPages:
         def done(result):
             first = not previous
             self.account, self.models = result
+            self.problem = ''
             if self.account.get('declined'):
                 failed('You’re signed in, but ChatGPT didn’t get permission to share your plan. Try again and allow it, or use an API key.')
                 return
@@ -274,17 +311,18 @@ class AccountPages:
         ui.text('Use a Claude or OpenAI API key. The provider bills it per use, separately from any ChatGPT or Claude plan.')
         ui.options(self.provider, [('anthropic', 'Claude'), ('openai', 'OpenAI')], self.choose)
         self._model_menu(KEY_MODELS[provider], provider)
-        ui.field('apiKey', 'API key', True, 'Stored on this computer only.', self.key)
+        saved = self.saved.get('apiKey') if self.saved.get('source') == provider else ''
+        ui.field('apiKey', 'API key', True, 'Saved. Leave blank to keep it.' if saved else 'Stored on this computer only.', self.key)
         self._link('Make an API key', KEY_PAGES[provider])
 
         def go():
             try:
-                self.key.set(check_key(self.provider.get(), self.key.get()))
+                self.key.set(check_key(provider, self.key.get().strip() or saved))
             except SetupError as e:
                 ui.problem(str(e))
                 return
             ui.after_account()
-        ui.button('Continue', go)
+        self._next(go)
 
     # --- 04: install -------------------------------------------------------
 
@@ -315,14 +353,20 @@ class AccountPages:
         ui = self.ui
         if ui.blocked():
             return
-        try:
-            form, hosted = ui.form()
-        except SetupError as e:
-            ui.problem(str(e))
-            return
-        config, startup = self.config(form, hosted), self.startup.get()
+        changing = ui.inline and background.installed()
+        if changing:  # the team connection stays as it is
+            saved = background.read_json(background.config_file())
+            config = self.config({k: saved.get(k) or '' for k in ('name', 'key', 'server', 'db', 'user', 'password', 'team')}, bool(saved.get('key')))
+        else:
+            try:
+                config = self.config(*ui.form())
+            except SetupError as e:
+                ui.problem(str(e))
+                return
+        hosted, startup = bool(config.get('key')), self.startup.get()
         account = self.account if config['source'] == 'chatgpt' else None
-        ui.page('Setting up this computer', 4)
+        ui.unfinished = not ui.inline
+        ui.page('Saving' if changing else 'Setting up this computer', 4)
         label = ui.text('Preparing setup')
         ui.progress()
         steps = queue.Queue()
@@ -337,22 +381,29 @@ class AccountPages:
             self.account = None  # the background program renews it from here on
             self.key.set('')
             ui.clear_secrets()
+            if changing:
+                ui.close(f"Saved. Rankings now come from your {SOURCES[config['source']]}.")
+                return
+            ui.done = not ui.inline
             ui.page('This computer is connected')
             ui.text('Two things left on the website:')
             ui.text(f'1.  Settings → AI insights: choose “ChatGPT or Claude on a computer” and press Enable AI insights. If Parallax runs on your own GPU, choose “{SPLIT}” instead.\n2.  Events: choose your active event.')
             ui.text('You can close this app. It keeps working in the background' + (' and starts when you sign in.' if startup else ' until you sign out.'))
             if hosted:
                 ui.button('Open the website', lambda: webbrowser.open(self.site + '#/settings/ai-insights'), False)
-            ui.button('Go to Home', lambda: ui.app.show('home'))
+            ui.finish_button()
             ui.app.refresh()
 
         def failed(message):
             self.busy = False
-            ui.page('Not connected yet')
+            ui.page('Not saved yet' if changing else 'Not connected yet')
             ui.problem(message)
-            ui.button('Back', ui.pairing, False)
+            ui.button('Back', self.choose if ui.inline else ui.pairing, False)
             ui.button('Try again', self.install)
-        self._work(lambda: background.install(config, account, self.version, startup, steps.put), done, failed, label, tick)
+
+        def work():
+            background.install(config, account, self.version, services.account_startup_enabled() if changing else startup, steps.put)
+        self._work(work, done, failed, label, tick)
 
     def connect(self, config: dict, account: dict | None, startup: bool, progress) -> None:
         """The account's part of setting up both. The wizard calls this from its installer thread."""
@@ -366,5 +417,5 @@ class AccountPages:
     def forget(self):
         """After disconnecting: the next setup starts from the sign-in."""
         self.account, self.models, self.claude_user = None, {}, None
-        self.key.set('')
-        self.choose() if self.ui.app.current == 'setup' else self.ui.start()
+        self.load()
+        self.ui.reset()

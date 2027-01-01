@@ -55,7 +55,7 @@ def _user_id():
     user = _linux(['id', '-u', 'resonance'], root=True)
     uid = user.stdout.decode().strip()
     if user.returncode or not uid.isdigit():
-        raise SetupError('The Linux side of the runner is incomplete. Run setup again; finished downloads are kept.')
+        raise SetupError('The Linux side of the runner is incomplete. Press Install again under Settings → GPU runner. Finished downloads are kept.')
     return uid
 
 
@@ -321,7 +321,7 @@ def _runner_checks(read_activity):
         return
     if 'sampledAt' in doc and doc['sampledAt'] is None:
         yield ('GPU runner', tone, word + '. Check the internet connection. If that’s fine, its connection key may have been revoked: '
-               'create a new one on the website under Settings → AI insights, then enter it in Set up.', '')
+               'create a new one on the website under Settings → AI insights, then enter it here.', 'connection')
         return  # no readings to judge the graphics card by
     yield 'GPU runner', tone, word + '.', '' if tone != 'bad' or not is_idle(doc) else 'repair'
     cards = (doc.get('metrics') or {}).get('gpus') or []

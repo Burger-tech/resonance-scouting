@@ -11,6 +11,7 @@ Resonance never reads or stores that login.
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import hashlib
 import hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -29,7 +30,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-from runtime import HIDDEN, WINDOWS, SetupError, run_hidden, windows_dir
+from runtime import HIDDEN, WINDOWS, Lock, SetupError, run_hidden, windows_dir
 
 if not getattr(sys, 'frozen', False):
     sys.path.insert(1, str(Path(__file__).resolve().parents[1] / 'agent'))
@@ -254,14 +255,15 @@ SIGN_IN_AGAIN = 'Sign in to ChatGPT again in Resonance Desktop on this computer.
 
 
 class ChatGPT:
-    """The saved account. Only the background program refreshes it: the refresh token changes every time."""
+    """The saved account. The background program and the window both read it. Every refresh replaces the refresh
+    token and ends the old one, so only one of them may do that at a time."""
 
     def __init__(self, path: Path, request=post_form, clock=time.time):
         self.path, self.request, self.clock = path, request, clock
         self.lock = threading.Lock()
 
     def token(self, max_age: float | None = None) -> str:
-        with self.lock:
+        with self.lock, self.alone():
             account = read_json(self.path)
             if not account.get('refresh_token') or account.get('declined'):
                 raise SignInNeeded(SIGN_IN_AGAIN)
@@ -279,6 +281,20 @@ class ChatGPT:
                 self._clear(account)
                 raise SignInNeeded(SIGN_IN_AGAIN)
             raise SetupError(f'ChatGPT could not renew the sign-in (HTTP {status}).')
+
+    @contextmanager
+    def alone(self):
+        """No other program renews the saved account meanwhile."""
+        lock, end = Lock(self.path.with_suffix('.lock')), time.monotonic() + 45
+        while not lock.acquire():
+            if time.monotonic() > end:
+                lock.close()
+                raise SetupError('Another Resonance program is using the ChatGPT sign-in. Try again in a minute.')
+            time.sleep(0.2)
+        try:
+            yield
+        finally:
+            lock.release()
 
     def _clear(self, account: dict) -> None:
         write_private(self.path, {k: v for k, v in account.items() if k not in ('access_token', 'refresh_token')})

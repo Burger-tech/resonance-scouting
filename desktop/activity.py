@@ -145,7 +145,7 @@ def describe(doc, now):
     if ai.get('state') == 'error':
         info = {'no_gpu': 'PyTorch cannot access the GPU. Check your driver.',
                 'no_vram': 'Not enough free VRAM. Close other GPU workloads.',
-                'no_model': 'Model not found in the cache. Check the model folder and rerun setup.'}.get(
+                'no_model': 'Model not found in the cache. Press Install again under Settings → GPU runner.'}.get(
                     ai.get('reason'), 'Insights failed. Check the AI page for details.')
     elif ai.get('state') == 'off':
         info = ai.get('message') or 'AI insights are disabled.'

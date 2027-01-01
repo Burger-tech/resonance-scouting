@@ -122,14 +122,52 @@ power.
   use a [ChatGPT or Claude account](ai-scouting.md#insights-with-a-chatgpt-or-claude-account),
   it has its own card.
 - **Performance** graphs the last ten minutes.
-- **Set up** connects this computer, or changes what it does.
 - **Help** checks for common problems and can fix some of them. It also shows
   the logs. **Save report…** puts both in one file for asking for help. Keys,
   passwords, email addresses and names are hidden, but read it before you share it.
-- **Settings** has updates, starting automatically, the
-  [bumper reader](#bumper-reader), moving the disk and **Disconnect**.
+- **Settings** changes everything you chose during setup. See
+  [Changing your setup](#changing-your-setup). It also has updates, starting
+  automatically, the [bumper reader](#bumper-reader) and moving the disk.
+
+**Set up** is only there until something is set up on this computer. If you
+disconnect everything, it comes back.
 
 You can close the app. The runner keeps working in the background.
+
+## Changing your setup
+
+Each card in the app's **Settings** changes one thing. You don't need to enter
+the rest again. Before version 2.3.0, this meant going through **Set up** again.
+
+- **AI account → Change account or model…** switches between ChatGPT, Claude and
+  an API key, or picks another model. The team connection stays the same. See
+  [switching accounts](ai-scouting.md#insights-with-a-chatgpt-or-claude-account).
+- **GPU runner → Change video keys…** replaces the Blue Alliance key, the
+  Hugging Face token or the Jev token. Leave a field blank to keep what's saved.
+  You can also stop using Jev here. That installs Parallax's own reader, about
+  10 GB.
+- **GPU runner → Add match video…** adds Parallax to a computer that only has
+  local AI. It asks for folders and video keys, then takes as long as the full
+  install.
+- **GPU runner → Set up local AI…** adds the graphics card to a computer that
+  only has an AI account. It uses the same team connection.
+- **GPU runner → Install again…** repeats the installation with your saved
+  settings, and skips what's already there. Use it after changing the graphics
+  card, to use another folder for AI models, or if something is missing. Do it
+  between events: it restarts the runner.
+- **Team connection → Change name or key…** replaces the computer's name, its
+  connection key or your server's address. If the computer has both a GPU runner
+  and an AI account, choose which one to change. **Both** gives them the same
+  name and connection. The app tries the new connection first, and keeps the old
+  one if it's refused. A new name shows up on the **AI** page as a new computer.
+  The old one disappears after a day.
+
+New keys and names restart the runner right away if no event is running. During
+an event they're saved, and apply once you press **Restart** on **Home**. The
+runner has to be running to change them: press **Start** on **Home** first.
+
+If you set up the runner with `connect-gpu.sh` in a terminal and your own server,
+it has no saved team number. The app asks for it when it needs it.
 
 ## Bumper reader
 
@@ -151,7 +189,7 @@ sooner without it.
   Parallax. During an event the choice is saved, and applies once Parallax
   restarts. Press **Restart** on **Home** between matches, or after the event.
 - **Setup's choice:** new installs turn it off on AMD cards under 20 GB. So does
-  running **Set up** again, unless you've used the switch, which it keeps.
+  **Settings → GPU runner → Install again…**, unless you've used the switch, which it keeps.
   Updating the app doesn't change it.
 - The switch isn't shown with a Jev token, or when only AI insights are
   installed. The runner has to be running to change it.
@@ -393,8 +431,9 @@ With the [faster video engine](#a-faster-video-engine-experimental) on, the runn
 also installs frc-vision-scout in `~/.local/share/frc-vision-scout`, with its own
 Python environment. It never gets your team's keys.
 
-Run **Set up** again between events to update the runner. It reuses completed
-steps, replaces the saved connection and keys and restarts the services.
+To repair or repeat the installation, use **Settings → GPU runner → Install
+again…** between events. It reuses completed steps, keeps the saved connection and
+keys and restarts the services. Updating the app is enough to update the runner.
 
 ## Logs, stopping and disconnecting
 
@@ -412,7 +451,7 @@ If Windows already reserved that name, use the full name including the suffix
 shown in the `distro` field of `%LOCALAPPDATA%\Resonance\folders.json`.
 
 To disconnect the computer, press **Disconnect** under **Settings →
-Connections** in the app. It stops the runner and deletes its keys. Then revoke
+Team connection** in the app. It stops the runner and deletes its keys. Then revoke
 the key on the website under **Settings → AI insights → Our own computer**.
 The computer shows as offline on the **AI** page for a day, then disappears.
 

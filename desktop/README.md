@@ -14,7 +14,7 @@ On a full match-video install the packaged app also checks Parallax when it chec
 
 Leave Desktop open during an event. The update waits for an idle runner, no match or queued work and no active calibration. It fetches the approved commit before pausing services, then checks again after stopping dispatch. The runner resumes only after the local Parallax API is ready on the new revision or after an attempted rollback. Check **Help → Logs → Desktop actions** for the result. A failed fetch is retried. After a rollback, reopen Desktop to try again.
 
-Only the Desktop-managed `main` checkout of `Burger-tech/frc-vision-scorer` is eligible. Local edits, conflicting untracked files, other branches or forks, and changes requiring new dependencies or models require a manual update to the Parallax folder. Running Set up again leaves an existing checkout in place. Desktop doesn't clean the checkout, replace credentials, update weights, or wake a stopped WSL distribution. Account-only and local-insights-only installations don't need Parallax.
+Only the Desktop-managed `main` checkout of `Burger-tech/frc-vision-scorer` is eligible. Local edits, conflicting untracked files, other branches or forks, and changes requiring new dependencies or models require a manual update to the Parallax folder. Installing again leaves an existing checkout in place. Desktop doesn't clean the checkout, replace credentials, update weights, or wake a stopped WSL distribution. Account-only and local-insights-only installations don't need Parallax.
 
 Maintainers: advance `REVISION` in `upgrade_parallax.py` to a full, merged fork commit after validating it with the bundled runner and installed environments. This is a code-only update path, not a dependency or database migration mechanism. Never pin an unmerged branch.
 
@@ -24,17 +24,20 @@ Maintainers: advance `REVISION` in `upgrade_parallax.py` to a full, merged fork 
 | --- | --- |
 | `main.py` | Entry point and command-line switches |
 | `app.py` | The window: Home, Performance, Help, Settings. One thread polls; the pages only draw what it saw |
-| `wizard.py`, `account_ui.py` | Set up |
+| `wizard.py`, `account_ui.py` | The setup pages. Set up shows them the first time; afterwards Settings opens them inside its cards (`CardPlace`) |
 | `theme.py` | Colors, type and rounded ttk styles, drawn at startup without image files |
 | `services.py` | Start, stop, repair, checks, logs, hiding secrets |
 | `connect.py`, `runtime.py` | Installing and upgrading the runner; WSL, folders, startup |
 | `background.py`, `accounts.py` | The account's background program |
 | `upgrade_parallax.py` | Linux/WSL helper for pinned Parallax updates and rollback |
 | `bumper_reader.py` | Linux/WSL helper behind **Settings → Bumper reader**. Writes the same lines as `connect-gpu.sh` |
+| `runner_settings.py` | Linux/WSL helper behind **Settings → GPU runner** and **Team connection**. Reads and edits the files `connect-gpu.sh` wrote |
 | `updates.py` | Checking for, downloading and handing over to a new version |
 | `installer.iss`, `package-linux.sh`, `build.py` | Packages |
 
 Never call `services.py`, `connect.py` or WSL from the UI thread: use `App.work`. Images for ttk styles need a long middle (`stretch` in `theme.py`), because ttk tiles it.
+
+**Set up is for the first time only.** Its nav entry hides once a runner or an account is connected (`App.set_up`). Anything setup asks for needs a way to change it in Settings that keeps the other answers. `Wizard.begin` opens a card, `Wizard.fill` takes over what a program here already knows, and `Wizard.save` runs the change. Only one change runs at a time. Keys travel to `runner_settings.py` over stdin, never on a command line.
 
 ## Insights with an account
 
@@ -48,7 +51,7 @@ The **ChatGPT or Claude account** choice skips the GPU installer, WSL and `conne
 
 **Files:** `~/.config/Resonance/insights` or `%LOCALAPPDATA%\Resonance\insights` holds the program, `config.json` (connection key and any API key), `chatgpt.json`, `status.json`, `log.txt` and a lock. Setup asks it to stop by creating `stop`, and knows it has stopped when the lock is free. It starts from the systemd user unit `resonance-insights.service` on Linux and the user's `Run` registry key on Windows. No administrator rights are used.
 
-**ChatGPT** uses OpenAI's [sign-in for open-source and local apps](https://developers.openai.com/siwc/token-sharing-open-source): a loopback callback with PKCE, no client secret, and only the plan-usage scope beyond identity. Once installed, only the background program refreshes the token, because each refresh replaces it. OpenAI requires `store: false` and `stream: true` and rejects `max_output_tokens`. This route is for open-source, locally run apps, so don't move it into the hosted Worker.
+**ChatGPT** uses OpenAI's [sign-in for open-source and local apps](https://developers.openai.com/siwc/token-sharing-open-source): a loopback callback with PKCE, no client secret, and only the plan-usage scope beyond identity. Each refresh replaces the token, so the background program and the window take turns (`chatgpt.lock`). OpenAI requires `store: false` and `stream: true` and rejects `max_output_tokens`. This route is for open-source, locally run apps, so don't move it into the hosted Worker.
 
 **Claude** has no such route. [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) don't let other apps offer Claude sign-in or use subscription credentials for their users. So Setup only runs Anthropic's own installer and the unmodified `claude` program, and the person signs in to it in its own window. Never read, copy or ask for its credentials. Requests run `claude -p` with no tools, settings, plugins or saved session, in an empty folder, with `ANTHROPIC_*` and `CLAUDE*` variables removed.
 

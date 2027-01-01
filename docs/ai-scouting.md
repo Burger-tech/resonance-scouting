@@ -174,9 +174,16 @@ needs a graphical desktop with systemd.
 
 Setup installs a small background program, so you can close the app. It starts
 when you sign in to the computer, unless you turn that off, and runs while
-you're signed in. Open Resonance Desktop again to see its status, stop it or
-switch accounts on **Home**. **Disconnect** is under **Settings**. Updating the
-app also updates the background program.
+you're signed in. Open Resonance Desktop again to see its status or stop it on
+**Home**. **Disconnect** is under **Settings**. Updating the app also updates the
+background program.
+
+**Switching accounts or models:** in Resonance Desktop, open **Settings → AI
+account** and press **Change account or model…**. Pick ChatGPT, Claude or an API
+key, sign in if the app asks, and press **Save**. Rankings come from the new account
+from then on. You don't need the connection key again, and nothing changes on the
+website. Your ChatGPT sign-in stays on the computer when you switch to Claude, so
+you can switch back. It lasts about a month unused. **Disconnect** removes it.
 
 **Limits:** rankings count toward the same limits as everything else you do on
 that plan. Insights check for new data at most every 15 minutes and only ask if
