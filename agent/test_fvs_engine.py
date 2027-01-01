@@ -307,6 +307,22 @@ class Drive(unittest.TestCase):
         self.assertLess(time.time() - started, 10)
         self.assertIn("more than", self.reason())
 
+    def test_a_broken_install_gives_a_plain_reason_without_paths(self):
+        self.approve()
+        (self.home / "venv" / "bin" / "python").unlink()
+        self.run_match()
+        self.assertTrue(self.handed)
+        self.assertEqual(self.reason(), "frc-vision-scout couldn't be run on this computer")
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_the_replay_gets_a_picture(self):
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:s=1280x720:r=5:d=5", "-y", str(self.video)], check=True)
+        target = self.tmp / "thumb.jpg"
+        fe.thumbnail(str(self.video), 2.0, target)
+        self.assertEqual(target.read_bytes()[:2], b"\xff\xd8")
+        fe.thumbnail(str(self.tmp / "missing.mp4"), 2.0, self.tmp / "none.jpg")
+        self.assertFalse((self.tmp / "none.jpg").exists())
+
     def test_parallaxs_second_try_does_not_ask_it_again(self):
         self.approve()
         self.plan(status={**OK, "verdict": "needs_identity_check"})

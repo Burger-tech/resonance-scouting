@@ -304,8 +304,9 @@ event ends up at Parallax, turn it off.
 
 **What to know before you rely on it:**
 
-- It can be wrong and sure of itself. In our trial it took a red part of the field for
-  a robot for a few seconds. Check a team's autonomous paths against the video.
+- It can be wrong and sure of itself. In our trials it took a red panel at the edge of
+  the field for a robot for several seconds, in two matches. It can also miss a robot
+  for most of auto. Check a team's autonomous paths against the video.
 - It has been tried on an AMD card under Windows. NVIDIA cards should work, but
   haven't been tested.
 - Playing one of its matches in Parallax's own app shows the plain match video,

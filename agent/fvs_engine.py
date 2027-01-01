@@ -256,6 +256,15 @@ def replay_summary(meta: Dict[str, Any], native_fps: float, seconds: float, coun
             "degradation_warnings": []}
 
 
+def thumbnail(video: str, at_s: float, target: Path) -> None:
+    """A frame from the match for Parallax's list of replays. If that fails, the replay only lacks its picture."""
+    try:
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", f"{at_s:.1f}", "-i", str(video), "-frames:v", "1",
+                        "-vf", "scale=640:-2", "-y", str(target)], stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def store_replay(app: Path, *, match: str, event: str, video: str, teams: Dict[str, List[str]], meta: Dict[str, Any],
                  frames: Dict[str, Any], native_fps: float, seconds: float, now: Optional[datetime] = None) -> Dict[str, Any]:
     """Saves the export the way Parallax saves its own replays: meta.json, then the database row, or neither."""
@@ -282,6 +291,7 @@ def store_replay(app: Path, *, match: str, event: str, video: str, teams: Dict[s
     try:
         staged.mkdir(parents=True)
         (staged / "meta.json").write_text(json.dumps({"summary": summary, "frames": rows, "events": []}))
+        thumbnail(video, summary["periods"][1]["start_frame"] / native_fps + 30, staged / "thumb.jpg")
         con.execute("BEGIN IMMEDIATE")
         have = {c[1] for c in con.execute("PRAGMA table_info(replays)")}
         row = {k: v for k, v in row.items() if k in have}
@@ -639,7 +649,8 @@ def drive(argv: List[str], execv: Callable[[str, List[str]], Any] = os.execv) ->
     except Refused as e:
         reason = str(e)
     except Exception as e:  # noqa: BLE001  whatever went wrong, the match still gets analysed
-        reason = f"something went wrong ({type(e).__name__}: {e})"
+        print(f"{type(e).__name__}: {e}", flush=True)  # for this match's log; the dashboard gets plain words
+        reason = "frc-vision-scout couldn't be run on this computer"
     if reason:
         print(f"{a.match_key} goes to Parallax: {reason}", flush=True)
         try:
