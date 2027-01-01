@@ -1309,6 +1309,7 @@ a.frame.done:hover { background: color-mix(in srgb, var(--silver) 32%, var(--car
 /* One panel per computer: its run, then its hardware. */
 .machine > .card-head { padding: 14px 24px; }
 .machine-line { margin: 0; padding: 12px 24px 0; font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.engine-reasons { margin: 4px 0 0; padding-left: 18px; color: var(--silver); }
 .machine > .machine-line:last-child { padding-bottom: 16px; }
 .gauges { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 18px 24px; margin: 0; padding: 18px 24px 20px; }
 .gauges > div { display: grid; align-content: start; gap: 2px; min-width: 0; }

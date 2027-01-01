@@ -303,8 +303,9 @@ Once it's on:
 3. **Matches use it from then on.** If the camera moves, it notices, goes back to
    Parallax and asks again.
 
-The computer's section on the **AI** page counts how many matches each engine did, and
-**Why Parallax?** lists the reasons. A match goes to Parallax when:
+The computer's section on the **AI** page says what the faster engine is doing, what
+happens next, how many matches each engine did, and why a match went to Parallax. A
+match goes to Parallax when:
 
 - the camera hasn't been approved yet, or four positions were wrong,
 - the broadcast's layout or score bar is one it doesn't know,
