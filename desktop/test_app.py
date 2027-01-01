@@ -1,4 +1,5 @@
 """The real window, with a fake installer and a simulated runner. Nothing here leaves the computer."""
+import gc
 import os
 from pathlib import Path
 import tempfile
@@ -43,6 +44,8 @@ def widgets(parent, kind=tk.Widget):
 
 @unittest.skipUnless(os.getenv('DISPLAY') or connect.WINDOWS, 'Needs an X display or Windows')
 class AppTests(unittest.TestCase):
+    app = None
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -55,13 +58,20 @@ class AppTests(unittest.TestCase):
                   patch.object(app.messagebox, 'askyesno', return_value=True), patch.object(app.webbrowser, 'open')):
             p.start()
             self.addCleanup(p.stop)
+        self.addCleanup(self.close)
         self.app = app.App('2.0.0')
         self.app.pump()
-        self.addCleanup(lambda: None if self.app.closed else self.app.quit())
 
         def crash(kind, value, trace):  # Tk would only print it
             self.crash = value
         self.crash, self.app.root.report_callback_exception = None, crash
+
+    def close(self):
+        """Free the window here. Left to a later test's worker thread, each of its images stalls that thread for a second."""
+        if self.app and not self.app.closed:
+            self.app.quit()
+        self.app = None
+        gc.collect()
 
     def tearDown(self):
         if self.crash:
