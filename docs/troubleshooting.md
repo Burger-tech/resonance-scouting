@@ -238,12 +238,19 @@ anyway**. On a school computer, an administrator may have turned that off.
 
 ### AI insights with a ChatGPT or Claude account stopped
 
-Open Resonance Desktop on that computer. **Home** shows the reason.
+The **AI** page says if the ranking isn't running, or which error it last had. The
+program that ranks is separate from the one that analyses matches, so one can stop while
+the other works. Open Resonance Desktop on that computer. **Home** shows the reason on
+the account's card.
 
 - **Usage limit was reached**: the plan's allowance ran out. It tries again
   every hour. ChatGPT may also have a lower limit set just for Resonance, under
   [usage settings](https://chatgpt.com/settings/usage). To keep getting rankings
   meanwhile, add [local AI as a backup](ai-scouting.md#insights-with-a-chatgpt-or-claude-account).
+- **ChatGPT refused the request**: check at
+  [usage settings](https://chatgpt.com/settings/usage) that Resonance may use your plan.
+- **No account card on Home**: the account was disconnected on this computer. Connect it
+  again. Until then the website shows the last error it reported.
 - **Sign in again**: choose **Change account** and sign in. ChatGPT
   signs Resonance out if the computer is off for about a month.
 - **Stopped** or **offline**: the computer is asleep, off, signed out or has no

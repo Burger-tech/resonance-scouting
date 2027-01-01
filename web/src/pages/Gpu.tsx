@@ -390,6 +390,8 @@ function ApiStatus({ feed, now }: { feed: ReportFeed; now: number }) {
   const pc = account ? computers.find((g) => gpuOnline(g, now) && g.insights?.state !== "error") ?? computers[0] : undefined;
   const offline = pc && !gpuOnline(pc, now);
   const working = pc && !offline && pc.insights?.state !== "error";
+  // The ranking program reports apart from the match runner, so the computer itself can still be on.
+  const computerOn = offline && feed.gpus.some((g) => g.name === pc.name && g.id !== pc.id && gpuOnline(g, now));
   const backup = account && feed.settings?.aiInsights && !working
     ? feed.gpus.find((g) => g.insights?.covering && g.insights.state !== "error" && gpuOnline(g, now))
     : undefined;
@@ -398,7 +400,7 @@ function ApiStatus({ feed, now }: { feed: ReportFeed; now: number }) {
   return (
     <Rankings
       title={account ? `AI insights with ${via}` : "AI insights with your API key"}
-      note={`Rankings and picks don't use a GPU or start a rental.${pc ? ` Running on ${pc.name}.` : ""}`}
+      note={`Rankings and picks don't use a GPU or start a rental.${pc ? ` ${offline ? "Last ran" : "Running"} on ${pc.name}.` : ""}`}
       links={result && (
         <>
           <a className="text-link" href="#/teams">{result.rankings.length} ranked</a>
@@ -415,13 +417,25 @@ function ApiStatus({ feed, now }: { feed: ReportFeed; now: number }) {
               : account && !pc
                 ? "No computer connected. Open Resonance Desktop on the computer with the account."
               : offline
-                ? `${pc.name} is offline. Rankings resume when it's on and connected.`
+                ? <StoppedRanking pc={pc} on={!!computerOn} now={now} />
               : ai && ai.state !== "off"
                 ? ai.message
                 : "Waiting for the first check."}
         </div>
         {backup && <div role="status">Local AI on {backup.name} has taken over. The account resumes when it&apos;s available.</div>}
     </Rankings>
+  );
+}
+
+/** The program that ranks with the account went quiet. Only its own last words say why. */
+function StoppedRanking({ pc, on, now }: { pc: GpuStatus; on: boolean; now: number }) {
+  const error = pc.insights?.state === "error" ? pc.insights.message.trim() : "";
+  return (
+    <>
+      AI ranking {error ? "stopped after an error" : "isn't running"} on {pc.name}.{error && ` ${/[.!?]$/.test(error) ? error : `${error}.`}`}{" "}
+      {on ? "The computer itself is on. Open" : `Last heard from it ${ago(pc.updatedAt, now)}. Turn the computer on if it's off, then open`} Resonance Desktop there and press{" "}
+      <strong>Start</strong>, or connect the account again if it&apos;s gone.
+    </>
   );
 }
 
