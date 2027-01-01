@@ -29,6 +29,37 @@ class Cancelled(SetupError):
     pass
 
 
+class Lock:
+    """A file only one process can hold. The background program keeps one for as long as it runs, which is how we can tell."""
+
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = open(path, 'a+b')
+
+    def acquire(self) -> bool:
+        try:
+            if WINDOWS:
+                import msvcrt
+                self.file.seek(0)
+                msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def release(self) -> None:
+        if WINDOWS:
+            import msvcrt
+            self.file.seek(0)
+            msvcrt.locking(self.file.fileno(), msvcrt.LK_UNLCK, 1)
+        self.close()
+
+    def close(self) -> None:
+        self.file.close()
+
+
 class SetupSession:
     """Track every setup subprocess, including the initial WSL installation."""
     def __init__(self):

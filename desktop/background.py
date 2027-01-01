@@ -16,7 +16,7 @@ import time
 
 from accounts import (KEEP_SIGNED_IN_S, ChatGPT, LimitReached, SignInNeeded, ask_chatgpt, ask_claude, find_claude, new_host_id,
                       read_json, sign_out, write_private)
-from runtime import HIDDEN, WINDOWS, SetupError, environment, preferences_file, run_hidden
+from runtime import HIDDEN, WINDOWS, Lock, SetupError, environment, preferences_file, run_hidden
 from insights import Busy
 import insights_api as api
 import resonance_agent as ra
@@ -73,37 +73,6 @@ def command() -> list[str]:
 
 
 # --- Running ---------------------------------------------------------------
-
-class Lock:
-    """Held for as long as the program runs, so there's only ever one and Setup can tell when it stopped."""
-
-    def __init__(self, path: Path):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self.file = open(path, 'a+b')
-
-    def acquire(self) -> bool:
-        try:
-            if WINDOWS:
-                import msvcrt
-                self.file.seek(0)
-                msvcrt.locking(self.file.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(self.file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except OSError:
-            return False
-
-    def release(self) -> None:
-        if WINDOWS:
-            import msvcrt
-            self.file.seek(0)
-            msvcrt.locking(self.file.fileno(), msvcrt.LK_UNLCK, 1)
-        self.close()
-
-    def close(self) -> None:
-        self.file.close()
-
 
 def running() -> bool:
     lock = Lock(home() / 'lock')
@@ -425,8 +394,9 @@ def install(config: dict, account: dict | None, version: str, startup: bool, pro
     stop()
     install_program(version)
     if account:
-        previous = read_json(chatgpt_file())
-        write_private(chatgpt_file(), account)
+        with ChatGPT(chatgpt_file()).alone():
+            previous = read_json(chatgpt_file())
+            write_private(chatgpt_file(), account)
         if previous.get('subject') != account['subject']:
             sign_out(previous)
     write_private(config_file(), config)
@@ -452,8 +422,10 @@ def disconnect() -> str:
     if not WINDOWS:
         _unit_file().unlink(missing_ok=True)
         _systemctl('daemon-reload', check=False)
-    confirmed = sign_out(read_json(chatgpt_file()))
-    for path in (config_file(), chatgpt_file(), copied_program(), home() / 'VERSION', home() / 'status.json', home() / 'resume'):
+    with ChatGPT(chatgpt_file()).alone():  # the window may be renewing it, and would save it again
+        confirmed = sign_out(read_json(chatgpt_file()))
+        _remove(chatgpt_file())
+    for path in (config_file(), copied_program(), home() / 'VERSION', home() / 'status.json', home() / 'resume'):
         _remove(path)
     return '' if confirmed else 'OpenAI didn’t confirm the sign-out. Remove Resonance Scouting in ChatGPT’s settings to be sure.'
 

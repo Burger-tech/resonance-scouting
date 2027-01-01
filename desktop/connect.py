@@ -15,18 +15,20 @@ import time
 from urllib.parse import urlsplit
 
 import updates
-from activity import transfer
+from activity import is_idle, transfer
 from runtime import (DISTRO, WINDOWS, Folders, SetupError, SetupSession, distro_names, environment, installed_distro_dir,
                      keep_wsl, no_runner_file, registered_distro_dir, run_hidden, running_distros, set_startup, windows_dir)
 
 ROOT = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[1] / 'agent'
 FILES = ('connect-gpu.sh', 'setup_progress.py', 'parallax_runner.py', 'resonance_agent.py', 'insights.py', 'insights_llm.py',
-         'fvs_engine.py', 'upgrade_runner.py', 'wsl-gpu.ps1', 'upgrade_parallax.py', 'bumper_reader.py')
+         'fvs_engine.py', 'upgrade_runner.py', 'wsl-gpu.ps1', 'upgrade_parallax.py', 'bumper_reader.py',
+         'runner_settings.py')
 #: Linux keeps its certificates in different places, and a packaged app only knows its build machine's.
 CERTIFICATES = ('/etc/ssl/certs/ca-certificates.crt', '/etc/pki/tls/certs/ca-bundle.crt', '/etc/ssl/cert.pem', '/etc/ssl/ca-bundle.pem')
 SITE = 'https://scout.chatfieldrobotics.org/'
 # Must match the --desktop read loop in connect-gpu.sh.
 FIELDS = ('name', 'key', 'server', 'db', 'user', 'password', 'team', 'tba', 'hf', 'jev')
+VIDEO_KEYS = {'tba': 'Blue Alliance key', 'hf': 'Hugging Face token', 'jev': 'Jev token'}
 PROGRESS = {
     'Downloading tracking': 'Downloading Parallax tracking models',
     'Checking the GPU': 'Checking GPU and driver',
@@ -45,15 +47,24 @@ PROGRESS = {
 }
 
 
+STOPPED = 'The GPU runner is stopped. Start it on Home, then try again.'
+BY_HAND = 'This GPU runner was set up by hand, so the app won’t change it.'
+
+
 class MissingWSL(SetupError):
     pass
 
 
 def resource(name):
     # In the package the Linux helpers sit together, even on Windows.
-    if name in ('upgrade_parallax.py', 'bumper_reader.py') and not getattr(sys, 'frozen', False):
+    if name in ('upgrade_parallax.py', 'bumper_reader.py', 'runner_settings.py') and not getattr(sys, 'frozen', False):
         return Path(__file__).with_name(name)
     return ROOT / name
+
+
+def check_video_key(key, value):
+    if not re.fullmatch(r'[A-Za-z0-9_./+=:-]{8,500}', value):
+        raise SetupError(f'Check the {VIDEO_KEYS[key]}. Paste only the key, without quotes.')
 
 
 def form_bytes(values: dict[str, str], hosted: bool, insights_only=False) -> bytes:
@@ -77,11 +88,9 @@ def form_bytes(values: dict[str, str], hosted: bool, insights_only=False) -> byt
             valid = False
         if not valid or not form['db'] or not re.fullmatch('[1-9][0-9]{0,4}', form['team']):
             raise SetupError('Use a full CouchDB URL without login details, a database and a team number.')
-    for key, label in [('tba', 'Blue Alliance key'), ('hf', 'Hugging Face token'), ('jev', 'Jev token')]:
-        if insights_only or (key == 'jev' and not form[key]):
-            continue
-        if not re.fullmatch(r'[A-Za-z0-9_./+=:-]{8,500}', form[key]):
-            raise SetupError(f'Check the {label}. Paste only the key, without quotes.')
+    for key in VIDEO_KEYS:
+        if not insights_only and (key != 'jev' or form[key]):
+            check_video_key(key, form[key])
     return ''.join(form[k] + '\0' for k in FIELDS).encode()
 
 
@@ -308,6 +317,85 @@ def bumper_reader(choice='status'):
         raise SetupError('Could not change the bumper reader. If the runner is updating, try again when it finishes.' if choice != 'status'
                          else 'Could not read the bumper reader setting.')
     return json.loads(result.stdout)
+
+
+def runner_settings(command='status', changes=None, *, wake=False):
+    """What runner_settings.py says about the connected runner. None without one, or when its WSL distribution is
+    stopped, unless `wake`: looking must not start it."""
+    import services
+    with services.wsl:
+        if not services.runner_installed() or not (wake or services.distro_running()):
+            return None
+        env = environment()
+        script = json.dumps(changes).encode() if changes else None  # secrets go through the pipe, never on a command line
+        result = run_hidden(linux_helper('runner_settings.py', env) + [command], env, script=script)
+    if result.returncode:
+        raise SetupError('Could not save that. If the runner is updating, try again when it finishes.' if changes
+                         else 'Could not read the runner’s saved settings.')
+    return json.loads(result.stdout)
+
+
+def change_runner(changes):
+    """Save new settings and restart the runner if no event is running. False if they wait for the next restart."""
+    import services
+    from runtime import action
+    with services.wsl:
+        saved = runner_settings('change', changes)
+        if saved is None:
+            raise SetupError(STOPPED)
+        if not saved['managed']:
+            raise SetupError(BY_HAND)
+        action('Runner settings changed: ' + ', '.join(sorted(changes)))
+        if not services.runner_active() and services.user_services():
+            return True  # stopped: it reads them when it starts
+        try:
+            doc = read_activity()
+        except (SetupError, OSError, ValueError, subprocess.SubprocessError):
+            doc = None
+        if not is_idle(doc):
+            return False
+        services.restart_runner()
+        return True
+
+
+def connection(form, hosted):
+    """The part of a form that says where the team's data is, as background.py saves it."""
+    return {k: form[k] if k == 'password' else form[k].strip() for k in (('key',) if hosted else ('server', 'db', 'user', 'password', 'team'))}
+
+
+def change_connection(values, hosted, programs, version, progress):
+    """Point the GPU runner, the account's program or both at a team. A blank key or password keeps the saved one.
+    Nothing changes until the new connection has been tried. False if the runner still has to restart."""
+    import background
+    import services
+    saved, forms = {}, {}
+    if 'runner' in programs:
+        saved['runner'] = runner_settings('form')
+        if saved['runner'] is None:
+            raise SetupError(STOPPED)
+        if not saved['runner']['managed']:
+            raise SetupError(BY_HAND)
+    if 'account' in programs:
+        saved['account'] = background.read_json(background.config_file())
+    progress('Connecting to your team')
+    for program, old in saved.items():
+        form = {k: values.get(k, '') for k in ('name', 'key', 'server', 'db', 'user', 'password', 'team')}
+        if hosted:
+            form['key'] = form['key'].strip() or old.get('key', '')
+        elif not form['password'] and form['user'].strip() and form['user'].strip() == old.get('user') and form['server'].strip() == old.get('server'):
+            form['password'] = old.get('password', '')  # never sent to a different server
+        form_bytes(form, hosted, True)
+        forms[program] = form
+        background.check_connection(connection(form, hosted))
+    if 'account' in forms:
+        kept = {k: v for k, v in saved['account'].items() if k in ('source', 'model', 'claude', 'apiKey')}
+        background.install({**kept, 'name': forms['account']['name'].strip(), **connection(forms['account'], hosted)}, None, version,
+                           services.account_startup_enabled(), progress)
+    if 'runner' not in forms:
+        return True
+    progress('Saving it for the GPU runner')
+    blank = dict.fromkeys(('key', 'server', 'db', 'user', 'password', 'team'), '')
+    return change_runner({**blank, 'name': forms['runner']['name'].strip(), **connection(forms['runner'], hosted)})
 
 
 def upgrade_account_program(version):

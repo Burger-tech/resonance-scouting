@@ -1,4 +1,4 @@
-"""The desktop app's window: Home, Performance, Set up, Help and Settings."""
+"""The desktop app's window: Home, Performance, Help and Settings, and Set up until something is set up."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,13 +16,14 @@ import background
 import connect
 import services
 import updates
+from account_ui import SOURCES
 from activity import describe, elapsed, is_fresh, is_idle, performance, runner_state, size
 from connect import ROOT, SITE
 from history import UsageHistory, readings
 from runtime import (WINDOWS, Folders, SetupError, action, environment, installed_distro_dir, keep_awake, move_wsl_disk, no_runner_file,
                      old_startup_file, remove_stale_distro, set_startup, stale_distros, startup_enabled)
 from theme import ACCENT, BG, CARD, FIELD, LINE, MUTED, RED_DARK, SIDE, TEXT, TONES, WHITE, Card, Label, Pill, Row, Scroll, Theme
-from wizard import Wizard, folder_row
+from wizard import CardPlace, Wizard, folder_row
 
 FAILURES = (SetupError, OSError, ValueError, RuntimeError, subprocess.SubprocessError)
 DOCS, SOURCE = SITE + 'docs/', 'https://github.com/Burger-tech/resonance-scouting'
@@ -264,7 +265,7 @@ class Home(View):
     def _account(self, state):
         word, detail = state.account_state
         source = state.config.get('source', '')
-        name = {'chatgpt': 'ChatGPT account', 'claude': 'Claude account', 'openai': 'OpenAI API key', 'anthropic': 'Claude API key'}.get(source, 'AI account')
+        name = SOURCES.get(source, 'AI account')
         self.account_name.configure(text=name)
         self.account_pill.set(self.app.account_action or word, 'busy' if self.app.account_action else ACCOUNT_TONES.get(word, 'off'))
         self.account_detail.configure(text=detail)
@@ -419,7 +420,7 @@ class Help(View):
         pill.word.configure(width=16)
         pill.grid(row=0, column=0, sticky='w')
         Label(row, detail, 10, TEXT, wrap=True).grid(row=0, column=1, sticky='ew')
-        titles = {'repair': 'Repair', 'start': 'Start', 'account': 'Start', 'stale': 'Remove', 'setup': 'Set up'}
+        titles = {'repair': 'Repair', 'start': 'Start', 'account': 'Start', 'stale': 'Remove', 'setup': 'Set up', 'connection': 'Change key'}
         if fix:
             control = ttk.Button(row, text=titles[fix], style='Small.TButton', command=lambda: self.fix(fix, control))
             control.grid(row=0, column=2, sticky='e', padx=(px(8), 0))
@@ -430,12 +431,14 @@ class Help(View):
             self.run()
             if problem:
                 self.result('That didn’t work', 'bad', problem, '')
-        if kind != 'setup':
+        if kind not in ('setup', 'connection'):
             control.configure(text='Working…')
             control.state(['disabled'])
             self.app.root.update_idletasks()
         if kind == 'setup':
             self.app.wizard.open()
+        elif kind == 'connection':
+            self.app.wizard.edit_connection()
         elif kind == 'account':
             self.app.control_account(True, then)
         elif kind == 'stale':
@@ -455,6 +458,18 @@ class Settings(View):
         self.update_text.pack(fill='x')
         self.update_bar = ttk.Progressbar(card, mode='determinate', maximum=100, style='Horizontal.TProgressbar')
         self.release = None
+
+        self.account_card = Card(self.body, self.theme, 'AI account')
+        self.account_text, self.account_place, row = self.changeable(self.account_card)
+        self.account_change = self.button(row, 'Change…', lambda: app.wizard.edit_account())
+
+        self.runner_card = Card(self.body, self.theme, 'GPU runner')
+        self.runner_text, self.runner_place, row = self.changeable(self.runner_card)
+        self.runner_add = self.button(row, 'Set up local AI…', lambda: app.wizard.add_runner())
+        self.runner_video = self.button(row, 'Add match video…', lambda: app.wizard.add_video())
+        self.runner_keys = self.button(row, 'Change video keys…', lambda: app.wizard.edit_keys())
+        self.runner_again = self.button(row, 'Install again…', lambda: app.wizard.install_again())
+        self.runner_info = None  # what runner_settings.py last said
 
         self.startup_card = Card(self.body, self.theme, 'Start automatically')
         self.runner_startup, self.account_startup = tk.BooleanVar(app.root), tk.BooleanVar(app.root)
@@ -484,9 +499,13 @@ class Settings(View):
         self.mover = Row(self.storage)
         self.storage_bar = ttk.Progressbar(self.storage, mode='indeterminate', style='Horizontal.TProgressbar')
 
-        self.connections = Card(self.body, self.theme, 'Connections')
-        self.runner_row = self.connection('GPU runner', 'Stops it and deletes its keys. Downloads stay.', self.disconnect_runner)
-        self.account_row = self.connection('AI account', 'Stops it, signs out and deletes its keys.', self.disconnect_account)
+        self.connections = Card(self.body, self.theme, 'Team connection')
+        self.rows = Row(self.connections)
+        self.runner_row, self.runner_name = self.connection('GPU runner', self.disconnect_runner)
+        self.account_row, self.account_name = self.connection('AI account', self.disconnect_account)
+        self.button(self.rows, 'Change name or key…', lambda: app.wizard.edit_connection()).pack(side='bottom', anchor='w', pady=(px(6), 0))
+        self.rows.pack(fill='x')
+        self.connection_place = CardPlace(self.scroll, self.connections, self.rows)
 
         self.about = Card(self.body, self.theme, 'About')
         Label(self.about, 'Resonance Desktop is part of Resonance Scouting, open source under the MIT license.', 10, TEXT, wrap=True).pack(fill='x', pady=(0, px(10)))
@@ -496,14 +515,25 @@ class Settings(View):
         self.button(row, 'Source code  ↗', lambda: webbrowser.open(SOURCE), 'Small.TButton')
         self.facts, self.layout = {}, None
 
-    def connection(self, name, detail, action):
+    def changeable(self, card):
+        """A card that says how something is set and has buttons. The wizard draws its pages there to change it."""
+        summary = Row(card)
+        summary.pack(fill='x')
+        text = Label(summary, '', 10, TEXT, wrap=True)
+        text.pack(fill='x', pady=(0, self.theme.px(10)))
+        row = Row(summary)
+        row.pack(fill='x')
+        return text, CardPlace(self.scroll, card, summary), row
+
+    def connection(self, name, action):
         px = self.theme.px
-        row = Row(self.connections)
+        row = Row(self.rows)
         row.columnconfigure(0, weight=1)
         Label(row, name, 10, WHITE, bold=True).grid(row=0, column=0, sticky='w')
-        Label(row, detail, 9, MUTED, wrap=True).grid(row=1, column=0, sticky='ew')
+        detail = Label(row, '', 9, MUTED, wrap=True)
+        detail.grid(row=1, column=0, sticky='ew')
         ttk.Button(row, text='Disconnect', command=action, style='Danger.TButton').grid(row=0, column=1, rowspan=2, padx=(px(12), 0))
-        return row
+        return row, detail
 
     def shown(self):
         def facts():
@@ -521,16 +551,54 @@ class Settings(View):
             self.update(self.app.state)
         self.app.work(facts, done, lambda _: None)
         self.load_reader()
+        self.app.work(connect.runner_settings, self.show_runner, lambda _: self.show_runner(None))
+
+    def forget_notes(self):
+        """“Saved.” was about the last change, not the one that's starting."""
+        for place in (self.account_place, self.runner_place, self.connection_place):
+            place.note.pack_forget()
+
+    def show_runner(self, found):
+        self.runner_info = found
+        self.update(self.app.state)
+
+    def summarize(self, state):
+        """What each card says it's set to."""
+        info, config, video = self.runner_info or {}, state.config, None
+        self.account_text.configure(text=f"{SOURCES.get(config.get('source'), 'AI account')}  ·  {config.get('model', '')}" if state.account
+                                    else 'Local AI ranks teams. A ChatGPT or Claude account, or an API key, can do it instead: bigger models usually '
+                                    'give better reasons, and local AI stays on as the backup.')
+        self.account_change.configure(text='Change account or model…' if state.account else 'Add an account…')
+        if not state.runner:
+            text = 'Not set up. If this computer has a graphics card, local AI can take over when your account hits its limit. It can process match videos too.'
+        elif info.get('managed'):
+            video = info['video']
+            names = [name for key, name in (('tba', 'The Blue Alliance'), ('hf', 'Hugging Face'), ('jev', 'Jev')) if key in info['saved']]
+            text = 'Local AI and match video' + (f"\nSaved video keys: {', '.join(names)}" if names else '') if video else 'Local AI, without match video'
+        else:
+            text = ('This GPU runner was set up by hand, so the app won’t change it.' if info else
+                    'The runner isn’t answering. To change its settings, start it on Home first.')
+        self.runner_text.configure(text=text)
+        for control in (self.runner_add, self.runner_video, self.runner_keys, self.runner_again):
+            control.pack_forget()
+        for control, wanted in ((self.runner_add, not state.runner), (self.runner_video, video is False), (self.runner_keys, video),
+                                (self.runner_again, state.runner and (not info or info.get('managed')))):
+            if wanted:
+                control.pack(side='left', padx=(0, self.theme.px(8)))
+        for label, name, effect in ((self.runner_name, info.get('name') or (state.doc or {}).get('name'), 'stops it and deletes its keys. Downloads stay.'),
+                                    (self.account_name, config.get('name'), 'stops it, signs out and deletes its keys.')):
+            label.configure(text=(f'Connected as {name}. ' if name else '') + 'Disconnecting ' + effect)
 
     def update(self, state):
-        px, facts = self.theme.px, self.facts
-        layout = (state.runner, state.account, str(facts), str(self.reader))
+        px, facts, place = self.theme.px, self.facts, self.app.wizard.place
+        layout = (state.runner, state.account, str(facts), str(self.reader), str(self.runner_info), str(state.config), (state.doc or {}).get('name'), place)
         if layout == self.layout or not state.known:
             return
         self.layout = layout
+        self.summarize(state)
         disk, old = facts.get('disk'), facts.get('old')
         switches = [w for w, wanted in ((self.runner_switch, WINDOWS and state.runner), (self.account_switch, state.account)) if wanted]
-        for widget in (self.startup_card, self.reader_card, self.storage, self.connections, self.about, self.runner_switch, self.account_switch, self.startup_note,
+        for widget in (self.account_card, self.runner_card, self.connections, self.startup_card, self.reader_card, self.storage, self.about, self.runner_switch, self.account_switch, self.startup_note,
                        self.old_startup, self.runner_row, self.account_row):
             widget.pack_forget()
         for widget in switches:
@@ -552,9 +620,10 @@ class Settings(View):
             self.move.pack(side='left', padx=(0, px(8)))
         if old:
             self.old_button.pack(side='left')
-        for card, wanted in ((self.startup_card, switches or facts.get('oldStartup')), (self.reader_card, state.runner and self.reader),
-                             (self.storage, disk or old),
-                             (self.connections, state.runner or state.account), (self.about, True)):
+        some = state.runner or state.account  # until then, the Set up page does all of this
+        for card, wanted in ((self.account_card, some or place is self.account_place), (self.runner_card, some or place is self.runner_place),
+                             (self.connections, some or place is self.connection_place), (self.startup_card, switches or facts.get('oldStartup')), (self.reader_card, state.runner and self.reader),
+                             (self.storage, disk or old), (self.about, True)):
             if wanted:
                 card.pack(fill='x', padx=px(28), pady=(0, px(14)))
 
@@ -587,7 +656,7 @@ class Settings(View):
         self.app.work(lambda: updates.latest(self.app.version), done, failed)
 
     def install_update(self):
-        if self.app.wizard.running or self.app.wizard.accounts.busy:
+        if self.app.wizard.active:
             messagebox.showinfo('Update', 'Wait for setup to finish first.', parent=self.app.root)
             return
         if not packaged():
@@ -652,7 +721,7 @@ class Settings(View):
 
     def change_reader(self):
         choice, app = 'on' if self.reader_on.get() else 'off', self.app
-        if app.busy or app.action or app.wizard.running or app.upgrading.locked():
+        if app.busy or app.action or app.wizard.active or app.upgrading.locked():
             self.reader_on.set(choice == 'off')
             messagebox.showinfo('Bumper reader', 'Wait for the current step to finish first.', parent=app.root)
             return
@@ -736,7 +805,7 @@ class Settings(View):
 
     def move_disk(self, source, target):
         app = self.app
-        if app.busy or app.action or app.wizard.running or app.wizard.accounts.busy:
+        if app.busy or app.action or app.wizard.active:
             messagebox.showinfo('Move', 'Wait for the current step to finish first.', parent=app.root)
             return
         app.busy = 'the move'
@@ -776,7 +845,7 @@ class Settings(View):
 
     def disconnect_account(self):
         app = self.app
-        if app.busy or app.account_action or app.wizard.running or app.wizard.accounts.busy:
+        if app.busy or app.account_action or app.wizard.active:
             messagebox.showinfo('AI account', 'Wait for the current step to finish first.', parent=app.root)
             return
         if not messagebox.askyesno('Disconnect the AI account?', 'This stops rankings from this computer, signs Resonance out of ChatGPT and removes the '
@@ -851,6 +920,7 @@ class App:
         self.frames = {'home': self.home.frame, 'performance': self.performance.frame, 'setup': self.setup, 'help': self.help.frame,
                        'settings': self.settings.frame}
         self.current = None
+        self.nav['setup'].pack_forget()  # until we know that nothing is set up
         self.show('home')
 
         for event in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
@@ -982,6 +1052,10 @@ class App:
                 and time.monotonic() > self.upgrade_after):
             self.upgrade()
 
+    @property
+    def set_up(self):
+        return self.state.runner or self.state.account
+
     def reconnecting(self, state):
         return state.asleep and self.follow_distro is not None and state.distro == self.follow_distro
 
@@ -1004,8 +1078,16 @@ class App:
         for view in (self.home, self.performance, self.settings):
             if view.frame is self.frames.get(self.current):
                 view.update(self.state)
-        running = self.wizard.running
-        self.nav['setup'].configure(text='Set up  ·  working' if running else 'Set up')
+        working = self.wizard.place.page if self.wizard.running else ''
+        for name, title in self.PAGES:
+            if name in ('setup', 'settings'):
+                self.nav[name].configure(text=title + ('  ·  working' if name == working else ''))
+        # Set up is for the first time only. After that, Settings changes the same things.
+        if self.current == 'setup' or self.wizard.unfinished or (self.state.known and not self.set_up):
+            if not self.nav['setup'].winfo_manager():
+                self.nav['setup'].pack(fill='x', padx=self.theme.px(10), pady=self.theme.px(2), before=self.nav['help'])
+        else:
+            self.nav['setup'].pack_forget()
 
     def refresh(self):
         self.wake.set()
@@ -1034,14 +1116,17 @@ class App:
             else:
                 frame.pack_forget()
             self.nav[key].configure(style='On.Nav.TButton' if key == name else 'Nav.TButton')
-        self.current = name
+        left, self.current = self.current, name
+        if left == 'setup' and self.wizard.done:
+            self.wizard.reset()
         for key, view in (('help', self.help), ('settings', self.settings)):
             if key == name:
                 view.shown()
         self.redraw()
 
     def scroller(self):
-        return {'home': self.home, 'performance': self.performance, 'setup': self.wizard, 'help': self.help, 'settings': self.settings}[self.current].scroll
+        return {'home': self.home, 'performance': self.performance, 'setup': self.wizard.page_place, 'help': self.help,
+                'settings': self.settings}[self.current].scroll
 
     def _wheel(self, event):
         if getattr(event.widget, 'winfo_class', lambda: '')() in ('Text', 'Treeview', 'Menu'):
@@ -1113,7 +1198,7 @@ class App:
             self.root.after(1500, lambda: self.root.focus_force() if foreground_program() == 'msrdc.exe' else None)
 
     def control_account(self, start, then=None):
-        if self.account_action or self.wizard.accounts.busy:
+        if self.account_action or self.wizard.accounts.busy or self.wizard.saving:
             return
         self.account_action = 'Starting…' if start else 'Stopping…'
 
@@ -1152,7 +1237,7 @@ class App:
             text, tone = {'updated': ('The GPU runner was updated.', 'ok'),
                           'parallax-updated': ('Parallax was updated and is ready.', 'ok'),
                           'parallax-custom': ('Parallax has local changes or a custom checkout. Desktop left it alone.', 'warn'),
-                          'parallax-setup': ('Update the Parallax folder manually. Set up leaves an existing installation unchanged.', 'warn'),
+                          'parallax-setup': ('Update the Parallax folder manually. Installing again leaves it unchanged.', 'warn'),
                           'parallax-rollback': ('Parallax could not update. The previous version is running again.', 'warn'),
                           'stopped': ('The GPU runner was updated. Press Start to use it.', 'ok'),
                           'newer': ('This computer has a newer GPU runner than this app. Check for updates in Settings.', 'warn'),
@@ -1196,7 +1281,7 @@ class App:
     def close(self):
         if self.busy:
             messagebox.showinfo('Resonance Desktop', f'Wait for {self.busy} to finish before closing.', parent=self.root)
-        elif self.wizard.stopping or self.wizard.accounts.busy or self.action or self.account_action:
+        elif self.wizard.stopping or self.wizard.accounts.busy or self.wizard.saving or self.action or self.account_action:
             messagebox.showinfo('Resonance Desktop', 'Wait for this step to finish.', parent=self.root)
         elif self.wizard.running:
             self.wizard.cancel(close=True)
@@ -1289,6 +1374,10 @@ def smoke(version):
         for page in (wizard.start, wizard.storage, wizard.pairing, wizard.credentials):
             page()
             app.root.update()
+    for page in (wizard.add_runner, wizard.edit_keys, wizard.edit_connection, wizard.edit_account):
+        page()
+        app.root.update()
+    wizard.close()
     for source in ('chatgpt', 'key'):
         wizard.accounts.source.set(source)
         wizard.accounts.choose()

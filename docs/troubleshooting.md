@@ -206,8 +206,8 @@ The GPU runner is running, but the website isn't answering it.
 2. If other sites load, look at **Help → Logs** in the app. **That agent key was
    revoked at** gives the time, and **Recently revoked** on the website, under
    **Settings → AI insights**, shows who did it.
-3. Create a new key there, then open **Set up** in the app and enter it. Keep the
-   same folder, so nothing downloads again.
+3. Create a new key there. In the app, open **Settings → Team connection**, press
+   **Change name or key…** and paste it. Nothing downloads again.
 
 Match video and an AI account can each have their own key, even on one computer.
 Two keys with the same name aren't duplicates: revoking either one disconnects
@@ -251,7 +251,7 @@ the account's card.
   [usage settings](https://chatgpt.com/settings/usage) that Resonance may use your plan.
 - **No account card on Home**: the account was disconnected on this computer. Connect it
   again. Until then the website shows the last error it reported.
-- **Sign in again**: choose **Change account** and sign in. ChatGPT
+- **Sign in again**: press **Change account** on **Home** and sign in. ChatGPT
   signs Resonance out if the computer is off for about a month.
 - **Stopped** or **offline**: the computer is asleep, off, signed out or has no
   internet. Press **Start** if it says Stopped, and keep the computer awake.
@@ -330,8 +330,9 @@ reader isn't set up.
   no Jev token, so check the run's Parallax output for reader errors.
 - **A runner renting RunPod GPUs from your own server:** it relies on Jev, so
   put `JEV_TYPESAFE_API_TOKEN` in Parallax's `.env`.
-- **[Your own GPU](own-gpu.md):** run **Set up** in Resonance Desktop again without a Jev
-  token. It sets up the reader. If only parts of a match have no team, the
+- **[Your own GPU](own-gpu.md):** in Resonance Desktop, open **Settings → GPU runner**. If
+  Jev is one of the saved keys, press **Change video keys…** and replace the token, or turn
+  on **Stop using Jev**. Otherwise press **Install again…**, which sets up the reader. If only parts of a match have no team, the
   [bumper reader](own-gpu.md#bumper-reader) is off or doesn't fit the card.
 
 ### GPUs are still billing after the event

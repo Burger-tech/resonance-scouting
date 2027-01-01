@@ -1,4 +1,8 @@
-"""Setting up this computer: what it runs, where files go, the team connection, then the installation."""
+"""Setting up this computer: what it runs, where files go, the team connection, then the installation.
+
+The first time, these pages have the Set up page to themselves. After that there is no Set up page: Settings opens the
+same pages inside one of its cards, without the questions this computer already knows the answer to.
+"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,6 +16,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import webbrowser
 
+import background
 import connect
 import services
 from account_ui import SENT, AccountPages
@@ -20,7 +25,7 @@ from background import SPLIT
 from connect import FIELDS, SITE, MissingWSL, form_bytes
 from runtime import (DISTRO, WINDOWS, Cancelled, Folders, SetupError, SetupSession, action, environment, installed_distro_dir, set_startup,
                      stop_wsl, windows_dir, windows_drives)
-from theme import ACCENT, BG, CARD, FIELD, LINE, MUTED, RED_DARK, TEXT, WHITE, Card, Label, Row, Scroll
+from theme import ACCENT, BG, FIELD, LINE, MUTED, RED_DARK, TEXT, TONES, WHITE, Card, Label, Row, Scroll
 
 DOCS = SITE + 'docs/'
 
@@ -33,6 +38,45 @@ MODES = (('account', 'ChatGPT or Claude account', 'No graphics card needed',
          ('split', 'Match video and an AI account', 'Uses this computer’s GPU',
           'Parallax tracks robots in match videos here, and your ChatGPT or Claude plan or API key ranks teams. Local AI takes over if the account '
           'hits its limit. Needs the same hardware and time as match video.'))
+
+
+class Place:
+    """Where the pages are drawn: the Set up page, or one card in Settings."""
+    def __init__(self, scroll, panel, footer):
+        self.scroll, self.panel, self.footer = scroll, panel, footer
+    page, inline = 'setup', False
+
+    def show(self):
+        pass
+
+    def hide(self, message='', tone='ok'):
+        pass
+
+
+class CardPlace(Place):
+    page, inline = 'settings', True
+
+    def __init__(self, scroll, card, summary):
+        """`summary` is what the card shows until someone changes something there."""
+        px = card.theme.px
+        self.card, self.summary, self.gap = card, summary, px(10)
+        self.frame = Row(card)
+        super().__init__(scroll, Row(self.frame), Row(self.frame))
+        self.panel.pack(fill='x')
+        self.footer.pack(fill='x', pady=(px(8), 0))
+        self.note = Label(card, '', 10, wrap=True)
+
+    def show(self):
+        self.note.pack_forget()
+        self.summary.pack_forget()
+        self.frame.pack(fill='x')
+
+    def hide(self, message='', tone='ok'):
+        self.frame.pack_forget()
+        self.summary.pack(fill='x')
+        if message:
+            self.note.configure(text=message, fg=TONES[tone])
+            self.note.pack(fill='x', pady=(self.gap, 0))
 
 
 class Wizard:
@@ -57,6 +101,8 @@ class Wizard:
         self.scroll.pack(fill='both', expand=True)
         self.panel = Card(self.scroll.body, self.theme, pad=24)
         self.panel.pack(fill='x', padx=px(28), pady=(0, px(4)))
+        self.page_place = self.place = Place(self.scroll, self.panel, self.footer)
+        self.visit = 0  # counts pages, so an answer that arrives late can't change a different one
 
         self.mode = tk.StringVar(self.root, 'local')
         self.hosted = tk.BooleanVar(self.root, True)
@@ -71,7 +117,12 @@ class Wizard:
         self.startup = tk.BooleanVar(self.root, True)
         self.cards = None  # graphics cards found on this computer
         self.existing = None
-        self.running = self.stopping = False
+        self.running = self.stopping = self.saving = False
+        self.unfinished = self.done = False  # the first setup has begun installing; it's over, and its last page is showing
+        self.known = False  # where the team's data is: a program on this computer is connected already
+        self.again = False  # repeating an installation, with everything it was given before
+        self.retry = self.credentials  # the page with the button that began the installation
+        self.target, self.drop_jev = tk.StringVar(self.root, 'runner'), tk.BooleanVar(self.root)
         self.session = self.installer = None
         self.timer = None
         self.entries = {}
@@ -92,14 +143,9 @@ class Wizard:
         if self.timer is not None:
             self.root.after_cancel(self.timer)
             self.timer = None
-        for parent in (self.panel, self.footer):
-            for widget in parent.winfo_children():
-                if isinstance(widget, ttk.Progressbar):
-                    widget.stop()
-                widget.destroy()
-        self.entries, self.error = {}, None
+        self.clear()
         px = self.theme.px
-        if number:
+        if number and not self.inline:
             self.rail.pack(fill='x', before=self.scroll, padx=px(28), pady=(0, px(16)))
         else:
             self.rail.pack_forget()
@@ -108,18 +154,138 @@ class Wizard:
         for index, ((line, label), caption) in enumerate(zip(self.bars, captions), 1):
             line.configure(bg=ACCENT if index == number else '#7c2f36' if index < number else LINE)
             label.configure(text=caption, fg=WHITE if index == number else MUTED)
-        self.scroll.canvas.yview_moveto(0)
+        if self.inline:
+            self.root.after_idle(self.reveal)
+        else:
+            self.scroll.canvas.yview_moveto(0)
         return self.text(title, True)
 
+    @property
+    def inline(self):
+        return self.place.inline
+
+    @property
+    def active(self):
+        """Something is running that can't share this computer with another change."""
+        return self.running or self.stopping or self.saving or self.accounts.busy
+
+    def clear(self):
+        self.visit += 1
+        for parent in (self.panel, self.footer):
+            for widget in parent.winfo_children():
+                if isinstance(widget, ttk.Progressbar):
+                    widget.stop()
+                widget.destroy()
+        self.entries, self.error = {}, None
+
+    def reveal(self):
+        """Bring the card being changed into view."""
+        if not self.inline or self.app.current != self.place.page:
+            return
+        self.root.update_idletasks()
+        canvas, body, card = self.scroll.canvas, self.scroll.body, self.place.card
+        top, shown = card.winfo_y() - self.theme.px(12), canvas.winfo_height()
+        if top < canvas.canvasy(0) or card.winfo_y() + card.winfo_height() > canvas.canvasy(0) + shown:
+            canvas.yview_moveto(max(0, top) / max(1, body.winfo_reqheight()))
+
+    def use(self, place):
+        if place is not self.place:
+            self.clear()
+            self.place.hide()
+            self.place, self.scroll, self.panel, self.footer = place, place.scroll, place.panel, place.footer
+        place.show()
+
+    def waiting(self):
+        """True, after saying so, while something else has to finish first."""
+        if self.active:
+            self.app.show(self.place.page)
+            messagebox.showinfo('Settings', 'Wait for the current step to finish first.', parent=self.root)
+        return self.active
+
+    def begin(self, place):
+        """Open one of Settings' cards to change what it's about."""
+        if self.waiting():
+            return False
+        self.accounts.cancelled.set()  # leaving a sign-in page ends that attempt
+        self.unfinished = self.done = self.known = self.again = False
+        self.retry = self.credentials
+        self.blank()
+        self.startup.set(self.app.state.startup if self.app.state.runner else True)
+        self.app.show('settings')
+        self.app.settings.forget_notes()
+        self.use(place)
+        return True
+
+    def close(self, message='', tone='ok'):
+        """Done here. The card goes back to its summary, and the Set up page is ready in case it's needed again."""
+        self.accounts.cancelled.set()
+        if self.timer is not None:
+            self.root.after_cancel(self.timer)
+            self.timer = None
+        place = self.place
+        self.use(self.page_place)
+        place.hide(message, tone)
+        self.reset()
+        self.app.settings.shown()
+        self.app.refresh()
+
+    def reset(self):
+        """The Set up page from the beginning."""
+        self.use(self.page_place)
+        self.unfinished = self.done = self.known = self.again = False
+        self.retry = self.credentials
+        self.blank()
+        self.start()
+
+    def blank(self):
+        for key, value in self.values.items():
+            value.set({'name': self.default_name, 'db': 'scouting'}.get(key, ''))
+        self.accounts.key.set('')
+        folders = Folders.load()
+        self.location.set(folders.install)
+        self.models.set(folders.models)
+
+    def fetch(self, action, done, failed):
+        """Like App.work, but only answers the page that asked."""
+        visit = self.visit
+        self.app.work(action, lambda value: done(value) if visit == self.visit else None,
+                      lambda message: failed(message) if visit == self.visit else None)
+
+    def save(self, work, back, done):
+        """Save a change from Settings. `work` gets a function that says what it's doing; `back` draws the form again."""
+        if self.blocked():
+            return
+        self.app.busy, self.saving = 'the change', True
+        self.page('Saving')
+        label = self.text('Checking it')
+        self.progress()
+
+        def finish():
+            self.app.busy, self.saving = '', False
+
+        def saved(result):
+            finish()
+            self.close(*done(result))
+
+        def failed(message):
+            finish()
+            back()
+            self.problem(message)
+        self.app.work(lambda: work(lambda step: self.app.post(lambda: label.winfo_exists() and label.configure(text=step))), saved, failed)
+
     def text(self, message, title=False):
-        label = Label(self.panel, message, 16 if title else 10, WHITE if title else TEXT, bold=title, wrap=True)
+        label = Label(self.panel, message, 10 if not title else 11 if self.inline else 16, WHITE if title else TEXT, bold=title, wrap=True)
         label.pack(fill='x', pady=(0, self.theme.px(12)))
         return label
 
     def button(self, title, action, primary=True, danger=False):
         style = 'Danger.TButton' if danger else 'Primary.TButton' if primary else 'TButton'
         control = ttk.Button(self.footer, text=title, command=action, style=style)
-        control.pack(side='right' if primary else 'left', padx=(self.theme.px(8), 0) if primary else (0, self.theme.px(8)))
+        others = self.footer.winfo_children()[:-1]
+        if self.inline:  # like the card's other buttons
+            control.pack(side='left', padx=(0, self.theme.px(8)), **({'before': others[0]} if primary and others else {}))
+        else:
+            control.pack(side='right' if primary else 'left', padx=(self.theme.px(8), 0) if primary else (0, self.theme.px(8)))
         if primary:
             self.enter = control
         return control
@@ -171,11 +337,15 @@ class Wizard:
             self.error.pack(fill='x', pady=(self.theme.px(8), 0))
         self.error.configure(text=message)
         self.root.update_idletasks()
-        self.scroll.canvas.yview_moveto(1)
+        if self.inline:
+            self.scroll.reveal(self.error)
+        else:
+            self.scroll.canvas.yview_moveto(1)
 
     def blocked(self):
         """An installation can't share this computer with a move, an update, or something starting, stopping or disconnecting."""
-        waiting = self.app.busy or (self.app.action or self.app.account_action) and 'the current step'
+        waiting = (self.app.busy or (self.app.action or self.app.account_action) and 'the current step'
+                   or self.app.upgrading.locked() and 'the runner’s update')
         if waiting:
             self.problem(f'Wait for {waiting} to finish first.')
         return bool(waiting)
@@ -187,16 +357,21 @@ class Wizard:
 
     def open(self, mode=None):
         """From elsewhere in the app. An installation in progress keeps its page."""
-        if not (self.running or self.stopping or self.accounts.busy):
+        if self.active:
+            self.app.show(self.place.page)
+        elif self.app.set_up and not self.unfinished:
+            (self.edit_account if mode == 'account' else self.add_runner)()
+        else:
+            self.use(self.page_place)
             if mode:
                 self.mode.set(mode)
             self.start()
-        self.app.show('setup')
+            self.app.show('setup')
 
     def start(self):
         px = self.theme.px
-        self.page('What should this computer do?', 1)
-        for value, name, tag, detail in MODES:
+        self.page('What should the graphics card do?' if self.inline else 'What should this computer do?', 1)
+        for value, name, tag, detail in [m for m in MODES if not self.inline or m[0] in ('local', 'full')]:
             on = self.mode.get() == value
             tone = RED_DARK if on else FIELD
             box = tk.Frame(self.panel, bg=tone, highlightthickness=px(1), highlightbackground=ACCENT if on else LINE,
@@ -218,16 +393,23 @@ class Wizard:
             box.bind('<Return>', choose)
             box.bind('<space>', choose)
         if self.mode.get() != 'account':
-            self.caption('GRAPHICS CARD')
-            if WINDOWS:
-                self.options(self.vendor, [('nvidia', 'NVIDIA'), ('amd', 'AMD Radeon')])
-            self.graphics_note = Label(self.panel, '', 9, MUTED, wrap=True)
-            self.graphics_note.pack(fill='x', pady=(0, px(12)))
-            self._describe_graphics()
+            self.graphics()
         self.link('What each choice needs', DOCS + 'own-gpu/#what-the-computer-needs')
+        if self.inline:
+            self.button('Cancel', self.close, False)
+            self.button('Continue', self.storage)
+            return
         self.caption('WHERE YOUR TEAM’S DATA IS')
         self.options(self.hosted, [(True, 'Resonance website'), (False, 'Our own server')])
         self.button('Continue', self.accounts.choose if self.mode.get() in ('account', 'split') else self.storage)
+
+    def graphics(self):
+        self.caption('GRAPHICS CARD')
+        if WINDOWS:
+            self.options(self.vendor, [('nvidia', 'NVIDIA'), ('amd', 'AMD Radeon')])
+        self.graphics_note = Label(self.panel, '', 9, MUTED, wrap=True)
+        self.graphics_note.pack(fill='x', pady=(0, self.theme.px(12)))
+        self._describe_graphics()
 
     def _found_graphics(self, cards):
         self.cards = cards
@@ -249,7 +431,7 @@ class Wizard:
         else:
             note.configure(text='No supported graphics card found. Local AI needs an NVIDIA or AMD Radeon RX card. ' +
                            'An account works without one.', fg=ACCENT)
-            if getattr(self, 'use_account', None) is None or not self.use_account.winfo_exists():
+            if not self.inline and (getattr(self, 'use_account', None) is None or not self.use_account.winfo_exists()):
                 self.use_account = ttk.Button(self.panel, text='Use an AI account instead', style='Small.TButton', command=self._choose_account)
                 self.use_account.pack(anchor='w', after=note, pady=(0, self.theme.px(12)))
 
@@ -258,7 +440,12 @@ class Wizard:
         self.start()
 
     def after_account(self):
-        (self.storage if self.mode.get() == 'split' else self.pairing)()
+        if not self.inline:
+            (self.storage if self.mode.get() == 'split' else self.pairing)()
+        elif background.installed():
+            self.accounts.install()
+        else:
+            self.read_connection(self.accounts.install, self.pairing)
 
     # --- 2: folders ----------------------------------------------------------
 
@@ -267,7 +454,10 @@ class Wizard:
 
     def storage(self):
         only = self.mode.get() == 'local'
-        self.page('Where should the files go?', 2)
+        self.page('Install it again with your saved settings' if self.again else 'Where should the files go?', 2)
+        if self.again:
+            self.text('Use this after changing the graphics card, or if something is missing. It skips what’s already there, and restarts the runner.')
+            self.graphics()
         if WINDOWS:
             # A previous attempt may have created the disk before its downloads failed.
             current = installed_distro_dir(Folders.load().distro)
@@ -296,12 +486,20 @@ class Wizard:
             except (SetupError, OSError) as exc:
                 self.problem(str(exc))
                 return
-            kept = self.existing and Path(self.location.get().strip()) == self.existing
-            if not kept and not self._room(60 if not only else 25):
+            video = self.inline and not only and not self.again  # new here, so it needs the space even on the same disk
+            kept = not video and self.existing and Path(self.location.get().strip()) == self.existing
+            if not kept and not self.again and not self._room(60 if not only else 25):
                 return
-            self.pairing()
-        self.button('Back', self.accounts.choose if self.mode.get() == 'split' else self.start, False)
-        self.button('Continue', check)
+            if self.again and (only or self.values['tba'].get() and self.values['hf'].get()):
+                self.retry = self.storage
+                self.launch()
+            else:
+                (self.credentials if self.known else self.pairing)()
+        if self.inline and (self.again or self.app.state.runner):
+            self.button('Cancel', self.close, False)
+        else:
+            self.button('Back', self.accounts.choose if self.mode.get() == 'split' else self.start, False)
+        self.button('Install again' if self.again else 'Continue', check)
 
     def _room(self, wanted):
         space = free_space(self.location.get().strip())
@@ -339,7 +537,10 @@ class Wizard:
             except SetupError as exc:
                 self.problem(str(exc))
                 return
-            (self.accounts.ready if account else self.credentials)()
+            if account and self.inline:
+                self.accounts.install()
+            else:
+                (self.accounts.ready if account else self.credentials)()
         self.button('Back', self.accounts.choose if account else self.storage, False)
         self.button('Continue', check)
 
@@ -372,7 +573,7 @@ class Wizard:
                        'Leave blank to install a free reader instead (about 10 GB).')
             if self.mode.get() == 'split':
                 self.text('For rankings: ' + SENT[0].lower() + SENT[1:])
-        self.button('Back', self.pairing, False)
+        self.button('Back', self.storage if self.known else self.pairing, False)
         self.button('Install and connect', self.launch)
 
     def launch(self):
@@ -394,6 +595,7 @@ class Wizard:
         session = self.session = SetupSession()
         began, events = time.monotonic(), queue.Queue()
         self.running = True
+        self.unfinished = not self.inline
         self.app.follow_distro = None  # cancelling this setup may deliberately stop WSL
         self.page('Setting up this computer', 4)
         self.button('Cancel', self.cancel, False, True)
@@ -478,13 +680,17 @@ class Wizard:
             ttk.Button(self.panel, text='Install WSL', command=self.enable_wsl, style='Primary.TButton').pack(anchor='w', pady=(self.theme.px(12), 0))
         else:
             Label(self.panel, 'Finished downloads are kept. Help → Checks can find common problems.', 9, MUTED, wrap=True).pack(fill='x', pady=(self.theme.px(12), 0))
-        self.button('Back', self.credentials, False)
+        self.button('Back', self.retry, False)
         self.button('Try again', self.launch)
-        self.app.show('setup')
+        self.app.show(self.place.page)
 
     def _finished(self, notice):
         self.clear_secrets()
         self.accounts.key.set('')
+        if self.again:
+            self.close(notice or 'Installed again, with your saved settings.')
+            return
+        self.done = not self.inline
         self.page('This computer is connected')
         if notice:
             self.text(notice)
@@ -494,7 +700,13 @@ class Wizard:
         self.text('You can close this app. The runner keeps working in the background.')
         if self.hosted.get():
             self.button('Open the website', lambda: webbrowser.open(SITE + '#/settings/ai-insights'), False)
-        self.button('Go to Home', lambda: self.app.show('home'))
+        self.finish_button()
+
+    def finish_button(self):
+        if self.inline:
+            self.button('Done', self.close)
+        else:
+            self.button('Go to Home', lambda: self.app.show('home'))
 
     def enable_wsl(self):
         import ctypes
@@ -543,7 +755,7 @@ class Wizard:
             if close:
                 self.app.quit()
                 return
-            self.credentials()
+            self.retry()
             self.app.refresh()
 
         def failed(message):
@@ -552,9 +764,150 @@ class Wizard:
             self.page('Setup didn’t stop')
             self.text(message)
             if not self.running:
-                self.button('Back', self.credentials, False)
+                self.button('Back', self.retry, False)
             self.button('Try again', lambda: self.cancel(close))
         self.app.work(work, stopped, failed)
+
+    # --- Changes, from Settings ----------------------------------------------
+
+    def fill(self, form):
+        """Take over what a program on this computer already knows."""
+        if form.get('video') and self.mode.get() != 'account':
+            self.mode.set('full')
+        for key in FIELDS:
+            self.values[key].set(form.get(key) or (self.values[key].get() if key in ('name', 'db') else ''))
+        self.hosted.set(bool(form.get('key')) or not form.get('server'))
+        self.known = bool(form.get('key') or form.get('server'))
+
+    def read_connection(self, then, otherwise, wake=False):
+        """An account or an installation needs what the GPU runner saved. `otherwise` is the page that asks instead."""
+        self.page('One moment')
+        self.text('Reading the settings saved on this computer.')
+        self.progress()
+
+        def failed(message):
+            self.known = self.again = False
+            otherwise()
+            self.problem(message + (' Enter the connection here instead.' if otherwise == self.pairing else ''))
+
+        def done(form):
+            if not form or not form['managed']:
+                failed(connect.BY_HAND if form else 'The GPU runner is stopped, so its connection can’t be read.')
+                return
+            self.fill(form)
+            then()
+        self.fetch(lambda: connect.runner_settings('form', wake=wake), done, failed)
+
+    def edit_account(self):
+        if self.begin(self.app.settings.account_place):
+            self.mode.set('account')
+            self.accounts.load()
+            self.accounts.choose()
+
+    def add_runner(self):
+        """Beside an account, which knows the team already."""
+        if self.begin(self.app.settings.runner_place):
+            self.mode.set('local')
+            self.fill(background.read_json(background.config_file()))
+            self.start()
+
+    def add_video(self):
+        if self.begin(self.app.settings.runner_place):
+            self.mode.set('full')
+            if not WINDOWS and not (Path(self.location.get()) / '.git').is_dir():
+                self.location.set(str(Path.home() / 'parallax/frc-vision-scorer'))  # local AI has its own folder
+            self.read_connection(self.storage, self.storage, wake=True)
+
+    def install_again(self):
+        def then():
+            self.again = True
+            self.storage()
+        if self.begin(self.app.settings.runner_place):
+            self.mode.set('local')  # until we know it does video
+            self.read_connection(then, self.start, wake=True)
+
+    def video_keys(self):
+        """Blank keeps what's saved."""
+        saved = (self.app.settings.runner_info or {}).get('saved', [])
+        keep = 'Saved. Leave blank to keep it.'
+        self.page('Video keys')
+        self.field('tba', 'The Blue Alliance read key', True, keep if 'tba' in saved else 'Not saved yet.')
+        self.field('hf', 'Hugging Face token', True, keep if 'hf' in saved else 'Not saved yet.')
+        self.field('jev', 'Jev token', True, keep if 'jev' in saved else 'Not used: this computer’s GPU reads the bumper numbers. Add a token to use Jev instead.')
+        if 'jev' in saved:
+            ttk.Checkbutton(self.panel, text='  Stop using Jev and read bumper numbers on this GPU', variable=self.drop_jev).pack(anchor='w')
+            Label(self.panel, 'This installs a reader, which downloads about 10 GB.', 9, MUTED, wrap=True).pack(fill='x', pady=(0, self.theme.px(8)))
+        self.button('Cancel', self.close, False)
+        self.button('Save', self.save_keys)
+
+    def edit_keys(self):
+        if self.begin(self.app.settings.runner_place):
+            self.drop_jev.set(False)
+            self.video_keys()
+
+    def save_keys(self):
+        drop = self.drop_jev.get()
+        changes = {k: v for k in connect.VIDEO_KEYS if (v := self.values[k].get().strip()) and not (drop and k == 'jev')}
+        try:
+            for key, value in changes.items():
+                connect.check_video_key(key, value)
+        except SetupError as exc:
+            self.problem(str(exc))
+            return
+        if not drop:
+            if changes:
+                self.save(lambda _: connect.change_runner(changes), self.video_keys, self._saved_runner)
+            else:
+                self.close()
+            return
+        if self.blocked():
+            return
+
+        def install():
+            for key, value in {**changes, 'jev': ''}.items():
+                self.values[key].set(value)
+            self.again, self.retry = True, self.edit_keys
+            self.launch()
+        self.read_connection(install, self.video_keys)
+
+    def _saved_runner(self, restarted):
+        self.app.settling = time.monotonic() + 30
+        return ('Saved.', 'ok') if restarted else ('Saved. It applies once the runner restarts: press Restart on Home when no match is running.', 'warn')
+
+    def edit_connection(self):
+        if not self.begin(self.app.settings.connection_place):
+            return
+        state, runner = self.app.state, self.app.settings.runner_info or {}
+        account = state.config if state.account else {}
+        both = state.runner and state.account
+        name = runner.get('name') or (state.doc or {}).get('name') or ''
+        self.target.set('runner' if state.runner and not (both and name == account.get('name')) else 'both' if both else 'account')
+        shown = account if self.target.get() == 'account' or not runner.get('managed') else runner
+        self.fill({**{k: shown.get(k) for k in ('server', 'db', 'user', 'team')}, 'name': name or account.get('name')})
+        self.connection()
+
+    def connection(self):
+        self.page('Change the team connection')
+        if self.app.state.runner and self.app.state.account:
+            self.options(self.target, [('both', 'Both'), ('runner', 'GPU runner'), ('account', 'AI account')])
+        self.options(self.hosted, [(True, 'Resonance website'), (False, 'Our own server')], self.connection)
+        self.field('name', 'Computer name', hint='Shown on your team’s AI page. A new name shows up there as a new computer, and the old one disappears after a day.')
+        if self.hosted.get():
+            self.field('key', 'Connection key', True, 'Leave blank to keep the saved key. To replace it, create one on the website under Settings → AI insights.')
+            self.link('Open AI insights settings', SITE + '#/settings/ai-insights')
+        else:
+            self.field('server', 'Server address', hint='The CouchDB address, such as http://192.168.1.20:5984')
+            self.field('db', 'Database')
+            self.field('team', 'Team number')
+            self.field('user', 'Username (if it needs one)')
+            self.field('password', 'Password (if it needs one)', True, 'Leave blank to keep the saved password.')
+        self.button('Cancel', self.close, False)
+        self.button('Save', self.save_connection)
+
+    def save_connection(self):
+        values, hosted, target = {k: v.get() for k, v in self.values.items()}, self.hosted.get(), self.target.get()
+        programs = ('runner', 'account') if target == 'both' else (target,)
+        self.save(lambda progress: connect.change_connection(values, hosted, programs, self.app.version, progress), self.connection, self._saved_runner)
 
 
 def free_space(path):
