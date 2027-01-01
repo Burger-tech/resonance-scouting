@@ -273,14 +273,17 @@ def store_replay(app: Path, *, match: str, event: str, video: str, teams: Dict[s
     rid = str(uuid.uuid4())
     replays = Path(app) / "web" / "replays"
     folder = replays / rid
+    source = Path(video).resolve()
+    shown = f"video{source.suffix.lower() or '.mp4'}"
     level = re.match(r"[a-z]+", match.split("_", 1)[1])
     row = {
         "id": rid, "created_at": (now or datetime.now()).isoformat(timespec="seconds"), "label": f"{match} (frc-vision-scout)",
         "event_key": event, "match_key": match, "comp_level": level.group(0) if level else None,
         "blue_score": summary["blue_score"], "red_score": summary["red_score"],
         "blue_teams": json.dumps(teams["blue"]), "red_teams": json.dumps(teams["red"]),
-        # The match video itself plays in Parallax's app; frc-vision-scout draws no overlay on it.
-        "video_path": str(video), "source_video_path": str(video), "meta_path": str(folder / "meta.json"),
+        # The match video itself plays in Parallax's app; frc-vision-scout draws no overlay on it. It has to be in the
+        # replay's own folder: deleting a replay there deletes the whole folder its video_path is in.
+        "video_path": str(folder / shown), "source_video_path": str(video), "meta_path": str(folder / "meta.json"),
         "thumb_path": str(folder / "thumb.jpg"), "fps": REPLAY_FPS, "frame_count": len(rows),
         "duration_sec": summary["duration_sec"], "status": "complete", "processing_sec": round(seconds, 1),
         "timings": json.dumps(summary["timings"]),
@@ -291,6 +294,10 @@ def store_replay(app: Path, *, match: str, event: str, video: str, teams: Dict[s
     try:
         staged.mkdir(parents=True)
         (staged / "meta.json").write_text(json.dumps({"summary": summary, "frames": rows, "events": []}))
+        try:
+            os.link(source, staged / shown)
+        except OSError:  # another disk: deleting a link there doesn't touch the video either
+            (staged / shown).symlink_to(source)
         thumbnail(video, summary["periods"][1]["start_frame"] / native_fps + 30, staged / "thumb.jpg")
         con.execute("BEGIN IMMEDIATE")
         have = {c[1] for c in con.execute("PRAGMA table_info(replays)")}

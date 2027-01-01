@@ -248,11 +248,28 @@ class Drive(unittest.TestCase):
         self.assertEqual(json.loads(row["blue_teams"]), TEAMS["blue"])
         meta = json.loads(Path(row["meta_path"]).read_text())
         self.assertEqual(len(meta["frames"]), 1670)
+        self.assertEqual(Path(row["video_path"]).read_bytes(), b"v")
+        self.assertEqual(row["source_video_path"], str(self.video))
         run = self.calls()[-1]
         self.assertIn("--no-auto-calibration", run["args"])
         self.assertEqual(json.loads(self.store.recent.read_text())[-1]["engine"], "fvs")
         # Only the approved position is left; the match's own files are gone.
         self.assertEqual([p.name for p in (self.home / "events/2026code/out").iterdir()], ["2026code_qm1"])
+
+    def test_deleting_the_replay_in_parallax_keeps_the_match_videos(self):
+        self.approve()
+        for n, link in enumerate((os.link, mock.Mock(side_effect=OSError("another disk")))):
+            with mock.patch.object(fe.os, "link", link):
+                self.run_match(f"2026code_qm{n + 2}")
+        rows = self.replays()
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            folder = Path(row["video_path"]).parent  # what Parallax's delete removes
+            self.assertEqual(folder, self.app / "web" / "replays" / row["id"])
+            self.assertEqual(Path(row["video_path"]).read_bytes(), b"v")
+            shutil.rmtree(folder)
+        self.assertEqual(self.video.read_bytes(), b"v")
+        self.assertEqual(list((self.app / "web" / "replays").iterdir()), [])
 
     def test_it_never_sees_the_teams_keys(self):
         self.approve()

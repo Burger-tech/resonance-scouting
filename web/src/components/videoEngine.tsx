@@ -127,6 +127,8 @@ function EngineSwitch({ g, control, online }: { g: GpuStatus; control?: RunnerCo
   const e = g.runner!.engine;
   const { busy, error, send } = useSend(control, g.runner!.id);
   const [wanted, setWanted] = useState<VideoEngine["choice"] | null>(null);
+  // The computer has it: from here on show what it says, also when someone else changes it.
+  if (wanted !== null && wanted === e?.choice) setWanted(null);
   const pending = !!e && wanted !== null && wanted !== e.choice;
   const on = (pending ? wanted : e?.choice) === "fvs";
   const blocked = !e || !control || !!control.blocked || !online;

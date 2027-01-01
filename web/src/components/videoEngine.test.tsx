@@ -49,6 +49,17 @@ it("turns frc-vision-scout on and waits for the computer to say so", async () =>
   expect(send).toHaveBeenLastCalledWith("shop", { action: "engine", engine: "parallax" });
 });
 
+it("follows a later change by someone else", async () => {
+  await show(pc({ choice: "parallax", state: "off" }));
+  await act(async () => toggle().click());
+  await show(pc({}));
+  await show(pc({ choice: "parallax", state: "off" }));
+  expect(toggle().checked).toBe(false);
+  expect(page()).not.toContain("picks it up within a few seconds");
+  await act(async () => toggle().click());
+  expect(send).toHaveBeenLastCalledWith("shop", { action: "engine", engine: "fvs" });
+});
+
 it("goes back when the change didn't go through", async () => {
   send.mockRejectedValue(new Error("No connection."));
   await show(pc({ choice: "parallax", state: "off" }));
