@@ -47,7 +47,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-VERSION = "1.4.1"
+VERSION = "1.5.0"
 USER_AGENT = f"resonance-agent/{VERSION}"
 DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
 DEFAULT_PARALLAX = "http://127.0.0.1:8004"

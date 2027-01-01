@@ -250,6 +250,33 @@ export interface RunnerStatus {
   limits: RunnerLimits;
   pods: RunnerPod[];
   cost: number | null;
+  /** frc-vision-scout beside Parallax, on a runner with its own GPU that knows about it. */
+  engine: VideoEngine | null;
+}
+
+/** The runner's frc-vision-scout report (agent/fvs_engine.py). */
+export interface VideoEngine {
+  /** "fvs": it goes first, and Parallax does the matches it isn't sure of. */
+  choice: "fvs" | "parallax";
+  state: "off" | "installing" | "failed" | "ready";
+  message: string | null;
+  event: string | null;
+  /** It knows this event's game. */
+  supported: boolean;
+  /** A camera position nobody has checked yet. */
+  camera: { fit: string; match: string } | null;
+  cameraReady: boolean;
+  /** Matches of this event each engine did, lately. */
+  fvs: number;
+  parallax: number;
+  recent: { match: string; engine: "fvs" | "parallax"; seconds: number | null; reason: string | null }[];
+}
+
+/** The field drawn on a match picture (doc `ai-camera-<runner>`), for an admin to check. */
+export interface CameraCheck {
+  runner: string;
+  fit: string;
+  image: string;
 }
 
 /** A RunPod card a runner may rent, at RunPod's list price for one GPU. */
@@ -290,7 +317,9 @@ export interface GpuPrices {
 
 export type RunnerCommand =
   | { action: "start"; event: string; gpu: string | null; count: number; hours: number; runpodInsights?: true }
-  | { action: "stop" };
+  | { action: "stop" }
+  | { action: "engine"; engine: VideoEngine["choice"] }
+  | { action: "camera"; fit: string; approve: boolean };
 
 /** One GPU machine's status (doc `gpu-<name>`), refreshed every ~15 s by the agent. */
 export interface GpuStatus {

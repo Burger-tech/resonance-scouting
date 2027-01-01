@@ -12,6 +12,8 @@ import time
 
 
 MODULES = ('resonance_agent.py', 'parallax_runner.py', 'insights.py', 'insights_llm.py')
+#: Came later, so an older install doesn't have them yet.
+ADDED = ('fvs_engine.py',)
 WSL = '/mnt/c/Windows/System32/wsl.exe'
 SERIAL_LOAD = b'export HF_DEACTIVATE_ASYNC_LOAD="${HF_DEACTIVATE_ASYNC_LOAD:-1}"\n'
 
@@ -151,15 +153,17 @@ def upgrade(bundle, home, snapshot):
         installed_version = version(marker.read_text().strip()) if marker.exists() else None
         if installed_version and installed_version > wanted:
             return 'newer'
-        if any((target / f).is_symlink() or not (target / f).is_file() for f in files):
+        if (any((target / f).is_symlink() or not (target / f).is_file() for f in files)
+                or any((target / f).is_symlink() or ((target / f).exists() and not (target / f).is_file()) for f in ADDED)):
             return 'unmanaged'
+        files += ADDED
         app = target / 'run-parallax.sh'
         launcher_update = serial_reader_launcher(app, home / '.config/resonance-runner/env')
         app_unit = unit.with_name('parallax-app.service')
         reload_app = reader_needs_restart(app_unit, app, launcher_update)
         unit_update = surviving_unit(app_unit)
         if (reload_app is False and launcher_update is None and unit_update is None
-                and all((bundle / f).read_bytes() == (target / f).read_bytes() for f in files)):
+                and all((target / f).exists() and (bundle / f).read_bytes() == (target / f).read_bytes() for f in files)):
             # Desktop releases can ship identical modules. Still record the verified version
             # so the next older installer cannot downgrade this runner.
             if installed_version != wanted:
@@ -189,7 +193,8 @@ def upgrade(bundle, home, snapshot):
                 if name.endswith('.py'):
                     compile(data, name, 'exec')
                 (stage / name).write_bytes(data)
-                shutil.copy2(target / name, stage / (name + '.previous'))
+                if (target / name).exists():
+                    shutil.copy2(target / name, stage / (name + '.previous'))
             if launcher_update is not None:
                 (stage / app.name).write_bytes(launcher_update)
                 shutil.copymode(app, stage / app.name)
@@ -230,7 +235,10 @@ def upgrade(bundle, home, snapshot):
                 os.replace(stage / 'desktop-version', marker)
             except Exception:
                 for name in installed:
-                    os.replace(stage / (name + '.previous'), target / name)
+                    if (stage / (name + '.previous')).exists():
+                        os.replace(stage / (name + '.previous'), target / name)
+                    else:
+                        (target / name).unlink()
                 if unit_installed:
                     shutil.move(stage / (app_unit.name + '.previous'), app_unit)
                     try:

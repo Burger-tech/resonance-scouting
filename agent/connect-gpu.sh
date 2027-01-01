@@ -504,7 +504,7 @@ fi
 # -- 5. the runner ----------------------------------------------------------------------------
 say "The Resonance runner ($SITE)"
 mkdir -p "$RUNNER_DIR" "$CONFIG_DIR"
-for f in resonance-agent.py parallax-runner.py insights.py insights-llm.py; do
+for f in resonance-agent.py parallax-runner.py insights.py insights-llm.py fvs-engine.py; do
   if [ "$GUI" = 1 ]; then
     cp "$BUNDLE/${f//-/_}" "$RUNNER_DIR/${f//-/_}.new"
   else

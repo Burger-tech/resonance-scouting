@@ -12,6 +12,7 @@ import {
   Skeleton,
   StatusPill,
 } from "../components/ui";
+import { CameraQuestion, EngineSummary } from "../components/videoEngine";
 import { Videos } from "../components/videos";
 import { ago, duration } from "../lib/duration";
 import { aiEvent, scopeFeed } from "../lib/events";
@@ -110,6 +111,7 @@ function cloudPlaceholder(info: CloudInfo, prices?: GpuPrices | null, pricesErro
     },
     pods: [],
     cost: null,
+    engine: null,
   };
 }
 
@@ -301,6 +303,8 @@ export function Gpu({
               now={now}
               control={control}
             >
+              {gpuOnline(g, now) && <EngineSummary g={g} />}
+              <CameraQuestion g={g} pictures={feed.cameras} control={control} />
               <Readings g={g} now={now} />
             </RunnerSection>
         ) : g.runner ? (

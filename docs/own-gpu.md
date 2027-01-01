@@ -264,6 +264,61 @@ event.
 The GPU is busy for the whole run, so don't game on the computer at the same
 time.
 
+## A faster video engine (experimental)
+
+[frc-vision-scout](https://github.com/jonathannorris/frc-vision-scout) is another
+open-source program that finds robots in match videos. On a 16 GB AMD card it took
+about a third of Parallax's time and followed robots for more of the match. It only
+knows the 2026 game and some broadcast layouts, so it goes first and
+Parallax analyses every match it can't handle or isn't sure of.
+
+It's off until a team admin turns on **Settings → AI insights → Video
+engine**, separately for each computer. It works on your own GPU only: rented
+GPUs always use Parallax.
+
+1. **It installs itself.** Turning it on downloads about 7 GB and needs 25 GB of
+   free disk space, on top of Parallax. Matches run through Parallax until it's
+   ready. Settings shows how far it is.
+2. **You check the camera, once per event.** After the event's first match, the
+   **AI** page and Settings show a picture with the field's lines drawn on it, and both
+   ends enlarged. Press **They fit** only if the lines lie on the real walls, hubs and
+   tags at both ends. A wrong position can look right at one end and be slightly beside
+   the field at the other. If you see that, press **They don't fit** and it tries again
+   with the next match. A camera that's wrong puts every robot in the
+   wrong place, and only a person sees that reliably.
+3. **Matches use it from then on.** If the camera moves, it notices, goes back to
+   Parallax and asks again.
+
+The computer's section on the **AI** page counts how many matches each engine did, and
+**Why Parallax?** lists the reasons. A match goes to Parallax when:
+
+- the camera hasn't been approved yet, or four positions were wrong,
+- the broadcast's layout or score bar is one it doesn't know,
+- it isn't sure which robot is which, for example because a robot didn't show up,
+- the teams on the score bar aren't the scheduled ones, or the video skips part of
+  the match,
+- it fails, or takes more than 30 minutes.
+
+These matches take longer than with Parallax alone, because both run. If most of an
+event ends up at Parallax, turn it off.
+
+**What to know before you rely on it:**
+
+- It can be wrong and sure of itself. In our trials it took a red panel at the edge of
+  the field for a robot for several seconds, in two matches. It can also miss a robot
+  for most of auto. Check a team's autonomous paths against the video.
+- It has been tried on an AMD card under Windows. NVIDIA cards should work, but
+  haven't been tested.
+- Playing one of its matches in Parallax's own app shows the plain match video,
+  without boxes around the robots.
+- Turning it on, off, or answering the camera question applies from the next match. The
+  match being analysed isn't interrupted. Matches already on the team board stay as
+  they are.
+
+Without the website's Settings, nothing turns it on. To free its disk space, turn it
+off and delete `~/.local/share/frc-vision-scout`. It's published under the AGPL-3.0,
+and Resonance downloads it from its own repository.
+
 ## AI insights
 
 With insights enabled, an idle runner checks your team's active event even
@@ -318,6 +373,10 @@ under **Advanced** when creating a key. The installer:
 On Windows the app keeps WSL running for the current session. With **Start with
 Windows** on, it also adds a launcher to the Startup folder. Turning that off
 removes it. It leaves customized launchers alone.
+
+With the [faster video engine](#a-faster-video-engine-experimental) on, the runner
+also installs frc-vision-scout in `~/.local/share/frc-vision-scout`, with its own
+Python environment. It never gets your team's keys.
 
 Run **Set up** again between events to update the runner. It reuses completed
 steps, replaces the saved connection and keys and restarts the services.

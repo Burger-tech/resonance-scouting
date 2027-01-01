@@ -32,6 +32,8 @@ class Upgrade(unittest.TestCase):
         for name in self.files:
             (self.bundle / name).write_text('# new')
             (self.target / name).write_text('# old')
+        for name in update.ADDED:  # an older install has never had these
+            (self.bundle / name).write_text('# new')
         (self.bundle / 'VERSION').write_text('1.3.0\n')
         self.idle = dict(at=int(time.time()*1000), phase='idle', reachable=True, insights={'state': 'waiting'})
         self.snapshot.write_text(json.dumps(self.idle))
@@ -50,7 +52,7 @@ class Upgrade(unittest.TestCase):
         self.assertEqual([c.args[0] for c in self.service.call_args_list], ['is-active', 'stop', 'start', 'is-active'])
         self.assertEqual(self.env.read_text(), 'existing credentials and cache settings')
         self.assertIn('MyPC', (self.target / 'run-runner.sh').read_text())
-        self.assertTrue(all((self.target / f).read_text() == '# new' for f in self.files))
+        self.assertTrue(all((self.target / f).read_text() == '# new' for f in (*self.files, *update.ADDED)))
         self.service.reset_mock()
         self.assertEqual(self.run_update(), 'current')
         (self.bundle / 'VERSION').write_text('1.2.9')
@@ -100,6 +102,13 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(self.env.read_text(), config)
         app.write_bytes(old + b'# custom\n')
         self.assertEqual(self.run_update(), 'current')
+
+    def test_a_failed_update_takes_the_added_files_away_again(self):
+        self.service.side_effect = [b'active', None, None, b'failed', None]
+        with self.assertRaises(RuntimeError):
+            self.run_update()
+        self.assertTrue(all((self.target / f).read_text() == '# old' for f in self.files))
+        self.assertFalse(any((self.target / f).exists() for f in update.ADDED))
 
     def test_identical_release_advances_marker_without_interrupting_work(self):
         self.assertEqual(self.run_update(), 'updated')

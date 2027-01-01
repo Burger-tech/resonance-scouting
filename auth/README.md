@@ -43,6 +43,11 @@ teams, join requests and sessions all live in CouchDB.
   writes from everyone but the server admin. Version 2 of the guard adds that
   rule; a team's guard is brought up to date when a key is made, when an agent
   signs in, and before each command.
+  The same route takes a computer's video engine (`{"action": "engine", "engine":
+  "fvs" | "parallax"}`) and the answer to its camera check (`{"action": "camera",
+  "fit": "…", "approve": true}`), for runners on a team's own GPU that report an
+  `engine`. They're saved as `engine` and `camera` beside `command`. Version 7 of
+  the guard lets agents write `ai-camera` documents.
 - **Cloud GPUs:** on the hosted site a team admin saves the team's RunPod,
   Hugging Face, The Blue Alliance and (optionally) Jev keys
   (`PATCH /teams/:n/gpu-keys`). Each is checked with its service first, then

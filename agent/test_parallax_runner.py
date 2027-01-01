@@ -725,6 +725,38 @@ class LocalGpu(unittest.TestCase):
         write(["done", "failed"])
         self.assertIsNone(job())
 
+    def test_frc_vision_scout_goes_in_front_of_parallaxs_driver(self):
+        h, _ = self.live_run([])
+        self.assertIsNone(h.runner.block()["engine"])
+        h.runner.engine = pr.fvs_engine.Engine(h.state_dir, h.parallax, home=h.state_dir / "home", log=h.messages.append,
+                                               popen=Mock(return_value=Mock(poll=lambda: None)))
+        self.assertEqual(h.runner._env()[pr.fvs_engine.STATE_ENV], str((h.state_dir / "fvs").resolve()))
+        self.assertEqual(h.runner.block()["engine"]["choice"], "parallax")
+        h.db.docs[h.runner.control_id] = {"_id": h.runner.control_id, "engine": {"choice": "fvs", "requestedBy": "Ada"}}
+        h.runner.tick()
+        self.assertEqual((h.runner.block()["engine"]["choice"], h.runner.block()["engine"]["state"]), ("fvs", "installing"))
+        self.assertEqual(h.runner.state["phase"], "running")  # a choice alone starts and stops nothing
+        h.runner._write_swarm({"run": {"items": {"2026cocc_qm4": {"status": "running", "driver_status": "fvs",
+                                                                  "message": "Working out the camera position"}}}})
+        self.assertIn("Working out the camera position", h.runner.block()["message"])
+
+    def test_live_mode_starts_the_engines_driver(self):
+        swarm, cli = Mock(LOCAL_POD_JOB=None), Mock()
+        with patch.dict("sys.modules", {"swarm": swarm, "runpod_cli": cli, "live": Mock()}), patch.object(pr.sys, "path", []):
+            with patch.dict(pr.os.environ, {}, clear=True):
+                pr.parallax_cli(["swarm"])
+                self.assertIsNone(swarm.LOCAL_POD_JOB)
+            with patch.dict(pr.os.environ, {pr.fvs_engine.STATE_ENV: "/x"}):
+                pr.parallax_cli(["swarm"])
+        self.assertEqual(Path(swarm.LOCAL_POD_JOB).name, "fvs_engine.py")
+
+    def test_a_failed_camera_picture_is_not_sent_every_tick(self):
+        h, _ = self.live_run([])
+        h.runner.engine = Mock(publish=Mock(side_effect=ra.HttpError(403, "no")))
+        h.runner._publish_camera()
+        h.runner._publish_camera()
+        self.assertEqual(h.runner.engine.publish.call_count, 1)
+
     def test_insights_wait_while_a_match_is_queued(self):
         h, write = self.live_run(["done", "pending"])
         self.assertTrue(h.runner.matches_waiting())

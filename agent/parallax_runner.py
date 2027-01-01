@@ -52,6 +52,11 @@ from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resonance_agent as ra  # noqa: E402
 
+try:
+    import fvs_engine  # noqa: E402
+except ImportError:  # an install from before it, until the next update
+    fvs_engine = None  # type: ignore[assignment]
+
 #: The GPU choice that leaves it to Parallax: its list of 48 GB cards (A40, RTX A6000, L40S,
 #: RTX 6000 Ada), whichever RunPod has. Its swarm is tuned for those; 32 GB cards work but
 #: get Parallax's smallest memory profile.
@@ -260,11 +265,15 @@ def skip_analysed(live: Any, path: Optional[str]) -> None:
 
 def parallax_cli(argv: List[str]) -> int:
     """`parallax_runner.py swarm live ...`: Parallax's runpod_cli.py from the checkout in the current
-    directory, with skip_analysed. How the runner starts live mode on this machine's own GPU."""
+    directory, with skip_analysed. How the runner starts live mode on this machine's own GPU. Each match
+    goes through fvs_engine.py, which hands it to Parallax's own driver unless frc-vision-scout is on."""
     sys.path.insert(0, str(Path.cwd() / "deploy" / "runpod"))
     import runpod_cli as cli  # type: ignore[import-not-found]
     import live  # type: ignore[import-not-found]
     skip_analysed(live, os.environ.get(ANALYSED_ENV))
+    if fvs_engine and os.environ.get(fvs_engine.STATE_ENV):
+        import swarm  # type: ignore[import-not-found]
+        swarm.LOCAL_POD_JOB = Path(fvs_engine.__file__).resolve()
     return cli.main(argv)
 
 
@@ -543,6 +552,9 @@ class Runner:
         self.tail: Deque[str] = deque(maxlen=40)
         self.step: Optional[Step] = None
         self.pod_insights = None
+        #: frc-vision-scout beside Parallax (fvs_engine.Engine), on this machine's own GPU only.
+        self.engine: Any = None
+        self.camera_retry_at = 0.0
         self.state: Dict[str, Any] = self._load_state()
         self.desktop_samples = deque(maxlen=121)  # ten minutes at the fastest (5 s) heartbeat
         self.pod_history: Dict[str, List[List[Any]]] = {}
@@ -655,6 +667,18 @@ class Runner:
         self._check_command()
         self._advance()
         self._recheck_leftovers()
+        if self.engine:
+            self.engine.tick()
+            self._publish_camera()
+
+    def _publish_camera(self) -> None:
+        if self.clock() < self.camera_retry_at:
+            return
+        try:
+            self.engine.publish(self.db, self.slug, self.state.get("event"))
+        except ra.HttpError as e:
+            self.camera_retry_at = self.clock() + 60
+            self.log(f"couldn't update the camera check: {e}")
 
     def read_control(self) -> Optional[Dict[str, Any]]:
         """The control document (`runner-<name>`): the dashboard's last Start or Stop."""
@@ -680,6 +704,8 @@ class Runner:
         if self.control_failures:
             self.log(f"reading {self.control_id} works again")
             self.control_failures = 0
+        if self.engine:
+            self.engine.control(doc)
         cmd = (doc or {}).get("command")
         if not isinstance(cmd, dict) or not cmd.get("id") or cmd.get("id") == self.state.get("handled"):
             return
@@ -924,6 +950,8 @@ class Runner:
         env = dict(os.environ, PYTHONUNBUFFERED="1", **{ANALYSED_ENV: os.path.abspath(self.analysed_path)})
         if self.ssh_key:
             env["RUNPOD_SSH_KEY"] = str(self.ssh_key)
+        if self.engine:
+            env.update(self.engine.env())
         return env
 
     def _spawn(self, name: str, argv: List[str], stdin_text: Optional[str] = None) -> None:
@@ -1291,14 +1319,14 @@ class Runner:
             if not isinstance(item, dict):
                 continue
             if item.get("status") == "running":
-                current = (item.get("match_key") or key, item.get("driver_status"))
+                current = (item.get("match_key") or key, item.get("driver_status"), item.get("message"))
             elif item.get("status") in ("pending", "retry"):
                 waiting += 1
         queue = f"{waiting} {'match' if waiting == 1 else 'matches'} queued"
         if current:
-            match, driver = current
-            task = {"finalizing": "Finishing replay", "starting": "Starting video analysis",
-                    "loading_event": "Loading event"}.get(driver, "Assigned to this GPU")
+            match, driver, message = current
+            task = {"finalizing": "Finishing replay", "starting": "Starting video analysis", "loading_event": "Loading event",
+                    "fvs": message}.get(driver) or "Assigned to this GPU"
             return {"match": match, "status": "running", "message": f"{task} · {queue}" if waiting else task}
         if waiting:
             return {"match": "Video queue", "status": "queued", "message": queue}
@@ -1405,6 +1433,8 @@ class Runner:
         restart can pick it up again (the swarm commands re-attach) without two of
         them fighting over the swarm. Rented GPUs keep running (and billing)."""
         self.cancel_pod_insights()
+        if self.engine:
+            self.engine.shutdown()
         step = self.step
         if not step:
             return
@@ -1505,7 +1535,7 @@ class Runner:
             "event": s.get("event"), "gpu": s.get("gpu"), "count": s.get("count"), "hours": s.get("hours"),
             "startedAt": s.get("startedAt"), "endedAt": s.get("endedAt"), "handled": s.get("handled"),
             "message": message, "alert": bool(s.get("alert")), "log": list(self.tail)[-10:],
-            "limits": self.limits(),
+            "limits": self.limits(), "engine": self.engine.block(s.get("event")) if self.engine else None,
             "pods": pods, "cost": round(total, 2), "runtimeMs": round(rental_seconds(periods) * 1000),
         }
 
@@ -1655,6 +1685,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                     gpu_memory=gpu_memory, local=args.local_gpu, compile_sam3=not args.no_sam3_compile)
     runner.app_restart_vram = min(100, max(0, args.app_restart_vram)) / 100
     runner.app_restart_ram = min(100, max(0, args.app_restart_ram)) / 100
+    if args.local_gpu and not args.insights_only and fvs_engine:
+        runner.engine = fvs_engine.Engine(args.state_dir, args.parallax_dir, log=stamp)
     machine = ra.Machine(gpu_cmd=args.gpu_cmd, has_gpu=args.local_gpu)
     app = None if args.insights_only else ra.Parallax(args.app)
     agent = ra.Agent(db, app, machine, args.name, None, interval, log=stamp, role="coordinator")

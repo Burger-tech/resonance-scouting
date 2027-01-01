@@ -3,8 +3,8 @@ import { readPlan, readPick, readTablet, type Plan, type PickEntry, type Tablet 
 import { useEffect, useRef, useState } from "react";
 import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
 import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoPlan, demoReports } from "./demo";
-import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toGpuStatus, toPitReport, toRemovedReport, toTeamSettings, toUsbSync, type RemovedReport } from "./teamdocs";
-import type { AiMatchPaths, AiStats, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
+import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toCameraCheck, toGpuStatus, toPitReport, toRemovedReport, toTeamSettings, toUsbSync, type RemovedReport } from "./teamdocs";
+import type { AiMatchPaths, AiStats, CameraCheck, GpuStatus, MatchReport, PitReport, TeamSettings, UsbSync } from "./types";
 
 /** What's saved automatically for working offline: no reports, ratings or notes, since the device may be shared. */
 interface SavedPlan extends Pick<ReportFeed, "settings" | "plans"> {
@@ -45,6 +45,8 @@ export interface ReportFeed {
   aiInsights: AiInsights[];
   /** GPU machines running the Resonance agent. */
   gpus: GpuStatus[];
+  /** Camera positions waiting for an admin's check, with their picture. */
+  cameras?: CameraCheck[];
   /** The team settings document, once someone has saved one. */
   settings: TeamSettings | null;
   /** A self-hosted server's USB sync, when it runs. */
@@ -99,7 +101,7 @@ const blank = (status: FeedStatus, loaded: boolean): ReportFeed => ({
 
 export async function downloadSnapshot(feed: ReportFeed) {
   if (!feed.scope || feed.status !== "live") throw Error("Connect before downloading.");
-  await set("snapshot:" + feed.scope, { ...feed, tablets: [], usb: null, gpus: [], snapshotAt: Date.now() });
+  await set("snapshot:" + feed.scope, { ...feed, tablets: [], usb: null, gpus: [], cameras: [], snapshotAt: Date.now() });
 }
 export async function removeSnapshot(scope: string) {
   await del("snapshot:" + scope);
@@ -236,7 +238,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
   return feed.scope === scope ? feed : { ...blank("connecting", false), scope };
 }
 
-type Kind = "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets";
+type Kind = "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "cameras" | "settings" | "usb" | "plans" | "picks" | "tablets";
 
 const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] = [
   ["settings", toTeamSettings],
@@ -249,6 +251,7 @@ const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] =
   ["aiMatches", toAiMatch],
   ["aiInsights", toAiInsights],
   ["gpus", toGpuStatus],
+  ["cameras", toCameraCheck],
   ["removed", toRemovedReport],
   ["reports", toMatchReport],
 ];
@@ -270,6 +273,7 @@ export class TeamDocs {
     aiMatches: new Map(),
     aiInsights: new Map(),
     gpus: new Map(),
+    cameras: new Map(),
     settings: new Map(),
     usb: new Map(),
   };
@@ -301,7 +305,7 @@ export class TeamDocs {
     return (this.cache[kind] ??= [...this.maps[kind].values()]) as T[];
   }
 
-  snapshot(): Pick<ReportFeed, "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
+  snapshot(): Pick<ReportFeed, "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "cameras" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
     return {
       plans: this.list<Plan>("plans"),
       picks: this.list<PickEntry>("picks"),
@@ -313,6 +317,7 @@ export class TeamDocs {
       aiMatches: this.list<AiMatchPaths>("aiMatches"),
       aiInsights: this.list<AiInsights>("aiInsights"),
       gpus: this.list<GpuStatus>("gpus"),
+      cameras: this.list<CameraCheck>("cameras"),
       settings: this.list<TeamSettings>("settings")[0] ?? null,
       usb: this.list<UsbSync>("usb")[0] ?? null,
     };

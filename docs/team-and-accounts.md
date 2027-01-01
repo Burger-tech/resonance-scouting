@@ -69,6 +69,7 @@ People who use it ask to join, and an admin approves them.
 | Make or reset the tablet login | | ✓ |
 | Choose who scouts matches | | ✓ |
 | Choose RunPod or your own computer for Parallax | | ✓ |
+| Turn on the [faster video engine](own-gpu.md#a-faster-video-engine-experimental) and check its camera | | ✓ |
 | Save cloud GPU keys, start and stop GPUs | | ✓ |
 | Make Parallax agent keys, connect your own computer | | ✓ |
 

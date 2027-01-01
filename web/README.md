@@ -272,7 +272,8 @@ The same database holds a few other kinds of document:
 | `tablet-<uuid>` | `tablet` | tablets | A check-in: `scout`, `event`, `at`, `battery`, `pending`, `ready`, `seat` |
 | `usb-sync` | `usb` | self-hosted [USB sync](../selfhost/README.md) | The tablets plugged into the server computer |
 | `gpu-<machine>` | `gpu` | agent | GPU machine status and 30 minutes of readings, replaced every 15 s |
-| `runner-<name>` | `runner` | auth service (admins), or the dashboard when self-hosted | A runner's Start/Stop: `command {id, action, event, gpu, count, hours, requestedBy, requestedAt}` |
+| `runner-<name>` | `runner` | auth service (admins), or the dashboard when self-hosted | A runner's Start/Stop: `command {id, action, event, gpu, count, hours, requestedBy, requestedAt}`. For a computer with its own GPU also `engine {choice, …}` (`fvs` or `parallax`) and `camera {fit, approve, …}` (the answer to its camera check) |
+| `ai-camera-<name>` | `ai-camera` | agent | The camera position waiting to be checked: `runner`, `fit`, `event`, `match`, `image` (inline JPEG). Deleted once answered |
 | `team-settings` | | dashboard | `{ "matchScouting": "people" \| "ai" \| "both", "activeEvent", "brand", "color", "updatedAt", "updatedBy", "setupAt", "setupBy" }` (`setupAt`: when an admin finished or dismissed the setup guide). On the hosted site the auth service alone writes `aiInsights`, `aiInsightsSetup` and `gpuSource` |
 
 ## Scripts

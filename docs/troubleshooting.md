@@ -293,6 +293,23 @@ calibrated. The Event run card says why it isn't yet, and the runner tries
 again every 10 minutes. If it keeps failing, open `http://localhost:8004/calibrate`
 on that computer to calibrate the camera by hand.
 
+### The faster video engine doesn't do any matches
+
+The computer's section on the **AI** page says what
+[frc-vision-scout](own-gpu.md#a-faster-video-engine-experimental) is waiting for, and
+**Why Parallax?** gives the reason for each match.
+
+- **"Someone has to check the camera first":** a team admin answers the question under
+  the computer on the **AI** page.
+- **It couldn't be installed:** the message says why. It tries again every hour, or
+  straight away if you turn it off, wait a few seconds and turn it on. The details are in
+  `~/.local/state/resonance-runner/fvs/logs/install.log` on that computer (inside WSL on
+  Windows).
+- **"Update Resonance Desktop":** the runner on that computer is older than this
+  feature. Open the app and update it.
+- **Its broadcast isn't one it knows:** nothing to fix. Turn it off for that event, so
+  no time is lost trying.
+
 ### A match page shows no robot paths
 
 Parallax couldn't tell which robot was which team, because nothing read the
