@@ -276,6 +276,20 @@ It's off until a team admin turns on **Settings → AI insights → Video
 engine**, separately for each computer. It works on your own GPU only: rented
 GPUs always use Parallax.
 
+**If the switch is locked**, the runner on that computer is older than this feature:
+
+1. Turn the computer on and open Resonance Desktop.
+2. Go to **Settings → Check for updates** and press **Update now**. You need version
+   2.2.0 or newer.
+3. On **Home**, press **Start** if the GPU runner is stopped.
+4. Leave the app open until it says **The GPU runner was updated**. If a match is being
+   analysed, it finishes that first.
+5. Go back to the website. The switch unlocks by itself, usually within a minute.
+
+If you set the runner up without Resonance Desktop, run its setup command again instead.
+
+Once it's on:
+
 1. **It installs itself.** Turning it on downloads about 7 GB and needs 25 GB of
    free disk space, on top of Parallax. Matches run through Parallax until it's
    ready. Settings shows how far it is.

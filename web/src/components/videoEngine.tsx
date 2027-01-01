@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ago } from "../lib/duration";
 import { gpuOnline, matchName } from "../lib/teamdocs";
 import type { CameraCheck, GpuStatus, RunnerCommand, VideoEngine } from "../lib/types";
 import type { ReportFeed } from "../lib/useReports";
@@ -113,17 +114,40 @@ export function EngineSummary({ g }: { g: GpuStatus }) {
 export function VideoEngineCard({ feed, control, now }: { feed: ReportFeed; control?: RunnerControl; now: number }) {
   const computers = feed.gpus.filter((g) => g.runner?.mode === "local" && !g.runner.insightsOnly);
   if (!computers.length) return null;
+  const old = computers.filter((g) => !g.runner!.engine);
   return (
     <Card title="Video engine" subtitle="What analyses match videos on your own computer. Rented GPUs always use Parallax.">
       <div className="card-body stack">
-        {computers.map((g) => <EngineSwitch key={g.id} g={g} control={control} online={gpuOnline(g, now)} />)}
+        {computers.map((g) => <EngineSwitch key={g.id} g={g} control={control} online={gpuOnline(g, now)} now={now} />)}
+        {old.length > 0 && <UpdateSteps names={old.map((g) => g.name)} />}
       </div>
       {computers.map((g) => <CameraQuestion key={g.id} g={g} pictures={feed.cameras} control={control} />)}
     </Card>
   );
 }
 
-function EngineSwitch({ g, control, online }: { g: GpuStatus; control?: RunnerControl; online: boolean }) {
+/** How to unlock the switch for a computer whose runner is from before the engine. */
+function UpdateSteps({ names }: { names: string[] }) {
+  const one = names.length === 1;
+  const where = one ? names[0] : "each computer you want to use";
+  return (
+    <section aria-label="How to update">
+      <div className="t-label-lg">How to update {one ? names[0] : "a computer"}</div>
+      <ol className="wizard-needs">
+        <li>Turn on {where} and open <strong>Resonance Desktop</strong> on it.</li>
+        <li>In the app, go to <strong>Settings → Check for updates</strong> and press <strong>Update now</strong>. You need version 2.2.0 or newer.</li>
+        <li>On the app&apos;s <strong>Home</strong> page, press <strong>Start</strong> if the GPU runner is stopped.</li>
+        <li>
+          Leave the app open until it says <strong>The GPU runner was updated</strong>. That can take a few minutes, or longer if it&apos;s analysing a match:
+          it finishes that first.
+        </li>
+        <li>Come back here. The switch unlocks by itself, usually within a minute.</li>
+      </ol>
+    </section>
+  );
+}
+
+function EngineSwitch({ g, control, online, now }: { g: GpuStatus; control?: RunnerControl; online: boolean; now: number }) {
   const e = g.runner!.engine;
   const { busy, error, send } = useSend(control, g.runner!.id);
   const [wanted, setWanted] = useState<VideoEngine["choice"] | null>(null);
@@ -150,9 +174,11 @@ function EngineSwitch({ g, control, online }: { g: GpuStatus; control?: RunnerCo
         </span>
       </label>
       {!e ? (
-        <div className="t-body-sm c-muted">Update Resonance Desktop on {g.name} to use this.</div>
+        <div className="t-body-sm c-warning" role="status">
+          Locked until {g.name} is updated. {online ? "It's online, but still runs the old version." : `It's offline, last seen ${ago(g.updatedAt, now)}.`}
+        </div>
       ) : !online ? (
-        <div className="t-body-sm c-muted">{g.name} is offline. Turn it on to change this.</div>
+        <div className="t-body-sm c-muted">{g.name} is offline. To change this, turn it on, open Resonance Desktop and press Start.</div>
       ) : pending ? (
         <div className="t-body-sm c-muted" role="status">Sent. {g.name} picks it up within a few seconds, from its next match.</div>
       ) : e.choice === "fvs" ? (

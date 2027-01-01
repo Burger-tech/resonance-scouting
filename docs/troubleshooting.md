@@ -305,8 +305,9 @@ The computer's section on the **AI** page says what
   straight away if you turn it off, wait a few seconds and turn it on. The details are in
   `~/.local/state/resonance-runner/fvs/logs/install.log` on that computer (inside WSL on
   Windows).
-- **"Update Resonance Desktop":** the runner on that computer is older than this
-  feature. Open the app and update it.
+- **The switch is locked until the computer is updated:** the runner there is older than
+  this feature. Updating the app isn't enough: the runner has to start and update too.
+  [Follow these steps](own-gpu.md#a-faster-video-engine-experimental).
 - **Its broadcast isn't one it knows:** nothing to fix. Turn it off for that event, so
   no time is lost trying.
 
