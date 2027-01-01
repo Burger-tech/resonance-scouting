@@ -893,9 +893,12 @@ class Wizard:
         return ('Saved.', 'ok') if restarted else ('Saved. It applies once the runner restarts: press Restart on Home when no match is running.', 'warn')
 
     def edit_connection(self):
+        state = self.app.state
+        if not (state.runner or state.account):  # Help can still show a check from before disconnecting
+            self.open()
+            return
         if not self.begin(self.app.settings.connection_place):
             return
-        state = self.app.state
         self.saved = {'account': state.config} if state.account else {}
         self.unread = ''
         if not state.runner:

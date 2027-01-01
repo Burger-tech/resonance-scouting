@@ -689,6 +689,13 @@ class AppTests(unittest.TestCase):
         self.assertFalse(self.app.wizard.hosted.get())
         self.assertEqual([self.app.wizard.values[k].get() for k in ('server', 'db', 'user', 'team')], ['http://10.0.0.5:5984', 'video', 'gpu', '9068'])
 
+    def test_changing_the_key_with_nothing_connected_opens_set_up(self):
+        self.see()
+        self.app.help.fix('connection', None)
+        self.app.root.update()
+        self.assertEqual(self.app.current, 'setup')
+        self.assertIn('What should this computer do?', self.shown())
+
     def test_a_stopped_runners_connection_cannot_be_changed(self):
         self.patch(connect, 'runner_settings', return_value=None)
         self.see(runner=True)
