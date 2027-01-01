@@ -1401,10 +1401,10 @@ a.frame.done:hover { background: color-mix(in srgb, var(--silver) 32%, var(--car
 .drafted a { text-decoration: line-through; }
 
 /* Pick list groups, wherever they show: list, buttons, selection rows and tiles. */
-:is(.pick-group, .pick-groups > button, .draft-group, .draft-tile, .draft-legend > span) { --group: var(--muted); }
-:is(.pick-group, .pick-groups > button, .draft-group, .draft-tile, .draft-legend > span).first { --group: var(--success); }
-:is(.pick-group, .pick-groups > button, .draft-group, .draft-tile, .draft-legend > span).second { --group: var(--series-auto); }
-:is(.pick-group, .pick-groups > button, .draft-group, .draft-tile, .draft-legend > span).avoid { --group: var(--red); }
+:is(.pick-group, .pick-held, .pick-groups > button, .draft-group, .draft-tile, .draft-legend > span) { --group: var(--muted); }
+:is(.pick-group, .pick-held, .pick-groups > button, .draft-group, .draft-tile, .draft-legend > span).first { --group: var(--success); }
+:is(.pick-group, .pick-held, .pick-groups > button, .draft-group, .draft-tile, .draft-legend > span).second { --group: var(--series-auto); }
+:is(.pick-group, .pick-held, .pick-groups > button, .draft-group, .draft-tile, .draft-legend > span).avoid { --group: var(--red); }
 
 /* AI, ranking and column help: closed they share a row, open one takes the full width. */
 .pick-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; }
@@ -1423,6 +1423,13 @@ table.pick-table .pick-group-head th { padding: 10px 16px; border-bottom: 1px so
 .pick-group.avoid .team-num { color: var(--muted); }
 .pick-table.sorting { user-select: none; -webkit-user-select: none; }
 .pick-table tr.dragging { opacity: 0.4; }
+/* The dragged team, held by its grip: `transform` follows the pointer, the card inside wiggles around it. */
+.pick-held { position: fixed; z-index: 30; top: 0; left: 0; translate: -22px -50%; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.pick-held-card { display: flex; align-items: center; gap: 8px; max-width: min(300px, 70vw); height: 44px; padding: 0 16px 0 12px; border: 1px solid var(--control-line); border-radius: 10px; background: var(--card-hover); box-shadow: inset 4px 0 var(--group), 0 12px 28px rgb(0 0 0 / 0.5); transform-origin: 22px 50%; animation: pick-lift 0.15s ease-out, pick-wiggle 0.5s ease-in-out infinite; }
+.pick-held-card > svg { flex: none; color: var(--muted); }
+.pick-held.landing .pick-held-card { animation: none; }
+@keyframes pick-lift { from { scale: 0.9; opacity: 0; } }
+@keyframes pick-wiggle { 25% { rotate: -2deg; } 75% { rotate: 2deg; } }
 .pick-table .drop-before { box-shadow: inset 0 3px var(--accent); }
 .pick-table .drop-after { box-shadow: inset 0 -3px var(--accent); }
 .pick-table .pick-place { white-space: nowrap; font-weight: 700; }
