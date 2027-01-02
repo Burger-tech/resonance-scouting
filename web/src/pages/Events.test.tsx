@@ -59,6 +59,24 @@ describe("coverage", () => {
     // Nothing AI did badly, so nothing for it to do again.
     expect(html).not.toContain("check again");
   });
+  it("leaves a robot that wasn't in the match off the list", () => {
+    const row = (coverage: number) => ({ ...team.matches[0]!, match: first!.match, coverage, counted: coverage > 0.2 });
+    const ai = (shares: number[]) => ({ ai: shares.map((c, i) => ({ ...team, event: plan.event, team: first!.teams[i]!, matches: [row(c)] })) }) as unknown as Partial<ReportFeed>;
+    const { html, missing } = coverage("ai", true, ai([0, 0.8, 0.8, 0.8, 0.8, 0.8]));
+    expect(missing).toBe(0);
+    expect(html).toContain("Nothing missed in 2 played matches.");
+    // The second match's six, not this robot.
+    expect(html).toContain("Parallax has 6 robots still to do.");
+    expect(html).toContain("it doesn&#x27;t seem to have played");
+    expect(html).toContain(`${first!.teams[0]} in Q${first!.match}</a>`);
+    expect(html).not.toContain("Have AI check");
+    // One AI lost is still worth another look, and the other isn't counted with it.
+    const both = coverage("ai", true, ai([0, 0.06, 0.8, 0.8, 0.8, 0.8]));
+    expect(both.missing).toBe(1);
+    expect(both.html).toContain("Probably didn&#x27;t play");
+    expect(both.html.match(/Low tracking/g)).toHaveLength(1);
+    expect(both.html).toContain(`Have AI check Q${first!.match} again`);
+  });
 
   const match = first!.match;
   const again = (state?: string, at = NOW) => ({

@@ -109,6 +109,27 @@ if an entire match was missed. Select a robot to prefill Scout.
   This check needs at least six counted robot observations. Read the notes
   and check video before changing a rating.
 
+### Robots that didn't play
+
+A robot that never came to its match isn't a gap to fill. Coverage doesn't count it
+as missed and lists it above the matches instead, and a match with nothing else
+wrong drops out of **Needs a look**. This needs video analysis for the event:
+
+- **Probably didn't play:** AI saw the robot for less than two seconds while it
+  followed at least three others in the same match properly.
+- **Didn't play:** the same, and The Blue Alliance has the robot disqualified in
+  that match.
+
+The Blue Alliance doesn't record no-shows, and only some of them are
+disqualified, so it can't answer this without the video. It does overrule AI the
+other way: a robot it credits with a climb or an auto of its own played, and
+stays on the list. So does any robot someone scouted. A missing robot that was
+disqualified but may have played says **Disqualified**.
+
+If you have no [Blue Alliance key](scores.md#official-numbers) saved, this goes by
+the video alone. If it's wrong about a robot, pick it from the list and scout it
+by hand.
+
 ### Have AI check a match again
 
 Under **Needs a look**, an admin can press **Have AI check 7 matches again** to
@@ -126,8 +147,8 @@ out of the line until AI starts on it.
   the [faster video engine](own-gpu.md#a-faster-video-engine-experimental) on, the
   program that didn't do the match last time gets to try first.
 - **Afterwards:** robots it found drop off the list, and the rest say when AI
-  checked. Scout those by hand. Robots that never showed up, or that the camera
-  couldn't see, will still be missing. A robot found the first time and lost the
+  checked. Scout those by hand. Robots that the camera couldn't see will still be
+  missing. A robot found the first time and lost the
   second keeps its first numbers.
 
 A computer you connected yourself needs Resonance Desktop 2.4.0 or later for

@@ -2024,6 +2024,7 @@ table.data tbody tr.dim td { color: var(--muted); }
 .work .coverage small.c-muted { color: var(--muted); }
 .coverage td.missing { background: color-mix(in srgb, var(--warning) 16%, var(--card)); }
 .coverage td.missing span { color: var(--warning); }
+.coverage td.absent span { white-space: normal; }
 .ai-again { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 14px; }
 .ai-again p { margin: 0; }
 .coverage .ai-look td { background: none; }
@@ -2065,7 +2066,7 @@ table.data tbody tr.dim td { color: var(--muted); }
   .coverage td a { min-height: 44px; padding: 4px; }
   .coverage td b { font-size: 13px; letter-spacing: -0.2px; }
   /* Only what's wrong fits under a number here. */
-  .coverage td:not(.missing) span, .coverage small.c-muted, .coverage i { display: none; }
+  .coverage td:not(.missing, .absent) span, .coverage small.c-muted, .coverage i { display: none; }
   .coverage td span, .coverage td small { margin-right: -4px; font-size: 11px; letter-spacing: -0.3px; }
 }
 .work .work-message {position:sticky;top:8px;z-index:3;padding:14px;border-radius:10px;background:var(--card-hover);overflow-wrap:anywhere}

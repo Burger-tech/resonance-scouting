@@ -34,6 +34,14 @@ describe("TBA parsing", () => {
     });
   });
 
+  it("reads who was disqualified, and who earned something alone", () => {
+    const raw = tbaMatch(12, [["9068", "254", "1619"], 88, 5], [["111", "222", "333"], 70, 0]);
+    raw.alliances.red.dq_team_keys = ["frc254"] as never[];
+    Object.assign(raw.score_breakdown!.blue, { autoTowerRobot1: "None", endGameTowerRobot1: "Level2", autoTowerRobot3: "Level1", endGameTowerRobot3: "Level1", autoLineRobot2: "No" });
+    const [m] = parseMatches([raw]);
+    expect(m!.red).toEqual({ teams: ["9068", "254", "1619"], score: 88, fouls: 5, dq: ["254"] });
+    expect(m!.blue).toEqual({ teams: ["111", "222", "333"], score: 70, fouls: 0, credited: ["111", "333"] });
+  });
   it("treats -1 as unplayed, handles missing breakdowns and labels playoff matches like the schedule import", () => {
     const [unplayed, simple, playoff] = parseMatches([
       tbaMatch(13, [["1", "2", "3"], -1, null], [["4", "5", "6"], -1, null]),

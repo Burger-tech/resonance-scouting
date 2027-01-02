@@ -94,7 +94,14 @@ export interface TbaAlliance {
   score: number | null;
   /** Points this alliance got from the other alliance's fouls, when the breakdown says. */
   fouls: number | null;
+  /** Teams disqualified from the match, left out when there are none. */
+  dq?: string[];
+  /** Teams the breakdown gives a climb or auto credit of their own, so they played. Left out when there are none. */
+  credited?: string[];
 }
+
+/** "endGameTowerRobot2": what the second team in the alliance did by itself. */
+const OWN_CREDIT = /^(?:auto|endGame)\w*Robot([123])$/;
 
 export interface TbaMatch {
   key: string;
@@ -115,10 +122,18 @@ const alliance = (raw: unknown, breakdown: unknown): TbaAlliance => {
   const teams = z.array(z.string()).safeParse(a.team_keys);
   const score = num.safeParse(a.score);
   const fouls = num.safeParse(b.foulPoints ?? b.foul_points);
+  const numbers = teams.success ? teams.data.map(teamNumber) : [];
+  const out = z.array(z.string()).safeParse(a.dq_team_keys);
+  const credits = Object.entries(b).flatMap(([k, v]) => {
+    const team = numbers[Number(OWN_CREDIT.exec(k)?.[1]) - 1];
+    return team && typeof v === "string" && !["", "None", "No", "Unknown"].includes(v) ? [team] : [];
+  });
   return {
-    teams: teams.success ? teams.data.map(teamNumber) : [],
+    teams: numbers,
     score: score.success && score.data >= 0 ? score.data : null,
     fouls: fouls.success ? fouls.data : null,
+    ...(out.success && out.data.length > 0 && { dq: out.data.map(teamNumber) }),
+    ...(credits.length > 0 && { credited: [...new Set(credits)] }),
   };
 };
 
