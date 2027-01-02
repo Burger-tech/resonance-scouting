@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ScoutingAccuracy } from "../components/official";
 import { visibleReports, download, type Write, eventKey, fieldSchema, QUESTION_KINDS, importEvent, planSchema, scoutNames, seasonEvents, seats, shiftFor, shiftSchema, showsPlayed, type Plan, type Tablet } from "../lib/events";
 import { eventGames } from "../lib/games";
+import { presence, type Presence } from "../lib/noshow";
+import { askAgain, cancelRecheck, rechecks, sayAbsent, videoRun } from "../lib/rechecks";
 import { href, type EventsTab } from "../lib/router";
 import { downloadSnapshot, removeSnapshot, type ReportFeed } from "../lib/useReports";
 import { distinctMatchCount, formatReportTime, pluralize, processRobotStats } from "../lib/stats";
@@ -9,7 +11,7 @@ import { reviewIndex } from "../lib/strategy";
 import { isFrcEventKey } from "../lib/statbotics";
 import type { TbaAccess } from "../lib/tba";
 import { latestPits, matchName } from "../lib/teamdocs";
-import { useTbaAccess } from "../lib/useOfficial";
+import { officialEvent, useTbaAccess, useTbaMatches } from "../lib/useOfficial";
 import type { Outbox } from "../lib/useOutbox";
 import { ReportTools } from "./ReportTools";
 
@@ -357,8 +359,15 @@ function tabletProblems(t: Tablet, event: string, now: number): string[] {
 
 type Show = "gaps" | "coming" | "all";
 
+/** What "Check again" needs: only an admin at a live event has it. */
+interface Again {
+  write: Write;
+  run: Run;
+  by: string;
+}
+
 /** Who's on which robot, and what's been missed: one line a match, one column a seat. */
-function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
+function Coverage({ feed, now, tba, again }: { feed: ReportFeed; now: number; tba: TbaAccess | null; again?: Again }) {
   const review = useMemo(() => reviewIndex(feed), [feed]);
   const [picked, setPicked] = useState<Show | null>(null);
   const aiOnly = feed.settings?.matchScouting === "ai";
@@ -376,16 +385,27 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
       .lastIndexOf(true),
   );
   const scouts = useMemo(() => new Map(feed.reports.map((r) => [`${r.matchNumber}/${r.robotNumber}`, r.scouterName])), [feed.reports]);
+  // Parallax catches up by itself, so waiting for it isn't something to act on.
+  const waiting = (review: string) => review === "Awaiting AI";
+  type Cell = ReturnType<typeof review> & Partial<Presence>;
+  const missing = (c: Cell) => !c.done && !c.absent && !(aiOnly && waiting(c.review));
+  const played = games.map((m, i): Cell[] => m.teams.map((team) => (i <= last ? review(m.match, team) : { team, done: false, review: "" })));
+  // Only worth asking The Blue Alliance about when there's a robot to explain.
+  const official = useTbaMatches(tba, played.some((cells, i) => i <= last && cells.some(missing)) ? officialEvent(feed) : null);
+  const event = feed.event ?? "";
+  const was = useMemo(() => presence(feed, event, official.status === "ok" ? official.data : []), [feed, event, official]);
   const rows = games.map((m, i) => ({
     match: m.match,
     played: i <= last,
     shift: shiftFor(feed.plan, m.match),
-    cells: m.teams.map((team) => (i <= last ? review(m.match, team) : { team, done: false, review: "" })),
+    cells: played[i]!.map((c): Cell => {
+      if (i > last || !missing(c)) return c;
+      const found = was(m.match, c.team);
+      // Nothing for AI or a scout to find, so it needs no review either.
+      return { ...c, ...found, ...(found.absent ? { review: "" } : found.unseen && { review: "Not seen" }) };
+    }),
   }));
-  // Parallax catches up by itself, so waiting for it isn't something to act on.
-  const waiting = (review: string) => review === "Awaiting AI";
-  type Cell = (typeof rows)[number]["cells"][number];
-  const missing = (c: Cell) => !c.done && !(aiOnly && waiting(c.review));
+  const absent = rows.flatMap((r) => r.cells.filter((c) => c.absent).map((c) => ({ match: r.match, team: c.team, said: c.absent === "said" })));
   const gaps = rows.filter((r) => r.played && r.cells.some((c) => missing(c) || (c.review && !waiting(c.review))));
   const lists: Record<Show, typeof rows> = { gaps: [...gaps].reverse(), coming: rows.filter((r) => !r.played), all: rows };
   const show = picked ?? (gaps.length ? "gaps" : lists.coming.length ? "coming" : "all");
@@ -393,7 +413,66 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
   const count = (test: (c: Cell) => boolean) => rows.reduce((n, r) => n + (r.played ? r.cells.filter(test).length : 0), 0);
   const missed = count(missing);
   // With people scouting too, a robot Parallax hasn't got to is covered or missing on their account.
-  const later = count((c) => !c.done && !missing(c));
+  const later = count((c) => !c.done && !c.absent && !missing(c));
+  // Matches AI did badly. A missing person's report or a rating that differs isn't something it can fix,
+  // nor is a robot its camera never saw.
+  const poor = gaps.filter((r) => r.cells.some((c) => c.review === "Low tracking" || c.review === "AI failed")).map((r) => r.match);
+  const asked = rechecks(feed, event, now);
+  const unasked = poor.filter((m) => !asked.has(m));
+  const queued = games.filter((m) => asked.get(m.match)?.state === "waiting").length;
+  const gpu = videoRun(feed, event, now);
+  const ask = (matches: string[]) =>
+    again!.run(
+      () => again!.write(`recheck-${event}`, askAgain(event, matches, again!.by, Date.now())),
+      `${matches.length === 1 ? `${matchName(matches[0]!)} is` : `${matches.length} matches are`} in line for AI to check again.`,
+    );
+  /** Seconds AI followed each robot for, by Parallax's share of a 160 s match. */
+  const seconds = useMemo(
+    () => new Map(feed.ai.flatMap((a) => a.matches.filter((m) => m.coverage != null).map((m) => [`${m.match}/${a.team}`, Math.round(m.coverage! * 160)] as const))),
+    [feed.ai],
+  );
+  const settle = (match: string, team: string, out: boolean) =>
+    again!.run(
+      () => again!.write(`recheck-${event}`, sayAbsent(event, match, team, out, again!.by, Date.now())),
+      out ? `${team} is marked as not playing in ${matchName(match)}.` : `${team} is back on the list for ${matchName(match)}.`,
+    );
+  /** Where AI's second look at a match is, and what can be done about it. */
+  const second = (match: string, cells: Cell[]) => {
+    const last = asked.get(match);
+    const button = (label: string, act: () => void) =>
+      again && (
+        <button type="button" aria-label={`${label}: ${matchName(match)}`} onClick={act}>
+          {label}
+        </button>
+      );
+    if (!last) return button("Have AI check again", () => ask([match]));
+    if (last.state === "running") return <p>AI is checking it again now.</p>;
+    if (last.state === "waiting")
+      return (
+        <>
+          <p>Waiting for AI to check it again.</p>
+          {button("Cancel", () => again!.run(() => again!.write(`recheck-${event}`, cancelRecheck(event, match)), `AI won't check ${matchName(match)} again.`))}
+        </>
+      );
+    if (last.state === "failed")
+      return (
+        <>
+          <p>AI couldn't check it again {formatReportTime(last.at, now)}.</p>
+          {button("Try again", () => ask([match]))}
+        </>
+      );
+    // The same video gives the same answer, so a third look isn't offered.
+    const lost = cells.filter((c) => missing(c) && c.review === "Low tracking");
+    return (
+      <p>
+        AI checked it again {formatReportTime(last.at, now)}.
+        {now - last.at < 5 * 60_000
+          ? " Its new numbers can take a few minutes to get here."
+          : lost.length > 0 &&
+            ` The most it could follow was ${new Intl.ListFormat("en").format(lost.map((c) => `${c.team} for ${seconds.get(`${match}/${c.team}`) ?? 0} s`))}. Scout ${lost.length === 1 ? "it" : "them"} by hand.`}
+      </p>
+    );
+  };
   return (
     <>
       <section>
@@ -443,11 +522,30 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
                 ? "Nothing's been played yet."
                 : missed
                   ? `${pluralize(missed, "robot")} missed in ${pluralize(last + 1, "played match", "played matches")}. Pick one to ${aiOnly ? "scout it by hand" : "scout it from a recording"}.`
-                  : later
+                  : later || absent.length
                     ? `Nothing missed in ${pluralize(last + 1, "played match", "played matches")}.`
                     : `Every robot covered in ${pluralize(last + 1, "played match", "played matches")}.`}
               {later > 0 && ` Parallax has ${pluralize(later, "robot")} still to do.`}
             </p>
+            {absent.length > 0 && (
+              <p>
+                Not counted as missed, because {absent.length === 1 ? "it" : "they"} didn't play:{" "}
+                {absent.map((a, i) => (
+                  <Fragment key={`${a.match}/${a.team}`}>
+                    {i > 0 && ", "}
+                    <a href={href({ name: "scout", match: a.match, team: a.team })}>
+                      {a.team} in {matchName(a.match)}
+                    </a>
+                    {a.said && again && (
+                      <button type="button" className="inline-undo" aria-label={`Undo: ${a.team} didn't play in ${matchName(a.match)}`} onClick={() => settle(a.match, a.team, false)}>
+                        Undo
+                      </button>
+                    )}
+                  </Fragment>
+                ))}
+                .
+              </p>
+            )}
             <div className="seg" role="group" aria-label="Which matches">
               {(["gaps", "coming", "all"] as const).map((s) => (
                 <button key={s} type="button" aria-pressed={show === s} onClick={() => setPicked(s)}>
@@ -455,6 +553,27 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
                 </button>
               ))}
             </div>
+            {show === "gaps" && again && (unasked.length > 0 || queued > 0) && (
+              <div className="ai-again">
+                {unasked.length > 0 && (
+                  <button type="button" onClick={() => ask(unasked)}>
+                    Have AI check {unasked.length === 1 ? matchName(unasked[0]!) : `${unasked.length} matches`} again
+                  </button>
+                )}
+                <p>
+                  {queued > 0 && `${pluralize(queued, "match is", "matches are")} waiting. `}
+                  {gpu === "on" ? (
+                    "The GPU does these when it has no new match to do."
+                  ) : gpu === "old" ? (
+                    "The computer analysing this event needs its Resonance update before it can do these."
+                  ) : (
+                    <>
+                      No GPU is analysing this event now. These wait until <a href={href({ name: "ai" })}>someone starts one</a>.
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
             {!lists[show].length ? (
               <p>{show === "gaps" ? "No gaps." : "No matches left to play."}</p>
             ) : (
@@ -470,30 +589,53 @@ function Coverage({ feed, now }: { feed: ReportFeed; now: number }) {
                   </thead>
                   <tbody>
                     {lists[show].map((r) => (
-                      <tr key={r.match}>
-                        <th scope="row">
-                          <a href={href({ name: "matches", match: r.match })}>{matchName(r.match)}</a>
-                        </th>
-                        {r.cells.map((c, j) => (
-                          <td key={c.team} className={!r.played ? "" : c.done ? "done" : missing(c) ? "missing" : ""}>
-                            <a href={href({ name: "scout", match: r.match, team: c.team })}>
-                              <b>{c.team}</b>
-                              <span>
-                                {c.done ? (
-                                  scouts.get(`${r.match}/${c.team}`) || "Covered"
-                                ) : r.played && missing(c) ? (
-                                  <>
-                                    Missing{r.shift?.names[j] && <i>, {r.shift.names[j]}</i>}
-                                  </>
-                                ) : (
-                                  r.shift?.names[j]
-                                )}
-                              </span>
-                              {c.review && <small className={waiting(c.review) ? "c-muted" : "c-warning"}>{c.review}</small>}
-                            </a>
-                          </td>
-                        ))}
-                      </tr>
+                      <Fragment key={r.match}>
+                        <tr>
+                          <th scope="row">
+                            <a href={href({ name: "matches", match: r.match })}>{matchName(r.match)}</a>
+                          </th>
+                          {r.cells.map((c, j) => (
+                            <td key={c.team} className={!r.played ? "" : c.done ? "done" : c.absent ? "absent" : missing(c) ? "missing" : ""}>
+                              <a href={href({ name: "scout", match: r.match, team: c.team })}>
+                                <b>{c.team}</b>
+                                <span>
+                                  {c.done ? (
+                                    scouts.get(`${r.match}/${c.team}`) || "Covered"
+                                  ) : c.absent ? (
+                                    "Didn't play"
+                                  ) : r.played && missing(c) ? (
+                                    <>
+                                      Missing{r.shift?.names[j] && <i>, {r.shift.names[j]}</i>}
+                                    </>
+                                  ) : (
+                                    r.shift?.names[j]
+                                  )}
+                                </span>
+                                {c.review && <small className={waiting(c.review) ? "c-muted" : "c-warning"}>{c.review}</small>}
+                                {c.dq && !c.absent && <small className="c-warning">Disqualified</small>}
+                              </a>
+                            </td>
+                          ))}
+                        </tr>
+                        {show === "gaps" && (again || asked.has(r.match)) && (poor.includes(r.match) || r.cells.some((c) => c.unseen)) && (
+                          <tr className="ai-look">
+                            <td />
+                            <td colSpan={6}>
+                              <div>
+                                {poor.includes(r.match) && second(r.match, r.cells)}
+                                {again &&
+                                  r.cells
+                                    .filter((c) => c.unseen)
+                                    .map((c) => (
+                                      <button key={c.team} type="button" aria-label={`Mark ${c.team} as not playing in ${matchName(r.match)}`} onClick={() => settle(r.match, c.team, true)}>
+                                        Mark {c.team} as not playing
+                                      </button>
+                                    ))}
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>
@@ -722,7 +864,7 @@ export function Events({
                 </a>
               ))}
             </nav>
-            {(!tab || tab === "add") && <Coverage feed={feed} now={now} />}
+            {(!tab || tab === "add") && <Coverage feed={feed} now={now} tba={tba} again={canEdit && viewing === active && viewing ? { write, run, by } : undefined} />}
             {tab === "shifts" &&
               (canEdit && active === viewing ? (
                 <>

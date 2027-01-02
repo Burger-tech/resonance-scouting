@@ -27,7 +27,7 @@ class FakeDb:
     def get(self, doc_id):
         return self.docs.get(doc_id)
 
-    def put(self, doc):
+    def put(self, doc, overwrite=True):
         self.docs[doc["_id"]] = dict(doc)
 
     def delete(self, doc_id):
@@ -1276,6 +1276,177 @@ class AlreadyAnalysed(unittest.TestCase):
             res = subprocess.run([pr.sys.executable, str(Path(pr.__file__).resolve()), "swarm", "live"], cwd=tmp, text=True,
                                  capture_output=True, env={**pr.os.environ, pr.ANALYSED_ENV: str(Path(tmp) / "list.json")})
         self.assertEqual((res.returncode, res.stdout.strip()), (3, "['swarm', 'live'] {'a_qm1': 'on the team board'}"), res.stderr)
+
+
+ASKED = 1_800_000_000_123
+
+
+class FakeSwarm:
+    """The parts of Parallax's swarm.py and live.py that add_rechecks uses."""
+
+    def __init__(self, run, arrivals=()):
+        self.run, self.saved, self.events, self.downloads = run, 0, [], []
+        self.arrivals, self.broken = list(arrivals), False
+        self.lock = threading.RLock()
+        self.swarm = self.sw = self  # live.swarm, ctx.sw
+        self.stop = threading.Event()
+
+    def arrival_step(self, ctx, source, *, now, cache_dir, downloader=None):
+        return self.add_items(self.run, [self.arrivals.pop(0)]) if self.arrivals else []
+
+    def default_downloader(self, video, dest):
+        self.downloads.append((video, dest.name))
+        if self.broken:
+            raise OSError("no such video")
+        dest.write_bytes(b"video")
+        return dest
+
+    def add_items(self, run, items):
+        for i in items:
+            run["items"][i["key"]] = {"status": "pending", **{k: i[k] for k in ("match_key", "knobs", "video_key") if k in i}}
+        return [i["key"] for i in items]
+
+    def safe_key(self, key):
+        return key
+
+    def _now(self):
+        return 2.0
+
+    def save(self):
+        self.saved += 1
+
+    def event(self, text):
+        self.events.append(text)
+
+
+class CheckedAgain(unittest.TestCase):
+    """Matches someone asked on the dashboard to have checked again."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "recheck.json"
+
+    def live(self, items=None, pods=("local",), **kw):
+        live = FakeSwarm({"event": "2026cocc", "items": items or {}, "queues": {p: [] for p in pods}, "dead": []}, **kw)
+        pr.add_rechecks(live, str(self.path))
+        source = unittest.mock.Mock(seen={f"2026cocc_qm{n}": {"videos": [f"video-{n}", f"repost-{n}"]} for n in (1, 2)})
+        self.look = lambda now=1.0: live.arrival_step(live, source, now=now, cache_dir=Path(self.tmp.name))
+        self.source = source
+        return live
+
+    def ask(self, *matches):
+        self.path.write_text(json.dumps([{"match": f"2026cocc_{m}", "at": ASKED} for m in matches]))
+
+    def test_new_matches_go_first_and_then_one_at_a_time(self):
+        live = self.live({"2026cocc_qm1": {"status": "done"}}, arrivals=[{"key": "2026cocc_qm7", "match_key": "2026cocc_qm7"}])
+        self.ask("qm1", "qm2")
+        first, second = f"2026cocc_qm1@r{ASKED}", f"2026cocc_qm2@r{ASKED}"
+        self.assertEqual(self.look(), ["2026cocc_qm7"])
+        self.assertEqual(self.look(), [])  # it's still waiting for the GPU
+        live.run["items"]["2026cocc_qm7"]["status"] = "running"
+        self.assertEqual(self.look(), [])
+        live.run["items"]["2026cocc_qm7"]["status"] = "done"
+        self.assertEqual(self.look(), [first])
+        self.assertEqual(live.run["items"][first], {**live.run["items"][first], "match_key": "2026cocc_qm1", "knobs": pr.RECHECK_KNOBS,
+                                                    "video_key": "video-1", "replay_of": "2026cocc_qm1"})
+        self.assertEqual(self.look(), [])
+        live.run["items"][first]["status"] = "failed"
+        self.assertEqual(self.look(), [second])
+        live.run["items"][second]["status"] = "done"
+        self.assertEqual(self.look(), [])  # neither goes a third time
+
+    def test_an_idle_second_gpu_takes_one(self):
+        live = self.live({"2026cocc_qm7": {"status": "running"}}, pods=("a", "b"))
+        self.ask("qm1")
+        self.assertEqual(len(self.look()), 1)
+        live = self.live({"2026cocc_qm7": {"status": "running"}}, pods=("a", "b"))
+        live.run["dead"] = ["b"]
+        self.assertEqual(self.look(), [])
+
+    def test_a_video_that_wont_download_lets_the_next_match_go(self):
+        live = self.live()
+        self.ask("qm1", "qm2", "qm3")  # qm3 has no video yet
+        live.broken = True
+        self.assertEqual(self.look(), [])
+        self.assertIn("no such video", live.events[-1])
+        live.broken = False
+        self.assertEqual(self.look(), [f"2026cocc_qm2@r{ASKED}"])
+        live.run["items"][f"2026cocc_qm2@r{ASKED}"]["status"] = "done"
+        self.assertEqual(self.look(), [])
+        self.source.seen["2026cocc_qm1"]["ignored"] = True  # a second video was posted for it
+        self.assertEqual(self.look(1.0 + pr.RECHECK_RETRY_S), [f"2026cocc_qm1@r{ASKED}"])
+        self.assertEqual(live.downloads[-1][0], "repost-1")
+
+    def test_nothing_asked_or_an_older_parallax_changes_nothing(self):
+        self.live()
+        self.assertEqual(self.look(), [])
+        old = unittest.mock.Mock(spec=["already_processed"])
+        pr.add_rechecks(old, str(self.path))
+        self.assertFalse(hasattr(old, "arrival_step"))
+
+    def test_the_dashboards_requests(self):
+        doc = {"matches": {"12": {"at": ASKED}, "sf4m1": {"at": ASKED}, "../x": {"at": ASKED}, "3": {"at": "soon"}, "4": None}}
+        self.assertEqual(pr.recheck_requests(doc, "2026cocc"), {"2026cocc_qm12": ASKED, "2026cocc_sf4m1": ASKED})
+        self.assertEqual([pr.recheck_label(k) for k in ("2026cocc_qm12", "2026cocc_sf4m1")], ["12", "sf4m1"])
+        self.assertEqual(pr.recheck_requests(None, "2026cocc"), {})
+
+    def runner(self, told=None, asked=("12", "3")):
+        h = Harness(self, local=True)
+        h.db.put({"_id": "recheck-2026cocc", "type": "recheck", "event": "2026cocc", "matches": {m: {"at": ASKED} for m in asked}})
+        if told:
+            h.db.put({"_id": "ai-recheck-2026cocc", "type": "ai-recheck", "event": "2026cocc", "matches": told})
+        h.command("start", event="2026cocc", hours=6)
+        h.calibrate()
+        self.assertEqual(h.step(), "live")
+        path = Path(h.proc.kw["env"][pr.RECHECK_ENV])
+
+        def items(**states):
+            file = h.parallax / "deploy" / "runpod" / ".swarm" / f"{h.runner.state['swarm']}.json"
+            file.write_text(json.dumps({"members": [], "run": {"items": {
+                f"2026cocc_qm{k[1:]}@r{ASKED}": {"status": v, **({"finished_at": h.now} if v == "done" else {})} for k, v in states.items()}}}))
+            h.now += pr.ANALYSED_EVERY_S
+            h.runner.tick()
+
+        todo = lambda: [r["match"] for r in json.loads(path.read_text())]  # noqa: E731
+        said = lambda: {k: v["state"] for k, v in h.db.get("ai-recheck-2026cocc")["matches"].items()}  # noqa: E731
+        return h, items, todo, said
+
+    def test_the_runner_lists_them_and_says_how_they_went(self):
+        h, items, todo, said = self.runner()
+        self.assertTrue(h.runner.block()["rechecks"])
+        self.assertEqual(todo(), ["2026cocc_qm3", "2026cocc_qm12"])
+        items(m3="running")
+        self.assertEqual(said(), {"3": "running"})
+        items(m3="done", m12="running")
+        self.assertEqual((said(), todo()), ({"3": "done", "12": "running"}, ["2026cocc_qm12"]))
+        # Asked for once more: it goes again, and an old result doesn't count for it.
+        h.db.docs["recheck-2026cocc"]["matches"]["3"] = {"at": ASKED + 5}
+        items(m3="done", m12="failed")
+        self.assertEqual((said(), todo()), ({"3": "done", "12": "failed"}, ["2026cocc_qm3"]))
+
+    def test_one_cut_short_by_a_stop_waits_for_the_next_run(self):
+        h, items, _, said = self.runner()
+        items(m3="done", m12="running")
+        h.command("stop", cid="c2")
+        h.finish()
+        self.assertEqual((h.runner.state["phase"], said()), ("idle", {"3": "done"}))
+
+    def test_another_machines_are_left_to_it_for_a_while(self):
+        now = 1_800_000_000_000
+        told = {"3": {"asked": ASKED, "state": "done", "by": "cloud", "at": now},
+                "12": {"asked": ASKED, "state": "running", "by": "cloud", "at": now}}
+        h, items, todo, said = self.runner(told)
+        self.assertEqual(todo(), [])
+        h.now += pr.RECHECK_CLAIM_S
+        items()
+        self.assertEqual((todo(), said()), (["2026cocc_qm12"], {"3": "done", "12": "running"}))
+
+    def test_a_database_that_refuses_doesnt_stop_the_run(self):
+        h, items, todo, _ = self.runner()
+        h.db.put = unittest.mock.Mock(side_effect=ra.HttpError(403, "no"))
+        items(m3="running")
+        self.assertEqual((h.runner.state["phase"], todo()), ("running", ["2026cocc_qm3", "2026cocc_qm12"]))
 
 
 class GpuChoices(unittest.TestCase):

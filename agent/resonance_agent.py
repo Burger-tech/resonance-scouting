@@ -47,7 +47,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 USER_AGENT = f"resonance-agent/{VERSION}"
 DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
 DEFAULT_PARALLAX = "http://127.0.0.1:8004"
@@ -531,17 +531,47 @@ def doc_parts(doc: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     return {str(doc.get("by") or ""): {k: doc[k] for k in PART_FIELDS if k in doc}}
 
 
+#: The part that holds a machine's earlier results is its name with this after it.
+BEFORE = "~before"
+
+
+def _followed(row: Dict[str, Any]) -> Tuple[bool, float]:
+    """How well a look at a match followed the robot; the larger is the better look."""
+    return bool(row.get("counted")), _num(row.get("coverage")) or 0.0
+
+
 def combine_parts(parts: Dict[str, Dict[str, Any]], without: Iterable[str] = ()) -> Dict[str, Any]:
     """One team's numbers from several machines. A match two of them analysed counts once, for the one
-    with more matches. Averages are weighted by matches, so they're close to, not exactly, what one
-    machine with every match would have worked out. Matches in `without` are left out."""
+    with more matches, unless only the other could follow the robot in it. Of one machine's two looks at a
+    match (BEFORE) it's the one that followed the robot for longer. Averages are weighted by matches, so they're
+    close to, not exactly, what one machine with every match would have worked out. Matches in `without` are left out."""
     used: List[Tuple[Dict[str, Any], List[Dict[str, Any]], float]] = []
-    seen: set = set(without)
-    for _, part in sorted(parts.items(), key=lambda kv: (-len(_rows(kv[1])), kv[0])):
-        rows = [dict(r) for r in _rows(part) if str(r.get("key")) not in seen]
+    left_out = set(without)
+    worse = set()
+    for name, part in parts.items():
+        latest = name[:-len(BEFORE)] if name.endswith(BEFORE) else None
+        latest = latest if latest in parts else "" if latest is not None and "" in parts else None
+        if latest is None:
+            continue
+        now = {str(r.get("key")): r for r in _rows(parts[latest])}
+        for r in _rows(part):
+            key = str(r.get("key"))
+            if key in now:
+                worse.add((id(parts[latest] if _followed(r) > _followed(now[key]) else part), key))
+    order = [part for _, part in sorted(parts.items(), key=lambda kv: (-len(_rows(kv[1])), kv[0]))]
+    best: Dict[str, Tuple[int, bool]] = {}
+    for i, part in enumerate(order):
+        for r in _rows(part):
+            key, counted_here = str(r.get("key")), bool(r.get("counted"))
+            if (id(part), key) in worse:
+                continue
+            if key not in best or (counted_here and not best[key][1]):
+                best[key] = (i, counted_here)
+    for i, part in enumerate(order):
+        rows = [dict(r) for r in _rows(part) if str(r.get("key")) not in left_out and best[str(r.get("key"))][0] == i
+                and (id(part), str(r.get("key"))) not in worse]
         if rows:
             used.append((part, rows, len(rows) / len(_rows(part))))
-            seen |= {str(r.get("key")) for r in rows}
     if not used:
         return {} if without else dict(next(iter(parts.values())))
     out: Dict[str, Any] = {
@@ -622,14 +652,16 @@ def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, A
     What this machine says now about a match in `done` replaces what it said before, for every team: a
     corrected team number moves the match. Its earlier matches that aren't in `done` were deleted in
     Parallax, unless they're from another `install` of it (none of whose replays are left): then
-    Parallax was set up again, and their results still stand. Each part says which install it's from,
-    since an import can stop with only some documents written."""
+    Parallax was set up again, and their results still stand. When a match was analysed again, each robot
+    keeps the result of the replay that followed it for longer, unless the two are of different videos. Each part
+    says which install it's from, since an import can stop with only some documents written."""
     if not mine:
         return {}
-    before = f"{source}~before"
+    before = source + BEFORE
     matches = {str(r.get("match_key")) for r in done}
     ids = {str(r.get("id"))[:8] for r in done}
     newest = {str(r.get("match_key")): str(r.get("id"))[:8] for r in sorted(done, key=lambda r: str(r.get("created_at") or ""))}
+    length = {str(r.get("id"))[:8]: _num(r.get("duration_sec")) for r in done}
     for doc in mine.values():
         for row in _rows(doc):
             row["replay"] = newest.get(str(row.get("key")))
@@ -647,12 +679,28 @@ def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, A
         parts = shares.get(doc_id, {})
         own = mine.get(doc_id)
         old = parts.pop(source, None)
+        now = {str(r.get("key")): r for r in _rows(own or {})}
+
+        def better(row: Dict[str, Any]) -> bool:
+            new = now.get(str(row.get("key")))
+            if not new or row.get("replay") not in ids or row.get("replay") == new.get("replay"):
+                return False
+            # A video of another length replaced a wrong one, where a robot followed for longer proves nothing.
+            a, b = length.get(row.get("replay")), length.get(new.get("replay"))
+            return _followed(row) > _followed(new) and (a is None or b is None or abs(a - b) <= 2)
+
         if old and old.get("install") != install:
             parts[before] = combine_parts({"": old, before: parts.get(before) or {}})
+        elif old:
+            keep = {str(r.get("key")) for r in _rows(old) if better(r)}
+            if keep:
+                kept = combine_parts({"": old}, without=_keys(old) - keep)
+                parts[before] = combine_parts({"": kept, before: parts.get(before) or {}})
         # A document from before they said who wrote them may be another machine's: leave a team this one doesn't have.
         for key in (before, "") if own else (before,):
-            if key in parts and _keys(parts[key]) & matches:
-                parts[key] = combine_parts({key: parts[key]}, without=matches)
+            stale = {str(r.get("key")) for r in _rows(parts.get(key) or {}) if not (key == before and better(r))} & matches
+            if stale:
+                parts[key] = combine_parts({key: parts[key]}, without=stale)
             if key in parts and not _rows(parts[key]):
                 del parts[key]
         if own:

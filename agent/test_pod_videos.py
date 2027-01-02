@@ -333,6 +333,11 @@ class Install(unittest.TestCase):
         self.assertEqual(list((Path(tmp.name) / "videos").glob("*.mp4")), [])
         self.assertTrue(swarm.upload_video(POD, stub, "/workspace/batch/videos/2026code_qm7.mp4", lambda _: None))
         self.assertIn("/workspace/batch/videos/2026code_qm7.mp4", gpu.files)
+        # A match checked again can be a GPU's first, so it calibrates too, and downloads its video anew.
+        again = swarm.default_downloader("UMOfz9XR7xY", Path(tmp.name) / "videos" / "2026code_qm7@r1800000000123.mp4")
+        other = dict(POD, pod_id="pod-other")
+        self.assertTrue(swarm.upload_video(other, again, "/workspace/batch/videos/2026code_qm7@r1800000000123.mp4", lambda _: None))
+        self.assertIn(("pod-other", "2026code"), pods.calibrated)
         # A real local file (from before) still uploads the old way.
         real = Path(tmp.name) / "2026code_qm8.mp4"
         real.write_bytes(b"x" * 10)

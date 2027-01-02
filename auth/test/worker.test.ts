@@ -454,7 +454,7 @@ describe("agent keys", () => {
     expect(made.status).toBe(201);
     expect(made.data.key).toMatch(/^rsa_[0-9a-f]{16}_[\w-]{16,}$/);
     expect(made.data.agent).toMatchObject({ name: "Vast 5090", lastUsedAt: null });
-    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 7 });
+    expect(couch.doc("team-2102", "_design/agent-guard")).toMatchObject({ version: 8 });
     expect(couch.doc("team-2102", "_design/agent-guard")?.validate_doc_update).toContain("resonance-agent");
     // The self-test write is cleaned up.
     expect([...couch.dbs.get("team-2102")!.docs.keys()].filter((id) => id.startsWith("guard-check"))).toEqual([]);
@@ -707,6 +707,10 @@ describe("agent keys", () => {
     const picture = { type: "ai-camera", runner: "shop-pc", fit, image: "data:image/jpeg;base64,anBn" };
     expect((await put(agent, "ai-camera-shop-pc", picture)).status).toBe(201);
     expect((await put(bobToken, "ai-camera-other", picture)).status).toBe(403);
+    // The team asks for a match to be checked again; only the computer says how that went.
+    expect((await put(bobToken, "recheck-2026cocc", { type: "recheck", event: "2026cocc" })).status).toBe(201);
+    expect((await put(agent, "ai-recheck-2026cocc", { type: "ai-recheck", event: "2026cocc" })).status).toBe(201);
+    expect((await put(bobToken, "ai-recheck-2026code", { type: "ai-recheck", event: "2026code" })).status).toBe(403);
   });
 
   it("upgrades an older guard when the agent next signs in", async () => {
@@ -715,7 +719,7 @@ describe("agent keys", () => {
     const guard = couch.doc<Record<string, unknown>>("team-2109", "_design/agent-guard")!;
     couch.dbs.get("team-2109")!.docs.set("_design/agent-guard", { ...guard, version: 1 } as never);
     expect((await call("POST", "/agent/token", { body: { key: made.data.key } })).status).toBe(200);
-    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 7 });
+    expect(couch.doc("team-2109", "_design/agent-guard")).toMatchObject({ version: 8 });
   });
 
   it("puts the previous guard back if an upgrade would block members", async () => {
@@ -1932,6 +1936,6 @@ describe("integrations", () => {
     couch.dbs.get("team-4005")!.docs.delete("_design/agent-guard");
     const { sweepAgentGuards } = await import("../src/api");
     await sweepAgentGuards(env);
-    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 7 });
+    expect(couch.doc("team-4005", "_design/agent-guard")).toMatchObject({ version: 8 });
   });
 });

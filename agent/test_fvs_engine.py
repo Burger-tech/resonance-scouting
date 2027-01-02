@@ -186,9 +186,11 @@ class Drive(unittest.TestCase):
         return ["--video", str(self.video), "--match-key", match, "--event", "2026code", "--label", f"{match}.a{attempt}", "--config-json", "{}",
                 "--host", "127.0.0.1:8004", "--no-profile", "--final-timeout", "900", "--app-dir", str(self.app), "--out", str(out)]
 
-    def run_match(self, match=MATCH, attempt=1):
+    def run_match(self, match=MATCH, attempt=1, label=None):
         out = self.tmp / "jobs" / f"{match}.json"
         argv = self.argv(match, out, attempt)
+        if label:
+            argv[argv.index("--label") + 1] = label
         self.handed.clear()
         with contextlib.redirect_stdout(io.StringIO()):
             fe.drive(argv, execv=lambda exe, args: self.handed.append(args))
@@ -215,6 +217,17 @@ class Drive(unittest.TestCase):
         self.run_match(match)
         fit = self.store.event("2026code")["pending"]["fit"]
         fe.write_json(self.store.answers, {fit: {"approve": yes}})
+
+    def test_a_second_look_comes_from_the_other_program(self):
+        self.approve()
+        again = f"{MATCH}@r1800000000123.a1"
+        self.run_match()
+        self.assertEqual(self.handed, [])
+        self.run_match(label=again)
+        self.assertTrue(self.handed)
+        self.assertIn("another look", self.reason())
+        self.run_match(label=again)  # asked once more: Parallax did it last
+        self.assertEqual(self.handed, [])
 
     def test_off_hands_every_match_over_untouched(self):
         fe.write_json(self.store.choice, {"engine": "parallax"})

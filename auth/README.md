@@ -47,7 +47,7 @@ teams, join requests and sessions all live in CouchDB.
   "fvs" | "parallax"}`) and the answer to its camera check (`{"action": "camera",
   "fit": "…", "approve": true}`), for runners on a team's own GPU that report an
   `engine`. They're saved as `engine` and `camera` beside `command`. Version 7 of
-  the guard lets agents write `ai-camera` documents.
+  the guard lets agents write `ai-camera` documents, and version 8 `ai-recheck`.
 - **Cloud GPUs:** on the hosted site a team admin saves the team's RunPod,
   Hugging Face, The Blue Alliance and (optionally) Jev keys
   (`PATCH /teams/:n/gpu-keys`). Each is checked with its service first, then

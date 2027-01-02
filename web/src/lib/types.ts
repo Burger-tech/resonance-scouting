@@ -250,6 +250,8 @@ export interface RunnerStatus {
   limits: RunnerLimits;
   pods: RunnerPod[];
   cost: number | null;
+  /** It can check a match again when asked to (agent 1.6.0 on). */
+  rechecks?: boolean;
   /** frc-vision-scout beside Parallax, on a runner with its own GPU that knows about it. */
   engine: VideoEngine | null;
 }

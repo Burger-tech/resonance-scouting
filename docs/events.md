@@ -103,10 +103,60 @@ if an entire match was missed. Select a robot to prefill Scout.
   **Awaiting AI** only means Parallax hasn't finished the match, so it doesn't
   put a match under **Needs a look**. When only AI scouts your matches, those
   robots aren't counted as missing either.
+  An admin can have AI [check them again](#have-ai-check-a-match-again).
 - **Ratings differ** flags a human teleop rating of 4–5 with cycles below
   the event's lower quartile, or 1–2 with cycles above the upper quartile.
   This check needs at least six counted robot observations. Read the notes
   and check video before changing a rating.
+
+### Robots that didn't play
+
+A robot that never came to its match isn't a gap to fill, but nothing records it
+for certain. The Blue Alliance has no mark for a no-show: the robot is listed in
+the match and gets its alliance's score like the others.
+
+Video analysis gives a hint. A robot says **Not seen** when AI followed
+it for less than two seconds and at least three others in the same match
+properly. Either it wasn't there, or it sat where the camera couldn't see it, so
+it still counts as missed until someone settles it:
+
+- **It wasn't there:** an admin presses **Mark 1410 as not playing** under the
+  match.
+  Coverage stops counting it as missed and lists it above the matches, with
+  **Undo**.
+- **It played:** pick it from the list and scout it from a recording.
+
+The Blue Alliance settles two cases by itself. A robot AI never saw that is also
+disqualified in that match counts as not having played. One credited with a
+climb or an auto of its own played, so it isn't marked. A missing robot that was
+disqualified but may have played says **Disqualified**. This needs a
+[Blue Alliance key](scores.md#official-numbers); without one you get the hint
+from the video alone.
+
+### Have AI check a match again
+
+Under **Needs a look**, an admin can press **Have AI check 7 matches again** to
+put every match marked **Low tracking** or **AI failed** in line for a second
+look, or **Have AI check again** under a single match. **Cancel** takes a match
+out of the line until AI starts on it.
+
+- **When it happens:** while video analysis runs for the event, on RunPod or on
+  your own computer, a GPU with no new match to do takes the next one in line.
+  Nothing starts a GPU by itself. If none is running, the matches wait until
+  someone presses Start on the **AI** page. A RunPod GPU bills until the run
+  ends, so if you start one only for this, stop it once they're done.
+- **What's different the second time:** the video is downloaded again and
+  tracking is more thorough, so it takes longer than usual. If your computer has
+  the [faster video engine](own-gpu.md#a-faster-video-engine-experimental) on, the
+  program that didn't do the match last time gets to try first.
+- **Afterwards:** robots it found drop off the list. Each robot keeps the numbers
+  from whichever look followed it for longer, so a second look can't lose a robot
+  the first one had. For the rest, Coverage says how many seconds AI managed, and
+  you scout them by hand. It doesn't offer a third look, because the same video
+  gives the same answer. If the check itself failed, press **Try again**.
+
+A computer you connected yourself needs Resonance Desktop 2.4.0 or later for
+this. RunPod runs on the hosted site need nothing from you.
 
 ## Reports and transfers
 
