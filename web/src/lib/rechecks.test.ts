@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askAgain, cancelRecheck, rechecks, toRecheck, videoRun } from "./rechecks";
+import { askAgain, cancelRecheck, didntPlay, rechecks, sayAbsent, toRecheck, videoRun } from "./rechecks";
 import type { ReportFeed } from "./useReports";
 
 const NOW = 1_800_000_000_000;
@@ -40,6 +40,18 @@ describe("matches to check again", () => {
       matches: { "1": { at: 1, by: "Kim" }, "2": { at: 7, by: "Ana" }, "3": { at: 7, by: "Ana" } },
     });
     expect(apply(cancelRecheck("2026code", "1"))).toEqual({ type: "recheck", event: "2026code", matches: {} });
+  });
+  it("remembers robots that weren't there, beside the requests", () => {
+    const apply = (p: ReturnType<typeof askAgain>, current: object | null) => (p as (c: object | null) => Record<string, unknown>)(current);
+    const one = apply(sayAbsent("2026code", "16", "1410", true, "Ana", 7), { matches: { "1": { at: 1, by: "Kim" } } });
+    expect(one).toEqual({ type: "recheck", event: "2026code", matches: { "1": { at: 1, by: "Kim" } }, absent: { "16/1410": { at: 7, by: "Ana" } } });
+    const two = apply(sayAbsent("2026code", "31", "7737", true, "Ana", 8), one);
+    const said = (doc: object) => [...didntPlay({ rechecks: [toRecheck(doc as Record<string, unknown>)!] }, "2026code")];
+    expect(said(two)).toEqual(["16/1410", "31/7737"]);
+    expect(said(apply(sayAbsent("2026code", "16", "1410", false, "Kim", 9), two))).toEqual(["31/7737"]);
+    expect(said(apply(sayAbsent("2026code", "9", "254", true, "", 9), null))).toEqual(["9/254"]);
+    // Saving merges into the document, so asking for a match must not carry an older copy of these.
+    expect(apply(askAgain("2026code", ["2"], "Ana", 9), two)).not.toHaveProperty("absent");
   });
   it("knows whether a machine can do them now", () => {
     const gpu = (state: string, more = {}) => ({ gpus: [{ updatedAt: NOW, intervalS: 15, runner: { event: "2026code", state, ...more } }] }) as unknown as ReportFeed;

@@ -4,11 +4,12 @@ import { gpuOnline } from "./teamdocs";
 import type { ReportFeed } from "./useReports";
 
 const matchKey = z.string().regex(/^[a-z0-9]{1,12}$/);
-/** What the team asked for (`recheck-<event>`): matches for AI to check again. */
+/** What the team said (`recheck-<event>`): matches for AI to check again, and robots ("16/1410") that weren't in theirs. */
 const asked = z.object({
   type: z.literal("recheck"),
   event: z.string(),
   matches: z.record(matchKey, z.object({ at: z.number(), by: z.string().catch("") })),
+  absent: z.record(z.string().regex(/^[a-z0-9]{1,12}\/\d{1,5}[A-Z]?$/), z.object({ at: z.number(), by: z.string().catch("") })).optional(),
 });
 /** How those went (`ai-recheck-<event>`, written by the machines): `asked` is the request's `at`. */
 const told = z.object({
@@ -42,6 +43,16 @@ export function rechecks(feed: Pick<ReportFeed, "rechecks">, event: string, now:
     }),
   );
 }
+
+/** The robots ("16/1410") someone said weren't in their match. */
+export const didntPlay = (feed: Pick<ReportFeed, "rechecks">, event: string): Set<string> =>
+  new Set(feed.rechecks?.flatMap((d) => (d.type === "recheck" && d.event === event ? Object.keys(d.absent ?? {}) : [])));
+
+/** Says a robot wasn't in its match, or takes that back. */
+export const sayAbsent = (event: string, match: string, team: string, was: boolean, by: string, now: number): Patch => (current) => {
+  const { [`${match}/${team}`]: _, ...absent } = (current?.absent ?? {}) as Record<string, unknown>;
+  return { type: "recheck", event, matches: current?.matches ?? {}, absent: was ? { ...absent, [`${match}/${team}`]: { at: now, by } } : absent };
+};
 
 /** Asks for `matches`, keeping everyone else's requests. */
 export const askAgain = (event: string, matches: string[], by: string, now: number): Patch => (current) => ({

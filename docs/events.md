@@ -111,24 +111,27 @@ if an entire match was missed. Select a robot to prefill Scout.
 
 ### Robots that didn't play
 
-A robot that never came to its match isn't a gap to fill. Coverage doesn't count it
-as missed and lists it above the matches instead, and a match with nothing else
-wrong drops out of **Needs a look**. This needs video analysis for the event:
+A robot that never came to its match isn't a gap to fill, but nothing records it
+for certain. The Blue Alliance has no mark for a no-show: the robot is listed in
+the match and gets its alliance's score like the others.
 
-- **Probably didn't play:** AI saw the robot for less than two seconds while it
-  followed at least three others in the same match properly.
-- **Didn't play:** the same, and The Blue Alliance has the robot disqualified in
-  that match.
+Video analysis gives a hint. A robot says **Not seen** when AI followed
+it for less than two seconds and at least three others in the same match
+properly. Either it wasn't there, or it sat where the camera couldn't see it, so
+it still counts as missed until someone settles it:
 
-The Blue Alliance doesn't record no-shows, and only some of them are
-disqualified, so it can't answer this without the video. It does overrule AI the
-other way: a robot it credits with a climb or an auto of its own played, and
-stays on the list. So does any robot someone scouted. A missing robot that was
-disqualified but may have played says **Disqualified**.
+- **It wasn't there:** an admin presses **Mark 1410 as not playing** under the
+  match.
+  Coverage stops counting it as missed and lists it above the matches, with
+  **Undo**.
+- **It played:** pick it from the list and scout it from a recording.
 
-If you have no [Blue Alliance key](scores.md#official-numbers) saved, this goes by
-the video alone. If it's wrong about a robot, pick it from the list and scout it
-by hand.
+The Blue Alliance settles two cases by itself. A robot AI never saw that is also
+disqualified in that match counts as not having played. One credited with a
+climb or an auto of its own played, so it isn't marked. A missing robot that was
+disqualified but may have played says **Disqualified**. This needs a
+[Blue Alliance key](scores.md#official-numbers); without one you get the hint
+from the video alone.
 
 ### Have AI check a match again
 
@@ -146,10 +149,11 @@ out of the line until AI starts on it.
   tracking is more thorough, so it takes longer than usual. If your computer has
   the [faster video engine](own-gpu.md#a-faster-video-engine-experimental) on, the
   program that didn't do the match last time gets to try first.
-- **Afterwards:** robots it found drop off the list, and the rest say when AI
-  checked. Scout those by hand. Robots that the camera couldn't see will still be
-  missing. A robot found the first time and lost the
-  second keeps its first numbers.
+- **Afterwards:** robots it found drop off the list. Each robot keeps the numbers
+  from whichever look followed it for longer, so a second look can't lose a robot
+  the first one had. For the rest, Coverage says how many seconds AI managed, and
+  you scout them by hand. It doesn't offer a third look, because the same video
+  gives the same answer. If the check itself failed, press **Try again**.
 
 A computer you connected yourself needs Resonance Desktop 2.4.0 or later for
 this. RunPod runs on the hosted site need nothing from you.

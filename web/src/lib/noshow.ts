@@ -1,18 +1,19 @@
 /**
  * Whether a missing robot was ever in its match.
  *
- * The Blue Alliance has no "didn't show up" mark: a robot that stayed in the
- * pit looks the same there as one that drove and never climbed. What gives it
- * away is the video. AI follows a robot that played for at least a few seconds
- * even when it does badly, and one that didn't for none. Of 816 robots at
- * 2026cur, five were under two seconds and the next had four. Two of the five
- * are disqualified on TBA, and the other three aren't in their match videos;
- * nor is 7737 in 2026code's Q31, with 0.4 seconds.
+ * Nothing says so for certain. The Blue Alliance has no "didn't show up" mark: a
+ * robot that stayed in the pit looks the same there as one that drove and never
+ * climbed. AI following a robot for no time at all is a hint, and only a hint:
+ * at 2026code it never saw 1410 in Q16, which wasn't there, nor 1799 in Q32,
+ * which sat where only a corner camera could see it. So that robot stays on the
+ * list as one AI never saw, for a person to settle.
  *
- * TBA then settles it: a robot it disqualified, as some no-shows are, didn't
- * play; one it gave a climb or auto credit did. A disqualification by itself
- * says nothing, because robots that played get them too.
+ * It's settled without one when The Blue Alliance also has the robot
+ * disqualified in that match, as some no-shows are. A disqualification by itself
+ * says nothing, because robots that played get them too. A climb or auto credit
+ * says it did play.
  */
+import { didntPlay } from "./rechecks";
 import type { TbaMatch } from "./tba";
 import type { ReportFeed } from "./useReports";
 
@@ -22,14 +23,16 @@ const SEEN = 2 / 160;
 const OTHERS = 3;
 
 export interface Presence {
-  /** "yes" when TBA backs up what the video shows, "probably" from the video alone. */
-  absent?: "yes" | "probably";
-  /** TBA has it disqualified in this match. */
-  dq: boolean;
+  /** It didn't play: "said" by an admin, or from the "tba" disqualification of a robot AI never saw. */
+  absent?: "said" | "tba";
+  /** AI never saw it while it followed the others: it wasn't there, or was out of the camera's view. */
+  unseen?: boolean;
+  /** The Blue Alliance has it disqualified in this match. */
+  dq?: boolean;
 }
 
-/** Looks a robot in a match up. Without TBA's matches it goes by the video alone. */
-export function presence(feed: Pick<ReportFeed, "ai" | "reports">, official: TbaMatch[] = []) {
+/** Looks a robot in a match up. Without The Blue Alliance's matches it goes by the video and what people said. */
+export function presence(feed: Pick<ReportFeed, "ai" | "reports" | "rechecks">, event: string, official: TbaMatch[] = []) {
   const followed = new Map<string, number>();
   const unseen = new Set<string>();
   for (const a of feed.ai)
@@ -39,12 +42,14 @@ export function presence(feed: Pick<ReportFeed, "ai" | "reports">, official: Tba
     }
   const reported = new Set(feed.reports.map((r) => `${r.matchNumber}/${r.robotNumber}`));
   const games = new Map(official.map((m) => [m.label, m]));
+  const said = didntPlay(feed, event);
   return (match: string, team: string): Presence => {
+    const key = `${match}/${team}`;
+    if (said.has(key)) return { absent: "said" };
     const game = games.get(match);
     const side = [game?.red, game?.blue].find((s) => s?.teams.includes(team));
-    const dq = !!side?.dq?.includes(team);
-    const key = `${match}/${team}`;
-    if (!unseen.has(key) || (followed.get(match) ?? 0) < OTHERS || reported.has(key) || side?.credited?.includes(team)) return { dq };
-    return { absent: dq ? "yes" : "probably", dq };
+    const dq = side?.dq?.includes(team) ? { dq: true } : {};
+    if (!unseen.has(key) || (followed.get(match) ?? 0) < OTHERS || reported.has(key) || side?.credited?.includes(team)) return dq;
+    return dq.dq ? { absent: "tba", dq: true } : { unseen: true };
   };
 }

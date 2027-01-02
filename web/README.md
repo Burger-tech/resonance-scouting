@@ -274,7 +274,7 @@ The same database holds a few other kinds of document:
 | `gpu-<machine>` | `gpu` | agent | GPU machine status and 30 minutes of readings, replaced every 15 s |
 | `runner-<name>` | `runner` | auth service (admins), or the dashboard when self-hosted | A runner's Start/Stop: `command {id, action, event, gpu, count, hours, requestedBy, requestedAt}`. For a computer with its own GPU also `engine {choice, …}` (`fvs` or `parallax`) and `camera {fit, approve, …}` (the answer to its camera check) |
 | `ai-camera-<name>` | `ai-camera` | agent | The camera position waiting to be checked: `runner`, `fit`, `event`, `match`, `image` (inline JPEG). Deleted once answered |
-| `recheck-<event>` | `recheck` | dashboard (admins) | Matches for AI to check again: `matches { "<match>": { at, by } }` |
+| `recheck-<event>` | `recheck` | dashboard (admins) | Matches for AI to check again: `matches { "<match>": { at, by } }`. Robots an admin said didn't play: `absent { "<match>/<team>": { at, by } }` |
 | `ai-recheck-<event>` | `ai-recheck` | agent | How those went: `matches { "<match>": { asked, state, by, at } }`. `asked` is the request's `at`; `state` is `running`, `done` or `failed` |
 | `team-settings` | | dashboard | `{ "matchScouting": "people" \| "ai" \| "both", "activeEvent", "brand", "color", "updatedAt", "updatedBy", "setupAt", "setupBy" }` (`setupAt`: when an admin finished or dismissed the setup guide). On the hosted site the auth service alone writes `aiInsights`, `aiInsightsSetup` and `gpuSource` |
 

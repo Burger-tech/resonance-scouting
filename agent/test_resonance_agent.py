@@ -346,6 +346,29 @@ class SeveralMachines(unittest.TestCase):
         self.assertEqual(counted(again(kept, good(), "a", "b", "c"))["2"], (True, "pc-002c"))
         self.assertEqual(counted(again(kept, bad(), "b"))["2"], (False, "pc-002b"))
 
+    def test_checking_a_match_again_keeps_the_look_that_followed_the_robot_longer(self):
+        def look(stored, *runs, seconds=150):
+            """One look at Q2 per (replay, share of the match followed), the last of them the newest."""
+            doc = team_doc("254", part([1, 2, 3]))
+            doc["matches"][1].update(coverage=runs[-1][1], counted=runs[-1][1] >= 0.1875)
+            replays = [{"id": f"pc-{n:03}{run}", "match_key": f"2026test_qm{n}", "created_at": f"2026-03-07T0{i}",
+                        "duration_sec": seconds if i else 150}
+                       for n in (1, 2, 3) for i, run in enumerate([r for r, _ in runs] if n == 2 else "a")]
+            return json.loads(json.dumps(ra.merge_ai_docs({doc["_id"]: doc}, stored, "pc", replays)))
+
+        q2 = lambda d: next((r["replay"], r["coverage"]) for r in d["ai-2026test-254"]["matches"] if r["match"] == "2")  # noqa: E731
+        for first, second in ((0.5, 0.3), (0.15, 0.05)):  # both counted, then neither
+            kept = look(look({}, ("a", first)), ("a", first), ("b", second))
+            self.assertEqual(q2(kept), ("pc-002a", first))
+            self.assertEqual(len(kept["ai-2026test-254"]["matches"]), 3)
+            self.assertEqual(look(kept, ("a", first), ("b", second)), kept)
+            # A third that's between them changes nothing, and a longer one wins.
+            self.assertEqual(q2(look(kept, ("a", first), ("b", second), ("c", first - 0.01))), ("pc-002a", first))
+            self.assertEqual(q2(look(kept, ("a", first), ("b", second), ("c", 0.9))), ("pc-002c", 0.9))
+            self.assertEqual(q2(look(look({}, ("a", second)), ("a", second), ("b", first))), ("pc-002b", first))
+        # Another video took the wrong one's place.
+        self.assertEqual(q2(look(look({}, ("a", 0.5)), ("a", 0.5), ("b", 0.3), seconds=190)), ("pc-002b", 0.3))
+
     def test_another_machine_finds_a_robot_the_first_one_lost(self):
         first = team_doc("254", part([1, 2, 3]))
         first["matches"][1]["counted"] = False

@@ -2030,8 +2030,9 @@ table.data tbody tr.dim td { color: var(--muted); }
 .coverage .ai-look td { background: none; }
 .coverage .ai-look div { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; min-height: 28px; padding: 0 0 8px 9px; }
 .coverage .ai-look p { margin: 0; font-size: 13px; color: var(--muted); }
-.work .coverage .ai-look button { min-height: 0; padding: 2px 0; border: 0; background: none; box-shadow: none; font-size: 13px; font-weight: 500; color: var(--silver); text-decoration: underline; text-underline-offset: 3px; }
-.work .coverage .ai-look button:hover { color: var(--text); }
+.work .inline-undo { margin-left: 6px; }
+.work .coverage .ai-look button, .work .inline-undo { min-height: 0; padding: 2px 0; border: 0; background: none; box-shadow: none; font-size: 13px; font-weight: 500; color: var(--silver); text-decoration: underline; text-underline-offset: 3px; }
+.work .coverage .ai-look button:hover, .work .inline-undo:hover { color: var(--text); }
 .shift-table tbody th { font-size: 14px; }
 .shift-form { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 12px 10px; margin: 14px 0; }
 .question-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 8px 0; border-top: 1px solid var(--line-soft); }

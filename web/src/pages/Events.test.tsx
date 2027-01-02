@@ -59,21 +59,29 @@ describe("coverage", () => {
     // Nothing AI did badly, so nothing for it to do again.
     expect(html).not.toContain("check again");
   });
-  it("leaves a robot that wasn't in the match off the list", () => {
+  it("leaves a robot AI never saw for a person to settle", () => {
     const row = (coverage: number) => ({ ...team.matches[0]!, match: first!.match, coverage, counted: coverage > 0.2 });
     const ai = (shares: number[]) => ({ ai: shares.map((c, i) => ({ ...team, event: plan.event, team: first!.teams[i]!, matches: [row(c)] })) }) as unknown as Partial<ReportFeed>;
-    const { html, missing } = coverage("ai", true, ai([0, 0.8, 0.8, 0.8, 0.8, 0.8]));
-    expect(missing).toBe(0);
-    expect(html).toContain("Nothing missed in 2 played matches.");
+    const gone = first!.teams[0]!;
+    const unsure = coverage("ai", true, ai([0, 0.8, 0.8, 0.8, 0.8, 0.8]));
+    expect(unsure.missing).toBe(1);
+    expect(unsure.html).toContain("Not seen");
+    expect(unsure.html).toContain(`Mark ${gone} as not playing</button>`);
+    // The camera that missed it would miss it again.
+    expect(unsure.html).not.toContain("Have AI check");
+    expect(coverage("ai", true, ai([0, 0.8, 0.8, 0.8, 0.8, 0.8]), { admin: false }).html).not.toContain("as not playing");
+    const said = { rechecks: [toRecheck({ type: "recheck", event: plan.event, matches: {}, absent: { [`${first!.match}/${gone}`]: { at: 1 } } })!] };
+    const settled = coverage("ai", true, { ...ai([0, 0.8, 0.8, 0.8, 0.8, 0.8]), ...said });
+    expect(settled.missing).toBe(0);
+    expect(settled.html).toContain("Nothing missed in 2 played matches.");
     // The second match's six, not this robot.
-    expect(html).toContain("Parallax has 6 robots still to do.");
-    expect(html).toContain("it doesn&#x27;t seem to have played");
-    expect(html).toContain(`${first!.teams[0]} in Q${first!.match}</a>`);
-    expect(html).not.toContain("Have AI check");
-    // One AI lost is still worth another look, and the other isn't counted with it.
+    expect(settled.html).toContain("Parallax has 6 robots still to do.");
+    expect(settled.html).toContain("because it didn&#x27;t play:");
+    expect(settled.html).toContain(`${gone} in Q${first!.match}</a>`);
+    expect(settled.html).toContain("Undo</button>");
+    // One AI lost is still worth another look, and only that one is its doing.
     const both = coverage("ai", true, ai([0, 0.06, 0.8, 0.8, 0.8, 0.8]));
-    expect(both.missing).toBe(1);
-    expect(both.html).toContain("Probably didn&#x27;t play");
+    expect(both.missing).toBe(2);
     expect(both.html.match(/Low tracking/g)).toHaveLength(1);
     expect(both.html).toContain(`Have AI check Q${first!.match} again`);
   });
@@ -100,8 +108,10 @@ describe("coverage", () => {
     expect(coverage("ai", false, again("running")).html).toContain("AI is checking it again now.");
     expect(coverage("ai", false, again("done")).html).toContain("Its new numbers can take a few minutes");
     const later = coverage("ai", false, again("done", NOW - 600_000)).html;
-    expect(later).toContain("AI checked it again 10m ago. Scout what&#x27;s missing by hand.");
-    expect(later).toContain("Check once more");
+    expect(later).toMatch(/AI checked it again 10m ago\. The most it could follow was \d+ for \d+ s\. Scout it by hand\./);
+    // The same video would only give the same answer.
+    expect(later).not.toContain("AI check again");
+    expect(coverage("ai", false, again("failed")).html).toContain("Try again");
     // Found this time: nothing left to look at.
     expect(coverage("ai", true, again("done")).html).not.toContain("checked it again");
   });
