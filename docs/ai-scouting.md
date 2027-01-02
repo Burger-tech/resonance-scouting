@@ -73,7 +73,8 @@ switch back and forth. Each run checks the team board when it starts and every
 minute after that, and skips matches that already have results there, whichever
 machine did them. The team board adds the machines' results together:
 
-- A match two machines both analysed counts once.
+- A match two machines both analysed counts once. If only one of them could follow
+  a robot, that one's numbers are used for it.
 - Totals and match lists are exact. Averages are weighted by how many matches
   each machine did, so they can differ slightly from what one machine with every
   match would show.

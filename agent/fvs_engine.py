@@ -148,11 +148,14 @@ class Store:
         return any(isinstance(r, dict) and r.get("match") == match and r.get("engine") == "parallax"
                    for r in read_json(self.recent, []) or [])
 
+    def did(self, match: str) -> bool:
+        return any(isinstance(r, dict) and r.get("match") == match and r.get("engine") == "fvs" for r in read_json(self.recent, []) or [])
+
     def note(self, match: str, engine: str, seconds: Optional[float], reason: Optional[str], now: float) -> None:
         rows = [r for r in read_json(self.recent, []) or [] if isinstance(r, dict) and r.get("match") != match]
         rows.append({"match": match, "engine": engine, "seconds": round(seconds) if seconds else None,
                      "reason": reason[:200] if reason else None, "at": int(now * 1000)})
-        write_json(self.recent, rows[-60:])
+        write_json(self.recent, rows[-200:])
 
 
 def clean_env(home: Path) -> Dict[str, str]:
@@ -645,6 +648,9 @@ def drive(argv: List[str], execv: Callable[[str, List[str]], Any] = os.execv) ->
         # A second try means Parallax failed the match. frc-vision-scout already said no to it.
         again = not a.label.endswith(".a1") and store.refused_before(a.match_key)
         if store.enabled() and not again:
+            if "@r" in a.label and store.did(a.match_key):
+                # parallax_runner.add_rechecks: asking the same program again would give the same answer.
+                raise Refused("it did this match last time, and someone asked for another look")
             scout = Scout(default_home(), a.match_key.split("_", 1)[0], store.logs / f"{a.match_key}.log")
             row = analyse(a, store, scout, say)
             wall = time.time() - started

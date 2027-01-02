@@ -379,6 +379,7 @@ function runnerBlock(v: unknown): RunnerStatus | null {
       return [{ id: p.id, status: strOrNull(p.status), gpu: strOrNull(p.gpu), costPerHour: num(p.costPerHour), cost: num(p.cost), match: strOrNull(p.match) }];
     }),
     cost: num(r.cost),
+    rechecks: r.rechecks === true,
     engine: r.mode === "local" ? engineBlock(r.engine) : null,
   };
 }

@@ -103,10 +103,35 @@ if an entire match was missed. Select a robot to prefill Scout.
   **Awaiting AI** only means Parallax hasn't finished the match, so it doesn't
   put a match under **Needs a look**. When only AI scouts your matches, those
   robots aren't counted as missing either.
+  An admin can have AI [check them again](#have-ai-check-a-match-again).
 - **Ratings differ** flags a human teleop rating of 4–5 with cycles below
   the event's lower quartile, or 1–2 with cycles above the upper quartile.
   This check needs at least six counted robot observations. Read the notes
   and check video before changing a rating.
+
+### Have AI check a match again
+
+Under **Needs a look**, an admin can press **Have AI check 7 matches again** to
+put every match marked **Low tracking** or **AI failed** in line for a second
+look, or **Have AI check again** under a single match. **Cancel** takes a match
+out of the line until AI starts on it.
+
+- **When it happens:** while video analysis runs for the event, on RunPod or on
+  your own computer, a GPU with no new match to do takes the next one in line.
+  Nothing starts a GPU by itself. If none is running, the matches wait until
+  someone presses Start on the **AI** page. A RunPod GPU bills until the run
+  ends, so if you start one only for this, stop it once they're done.
+- **What's different the second time:** the video is downloaded again and
+  tracking is more thorough, so it takes longer than usual. If your computer has
+  the [faster video engine](own-gpu.md#a-faster-video-engine-experimental) on, the
+  program that didn't do the match last time gets to try first.
+- **Afterwards:** robots it found drop off the list, and the rest say when AI
+  checked. Scout those by hand. Robots that never showed up, or that the camera
+  couldn't see, will still be missing. A robot found the first time and lost the
+  second keeps its first numbers.
+
+A computer you connected yourself needs Resonance Desktop 2.4.0 or later for
+this. RunPod runs on the hosted site need nothing from you.
 
 ## Reports and transfers
 

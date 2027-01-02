@@ -1,6 +1,7 @@
 import { get, set, del } from "idb-keyval";
 import { readPlan, readPick, readTablet, type Plan, type PickEntry, type Tablet } from "./events";
 import { useEffect, useRef, useState } from "react";
+import { toRecheck, type RecheckDoc } from "./rechecks";
 import { getChanges, toMatchReport, type ChangeRow, type Connection, type CouchError } from "./couch";
 import { demoAi, demoAiInsights, demoAiMatches, demoGpus, demoPits, demoPlan, demoReports } from "./demo";
 import { type AiInsights, toAiInsights, toAiMatch, toAiStats, toCameraCheck, toGpuStatus, toPitReport, toRemovedReport, toTeamSettings, toUsbSync, type RemovedReport } from "./teamdocs";
@@ -47,6 +48,8 @@ export interface ReportFeed {
   gpus: GpuStatus[];
   /** Camera positions waiting for an admin's check, with their picture. */
   cameras?: CameraCheck[];
+  /** Matches someone asked AI to check again, and how that went. */
+  rechecks?: RecheckDoc[];
   /** The team settings document, once someone has saved one. */
   settings: TeamSettings | null;
   /** A self-hosted server's USB sync, when it runs. */
@@ -238,7 +241,7 @@ export function useReports(source: FeedSource, identity = ""): ReportFeed {
   return feed.scope === scope ? feed : { ...blank("connecting", false), scope };
 }
 
-type Kind = "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "cameras" | "settings" | "usb" | "plans" | "picks" | "tablets";
+type Kind = "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "cameras" | "rechecks" | "settings" | "usb" | "plans" | "picks" | "tablets";
 
 const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] = [
   ["settings", toTeamSettings],
@@ -252,6 +255,7 @@ const parsers: [Kind, (doc: Record<string, unknown> | undefined) => unknown][] =
   ["aiInsights", toAiInsights],
   ["gpus", toGpuStatus],
   ["cameras", toCameraCheck],
+  ["rechecks", toRecheck],
   ["removed", toRemovedReport],
   ["reports", toMatchReport],
 ];
@@ -274,6 +278,7 @@ export class TeamDocs {
     aiInsights: new Map(),
     gpus: new Map(),
     cameras: new Map(),
+    rechecks: new Map(),
     settings: new Map(),
     usb: new Map(),
   };
@@ -305,7 +310,7 @@ export class TeamDocs {
     return (this.cache[kind] ??= [...this.maps[kind].values()]) as T[];
   }
 
-  snapshot(): Pick<ReportFeed, "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "cameras" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
+  snapshot(): Pick<ReportFeed, "reports" | "removed" | "pits" | "ai" | "aiMatches" | "aiInsights" | "gpus" | "cameras" | "rechecks" | "settings" | "usb" | "plans" | "picks" | "tablets"> {
     return {
       plans: this.list<Plan>("plans"),
       picks: this.list<PickEntry>("picks"),
@@ -318,6 +323,7 @@ export class TeamDocs {
       aiInsights: this.list<AiInsights>("aiInsights"),
       gpus: this.list<GpuStatus>("gpus"),
       cameras: this.list<CameraCheck>("cameras"),
+      rechecks: this.list<RecheckDoc>("rechecks"),
       settings: this.list<TeamSettings>("settings")[0] ?? null,
       usb: this.list<UsbSync>("usb")[0] ?? null,
     };

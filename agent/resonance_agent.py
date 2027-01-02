@@ -47,7 +47,7 @@ import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 USER_AGENT = f"resonance-agent/{VERSION}"
 DEFAULT_AUTH_URL = "https://auth.chatfieldrobotics.org"
 DEFAULT_PARALLAX = "http://127.0.0.1:8004"
@@ -533,15 +533,21 @@ def doc_parts(doc: Optional[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
 
 def combine_parts(parts: Dict[str, Dict[str, Any]], without: Iterable[str] = ()) -> Dict[str, Any]:
     """One team's numbers from several machines. A match two of them analysed counts once, for the one
-    with more matches. Averages are weighted by matches, so they're close to, not exactly, what one
+    with more matches, unless only the other could follow the robot in it. Averages are weighted by matches, so they're close to, not exactly, what one
     machine with every match would have worked out. Matches in `without` are left out."""
     used: List[Tuple[Dict[str, Any], List[Dict[str, Any]], float]] = []
-    seen: set = set(without)
-    for _, part in sorted(parts.items(), key=lambda kv: (-len(_rows(kv[1])), kv[0])):
-        rows = [dict(r) for r in _rows(part) if str(r.get("key")) not in seen]
+    left_out = set(without)
+    order = [part for _, part in sorted(parts.items(), key=lambda kv: (-len(_rows(kv[1])), kv[0]))]
+    best: Dict[str, Tuple[int, bool]] = {}
+    for i, part in enumerate(order):
+        for r in _rows(part):
+            key, counted_here = str(r.get("key")), bool(r.get("counted"))
+            if key not in best or (counted_here and not best[key][1]):
+                best[key] = (i, counted_here)
+    for i, part in enumerate(order):
+        rows = [dict(r) for r in _rows(part) if str(r.get("key")) not in left_out and best[str(r.get("key"))][0] == i]
         if rows:
             used.append((part, rows, len(rows) / len(_rows(part))))
-            seen |= {str(r.get("key")) for r in rows}
     if not used:
         return {} if without else dict(next(iter(parts.values())))
     out: Dict[str, Any] = {
@@ -622,7 +628,8 @@ def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, A
     What this machine says now about a match in `done` replaces what it said before, for every team: a
     corrected team number moves the match. Its earlier matches that aren't in `done` were deleted in
     Parallax, unless they're from another `install` of it (none of whose replays are left): then
-    Parallax was set up again, and their results still stand. Each part says which install it's from,
+    Parallax was set up again, and their results still stand. When a match was analysed again and the newer
+    replay lost a robot the older one had followed, that robot keeps its older result. Each part says which install it's from,
     since an import can stop with only some documents written."""
     if not mine:
         return {}
@@ -647,12 +654,25 @@ def merge_ai_docs(mine: Dict[str, Dict[str, Any]], stored: Dict[str, Dict[str, A
         parts = shares.get(doc_id, {})
         own = mine.get(doc_id)
         old = parts.pop(source, None)
+        now = {str(r.get("key")): r for r in _rows(own or {})}
+
+        def better(row: Dict[str, Any]) -> bool:
+            new = now.get(str(row.get("key")))
+            return bool(new and row.get("counted") and not new.get("counted")
+                        and row.get("replay") in ids and row.get("replay") != new.get("replay"))
+
         if old and old.get("install") != install:
             parts[before] = combine_parts({"": old, before: parts.get(before) or {}})
+        elif old:
+            keep = {str(r.get("key")) for r in _rows(old) if better(r)}
+            if keep:
+                kept = combine_parts({"": old}, without=_keys(old) - keep)
+                parts[before] = combine_parts({"": kept, before: parts.get(before) or {}})
         # A document from before they said who wrote them may be another machine's: leave a team this one doesn't have.
         for key in (before, "") if own else (before,):
-            if key in parts and _keys(parts[key]) & matches:
-                parts[key] = combine_parts({key: parts[key]}, without=matches)
+            stale = {str(r.get("key")) for r in _rows(parts.get(key) or {}) if not (key == before and better(r))} & matches
+            if stale:
+                parts[key] = combine_parts({key: parts[key]}, without=stale)
             if key in parts and not _rows(parts[key]):
                 del parts[key]
         if own:

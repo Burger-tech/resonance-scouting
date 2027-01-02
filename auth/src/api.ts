@@ -634,7 +634,7 @@ export const removeMember: Handler = async (ctx) => {
 export const AGENT_ROLE = "resonance-agent";
 const MAX_AGENT_KEYS = 10;
 const AGENT_GUARD_ID = "_design/agent-guard";
-const AGENT_GUARD_VERSION = 7;
+const AGENT_GUARD_VERSION = 8;
 /**
  * validate_doc_update for team databases: agent tokens (GPU machines, often
  * rented from strangers) may only write AI results and GPU status, never
@@ -644,6 +644,7 @@ const AGENT_GUARD_VERSION = 7;
  * v5 adds `ai-insights` for event rankings and pick lists.
  * v6 reserves insights enrollment and GPU source changes for this API.
  * v7 adds `ai-camera`, the picture an admin checks before frc-vision-scout is used.
+ * v8 adds `ai-recheck`, how the matches someone asked to have checked again went.
  * A runner's Start/Stop
  * document (`runner-*`) rents GPUs with the team's money, so only this
  * service writes it, after checking the person is a team admin.
@@ -660,7 +661,7 @@ export const AGENT_GUARD = `function (newDoc, oldDoc, userCtx) {
       throw({ forbidden: "Only a team admin can configure AI insights and GPUs through Settings." });
     }
   }
-  var MACHINE_TYPES = ["ai", "ai-match", "ai-insights", "ai-camera", "gpu"];
+  var MACHINE_TYPES = ["ai", "ai-match", "ai-insights", "ai-camera", "ai-recheck", "gpu"];
   var isMachineType = function (doc) { return !!doc && MACHINE_TYPES.indexOf(doc.type) !== -1; };
   var agent = userCtx.roles.indexOf("${AGENT_ROLE}") !== -1;
   var machineId = id.indexOf("ai-") === 0 || id.indexOf("gpu-") === 0;

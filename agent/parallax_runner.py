@@ -138,6 +138,16 @@ ANALYSED_EVERY_S = 60
 #: How long a run waits for the team's database to read it at the start, before going on without.
 BOARD_WAIT_S = 120
 BOARD_WAIT = "Waiting for the team's database, to see which matches are already analysed."
+#: Tells live mode where the list of matches someone asked to have checked again is (add_rechecks).
+RECHECK_ENV = "RESONANCE_RECHECK"
+#: A match checked again runs in the GPU's spare time, so tracking isn't thinned out in teleop to save time.
+RECHECK_KNOBS = {"selective_sam_budget_frac": 1.0}
+#: Its key in Parallax's run: the match and when it was asked for. Parallax's own "@r2" (a new video) is shorter.
+RECHECK_KEY = re.compile(r"^(20\d\d[a-z0-9]+_[a-z0-9]+)@r(\d{13})$")
+#: A video that couldn't be downloaded is tried again after this.
+RECHECK_RETRY_S = 600.0
+#: Another machine that said it's checking a match has this long before it's taken over.
+RECHECK_CLAIM_S = 90 * 60
 
 
 def calibration_step(statuses: Dict[str, str], tries: Dict[str, int]) -> Tuple[str, Optional[str]]:
@@ -263,6 +273,80 @@ def skip_analysed(live: Any, path: Optional[str]) -> None:
     live.already_processed = already_processed
 
 
+def recheck_label(match_key: str) -> str:
+    """"2026cocc_qm12" -> "12", "2026cocc_sf4m1" -> "sf4m1", as the dashboard names matches."""
+    return match_key.split("_", 1)[-1].removeprefix("qm")
+
+
+def recheck_requests(doc: Optional[Dict[str, Any]], event: str) -> Dict[str, int]:
+    """{match key: when it was asked for, in ms} from the dashboard's `recheck-<event>` document."""
+    asked = (doc or {}).get("matches")
+    out = {}
+    for label, entry in asked.items() if isinstance(asked, dict) else ():
+        at = ra._num(entry.get("at")) if isinstance(entry, dict) else None
+        if at and 10 ** 12 <= at < 10 ** 13 and re.match(r"^[a-z0-9]{1,12}$", str(label)):
+            out[f"{event}_{'qm' if str(label).isdigit() else ''}{label}"] = int(at)
+    return out
+
+
+def next_recheck(run: Dict[str, Any], seen: Dict[str, Any], asked: Any, wait: Dict[str, float], now: float) -> Optional[Dict[str, Any]]:
+    """The match to check again now, or None while a new match is waiting or every GPU is busy."""
+    items = run.get("items") or {}
+    status = [it.get("status") for it in items.values()]
+    gone = set(run.get("dead") or []) | set(run.get("retired") or [])
+    if "pending" in status or "retry" in status or status.count("running") >= len(set(run.get("queues") or {}) - gone):
+        return None
+    for r in asked if isinstance(asked, list) else []:
+        key, known = f"{r['match']}@r{r['at']}", seen.get(r["match"]) or {}
+        videos = known.get("videos") or []
+        if key not in items and videos and wait.get(key, 0) <= now:
+            # A video posted later under the same match replaces a bad one.
+            return {"key": key, "match_key": r["match"], "video_key": videos[-1 if known.get("ignored") else 0]}
+    return None
+
+
+def add_rechecks(live: Any, path: Optional[str]) -> None:
+    """Parallax's live mode queues each match once. This adds the ones in `path` (Runner._rechecks) again,
+    one at a time and only while a GPU has nothing else to do, so new matches always go first."""
+    own = getattr(live, "arrival_step", None)
+    if not path or own is None:
+        return
+    wait: Dict[str, float] = {}
+
+    def arrival_step(ctx: Any, source: Any, *, now: float, cache_dir: Path, downloader: Any = None) -> list:
+        added = own(ctx, source, now=now, cache_dir=cache_dir, downloader=downloader)
+        seen = getattr(source, "seen", None)
+        if added or seen is None:
+            return added
+        try:
+            asked = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            return added
+        swarm, run, sw = live.swarm, ctx.run, ctx.sw
+        with sw.lock:
+            again = next_recheck(run, seen, asked, wait, now)
+        if not again:
+            return added
+        key = again["key"]
+        ctx.event(f"[live] {again['match_key']}: checking it again, as asked on the dashboard")
+        try:
+            video = Path((downloader or swarm.default_downloader)(again["video_key"], Path(cache_dir) / f"{swarm.safe_key(key)}.mp4"))
+            size = video.stat().st_size
+        except Exception as e:  # noqa: BLE001  whatever the download failed with, the next match can still go
+            wait[key] = now + RECHECK_RETRY_S
+            ctx.event(f"[live] {key}: download FAILED ({str(e)[:160]}); trying again in {RECHECK_RETRY_S / 60:.0f} minutes")
+            return added
+        item = dict(again, video=str(video.resolve()), size=size, event=run.get("event"), knobs=RECHECK_KNOBS)
+        with sw.lock:
+            got = swarm.add_items(run, [item])
+            if got:
+                run["items"][key].update(t_available=now, t_seen=now, t_downloaded=swarm._now(), replay_of=again["match_key"])
+            sw.save()
+        return added + got
+
+    live.arrival_step = arrival_step
+
+
 def parallax_cli(argv: List[str]) -> int:
     """`parallax_runner.py swarm live ...`: Parallax's runpod_cli.py from the checkout in the current
     directory, with skip_analysed. How the runner starts live mode on this machine's own GPU. Each match
@@ -271,6 +355,7 @@ def parallax_cli(argv: List[str]) -> int:
     import runpod_cli as cli  # type: ignore[import-not-found]
     import live  # type: ignore[import-not-found]
     skip_analysed(live, os.environ.get(ANALYSED_ENV))
+    add_rechecks(live, os.environ.get(RECHECK_ENV))
     if fvs_engine and os.environ.get(fvs_engine.STATE_ENV):
         import swarm  # type: ignore[import-not-found]
         swarm.LOCAL_POD_JOB = Path(fvs_engine.__file__).resolve()
@@ -545,6 +630,7 @@ class Runner:
         self.state_path = self.state_dir / f"{self.slug}.json"
         self.analysed_path = self.state_dir / f"{self.slug}-analysed.json"
         self.analysed_at = 0.0
+        self.recheck_path = self.state_dir / f"{self.slug}-recheck.json"
         self.board_wait_since: Optional[float] = None
         self.interval = interval
         self.log, self.clock, self.popen, self.killpg, self.request = log, clock, popen, killpg, request
@@ -947,7 +1033,8 @@ class Runner:
         return argv
 
     def _env(self) -> Dict[str, str]:
-        env = dict(os.environ, PYTHONUNBUFFERED="1", **{ANALYSED_ENV: os.path.abspath(self.analysed_path)})
+        env = dict(os.environ, PYTHONUNBUFFERED="1", **{ANALYSED_ENV: os.path.abspath(self.analysed_path),
+                                                              RECHECK_ENV: os.path.abspath(self.recheck_path)})
         if self.ssh_key:
             env["RUNPOD_SSH_KEY"] = str(self.ssh_key)
         if self.engine:
@@ -974,6 +1061,7 @@ class Runner:
                     self._ensure_event()
                     if self.step.name == "live" and self.clock() - self.analysed_at >= ANALYSED_EVERY_S:
                         self._save_analysed()
+                        self._rechecks()
                 return
             name = self.step.name
             self.step = None
@@ -1006,6 +1094,51 @@ class Runner:
         tmp.write_text(json.dumps(keys))
         tmp.replace(self.analysed_path)
         return keys
+
+    def _rechecks(self, running: bool = True) -> None:
+        """The matches someone asked on the dashboard to have checked again: writes the ones still to do where
+        live mode reads them, and says on the team board (`ai-recheck-<event>`) how this machine's went."""
+        event, now = self.state.get("event") or "", int(self.clock() * 1000)
+        doc_id = f"ai-recheck-{ra.slug(event)}"
+        try:
+            asked = recheck_requests(self.db.get(f"recheck-{event}"), event)
+            doc = self.db.get(doc_id) or {"_id": doc_id, "type": "ai-recheck", "event": event}
+            told = {k: v for k, v in (doc.get("matches") or {}).items() if isinstance(v, dict)}
+            before = dict(told)
+            run = self.swarm().get("run") or {}
+            for key, it in (run.get("items") or {}).items():
+                m = RECHECK_KEY.match(key)
+                if not m or not isinstance(it, dict):
+                    continue
+                label, at, old = recheck_label(m.group(1)), int(m.group(2)), told.get(recheck_label(m.group(1))) or {}
+                if (ra._num(old.get("asked")) or 0) > at or (old.get("asked") == at and old.get("state") in ("done", "failed")):
+                    continue
+                state = it.get("status") if it.get("status") in ("done", "failed") else "running"
+                if state == "running" and not running:
+                    # Stopped halfway: it waits for the next run.
+                    if old.get("asked") == at and old.get("by") == self.slug:
+                        del told[label]
+                elif state != "running" or old.get("asked") != at or now - (ra._num(old.get("at")) or 0) > RECHECK_CLAIM_S * 500:
+                    told[label] = {"asked": at, "state": state, "by": self.slug, "at": _ms(it.get("finished_at")) or now}
+            if told != before:
+                self.db.put(dict(doc, matches=told, updatedAt=now), overwrite=False)
+        except ra.HttpError as e:
+            self.log(f"couldn't update the matches to check again: {e}")
+            return
+
+        def open_(mk: str, at: int) -> bool:
+            last = told.get(recheck_label(mk)) or {}
+            if last.get("asked") != at:
+                return True
+            taken = last.get("by") != self.slug and now - (ra._num(last.get("at")) or 0) < RECHECK_CLAIM_S * 1000
+            return last.get("state") == "running" and not taken
+
+        todo = [{"match": mk, "at": at} for mk, at in sorted(asked.items(), key=lambda x: (x[1], [int(n) for n in re.findall(r"\d+", x[0])]))
+                if open_(mk, at)]
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.recheck_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(todo))
+        tmp.replace(self.recheck_path)
 
     def _read_analysed(self) -> List[str]:
         """The last list saved (another event's matches in it match nothing)."""
@@ -1059,6 +1192,7 @@ class Runner:
                 s["message"] = f"Following {s.get('event')} for match videos."
             if analysed:
                 self.log(f"{len(analysed)} matches of {s.get('event')} are already analysed; skipping them")
+            self._rechecks()
         if name == "live" and self.local:
             # Parallax ignores --config-json when it resumes a saved run (after a restart), so update it first.
             sw = self.swarm()
@@ -1171,6 +1305,8 @@ class Runner:
     def _finished(self, name: str, code: int) -> None:
         s = self.state
         last = self.tail[-1] if self.tail else ""
+        if name == "live":
+            self._rechecks(running=False)
         if name == "up":
             ready = [m for m in self._members() if m.get("status") == "ready"]
             if s.get("phase") == "stopping":
@@ -1537,6 +1673,7 @@ class Runner:
             "message": message, "alert": bool(s.get("alert")), "log": list(self.tail)[-10:],
             "limits": self.limits(), "engine": self.engine.block(s.get("event")) if self.engine else None,
             "pods": pods, "cost": round(total, 2), "runtimeMs": round(rental_seconds(periods) * 1000),
+            "rechecks": True,
         }
 
     def _ssh_run(self, argv: List[str]) -> Tuple[int, str, str]:

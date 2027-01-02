@@ -41,7 +41,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 # The same calibration decisions as the runner's own-GPU runs.
-from parallax_runner import ANALYSED_ENV, CALIB_TRIES, SETTLED, calibration_step, skip_analysed  # noqa: E402,F401
+from parallax_runner import ANALYSED_ENV, CALIB_TRIES, RECHECK_ENV, SETTLED, add_rechecks, calibration_step, skip_analysed  # noqa: E402,F401
 
 #: Local note standing in for a video the GPU downloads itself.
 STUB_SUFFIX = ".remote"
@@ -362,7 +362,7 @@ def install(swarm: Any, cli: Any, stub_dir: Optional[Path] = None, proxy: Option
         if key is None:
             return local_upload(m, local, remote_path, out, what=what)
         mk = Path(local).stem
-        found = MATCH_RE.match(mk)
+        found = MATCH_RE.match(mk.split("@", 1)[0])  # "2026cocc_qm4@r…" is checked again, and may be this GPU's first
         if what == "video" and found:
             pods.calibrate(m, found.group(1), out)
         return pods.fetch(m, key, mk, remote_path, out)
@@ -408,6 +408,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     import swarm  # noqa: E402
     import live  # noqa: E402
     skip_analysed(live, os.environ.get(ANALYSED_ENV))
+    add_rechecks(live, os.environ.get(RECHECK_ENV))
     pods = install(swarm, cli, proxy=proxy)
     if proxy:
         print(f"the GPUs download match videos through the proxy at {proxy_label(proxy)} ({PROXY_ENV})", flush=True)

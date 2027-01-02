@@ -319,6 +319,40 @@ class SeveralMachines(unittest.TestCase):
         after = self.merge("pc", both, team_doc("254", part([1, 2])))["ai-2026test-118"]
         self.assertEqual((self.numbers(after), after["by"]), (["30"], "cloud"))
 
+    def test_checking_a_match_again_only_improves_it(self):
+        def lost(doc, *matches):
+            for r in doc["matches"]:
+                r["counted"] = r["match"] not in matches
+            return doc
+
+        def again(stored, doc, *runs, source="pc"):
+            """The match's newest replay is its last run; the older ones are still in Parallax."""
+            replays = [{"id": f"{source}-{n:03}{run}", "match_key": f"2026test_qm{n}", "created_at": f"2026-03-07T0{i}"}
+                       for n in (1, 2, 3) for i, run in enumerate(runs if n == 2 else "a")]
+            return json.loads(json.dumps(ra.merge_ai_docs({doc["_id"]: doc}, stored, source, replays)))
+
+        counted = lambda d: {r["match"]: (r["counted"], r["replay"]) for r in d["ai-2026test-254"]["matches"]}  # noqa: E731
+        good, bad = lambda: team_doc("254", part([1, 2, 3])), lambda: lost(team_doc("254", part([1, 2, 3])), "2")
+        # A robot the second look found.
+        found = again(again({}, bad(), "a"), good(), "a", "b")
+        self.assertEqual((counted(found)["2"], found["ai-2026test-254"].get("parts")), ((True, "pc-002b"), None))
+        # One it lost keeps the first result, on every later import too.
+        first = again({}, good(), "a")
+        kept = again(first, bad(), "a", "b")
+        self.assertEqual(counted(kept), {"1": (True, "pc-001a"), "2": (True, "pc-002a"), "3": (True, "pc-003a")})
+        self.assertEqual(kept["ai-2026test-254"]["summary"]["counted"], 3)
+        self.assertEqual(again(kept, bad(), "a", "b"), kept)
+        # Until a later look finds it, or the older replay is deleted in Parallax.
+        self.assertEqual(counted(again(kept, good(), "a", "b", "c"))["2"], (True, "pc-002c"))
+        self.assertEqual(counted(again(kept, bad(), "b"))["2"], (False, "pc-002b"))
+
+    def test_another_machine_finds_a_robot_the_first_one_lost(self):
+        first = team_doc("254", part([1, 2, 3]))
+        first["matches"][1]["counted"] = False
+        both = self.merge("pc", self.merge("cloud", {}, first), team_doc("254", part([2])))["ai-2026test-254"]
+        self.assertEqual([(r["match"], r["replay"][:3]) for r in both["matches"]], [("1", "clo"), ("2", "pc-"), ("3", "clo")])
+        self.assertEqual((both["summary"]["matches"], both["summary"]["counted"]), (3, 3))
+
     def test_no_numbers_from_parallax_change_nothing(self):
         first = self.merge("pc", {}, team_doc("254", part([1, 2, 3])))
         self.assertEqual(self.merge("pc", first, done=[1, 2, 3]), {})

@@ -36,6 +36,21 @@ Parallax only knows the matches in its own database, so `parallax_runner.py` and
 - If the database can't be read, the run waits up to two minutes, then goes ahead
   with the last list.
 
+### Checking a match again
+
+An admin can ask for matches AI did badly to be checked again (**Events** →
+**Coverage**), which the dashboard saves in `recheck-<event>`. During a run the
+runner writes the ones still to do to `<name>-recheck.json`, and live mode queues
+one of them whenever no match is waiting and a GPU is free, as
+`<match key>@r<when it was asked>`. Its video is downloaded again. It runs with
+`RECHECK_KNOBS`: tracking isn't thinned out in teleop. On a computer with
+frc-vision-scout turned on, the program that didn't do the match last time goes
+first.
+
+The runner reports on each in `ai-recheck-<event>`, so another machine leaves
+finished ones alone, and ones in progress for 90 minutes. A Stop in the middle of
+one puts it back in line. A robot the second look lost keeps its first result.
+
 Machines share each team's document. With one, `by` names it. With more, `parts`
 holds each machine's own numbers and the top level combines them, so an import
 replaces only that machine's part. A team number corrected in Parallax, or a
@@ -579,6 +594,9 @@ local insights are off.
                "pieces": [{ "auto": true, "points": [[13.1, 4.2], …] }, …] }, …]
 }
 ```
+
+While matches are checked again the runner writes `ai-recheck-<event>`: `{ "type": "ai-recheck",
+"event", "matches": { "23": { "asked": <ms>, "state": "running" | "done" | "failed", "by", "at" } } }`.
 
 With `--local-gpu` the runner also writes `ai-camera-<name>` while frc-vision-scout waits
 for someone to check the camera: `{ "type": "ai-camera", "runner", "fit", "event", "match",
